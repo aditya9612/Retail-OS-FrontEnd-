@@ -968,6 +968,35 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
     }, [product]);
     const [errors, setErrors] = useState({});
     const [saving, setSaving] = useState(false);
+
+    // Dynamic Subcategories fetched from backend based on selected category
+    const [subcategories, setSubcategories] = useState([]);
+    const [loadingSubcategories, setLoadingSubcategories] = useState(false);
+
+    useEffect(() => {
+        let active = true;
+        const fetchSubcats = async () => {
+            if (!form.category_id) {
+                setSubcategories([]);
+                return;
+            }
+            setLoadingSubcategories(true);
+            try {
+                const res = await categoryService.getSubcategories(form.category_id);
+                const body = res?.data ?? res;
+                const list = Array.isArray(body?.data) ? body.data : (Array.isArray(body) ? body : (Array.isArray(body?.items) ? body.items : []));
+                if (active) {
+                    setSubcategories(list);
+                }
+            } catch {
+                if (active) setSubcategories([]);
+            } finally {
+                if (active) setLoadingSubcategories(false);
+            }
+        };
+        fetchSubcats();
+        return () => { active = false; };
+    }, [form.category_id]);
     const [generatingBarcode, setGeneratingBarcode] = useState(false);
 
     // Multiple Images Management State
@@ -1016,33 +1045,69 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
         }
     }, [product]);
 
-    const handleFileSelect = (e) => {
+    const handleFileSelect = async (e) => {
         const files = Array.from(e.target.files || []);
         if (files.length === 0) return;
         setImageValidationMsg('');
 
-        const allowedExts = ['jpg', 'jpeg', 'png', 'webp'];
+        const allowedExts = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
+        const allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
         const newValidEntries = [];
         const errs = [];
 
-        files.forEach(file => {
+        // Track existing hashes in this session to prevent duplicate uploads
+        const existingHashes = new Set(selectedNewFiles.map(f => f.hash).filter(Boolean));
+
+        for (const file of files) {
             const ext = (file.name.split('.').pop() || '').toLowerCase();
-            if (!file.type.startsWith('image/') && !allowedExts.includes(ext)) {
-                errs.push(`"${file.name}" is not a supported image file (JPG, PNG, WEBP allowed).`);
-                return;
+
+            // 1. Strict MIME type and extension validation
+            if (!file.type.startsWith('image/') || !allowedExts.includes(ext) || (file.type && !allowedMimes.includes(file.type.toLowerCase()))) {
+                errs.push(`"${file.name}" is not a supported image file (JPG, PNG, WEBP, GIF allowed).`);
+                continue;
             }
+
+            // 2. Reject empty or corrupted files
+            if (file.size <= 0) {
+                errs.push(`"${file.name}" is empty or corrupted (0 bytes).`);
+                continue;
+            }
+
+            // 3. File size limit (10MB)
             if (file.size > 10 * 1024 * 1024) {
-                errs.push(`"${file.name}" exceeds the 10MB size limit.`);
-                return;
+                errs.push(`"${file.name}" exceeds the 10MB size limit (${(file.size / (1024 * 1024)).toFixed(1)}MB).`);
+                continue;
             }
+
+            // 4. SHA-256 hash deduplication via Web Crypto API
+            let hash = null;
+            try {
+                const arrayBuffer = await file.arrayBuffer();
+                const hashBuffer = await window.crypto.subtle.digest('SHA-256', arrayBuffer);
+                const hashArray = Array.from(new Uint8Array(hashBuffer));
+                hash = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+            } catch (hashErr) {
+                console.warn('Could not compute file hash:', hashErr);
+            }
+
+            if (hash && existingHashes.has(hash)) {
+                errs.push(`"${file.name}" is a duplicate of an image already selected.`);
+                continue;
+            }
+
+            if (hash) {
+                existingHashes.add(hash);
+            }
+
             newValidEntries.push({
                 id: `new_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
                 file,
+                hash,
                 preview: URL.createObjectURL(file),
                 name: file.name,
                 size: file.size
             });
-        });
+        }
 
         if (errs.length > 0) {
             setImageValidationMsg(errs.join(' '));
@@ -1501,6 +1566,50 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                                 {errors.category && (
                                     <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
                                         {errors.category}
+                                    </div>
+                                )}
+
+                                {/* Dynamic Subcategory dropdown when subcategories exist in backend */}
+                                {subcategories.length > 0 && (
+                                    <div style={{ marginTop: 10 }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                            <label htmlFor="product-subcategory-select" style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
+                                                Subcategory (Optional)
+                                            </label>
+                                            {form.subcategory && (
+                                                <span style={{ fontSize: 11, color: '#4f46e5', fontWeight: 600 }}>
+                                                    Selected: {form.subcategory}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <select
+                                            id="product-subcategory-select"
+                                            value={form.subcategory_id != null ? String(form.subcategory_id) : (form.subcategory || '')}
+                                            onChange={e => {
+                                                const val = e.target.value;
+                                                const selSubId = val ? Number(val) : null;
+                                                const selSub = subcategories.find(s => String(s.id) === String(val));
+                                                const subName = selSub ? selSub.name : val;
+                                                setForm(f => ({ ...f, subcategory: subName, subcategory_id: selSubId }));
+                                            }}
+                                            style={{
+                                                width: '100%',
+                                                marginTop: 4,
+                                                padding: '9px 12px',
+                                                borderRadius: 6,
+                                                border: form.subcategory ? '1.5px solid #6366f1' : '1px solid #e5e7eb',
+                                                background: form.subcategory ? '#f8faff' : '#ffffff',
+                                                fontWeight: form.subcategory ? 600 : 400,
+                                                color: '#111827',
+                                                boxSizing: 'border-box',
+                                                fontSize: 13
+                                            }}
+                                        >
+                                            <option value="">-- Select Subcategory (Optional) --</option>
+                                            {subcategories.map(sub => (
+                                                <option key={sub.id} value={sub.id}>{sub.name}</option>
+                                            ))}
+                                        </select>
                                     </div>
                                 )}
                             </div>
@@ -2191,6 +2300,30 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
 
 export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] }) => {
     if (!product) return null;
+    const [downloadingBarcode, setDownloadingBarcode] = useState(false);
+
+    const handleDownloadModalBarcode = async () => {
+        if (!product || !product.id || !product.barcode) return;
+        setDownloadingBarcode(true);
+        try {
+            const res = await productService.getBarcodeImage(product.id, 'download');
+            const blob = res.data;
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `barcode-${product.barcode}.png`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            notificationService.success(`Barcode for "${product.name}" downloaded successfully.`);
+        } catch (err) {
+            console.warn('Barcode download failed', err);
+            notificationService.error('Failed to download barcode image.');
+        } finally {
+            setDownloadingBarcode(false);
+        }
+    };
 
     const variants = (typeof product?.variants === 'object' && product?.variants !== null && !Array.isArray(product?.variants)) ? product.variants : {};
     const localMeta = getLocalProductMeta(product.id, product.sku);
@@ -2401,28 +2534,57 @@ export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] 
                     padding: '14px 24px',
                     borderTop: '1px solid #e5e7eb',
                     display: 'flex',
-                    justifyContent: 'flex-end',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
                     gap: 10,
                     background: '#f9fafb'
                 }}>
-                    <button
-                        type="button"
-                        className="adm-btn-secondary"
-                        onClick={onClose}
-                        style={{ padding: '8px 18px', borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: '#374151' }}
-                    >
-                        Close
-                    </button>
-                    {onEdit && (
+                    <div>
+                        {product.barcode && (
+                            <button
+                                type="button"
+                                disabled={downloadingBarcode}
+                                onClick={handleDownloadModalBarcode}
+                                style={{
+                                    padding: '8px 16px',
+                                    borderRadius: 8,
+                                    border: '1px solid #c7d2fe',
+                                    background: '#eef2ff',
+                                    fontSize: 13,
+                                    fontWeight: 600,
+                                    cursor: downloadingBarcode ? 'wait' : 'pointer',
+                                    color: '#4f46e5',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 6
+                                }}
+                                title="Download Barcode Image"
+                            >
+                                <BsDownload size={13} />
+                                {downloadingBarcode ? 'Downloading...' : 'Download Barcode'}
+                            </button>
+                        )}
+                    </div>
+                    <div style={{ display: 'flex', gap: 10 }}>
                         <button
                             type="button"
-                            className="adm-btn-primary"
-                            onClick={() => { onClose(); onEdit(product); }}
-                            style={{ padding: '8px 18px', borderRadius: 8, background: '#4f46e5', border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: '#fff', display: 'flex', alignItems: 'center', gap: 6 }}
+                            className="adm-btn-secondary"
+                            onClick={onClose}
+                            style={{ padding: '8px 18px', borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: '#374151' }}
                         >
-                            <BsPencilFill size={12} /> Edit Product
+                            Close
                         </button>
-                    )}
+                        {onEdit && (
+                            <button
+                                type="button"
+                                className="adm-btn-primary"
+                                onClick={() => { onClose(); onEdit(product); }}
+                                style={{ padding: '8px 18px', borderRadius: 8, background: '#4f46e5', border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: '#fff', display: 'flex', alignItems: 'center', gap: 6 }}
+                            >
+                                <BsPencilFill size={12} /> Edit Product
+                            </button>
+                        )}
+                    </div>
                 </div>
             </div>
         </div>
@@ -2504,6 +2666,8 @@ const Products = () => {
     const [search, setSearch] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [selectedCategory, setSelectedCategory] = useState('All');
+    const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'active' | 'inactive'
+    const [downloadingBarcodeId, setDownloadingBarcodeId] = useState(null);
     const [kpiFilter, setKpiFilter] = useState('all'); // 'all' | 'featured' | 'categories' | 'expirySoon'
     const [showSoftDeleted, setShowSoftDeleted] = useState(false);
     const [page, setPage] = useState(1);
@@ -2521,24 +2685,98 @@ const Products = () => {
     const [backendExpiringIds, setBackendExpiringIds] = useState(new Set());
     const isInitialMount = React.useRef(true);
 
-    const openImagePreview = async (imgData, productId = null) => {
-        if (!imgData) return;
-        setPreviewError(false);
-        setPreviewImage(imgData);
+    // Product Image Gallery Modal State
+    const [galleryModalOpen, setGalleryModalOpen] = useState(false);
+    const [galleryProduct, setGalleryProduct] = useState(null);
+    const [galleryImages, setGalleryImages] = useState([]);
+    const [galleryActiveIndex, setGalleryActiveIndex] = useState(0);
+    const [galleryLoading, setGalleryLoading] = useState(false);
 
-        if (productId) {
-            try {
-                const res = await productService.getImages(productId);
-                const imgs = res?.data ?? res;
-                if (Array.isArray(imgs) && imgs.length > 0) {
-                    const first = imgs[0]?.image_url || imgs[0]?.url;
-                    if (first && !imgData.url) {
-                        setPreviewImage(prev => ({ ...prev, url: normalizeImageUrl(first) }));
-                    }
-                }
-            } catch {
-                // Silently fallback to current preview
+    const openProductGallery = async (product) => {
+        if (!product) return;
+        setGalleryProduct(product);
+        setGalleryModalOpen(true);
+        setGalleryActiveIndex(0);
+        setGalleryLoading(true);
+        setGalleryImages([]);
+
+        try {
+            const res = await productService.getImages(product.id);
+            const data = res?.data ?? res;
+            let list = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : (Array.isArray(data?.data) ? data.data : []));
+
+            let imgs = list.map(item => ({
+                id: item.id,
+                url: normalizeImageUrl(item.image_url || item.url),
+                isPrimary: Boolean(item.is_primary),
+                displayOrder: item.display_order ?? 0
+            })).filter(x => Boolean(x.url));
+
+            // Also check if product has a direct image_url not yet in the gallery list
+            const directUrl = normalizeImageUrl(product.image_url || product.imageUrl);
+            if (directUrl && !imgs.some(x => x.url === directUrl)) {
+                imgs.unshift({
+                    id: 'direct_primary',
+                    url: directUrl,
+                    isPrimary: true,
+                    displayOrder: -1
+                });
             }
+
+            setGalleryImages(imgs);
+        } catch (err) {
+            console.warn('Failed to load gallery images for product', product.id, err);
+            const directUrl = normalizeImageUrl(product.image_url || product.imageUrl);
+            if (directUrl) {
+                setGalleryImages([{ id: 'fallback', url: directUrl, isPrimary: true }]);
+            } else {
+                setGalleryImages([]);
+            }
+        } finally {
+            setGalleryLoading(false);
+        }
+    };
+
+    const closeProductGallery = () => {
+        setGalleryModalOpen(false);
+        setGalleryProduct(null);
+        setGalleryImages([]);
+        setGalleryActiveIndex(0);
+    };
+
+    const handleGalleryPrev = () => {
+        if (galleryImages.length <= 1) return;
+        setGalleryActiveIndex(prev => (prev > 0 ? prev - 1 : galleryImages.length - 1));
+    };
+
+    const handleGalleryNext = () => {
+        if (galleryImages.length <= 1) return;
+        setGalleryActiveIndex(prev => (prev < galleryImages.length - 1 ? prev + 1 : 0));
+    };
+
+    // Keyboard navigation for gallery modal
+    useEffect(() => {
+        if (!galleryModalOpen) return;
+        const handleKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                closeProductGallery();
+            } else if (e.key === 'ArrowLeft') {
+                handleGalleryPrev();
+            } else if (e.key === 'ArrowRight') {
+                handleGalleryNext();
+            }
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [galleryModalOpen, galleryImages.length]);
+
+    const openImagePreview = (imgData, productId = null) => {
+        const prod = products.find(p => p.id === productId);
+        if (prod) {
+            openProductGallery(prod);
+        } else {
+            setPreviewError(false);
+            setPreviewImage(imgData);
         }
     };
 
@@ -2728,6 +2966,13 @@ const Products = () => {
             }
         }
 
+        // 1b. Status Filter
+        if (statusFilter === 'active') {
+            list = list.filter(p => Boolean(p.status && !p.is_expired && p.is_active !== false));
+        } else if (statusFilter === 'inactive') {
+            list = list.filter(p => !p.status || p.is_expired || p.is_active === false);
+        }
+
         // 2. Category Pill Filter (when not already filtering category mode)
         if (kpiFilter !== 'categories' && selectedCategory && selectedCategory !== 'All') {
             list = list.filter(p => {
@@ -2758,7 +3003,7 @@ const Products = () => {
         }
 
         return list;
-    }, [products, search, selectedCategory, kpiFilter, showSoftDeleted]);
+    }, [products, search, selectedCategory, statusFilter, kpiFilter, showSoftDeleted]);
 
     const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
     const start = filtered.length === 0 ? 0 : (page - 1) * pageSize + 1;
@@ -2911,15 +3156,42 @@ const Products = () => {
                 soft_deleted_at: new Date().toISOString()
             });
 
-            setProducts(prev => prev.map(p =>
-                p.id === product.id ? { ...p, is_soft_deleted: true, status: false, is_active: false } : p
-            ));
+            setProducts(prev => prev.filter(p => p.id !== product.id));
             notificationService.success(`Expired product "${product.name}" soft-deleted.`);
         } catch (err) {
             console.error('Error soft-deleting product:', err);
             notificationService.error('Could not soft-delete product: ' + (err?.message || err));
         } finally {
             setDeletingId(null);
+        }
+    };
+
+    const handleDownloadBarcode = async (prod) => {
+        if (!prod || !prod.id) return;
+        if (!prod.barcode) {
+            notificationService.warning('Product does not have a barcode assigned.');
+            return;
+        }
+        if (downloadingBarcodeId === prod.id) return;
+
+        setDownloadingBarcodeId(prod.id);
+        try {
+            const res = await productService.getBarcodeImage(prod.id, 'download');
+            const blob = res.data;
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `barcode-${prod.barcode}.png`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            notificationService.success(`Barcode for "${prod.name}" downloaded successfully.`);
+        } catch (err) {
+            console.warn('Barcode download failed', err);
+            notificationService.error('Failed to download barcode image.');
+        } finally {
+            setDownloadingBarcodeId(null);
         }
     };
 
@@ -2950,12 +3222,9 @@ const Products = () => {
     const handleDelete = async (id) => {
         if (deletingId === id) return;
         const prod = products.find(p => p.id === id);
-        if (prod && (prod.is_expired || isProductExpired(prod))) {
-            await handleSoftDelete(prod);
-            return;
-        }
+        const prodName = prod?.name || `Product #${id}`;
 
-        if (!window.confirm('Are you sure you want to delete this product?')) {
+        if (!window.confirm(`Are you sure you want to delete "${prodName}"?`)) {
             return;
         }
 
@@ -2963,16 +3232,34 @@ const Products = () => {
         try {
             await productService.delete(id);
             removeLocalProductMeta(id, prod?.sku);
-            notificationService.success(`Product "${prod?.name || 'Item'}" deleted successfully.`);
+            // Immediately remove from displayed list
+            setProducts(prev => prev.filter(p => p.id !== id));
+            notificationService.success(`Product "${prodName}" deleted successfully.`);
             await fetchProducts(categoryMap, debouncedSearch);
         } catch (err) {
             const detail = err?.response?.data?.detail;
-            notificationService.error(
-                'Could not delete product: ' +
-                (typeof detail === 'string'
-                    ? detail
-                    : JSON.stringify(detail || err?.message || err))
-            );
+            const errMsg = typeof detail === 'string'
+                ? detail
+                : (err?.message || 'Could not delete product.');
+
+            // If backend reports transactions preventing hard deletion, offer safe deactivation
+            if (typeof detail === 'string' && detail.toLowerCase().includes('deactivate')) {
+                const shouldDeactivate = window.confirm(
+                    `${detail}\n\nWould you like to deactivate this product instead?`
+                );
+                if (shouldDeactivate) {
+                    try {
+                        await productService.update(id, { is_active: false });
+                        setProducts(prev => prev.map(p => p.id === id ? { ...p, is_active: false, status: false } : p));
+                        notificationService.success(`Product "${prodName}" has been deactivated.`);
+                        await fetchProducts(categoryMap, debouncedSearch);
+                    } catch (deactErr) {
+                        notificationService.error('Failed to deactivate product: ' + (deactErr?.response?.data?.detail || deactErr.message));
+                    }
+                    return;
+                }
+            }
+            notificationService.error('Could not delete product: ' + errMsg);
         } finally {
             setDeletingId(null);
         }
@@ -3247,18 +3534,20 @@ const Products = () => {
                 />
             </KpiGrid>
 
-            {/* 3. SEARCH BAR, CATEGORY FILTER & SOFT DELETED PRODUCTS IN SINGLE HORIZONTAL ROW */}
+            {/* 3. SEARCH BAR, STATUS FILTER, CATEGORY FILTER & SOFT DELETED PRODUCTS IN SINGLE HORIZONTAL ROW */}
             <div style={{
                 display: 'flex',
                 gap: 12,
                 alignItems: 'center',
                 marginBottom: 16,
-                flexWrap: 'wrap'
+                flexWrap: 'wrap',
+                width: '100%',
+                boxSizing: 'border-box'
             }}>
-                {/* Search Bar */}
+                {/* Search Bar (occupies more width than Status dropdown) */}
                 <div style={{
-                    flex: '1 1 320px',
-                    minWidth: 240,
+                    flex: '2.5 1 320px',
+                    minWidth: 220,
                     display: 'flex',
                     alignItems: 'center',
                     background: '#ffffff',
@@ -3289,7 +3578,7 @@ const Products = () => {
                     {search && (
                         <button
                             type="button"
-                            onClick={() => setSearch('')}
+                            onClick={() => { setSearch(''); setPage(1); }}
                             style={{
                                 background: 'none',
                                 border: 'none',
@@ -3305,6 +3594,43 @@ const Products = () => {
                             ✕
                         </button>
                     )}
+                </div>
+
+                {/* Status Filter Dropdown (immediately to the RIGHT of Search Bar) */}
+                <div style={{
+                    flex: '1 1 160px',
+                    minWidth: 140,
+                    display: 'flex',
+                    alignItems: 'center',
+                    background: '#ffffff',
+                    border: '1px solid #e5e7eb',
+                    borderRadius: 10,
+                    padding: '0 12px',
+                    height: 42,
+                    boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
+                    boxSizing: 'border-box'
+                }}>
+                    <select
+                        value={statusFilter}
+                        onChange={e => {
+                            setStatusFilter(e.target.value);
+                            setPage(1);
+                        }}
+                        style={{
+                            border: 'none',
+                            outline: 'none',
+                            width: '100%',
+                            fontSize: 13,
+                            color: statusFilter === 'all' ? '#4b5563' : '#111827',
+                            background: 'transparent',
+                            cursor: 'pointer',
+                            fontWeight: 500
+                        }}
+                    >
+                        <option value="all">All Statuses</option>
+                        <option value="active">Active Only</option>
+                        <option value="inactive">Inactive Only</option>
+                    </select>
                 </div>
 
                 {/* Category Filter Dropdown */}
@@ -3571,24 +3897,16 @@ const Products = () => {
                                                         tabIndex={0}
                                                         onClick={(e) => {
                                                             e.stopPropagation();
-                                                            openImagePreview({
-                                                                url: isBroken ? null : imgUrl,
-                                                                name: p.name || 'Product Image',
-                                                                sku: p.sku || ''
-                                                            }, p.id);
+                                                            openProductGallery(p);
                                                         }}
                                                         onKeyDown={(e) => {
                                                             if (e.key === 'Enter' || e.key === ' ') {
                                                                 e.stopPropagation();
-                                                                openImagePreview({
-                                                                    url: isBroken ? null : imgUrl,
-                                                                    name: p.name || 'Product Image',
-                                                                    sku: p.sku || ''
-                                                                }, p.id);
+                                                                openProductGallery(p);
                                                             }
                                                         }}
                                                         className="prod-thumb-clickable"
-                                                        title={imgUrl && !isBroken ? "Click to view full image" : "Click to view product image"}
+                                                        title="Click to open product image gallery"
                                                         style={{
                                                             width: 40,
                                                             height: 40,
@@ -3612,11 +3930,7 @@ const Products = () => {
                                                                 alt={p.name || 'Product'}
                                                                 onClick={(e) => {
                                                                     e.stopPropagation();
-                                                                    openImagePreview({
-                                                                        url: imgUrl,
-                                                                        name: p.name || 'Product Image',
-                                                                        sku: p.sku || ''
-                                                                    }, p.id);
+                                                                    openProductGallery(p);
                                                                 }}
                                                                 onError={() => {
                                                                     setBrokenImages(prev => {
@@ -3754,28 +4068,8 @@ const Products = () => {
                                         whiteSpace: 'nowrap'
                                     }}>
                                         {p.barcode ? (
-                                            <span
-                                                onClick={async (e) => {
-                                                    e.stopPropagation();
-                                                    try {
-                                                        const res = await productService.getBarcodeImage(p.id, 'download');
-                                                        const blob = res.data;
-                                                        const url = URL.createObjectURL(blob);
-                                                        const a = document.createElement('a');
-                                                        a.href = url;
-                                                        a.download = `barcode-${p.barcode}.png`;
-                                                        a.click();
-                                                        URL.revokeObjectURL(url);
-                                                    } catch (err) {
-                                                        console.warn('Barcode download failed', err);
-                                                        notificationService.info(`Barcode: ${p.barcode}`);
-                                                    }
-                                                }}
-                                                title="Click to download barcode image"
-                                                style={{ cursor: 'pointer', color: '#4f46e5', textDecoration: 'underline dotted', display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                                            >
-                                                <span>{p.barcode}</span>
-                                                <BsDownload size={12} color="#6366f1" title="Download Barcode" />
+                                            <span style={{ fontFamily: 'monospace', fontWeight: 600, color: '#111827' }}>
+                                                {p.barcode}
                                             </span>
                                         ) : (
                                             <button
@@ -3918,6 +4212,32 @@ const Products = () => {
                                                     >
                                                         <BsEye size={14} color="#4f46e5" />
                                                     </button>
+
+                                                    {p.barcode && (
+                                                        <button
+                                                            className="adm-btn-secondary"
+                                                            style={{
+                                                                width: 28,
+                                                                height: 28,
+                                                                padding: 0,
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center',
+                                                                borderRadius: 6,
+                                                                border: '1px solid #e5e7eb',
+                                                                background: '#fff',
+                                                                cursor: downloadingBarcodeId === p.id ? 'wait' : 'pointer'
+                                                            }}
+                                                            disabled={downloadingBarcodeId === p.id}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                handleDownloadBarcode(p);
+                                                            }}
+                                                            title="Download Barcode"
+                                                        >
+                                                            <BsDownload size={13} color="#4f46e5" />
+                                                        </button>
+                                                    )}
                                                     <button
                                                         className="adm-btn-secondary"
                                                         style={{
@@ -4211,117 +4531,259 @@ const Products = () => {
                 />
             )}
 
-            {previewImage && (
+            {/* 6. PROFESSIONAL PRODUCT IMAGE GALLERY MODAL */}
+            {galleryModalOpen && galleryProduct && (
                 <div
                     className="ec-modal-overlay"
                     style={{
-                        zIndex: 3000,
-                        background: 'rgba(0, 0, 0, 0.75)',
-                        backdropFilter: 'blur(4px)',
+                        zIndex: 3500,
+                        background: 'rgba(15, 23, 42, 0.82)',
+                        backdropFilter: 'blur(6px)',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
                         padding: 20
                     }}
-                    onClick={closeImagePreview}
+                    onClick={closeProductGallery}
                 >
                     <div
                         style={{
                             position: 'relative',
-                            maxWidth: '90vw',
-                            maxHeight: '90vh',
+                            maxWidth: 840,
+                            width: '100%',
+                            maxHeight: '92vh',
                             background: '#ffffff',
-                            borderRadius: 12,
-                            padding: 20,
-                            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+                            borderRadius: 16,
+                            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.4)',
                             display: 'flex',
                             flexDirection: 'column',
-                            gap: 12,
-                            minWidth: 320
+                            overflow: 'hidden'
                         }}
                         onClick={e => e.stopPropagation()}
                     >
+                        {/* Gallery Header */}
                         <div style={{
                             display: 'flex',
                             justifyContent: 'space-between',
                             alignItems: 'center',
-                            borderBottom: '1px solid #f3f4f6',
-                            paddingBottom: 10
+                            padding: '16px 20px',
+                            borderBottom: '1px solid #e2e8f0',
+                            background: '#f8fafc'
                         }}>
                             <div>
-                                <h4 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
-                                    {previewImage.name}
-                                </h4>
-                                {previewImage.sku && (
-                                    <span style={{ fontSize: 12, color: '#6b7280', fontWeight: 500 }}>
-                                        SKU: {previewImage.sku}
-                                    </span>
-                                )}
+                                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                                    {galleryProduct.name}
+                                </h3>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 3, fontSize: 12, color: '#64748b' }}>
+                                    {galleryProduct.sku && (
+                                        <span style={{ fontFamily: 'monospace', fontWeight: 600, color: '#334155' }}>
+                                            SKU: {galleryProduct.sku}
+                                        </span>
+                                    )}
+                                    {galleryProduct.category_name && (
+                                        <span>• {galleryProduct.category_name}</span>
+                                    )}
+                                </div>
                             </div>
-                            <button
-                                onClick={closeImagePreview}
-                                style={{
-                                    background: '#f3f4f6',
-                                    border: 'none',
-                                    borderRadius: '50%',
-                                    width: 32,
-                                    height: 32,
-                                    display: 'grid',
-                                    placeItems: 'center',
-                                    cursor: 'pointer',
-                                    color: '#6b7280',
-                                    fontSize: 14,
-                                    fontWeight: 700
-                                }}
-                                title="Close"
-                            >
-                                ✕
-                            </button>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                                {galleryImages.length > 0 && (
+                                    <div style={{
+                                        fontSize: 12,
+                                        fontWeight: 600,
+                                        color: '#334155',
+                                        background: '#e2e8f0',
+                                        padding: '4px 10px',
+                                        borderRadius: 12
+                                    }}>
+                                        Image {galleryActiveIndex + 1} of {galleryImages.length}
+                                    </div>
+                                )}
+                                <button
+                                    onClick={closeProductGallery}
+                                    style={{
+                                        background: '#e2e8f0',
+                                        border: 'none',
+                                        borderRadius: '50%',
+                                        width: 32,
+                                        height: 32,
+                                        display: 'grid',
+                                        placeItems: 'center',
+                                        cursor: 'pointer',
+                                        color: '#334155',
+                                        fontSize: 14,
+                                        fontWeight: 700
+                                    }}
+                                    title="Close Gallery (Esc)"
+                                >
+                                    ✕
+                                </button>
+                            </div>
                         </div>
+
+                        {/* Large Preview Display Area */}
                         <div style={{
+                            position: 'relative',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            minHeight: 200,
-                            maxHeight: '75vh',
-                            overflow: 'hidden',
-                            borderRadius: 8,
-                            background: '#f9fafb'
+                            minHeight: 380,
+                            maxHeight: '62vh',
+                            background: '#0f172a',
+                            overflow: 'hidden'
                         }}>
-                            {previewError || !previewImage.url ? (
-                                <div style={{ padding: '36px 20px', textAlign: 'center', color: '#6b7280' }}>
-                                    <BsImage size={40} color="#9ca3af" style={{ marginBottom: 10 }} />
-                                    <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: '#374151' }}>
-                                        {previewError ? 'Image unavailable' : 'No image uploaded'}
-                                    </p>
-                                    <p style={{ margin: '4px 0 0', fontSize: 12, color: '#9ca3af' }}>
-                                        {previewError
-                                            ? 'The image could not be loaded or the link is broken.'
-                                            : 'No image link or file was provided for this product.'}
+                            {galleryLoading ? (
+                                <div style={{ textAlign: 'center', color: '#94a3b8' }}>
+                                    <div style={{ fontSize: 13, fontWeight: 500 }}>Loading product gallery...</div>
+                                </div>
+                            ) : galleryImages.length === 0 ? (
+                                <div style={{ textAlign: 'center', color: '#94a3b8', padding: 40 }}>
+                                    <BsImage size={56} color="#64748b" style={{ marginBottom: 14 }} />
+                                    <h4 style={{ margin: 0, fontSize: 16, color: '#f1f5f9', fontWeight: 600 }}>
+                                        No Images Available
+                                    </h4>
+                                    <p style={{ margin: '6px 0 0', fontSize: 13, color: '#94a3b8', maxWidth: 320 }}>
+                                        No images have been uploaded for this product yet.
                                     </p>
                                 </div>
                             ) : (
-                                <img
-                                    src={previewImage.url}
-                                    alt={previewImage.name}
-                                    onError={() => {
-                                        setPreviewError(true);
-                                        setBrokenImages(prev => {
-                                            const next = new Set(prev);
-                                            if (previewImage.url) next.add(previewImage.url);
-                                            return next;
-                                        });
-                                    }}
-                                    style={{
-                                        maxWidth: '100%',
-                                        maxHeight: '75vh',
-                                        objectFit: 'contain',
-                                        borderRadius: 8,
-                                        display: 'block'
-                                    }}
-                                />
+                                <>
+                                    {/* Primary Badge */}
+                                    {galleryImages[galleryActiveIndex]?.isPrimary && (
+                                        <div style={{
+                                            position: 'absolute',
+                                            top: 16,
+                                            left: 16,
+                                            background: '#6366f1',
+                                            color: '#ffffff',
+                                            fontSize: 11,
+                                            fontWeight: 700,
+                                            padding: '4px 10px',
+                                            borderRadius: 6,
+                                            zIndex: 10,
+                                            boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+                                            letterSpacing: '0.04em',
+                                            textTransform: 'uppercase'
+                                        }}>
+                                            Primary Image
+                                        </div>
+                                    )}
+
+                                    {/* Large Image Preview */}
+                                    <img
+                                        src={galleryImages[galleryActiveIndex]?.url}
+                                        alt={`${galleryProduct.name} - ${galleryActiveIndex + 1}`}
+                                        style={{
+                                            maxWidth: '100%',
+                                            maxHeight: '62vh',
+                                            objectFit: 'contain',
+                                            display: 'block'
+                                        }}
+                                    />
+
+                                    {/* Prev / Next Navigation Controls */}
+                                    {galleryImages.length > 1 && (
+                                        <>
+                                            <button
+                                                type="button"
+                                                onClick={handleGalleryPrev}
+                                                style={{
+                                                    position: 'absolute',
+                                                    left: 14,
+                                                    top: '50%',
+                                                    transform: 'translateY(-50%)',
+                                                    background: 'rgba(15, 23, 42, 0.7)',
+                                                    border: '1px solid rgba(255, 255, 255, 0.25)',
+                                                    color: '#ffffff',
+                                                    width: 42,
+                                                    height: 42,
+                                                    borderRadius: '50%',
+                                                    display: 'grid',
+                                                    placeItems: 'center',
+                                                    cursor: 'pointer',
+                                                    zIndex: 10,
+                                                    transition: 'all 0.15s ease'
+                                                }}
+                                                title="Previous Image (Left Arrow)"
+                                            >
+                                                <BsChevronLeft size={18} />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={handleGalleryNext}
+                                                style={{
+                                                    position: 'absolute',
+                                                    right: 14,
+                                                    top: '50%',
+                                                    transform: 'translateY(-50%)',
+                                                    background: 'rgba(15, 23, 42, 0.7)',
+                                                    border: '1px solid rgba(255, 255, 255, 0.25)',
+                                                    color: '#ffffff',
+                                                    width: 42,
+                                                    height: 42,
+                                                    borderRadius: '50%',
+                                                    display: 'grid',
+                                                    placeItems: 'center',
+                                                    cursor: 'pointer',
+                                                    zIndex: 10,
+                                                    transition: 'all 0.15s ease'
+                                                }}
+                                                title="Next Image (Right Arrow)"
+                                            >
+                                                <BsChevronRight size={18} />
+                                            </button>
+                                        </>
+                                    )}
+                                </>
                             )}
                         </div>
+
+                        {/* Bottom Thumbnail Strip */}
+                        {galleryImages.length > 1 && (
+                            <div style={{
+                                padding: '12px 16px',
+                                background: '#f8fafc',
+                                borderTop: '1px solid #e2e8f0',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 10,
+                                overflowX: 'auto',
+                                WebkitOverflowScrolling: 'touch'
+                            }}>
+                                {galleryImages.map((img, idx) => (
+                                    <div
+                                        key={img.id || idx}
+                                        onClick={() => setGalleryActiveIndex(idx)}
+                                        style={{
+                                            width: 56,
+                                            height: 56,
+                                            borderRadius: 8,
+                                            overflow: 'hidden',
+                                            cursor: 'pointer',
+                                            flexShrink: 0,
+                                            border: galleryActiveIndex === idx ? '2.5px solid #6366f1' : '1px solid #cbd5e1',
+                                            opacity: galleryActiveIndex === idx ? 1 : 0.65,
+                                            transform: galleryActiveIndex === idx ? 'scale(1.05)' : 'scale(1)',
+                                            transition: 'all 0.15s ease',
+                                            background: '#ffffff',
+                                            display: 'grid',
+                                            placeItems: 'center'
+                                        }}
+                                        title={`View image ${idx + 1}`}
+                                    >
+                                        <img
+                                            src={img.url}
+                                            alt={`Thumbnail ${idx + 1}`}
+                                            style={{
+                                                width: '100%',
+                                                height: '100%',
+                                                objectFit: 'cover'
+                                            }}
+                                        />
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 </div>
             )}

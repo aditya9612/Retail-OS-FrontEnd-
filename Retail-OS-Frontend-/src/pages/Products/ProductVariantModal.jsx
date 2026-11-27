@@ -17,6 +17,7 @@ import {
     BsToggleOff
 } from 'react-icons/bs';
 import productService from '../../services/product';
+import categoryService from '../../services/categoryService';
 
 // Category-Based Size Charts
 export const CATEGORY_SIZE_CHARTS = {
@@ -143,6 +144,23 @@ export const ProductVariantModal = ({
 }) => {
     if (!isOpen) return null;
 
+    const responsiveFilterStyles = `
+        @media (max-width: 992px) {
+            .variant-horizontal-filter-bar {
+                flex-wrap: wrap !important;
+            }
+            .variant-horizontal-filter-bar > div {
+                flex: 1 1 calc(50% - 10px) !important;
+                min-width: 140px !important;
+            }
+        }
+        @media (max-width: 576px) {
+            .variant-horizontal-filter-bar > div {
+                flex: 1 1 100% !important;
+            }
+        }
+    `;
+
     // Tabs: 'list' | 'create' | 'edit' | 'matrix'
     const [activeTab, setActiveTab] = useState('list');
 
@@ -156,18 +174,112 @@ export const ProductVariantModal = ({
         }, 5000);
     };
 
+    // Dynamic products and variant counts from backend
+    const [backendProducts, setBackendProducts] = useState(Array.isArray(products) && products.length > 0 ? products : []);
+    const [backendVariantCounts, setBackendVariantCounts] = useState({});
+
+    useEffect(() => {
+        let isMounted = true;
+        const loadBackendData = async () => {
+            try {
+                const [prodRes, catRes] = await Promise.allSettled([
+                    productService.getAll(1, 100, true),
+                    categoryService.getAll().catch(() => null)
+                ]);
+
+                let catMap = {};
+                if (catRes.status === 'fulfilled' && catRes.value) {
+                    const cData = catRes.value?.data ?? catRes.value;
+                    const cList = Array.isArray(cData) ? cData : (Array.isArray(cData?.items) ? cData.items : (Array.isArray(cData?.data) ? cData.data : []));
+                    cList.forEach(c => {
+                        if (c && c.id) catMap[c.id] = c.name;
+                    });
+                }
+
+                if (prodRes.status === 'fulfilled' && prodRes.value) {
+                    const pData = prodRes.value?.data ?? prodRes.value;
+                    const pList = Array.isArray(pData) ? pData : (Array.isArray(pData?.items) ? pData.items : (Array.isArray(pData?.data) ? pData.data : []));
+                    if (pList.length > 0 && isMounted) {
+                        const enriched = pList.map(p => ({
+                            ...p,
+                            category_name: p.category_name || catMap[p.category_id] || (typeof p.category === 'object' ? p.category?.name : p.category) || ''
+                        }));
+                        setBackendProducts(enriched);
+                    }
+                }
+
+                // Fetch total variants count per product
+                const varRes = await productService.getVariants({ page: 1, page_size: 100 });
+                const vData = varRes?.data ?? varRes;
+                const vItems = Array.isArray(vData?.items) ? vData.items : (Array.isArray(vData) ? vData : (Array.isArray(vData?.data) ? vData.data : []));
+                if (isMounted && vItems.length > 0) {
+                    const counts = {};
+                    vItems.forEach(v => {
+                        const pid = v.product_id;
+                        if (pid) {
+                            counts[pid] = (counts[pid] || 0) + 1;
+                        }
+                    });
+                    setBackendVariantCounts(counts);
+                }
+            } catch (err) {
+                console.warn('Failed to load backend product records for variant modal:', err);
+            }
+        };
+
+        if (isOpen) {
+            loadBackendData();
+        }
+        return () => { isMounted = false; };
+    }, [isOpen]);
+
+    const actualProducts = useMemo(() => {
+        if (backendProducts.length > 0) return backendProducts;
+        return Array.isArray(products) ? products : [];
+    }, [backendProducts, products]);
+
     // Products lookup map
     const productMap = useMemo(() => {
         const map = new Map();
-        if (Array.isArray(products)) {
-            products.forEach(p => {
+        if (Array.isArray(actualProducts)) {
+            actualProducts.forEach(p => {
                 if (p && p.id) {
                     map.set(Number(p.id), p);
                 }
             });
         }
         return map;
-    }, [products]);
+    }, [actualProducts]);
+
+    // Available sizes and colors for dynamic filter and creation
+    const availableSizesList = useMemo(() => {
+        const set = new Set();
+        if (Array.isArray(variants)) {
+            variants.forEach(v => {
+                if (v?.size && typeof v.size === 'string' && v.size.trim()) {
+                    set.add(v.size.trim());
+                }
+            });
+        }
+        if (activeSizeChart?.sizes) {
+            activeSizeChart.sizes.forEach(s => set.add(s));
+        }
+        PRESET_SIZES.forEach(s => set.add(s));
+        return Array.from(set);
+    }, [variants, activeSizeChart]);
+
+    const availableColorsList = useMemo(() => {
+        const set = new Set();
+        if (Array.isArray(variants)) {
+            variants.forEach(v => {
+                if (v?.color && typeof v.color === 'string' && v.color.trim()) {
+                    set.add(v.color.trim());
+                }
+            });
+        }
+        PRESET_COLORS.forEach(c => set.add(c));
+        return Array.from(set);
+    }, [variants]);
 
     // ----------------------------------------------------
     // 1. LIST STATE & ACTIONS
@@ -365,7 +477,7 @@ export const ProductVariantModal = ({
     }, [activeTab, activeCategoryName, activeSizeChart, formSize]);
 
     const resetVariantForm = (parentId = '') => {
-        setFormParentId(parentId ? String(parentId) : (products[0]?.id ? String(products[0].id) : ''));
+        setFormParentId(parentId ? String(parentId) : '');
         setFormVariantName('');
         setFormSku('');
         setFormBarcode('');
@@ -801,7 +913,7 @@ export const ProductVariantModal = ({
     };
 
     const handleOpenMatrix = (preselectedProductId = null) => {
-        const targetId = preselectedProductId || filterProduct || (products[0]?.id ? String(products[0].id) : '');
+        const targetId = preselectedProductId || filterProduct || '';
         setMatrixProductId(targetId);
         const parent = productMap.get(Number(targetId));
         if (parent?.sku) {
@@ -1212,18 +1324,24 @@ export const ProductVariantModal = ({
                     {/* ======================================================== */}
                     {activeTab === 'list' && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                            {/* Filter Bar */}
-                            <div style={{
-                                display: 'grid',
-                                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                                gap: 10,
-                                background: '#f9fafb',
-                                padding: 14,
-                                borderRadius: 10,
-                                border: '1px solid #f3f4f6'
-                            }}>
-                                {/* Product Filter */}
-                                <div>
+                            {/* Filter Bar - Single Horizontal Row on Desktop */}
+                            <div
+                                className="variant-horizontal-filter-bar"
+                                style={{
+                                    display: 'flex',
+                                    flexDirection: 'row',
+                                    alignItems: 'flex-end',
+                                    gap: 10,
+                                    background: '#f9fafb',
+                                    padding: '12px 14px',
+                                    borderRadius: 10,
+                                    border: '1px solid #e5e7eb',
+                                    width: '100%',
+                                    boxSizing: 'border-box'
+                                }}
+                            >
+                                {/* 1. Filter by Parent Product */}
+                                <div style={{ flex: '1.2 1 180px', minWidth: 150 }}>
                                     <label style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', display: 'block', marginBottom: 4 }}>
                                         Filter by Parent Product
                                     </label>
@@ -1235,15 +1353,17 @@ export const ProductVariantModal = ({
                                         }}
                                         style={{
                                             width: '100%',
-                                            padding: '8px 10px',
+                                            height: 38,
+                                            padding: '0 10px',
                                             borderRadius: 6,
                                             border: '1px solid #d1d5db',
                                             fontSize: 12,
-                                            background: '#ffffff'
+                                            background: '#ffffff',
+                                            boxSizing: 'border-box'
                                         }}
                                     >
-                                        <option value="">All Products ({products.length})</option>
-                                        {products.map(p => (
+                                        <option value="">All Products ({actualProducts.length})</option>
+                                        {actualProducts.map(p => (
                                             <option key={p.id} value={p.id}>
                                                 {p.name} {p.sku ? `(${p.sku})` : ''}
                                             </option>
@@ -1251,24 +1371,26 @@ export const ProductVariantModal = ({
                                     </select>
                                 </div>
 
-                                {/* Search Filter */}
-                                <div>
+                                {/* 2. Search Variant / SKU / Barcode (wider than dropdowns) */}
+                                <div style={{ flex: '2 1 240px', minWidth: 200 }}>
                                     <label style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', display: 'block', marginBottom: 4 }}>
                                         Search Variant / SKU / Barcode
                                     </label>
-                                    <form onSubmit={handleSearchSubmit} style={{ position: 'relative' }}>
+                                    <form onSubmit={handleSearchSubmit} style={{ position: 'relative', width: '100%', margin: 0 }}>
                                         <input
                                             type="text"
                                             value={filterSearch}
                                             onChange={e => setFilterSearch(e.target.value)}
-                                            placeholder="Press Enter to search..."
+                                            placeholder="Search variant name, SKU, or barcode..."
                                             style={{
                                                 width: '100%',
-                                                padding: '8px 28px 8px 10px',
+                                                height: 38,
+                                                padding: '0 32px 0 10px',
                                                 borderRadius: 6,
                                                 border: '1px solid #d1d5db',
                                                 fontSize: 12,
-                                                boxSizing: 'border-box'
+                                                boxSizing: 'border-box',
+                                                background: '#ffffff'
                                             }}
                                         />
                                         <button
@@ -1281,64 +1403,79 @@ export const ProductVariantModal = ({
                                                 background: 'none',
                                                 border: 'none',
                                                 cursor: 'pointer',
-                                                color: '#6b7280'
+                                                color: '#6b7280',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                padding: 0
                                             }}
+                                            title="Search"
                                         >
-                                            <BsSearch size={12} />
+                                            <BsSearch size={13} />
                                         </button>
                                     </form>
                                 </div>
 
-                                {/* Size Filter */}
-                                <div>
+                                {/* 3. Size */}
+                                <div style={{ flex: '0.9 1 110px', minWidth: 100 }}>
                                     <label style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', display: 'block', marginBottom: 4 }}>
                                         Size
                                     </label>
-                                    <input
-                                        type="text"
+                                    <select
                                         value={filterSize}
                                         onChange={e => {
                                             setFilterSize(e.target.value);
                                             setPage(1);
                                         }}
-                                        placeholder="e.g. M, L, 32"
                                         style={{
                                             width: '100%',
-                                            padding: '8px 10px',
+                                            height: 38,
+                                            padding: '0 10px',
                                             borderRadius: 6,
                                             border: '1px solid #d1d5db',
                                             fontSize: 12,
+                                            background: '#ffffff',
                                             boxSizing: 'border-box'
                                         }}
-                                    />
+                                    >
+                                        <option value="">All Sizes</option>
+                                        {availableSizesList.map(sz => (
+                                            <option key={sz} value={sz}>{sz}</option>
+                                        ))}
+                                    </select>
                                 </div>
 
-                                {/* Color Filter */}
-                                <div>
+                                {/* 4. Color */}
+                                <div style={{ flex: '0.9 1 110px', minWidth: 100 }}>
                                     <label style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', display: 'block', marginBottom: 4 }}>
                                         Color
                                     </label>
-                                    <input
-                                        type="text"
+                                    <select
                                         value={filterColor}
                                         onChange={e => {
                                             setFilterColor(e.target.value);
                                             setPage(1);
                                         }}
-                                        placeholder="e.g. Black, Red"
                                         style={{
                                             width: '100%',
-                                            padding: '8px 10px',
+                                            height: 38,
+                                            padding: '0 10px',
                                             borderRadius: 6,
                                             border: '1px solid #d1d5db',
                                             fontSize: 12,
+                                            background: '#ffffff',
                                             boxSizing: 'border-box'
                                         }}
-                                    />
+                                    >
+                                        <option value="">All Colors</option>
+                                        {availableColorsList.map(col => (
+                                            <option key={col} value={col}>{col}</option>
+                                        ))}
+                                    </select>
                                 </div>
 
-                                {/* Status Filter */}
-                                <div>
+                                {/* 5. Status */}
+                                <div style={{ flex: '1 1 120px', minWidth: 110 }}>
                                     <label style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', display: 'block', marginBottom: 4 }}>
                                         Status
                                     </label>
@@ -1350,11 +1487,13 @@ export const ProductVariantModal = ({
                                         }}
                                         style={{
                                             width: '100%',
-                                            padding: '8px 10px',
+                                            height: 38,
+                                            padding: '0 10px',
                                             borderRadius: 6,
                                             border: '1px solid #d1d5db',
                                             fontSize: 12,
-                                            background: '#ffffff'
+                                            background: '#ffffff',
+                                            boxSizing: 'border-box'
                                         }}
                                     >
                                         <option value="all">All Statuses</option>
@@ -1787,29 +1926,69 @@ export const ProductVariantModal = ({
                                         </span>
                                     </div>
                                 ) : (
-                                    <select
-                                        value={formParentId}
-                                        onChange={e => {
-                                            setFormParentId(e.target.value);
-                                            if (formErrors.product_id) {
-                                                setFormErrors(prev => ({ ...prev, product_id: null }));
-                                            }
-                                        }}
-                                        style={{
-                                            padding: '9px 12px',
-                                            borderRadius: 6,
-                                            border: `1px solid ${formErrors.product_id ? '#ef4444' : '#d1d5db'}`,
-                                            fontSize: 13,
-                                            background: '#ffffff'
-                                        }}
-                                    >
-                                        <option value="">-- Select Parent Product --</option>
-                                        {products.map(p => (
-                                            <option key={p.id} value={p.id}>
-                                                {p.name} {p.sku ? `(SKU: ${p.sku})` : ''} {p.category_name ? `• ${p.category_name}` : ''}
-                                            </option>
-                                        ))}
-                                    </select>
+                                    <>
+                                        <select
+                                            value={formParentId}
+                                            onChange={e => {
+                                                setFormParentId(e.target.value);
+                                                if (formErrors.product_id) {
+                                                    setFormErrors(prev => ({ ...prev, product_id: null }));
+                                                }
+                                            }}
+                                            style={{
+                                                width: '100%',
+                                                padding: '9px 12px',
+                                                borderRadius: 6,
+                                                border: `1px solid ${formErrors.product_id ? '#ef4444' : '#d1d5db'}`,
+                                                fontSize: 13,
+                                                background: '#ffffff',
+                                                boxSizing: 'border-box'
+                                            }}
+                                        >
+                                            <option value="">-- Select Parent Product --</option>
+                                            {actualProducts.map(p => (
+                                                <option key={p.id} value={p.id}>
+                                                    {p.name} {p.sku ? `(SKU: ${p.sku})` : ''} {p.category_name ? `• ${p.category_name}` : ''} {backendVariantCounts[p.id] !== undefined ? `[${backendVariantCounts[p.id]} variant${backendVariantCounts[p.id] === 1 ? '' : 's'}]` : ''}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        {selectedProduct && (
+                                            <div style={{
+                                                marginTop: 6,
+                                                padding: '10px 14px',
+                                                background: '#f8fafc',
+                                                borderRadius: 8,
+                                                border: '1px solid #e2e8f0',
+                                                display: 'grid',
+                                                gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                                                gap: 10,
+                                                fontSize: 12
+                                            }}>
+                                                <div>
+                                                    <span style={{ color: '#64748b', display: 'block', fontSize: 11, fontWeight: 500 }}>Selected Product</span>
+                                                    <strong style={{ color: '#0f172a' }}>{selectedProduct.name}</strong>
+                                                </div>
+                                                <div>
+                                                    <span style={{ color: '#64748b', display: 'block', fontSize: 11, fontWeight: 500 }}>Parent SKU</span>
+                                                    <span style={{ color: '#0f172a', fontFamily: 'monospace', fontWeight: 600 }}>{selectedProduct.sku || '—'}</span>
+                                                </div>
+                                                <div>
+                                                    <span style={{ color: '#64748b', display: 'block', fontSize: 11, fontWeight: 500 }}>Category</span>
+                                                    <span style={{ color: '#4f46e5', fontWeight: 600 }}>{activeCategoryName || 'Unassigned'}</span>
+                                                </div>
+                                                <div>
+                                                    <span style={{ color: '#64748b', display: 'block', fontSize: 11, fontWeight: 500 }}>Variant Count</span>
+                                                    <span style={{ color: '#0f172a', fontWeight: 600 }}>{backendVariantCounts[selectedProduct.id] ?? 0}</span>
+                                                </div>
+                                                <div>
+                                                    <span style={{ color: '#64748b', display: 'block', fontSize: 11, fontWeight: 500 }}>Parent Base Price</span>
+                                                    <span style={{ color: '#0f172a', fontWeight: 600 }}>
+                                                        {fmt(selectedProduct.selling_price || selectedProduct.price)}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </>
                                 )}
                                 {formErrors.product_id && (
                                     <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 500 }}>{formErrors.product_id}</span>
@@ -1897,9 +2076,47 @@ export const ProductVariantModal = ({
                             {/* Barcode & Auto-barcode */}
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                                 <div>
-                                    <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>
-                                        Barcode (Optional, 8-50 digits)
-                                    </label>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                                        <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
+                                            Barcode (Optional, 8-50 digits)
+                                        </label>
+                                        {activeTab === 'create' && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const prefix = "20";
+                                                    let body = "";
+                                                    for (let i = 0; i < 10; i++) {
+                                                        body += Math.floor(Math.random() * 10).toString();
+                                                    }
+                                                    const full12 = prefix + body;
+                                                    let sum = 0;
+                                                    for (let i = 0; i < 12; i++) {
+                                                        const digit = parseInt(full12[i], 10);
+                                                        sum += (i % 2 === 0) ? digit : digit * 3;
+                                                    }
+                                                    const checkDigit = (10 - (sum % 10)) % 10;
+                                                    const ean13 = full12 + checkDigit.toString();
+                                                    setFormBarcode(ean13);
+                                                    if (formErrors.barcode) {
+                                                        setFormErrors(prev => ({ ...prev, barcode: null }));
+                                                    }
+                                                    showNotify('success', `Barcode generated: ${ean13}`);
+                                                }}
+                                                style={{
+                                                    background: 'none',
+                                                    border: 'none',
+                                                    color: '#6366f1',
+                                                    fontSize: 11,
+                                                    fontWeight: 600,
+                                                    cursor: 'pointer',
+                                                    padding: 0
+                                                }}
+                                            >
+                                                Generate Barcode
+                                            </button>
+                                        )}
+                                    </div>
                                     <input
                                         type="text"
                                         value={formBarcode}
@@ -2362,9 +2579,9 @@ export const ProductVariantModal = ({
                                     }}
                                 >
                                     <option value="">-- Select Parent Product --</option>
-                                    {products.map(p => (
+                                    {actualProducts.map(p => (
                                         <option key={p.id} value={p.id}>
-                                            {p.name} {p.sku ? `(SKU: ${p.sku})` : ''} {p.category_name ? `• ${p.category_name}` : ''}
+                                            {p.name} {p.sku ? `(SKU: ${p.sku})` : ''} {p.category_name ? `• ${p.category_name}` : ''} {backendVariantCounts[p.id] !== undefined ? `[${backendVariantCounts[p.id]} variants]` : ''}
                                         </option>
                                     ))}
                                 </select>

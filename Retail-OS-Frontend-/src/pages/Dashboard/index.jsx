@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import '../../components/Categories/CategoryCards.css';
 import { PageContainer, PageHeader, KpiGrid, KpiCard } from '../../components/Common/PageComponents';
+import { getCustomerStats } from '../../services/customer';
 import {
     ResponsiveContainer,
     BarChart,
@@ -18,10 +19,8 @@ import {
     BsShop,
     BsGrid1X2Fill,
     BsCalendar3,
-    BsChevronDown,
     BsChevronLeft,
     BsChevronRight,
-    BsCheck2,
     BsEye,
     BsBarChartFill,
     BsCart3,
@@ -33,14 +32,14 @@ import {
     BsArrowRepeat,
     BsExclamationCircleFill,
     BsBox,
-    BsBell,
-    BsCheckCircleFill,
-    BsArrowRight,
-    BsX,
     BsTagFill,
     BsGraphUpArrow,
     BsPercent,
     BsCashStack,
+    BsPrinterFill,
+    BsX,
+    BsCheckCircleFill,
+    BsArrowRight,
 } from 'react-icons/bs';
 
 import {
@@ -54,18 +53,39 @@ import {
     getAnalyticsProducts,
     buildDateFilterParams,
 } from '../../services/dashboard';
-import { getOrders } from '../../services/orderService';
-import { getInvoices } from '../../services/billingService';
+import { getOrders, getOrderById } from '../../services/orderService';
+import { getInvoices, getInvoiceById, getInvoiceByOrderId } from '../../services/invoiceService';
 import './dashboard.css';
+
+/* ==========================================================================
+   CONSTANTS & FORMATTING UTILITIES
+   ========================================================================== */
 
 const PERIOD_LABELS = {
     today: 'Today',
+    yesterday: 'Yesterday',
     this_week: 'This Week',
     this_year: 'This Year',
     this_month: 'This Month',
     last_month: 'Last Month',
     last_year: 'Last Year',
+    custom: 'Custom Range',
 };
+
+const CALENDAR_MONTHS = [
+    { short: 'Jan', full: 'January' },
+    { short: 'Feb', full: 'February' },
+    { short: 'Mar', full: 'March' },
+    { short: 'Apr', full: 'April' },
+    { short: 'May', full: 'May' },
+    { short: 'Jun', full: 'June' },
+    { short: 'Jul', full: 'July' },
+    { short: 'Aug', full: 'August' },
+    { short: 'Sep', full: 'September' },
+    { short: 'Oct', full: 'October' },
+    { short: 'Nov', full: 'November' },
+    { short: 'Dec', full: 'December' },
+];
 
 const parseMetric = (val) => {
     if (val === null || val === undefined) return null;
@@ -73,7 +93,7 @@ const parseMetric = (val) => {
     return isNaN(num) ? null : num;
 };
 
-const formatCurrency = (val) => {
+export const formatCurrency = (val) => {
     if (val === null || val === undefined || isNaN(Number(val))) return '—';
     const num = Number(val);
     return '₹' + num.toLocaleString('en-IN', {
@@ -82,7 +102,7 @@ const formatCurrency = (val) => {
     });
 };
 
-const formatCompactCurrency = (val) => {
+export const formatCompactCurrency = (val) => {
     if (val === null || val === undefined || isNaN(Number(val))) return '—';
     const num = Number(val);
     if (num === 0) return '₹0';
@@ -101,9 +121,49 @@ const formatCompactCurrency = (val) => {
     if (abs >= 1000) {
         const k = abs / 1000;
         const kStr = Number(k.toFixed(1)).toString();
-        return `${sign}₹${kStr}k`;
+        return `${sign}₹${kStr}K`;
     }
-    return `${sign}₹${num.toLocaleString('en-IN')}`;
+    return `${sign}₹${Math.round(abs).toLocaleString('en-IN')}`;
+};
+
+export const formatCompactValue = (val, isCurrency = true) => {
+    if (val === null || val === undefined || isNaN(Number(val))) return '—';
+    const num = Number(val);
+    if (num === 0) return isCurrency ? '₹0' : '0';
+    const abs = Math.abs(num);
+    const sign = num < 0 ? '-' : '';
+    const prefix = isCurrency ? '₹' : '';
+
+    if (abs >= 10000000) {
+        const cr = abs / 10000000;
+        const crStr = Number(cr.toFixed(2)).toString();
+        return `${sign}${prefix}${crStr}Cr`;
+    }
+    if (abs >= 100000) {
+        const l = abs / 100000;
+        const lStr = Number(l.toFixed(2)).toString();
+        return `${sign}${prefix}${lStr}L`;
+    }
+    if (abs >= 1000) {
+        const k = abs / 1000;
+        const kStr = Number(k.toFixed(1)).toString();
+        return `${sign}${prefix}${kStr}K`;
+    }
+    return `${sign}${prefix}${Math.round(abs).toLocaleString('en-IN')}`;
+};
+
+export const formatExactCurrency = (val) => {
+    if (val === null || val === undefined || isNaN(Number(val))) return '₹0.00';
+    const num = Number(val);
+    return '₹' + num.toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    });
+};
+
+export const formatExactNumber = (val) => {
+    if (val === null || val === undefined || isNaN(Number(val))) return '0';
+    return Number(val).toLocaleString('en-IN');
 };
 
 const getNiceAxisMax = (val, defaultMax = 1000) => {
@@ -129,7 +189,7 @@ const getNiceAxisMax = (val, defaultMax = 1000) => {
     return Math.round(niceFactor * magnitude);
 };
 
-const formatInteger = (val) => {
+export const formatInteger = (val) => {
     if (val === null || val === undefined || isNaN(Number(val))) return '—';
     return Number(val).toLocaleString('en-IN');
 };
@@ -144,15 +204,22 @@ const formatSyncTime = (date) => {
     });
 };
 
-const formatStatusLabel = (str) => {
-    if (!str) return '—';
-    return String(str)
-        .trim()
-        .replace(/[_-]+/g, ' ')
-        .split(' ')
-        .filter(Boolean)
-        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-        .join(' ');
+const getStatusClass = (status) => {
+    if (!status) return 'status-default';
+    const s = String(status).toLowerCase().trim();
+    if (['paid', 'completed', 'active', 'delivered', 'confirmed'].includes(s)) {
+        return 'status-success';
+    }
+    if (['pending', 'draft', 'in_progress', 'processing'].includes(s)) {
+        return 'status-warning';
+    }
+    if (['failed', 'cancelled', 'canceled', 'returned', 'void', 'inactive'].includes(s)) {
+        return 'status-danger';
+    }
+    if (['partially_returned', 'partially returned', 'partial'].includes(s)) {
+        return 'status-info';
+    }
+    return 'status-default';
 };
 
 const parseTransactionStatuses = (ord) => {
@@ -161,9 +228,7 @@ const parseTransactionStatuses = (ord) => {
     const rawOrder = ord.order_status || '';
     const rawPayment = ord.payment_status || '';
     const rawCombined = String(ord.status || '').toLowerCase().trim();
-    const rawOrderLower = String(rawOrder).toLowerCase().trim();
 
-    // Explicit mapping from requirements specification
     const combinedMap = {
         draftpending: { order: 'Draft', payment: 'Pending' },
         confirmedpending: { order: 'Confirmed', payment: 'Pending' },
@@ -179,104 +244,51 @@ const parseTransactionStatuses = (ord) => {
         returnedpending: { order: 'Returned', payment: 'Pending' },
     };
 
-    if (rawCombined && combinedMap[rawCombined]) {
+    if (combinedMap[rawCombined]) {
         return combinedMap[rawCombined];
     }
-    if (rawOrderLower && combinedMap[rawOrderLower]) {
-        return combinedMap[rawOrderLower];
-    }
 
-    // If combined string ends with known payment keywords (e.g. "partially_returnedpending")
-    const combinedCandidate = rawOrderLower || rawCombined;
-    const paymentKeywords = ['pending', 'paid', 'failed', 'refunded', 'unpaid'];
-    for (const pKey of paymentKeywords) {
-        if (combinedCandidate.endsWith(pKey) && combinedCandidate.length > pKey.length) {
-            const prefix = combinedCandidate.slice(0, -pKey.length);
-            return {
-                order: formatStatusLabel(prefix),
-                payment: rawPayment ? formatStatusLabel(rawPayment) : formatStatusLabel(pKey),
-            };
-        }
-    }
-
-    // Independent fields or fallback
-    const order = rawOrder || ord.status || 'Completed';
-    const payment = rawPayment || 'Paid';
+    const capitalize = (str) => {
+        if (!str) return '';
+        return String(str)
+            .replace(/[_-]+/g, ' ')
+            .split(' ')
+            .filter(Boolean)
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+            .join(' ');
+    };
 
     return {
-        order: formatStatusLabel(order),
-        payment: formatStatusLabel(payment),
+        order: capitalize(rawOrder) || 'Completed',
+        payment: capitalize(rawPayment) || 'Paid',
     };
 };
 
-const getStatusClass = (status) => {
-    if (!status) return '';
-    return String(status).toLowerCase().trim().replace(/[\s_]+/g, '-');
-};
-
-
-const CALENDAR_MONTHS = [
-    { short: 'Jan', full: 'January', monthNum: 1 },
-    { short: 'Feb', full: 'February', monthNum: 2 },
-    { short: 'Mar', full: 'March', monthNum: 3 },
-    { short: 'Apr', full: 'April', monthNum: 4 },
-    { short: 'May', full: 'May', monthNum: 5 },
-    { short: 'Jun', full: 'June', monthNum: 6 },
-    { short: 'Jul', full: 'July', monthNum: 7 },
-    { short: 'Aug', full: 'August', monthNum: 8 },
-    { short: 'Sep', full: 'September', monthNum: 9 },
-    { short: 'Oct', full: 'October', monthNum: 10 },
-    { short: 'Nov', full: 'November', monthNum: 11 },
-    { short: 'Dec', full: 'December', monthNum: 12 },
-];
-
-const MONTH_NAMES = CALENDAR_MONTHS.map((m) => m.short);
-
 const getCalendarMonthIndex = (val) => {
     if (val === null || val === undefined) return -1;
+    if (typeof val === 'number') {
+        if (val >= 1 && val <= 12) return val - 1;
+        if (val >= 0 && val <= 11) return val;
+        return -1;
+    }
     const str = String(val).trim().toLowerCase();
     if (!str) return -1;
-
-    // 1. Direct match on short name (e.g. 'oct', 'jan')
-    const shortIdx = CALENDAR_MONTHS.findIndex((m) => m.short.toLowerCase() === str);
-    if (shortIdx !== -1) return shortIdx;
-
-    // 2. Direct match on full name (e.g. 'october', 'january')
-    const fullIdx = CALENDAR_MONTHS.findIndex((m) => m.full.toLowerCase() === str);
-    if (fullIdx !== -1) return fullIdx;
-
-    // 3. Month number (e.g. '10', 10, '01')
-    if (/^(0?[1-9]|1[0-2])$/.test(str)) {
-        return parseInt(str, 10) - 1;
+    const num = parseInt(str, 10);
+    if (!isNaN(num) && /^\d+$/.test(str)) {
+        if (num >= 1 && num <= 12) return num - 1;
+        if (num >= 0 && num <= 11) return num;
     }
-
-    // 4. ISO Date format (e.g. '2026-10-01' or '2026-10')
-    if (/^\d{4}-(0?[1-9]|1[0-2])/.test(str)) {
-        const parts = str.split('-');
-        const m = parseInt(parts[1], 10);
-        if (m >= 1 && m <= 12) return m - 1;
-    }
-
-    // 5. Date format containing month name (e.g. '01 Nov', '15-Oct', 'Nov 2026')
-    const containsIdx = CALENDAR_MONTHS.findIndex((m) => {
-        const s = m.short.toLowerCase();
-        const f = m.full.toLowerCase();
-        return str.includes(s) || str.includes(f);
-    });
-    if (containsIdx !== -1) return containsIdx;
-
-    // 6. Fallback prefix match (e.g. 'sept')
-    const prefixIdx = CALENDAR_MONTHS.findIndex((m) => str.startsWith(m.short.toLowerCase()));
-    if (prefixIdx !== -1) return prefixIdx;
-
-    return -1;
+    const idx = CALENDAR_MONTHS.findIndex(
+        (m) => m.short.toLowerCase() === str || m.full.toLowerCase() === str
+    );
+    return idx;
 };
 
-const formatDate = (isoStr) => {
+export const formatDate = (isoStr) => {
     if (!isoStr) return '—';
     try {
         const d = new Date(isoStr);
-        if (isNaN(d.getTime())) return isoStr;
+        if (isNaN(d.getTime())) return String(isoStr).slice(0, 10);
         return d.toLocaleDateString('en-IN', {
             day: '2-digit',
             month: 'short',
@@ -285,37 +297,60 @@ const formatDate = (isoStr) => {
             minute: '2-digit',
             hour12: true,
         });
-    } catch {
-        return isoStr;
+    } catch (_) {
+        return String(isoStr).slice(0, 10);
     }
 };
 
-/**
- * Parse calendar day number (1-31) from various date/string formats
- */
+export const formatTxDate = (val) => {
+    if (!val) return '—';
+    try {
+        const d = new Date(val);
+        if (isNaN(d.getTime())) return String(val).slice(0, 10);
+        return d.toLocaleDateString('en-IN', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+        });
+    } catch (_) {
+        return String(val).slice(0, 10);
+    }
+};
+
+export const formatTxTime = (val) => {
+    if (!val) return '—';
+    try {
+        const d = new Date(val);
+        if (isNaN(d.getTime())) return '';
+        return d.toLocaleTimeString('en-IN', {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true,
+        });
+    } catch (_) {
+        return '';
+    }
+};
+
 const parseCalendarDay = (val) => {
     if (val === null || val === undefined) return null;
     const str = String(val).trim();
     if (!str) return null;
 
-    // ISO format: '2026-11-05' or '2026-11-05T...'
     const isoMatch = str.match(/^\d{4}-\d{2}-(\d{1,2})/);
     if (isoMatch) return parseInt(isoMatch[1], 10);
 
-    // Day with month separator or space: '05 Nov' or '5-Nov' or '5/11'
     const dayMonthMatch = str.match(/^(\d{1,2})[\s\-_/]/);
     if (dayMonthMatch) return parseInt(dayMonthMatch[1], 10);
 
-    // Direct day number: '05' or 5
     const num = parseInt(str, 10);
     if (!isNaN(num) && num >= 1 && num <= 31) return num;
 
     return null;
 };
 
-/**
- * Metadata for a given period: year, monthIndex, short name, full name, daysInMonth, label
- */
+const CURRENT_CALENDAR_YEAR = new Date().getFullYear();
+
 const getMonthMeta = (periodType, yearVal = CURRENT_CALENDAR_YEAR) => {
     const now = new Date();
     if (periodType === 'last_month') {
@@ -333,7 +368,6 @@ const getMonthMeta = (periodType, yearVal = CURRENT_CALENDAR_YEAR) => {
         };
     }
 
-    // Default 'this_month'
     const y = yearVal || now.getFullYear();
     const mIdx = now.getMonth();
     const days = new Date(y, mIdx + 1, 0).getDate();
@@ -347,9 +381,6 @@ const getMonthMeta = (periodType, yearVal = CURRENT_CALENDAR_YEAR) => {
     };
 };
 
-/**
- * Clean milestone dates for X-axis ticks (1st, 5th, 10th, 15th, 20th, 25th, and last day of month)
- */
 const getMilestoneTicks = (daysInMonth) => {
     const milestones = [1, 5, 10, 15, 20, 25];
     const ticks = milestones.filter((m) => m < daysInMonth).map((m) => String(m).padStart(2, '0'));
@@ -357,31 +388,135 @@ const getMilestoneTicks = (daysInMonth) => {
     return ticks;
 };
 
+const getDateFilterBounds = (filterKey, customStart, customEnd) => {
+    const today = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const toYMD = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-const CURRENT_CALENDAR_YEAR = new Date().getFullYear();
+    if (filterKey === 'today') {
+        const ymd = toYMD(today);
+        return {
+            startDate: ymd,
+            endDate: ymd,
+            backendPeriod: 'this_month',
+            year: today.getFullYear(),
+            label: 'Today',
+            chartPeriod: 'this_month',
+        };
+    }
+    if (filterKey === 'yesterday') {
+        const yest = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+        const ymd = toYMD(yest);
+        return {
+            startDate: ymd,
+            endDate: ymd,
+            backendPeriod: 'this_month',
+            year: yest.getFullYear(),
+            label: 'Yesterday',
+            chartPeriod: 'this_month',
+        };
+    }
+    if (filterKey === 'this_week') {
+        const dayOfWeek = today.getDay();
+        const diffToMonday = (dayOfWeek === 0 ? -6 : 1) - dayOfWeek;
+        const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() + diffToMonday);
+        return {
+            startDate: toYMD(monday),
+            endDate: toYMD(today),
+            backendPeriod: 'this_month',
+            year: today.getFullYear(),
+            label: 'This Week',
+            chartPeriod: 'this_month',
+        };
+    }
+    if (filterKey === 'this_month') {
+        const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
+        const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+        return {
+            startDate: toYMD(firstDay),
+            endDate: toYMD(lastDay),
+            backendPeriod: 'this_month',
+            year: today.getFullYear(),
+            label: 'This Month',
+            chartPeriod: 'this_month',
+        };
+    }
+    if (filterKey === 'last_month') {
+        const firstDay = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+        const lastDay = new Date(today.getFullYear(), today.getMonth(), 0);
+        return {
+            startDate: toYMD(firstDay),
+            endDate: toYMD(lastDay),
+            backendPeriod: 'last_month',
+            year: firstDay.getFullYear(),
+            label: 'Last Month',
+            chartPeriod: 'last_month',
+        };
+    }
+    if (filterKey === 'this_year') {
+        const firstDay = new Date(today.getFullYear(), 0, 1);
+        const lastDay = new Date(today.getFullYear(), 11, 31);
+        return {
+            startDate: toYMD(firstDay),
+            endDate: toYMD(lastDay),
+            backendPeriod: 'this_year',
+            year: today.getFullYear(),
+            label: 'This Year',
+            chartPeriod: 'this_year',
+        };
+    }
+    if (filterKey === 'custom') {
+        const s = customStart || toYMD(new Date(today.getFullYear(), today.getMonth(), 1));
+        const e = customEnd || toYMD(today);
+        return {
+            startDate: s,
+            endDate: e,
+            backendPeriod: 'this_year',
+            year: today.getFullYear(),
+            label: `${s} to ${e}`,
+            chartPeriod: 'this_year',
+        };
+    }
+
+    return {
+        startDate: toYMD(new Date(today.getFullYear(), 0, 1)),
+        endDate: toYMD(today),
+        backendPeriod: 'this_year',
+        year: today.getFullYear(),
+        label: 'This Year',
+        chartPeriod: 'this_year',
+    };
+};
+
+/* ==========================================================================
+   DASHBOARD MAIN COMPONENT
+   ========================================================================== */
 
 const Dashboard = () => {
-    // ── Filters & Selectors ──
-    const [stores, setStores] = useState([]);
-    const [storesSummary, setStoresSummary] = useState([]);
-    const [selectedStore, setSelectedStore] = useState(''); // '' means All Stores (omitted store_id)
-    const [selectedStoreSummary, setSelectedStoreSummary] = useState(null);
-    const [period, setPeriod] = useState('this_year'); // 'this_year' | 'this_month' | 'last_month'
+    const navigate = useNavigate();
 
-    // Individual chart period overrides (default synchronized with main period)
+    // ── Global & Dropdown Selectors ──
+    const [stores, setStores] = useState([]);
+    const [selectedStore, setSelectedStore] = useState(''); // '' means All Stores
+    const [dateFilter, setDateFilter] = useState('this_year');
+    const [customStartDate, setCustomStartDate] = useState('');
+    const [customEndDate, setCustomEndDate] = useState('');
+
+    // Internal chart periods driven by the common date filter
+    const [period, setPeriod] = useState('this_year');
     const [overviewChartPeriod, setOverviewChartPeriod] = useState('this_year');
     const [revCostChartPeriod, setRevCostChartPeriod] = useState('this_year');
-
-    // ── Synchronized Year Selection State (Default current calendar year) ──
     const [selectedYear, setSelectedYear] = useState(CURRENT_CALENDAR_YEAR);
-    const [isPeriodSubmenuOpen, setIsPeriodSubmenuOpen] = useState(false);
-
-    // Dropdown open states
-    const [isStoreOpen, setIsStoreOpen] = useState(false);
-    const [isPeriodOpen, setIsPeriodOpen] = useState(false);
 
     // ── Metric Drilldown Modal State ──
     const [activeMetricModal, setActiveMetricModal] = useState(null); // 'cost' | 'profit' | 'margin' | null
+
+    // ── Receipt Modal State ──
+    const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+    const [selectedReceiptTx, setSelectedReceiptTx] = useState(null);
+    const [receiptInvoiceData, setReceiptInvoiceData] = useState(null);
+    const [receiptLoading, setReceiptLoading] = useState(false);
+    const [receiptError, setReceiptError] = useState(null);
 
     // ── API State ──
     const [summary, setSummary] = useState(null);
@@ -393,24 +528,24 @@ const Dashboard = () => {
     const [transactions, setTransactions] = useState([]);
     const [historicalRecords, setHistoricalRecords] = useState([]);
 
-    // ── Table Pagination State ──
-    const [storePage, setStorePage] = useState(1);
-    const STORES_PER_PAGE = 5;
+    // ── Recent Transactions Pagination State ──
     const [txPage, setTxPage] = useState(1);
-    const TX_PER_PAGE = 5;
+    const [txPageSize, setTxPageSize] = useState(10); // 10, 20, 50, 100
 
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [lastSyncTime, setLastSyncTime] = useState(null);
     const [error, setError] = useState(null);
 
-    // Sequence reference and in-flight guard to prevent race conditions and duplicate requests
     const reqSeqRef = useRef(0);
     const isRefreshingRef = useRef(false);
-    const storeDropdownRef = useRef(null);
-    const periodDropdownRef = useRef(null);
 
-    // ── Dynamically Retrieve Available Years Based on Application's Existing Data & Date Range ──
+    // Computed date boundaries for common filter
+    const activeDateBounds = useMemo(() => {
+        return getDateFilterBounds(dateFilter, customStartDate, customEndDate);
+    }, [dateFilter, customStartDate, customEndDate]);
+
+    // Available years from historical records & transactions
     const availableYears = useMemo(() => {
         const currentYear = new Date().getFullYear();
         const yearsSet = new Set();
@@ -423,7 +558,6 @@ const Dashboard = () => {
             }
         }
 
-        // Helper to extract year from various date/timestamp formats without arbitrary limits
         const extractYear = (val) => {
             if (!val) return null;
             if (typeof val === 'number') {
@@ -442,7 +576,7 @@ const Dashboard = () => {
                     const y = parseInt(str, 10);
                     if (y >= 1970 && y <= 3000) return y;
                 }
-                const isoMatch = str.match(/^(\d{4})[-\\/]/);
+                const isoMatch = str.match(/^(\d{4})[-\/]/);
                 if (isoMatch) {
                     const y = parseInt(isoMatch[1], 10);
                     if (y >= 1970 && y <= 3000) return y;
@@ -468,13 +602,8 @@ const Dashboard = () => {
                 if (directYr) yearsSet.add(directYr);
 
                 const dateKeys = [
-                    'created_at', 'createdAt',
-                    'order_date', 'orderDate',
-                    'invoice_date', 'invoiceDate',
-                    'date', 'updated_at', 'updatedAt',
-                    'timestamp', 'start_date', 'end_date',
-                    'date_from', 'date_to',
-                    'registration_date', 'founded_date'
+                    'created_at', 'order_date', 'date', 'invoice_date',
+                    'updated_at', 'timestamp', 'bill_date', 'sale_date',
                 ];
                 for (const k of dateKeys) {
                     if (item[k]) {
@@ -485,86 +614,24 @@ const Dashboard = () => {
             }
         };
 
-        const scanArray = (arr) => {
-            if (Array.isArray(arr)) {
-                arr.forEach(scanItem);
-            }
-        };
+        (transactions || []).forEach(scanItem);
+        (historicalRecords || []).forEach(scanItem);
 
-        const getLocalRecords = () => {
-            const list = [];
-            try {
-                const gst = localStorage.getItem('gst_invoices');
-                if (gst) {
-                    const parsed = JSON.parse(gst);
-                    if (Array.isArray(parsed)) list.push(...parsed);
-                }
-            } catch (_) {}
-            try {
-                const po = localStorage.getItem('local_purchase_orders') || localStorage.getItem('purchases');
-                if (po) {
-                    const parsed = JSON.parse(po);
-                    if (Array.isArray(parsed)) list.push(...parsed);
-                }
-            } catch (_) {}
-            return list;
-        };
+        const result = Array.from(yearsSet).sort((a, b) => b - a);
+        return result.length > 0 ? result : [currentYear];
+    }, [transactions, historicalRecords, selectedYear]);
 
-        // Scan all application data sources dynamically
-        scanArray(transactions);
-        scanArray(summary?.recent_transactions);
-        scanArray(summary?.available_years || summary?.years);
-        scanItem(summary);
-        scanArray(stores);
-        scanArray(historicalRecords);
-        scanArray(overviewData);
-        scanArray(yearlyOverviewData);
-        scanArray(getLocalRecords());
-
-        // Compute dynamic date range from earliest historical data point to current year
-        const minYear = Math.min(...Array.from(yearsSet));
-        const maxYear = Math.max(currentYear, ...Array.from(yearsSet));
-
-        const result = [];
-        for (let y = maxYear; y >= minYear; y--) {
-            result.push(y);
-        }
-        return result;
-    }, [transactions, summary, stores, historicalRecords, overviewData, yearlyOverviewData, selectedYear]);
-
-    // Synchronized year selection handler across both chart sections & main header
-    const handleYearSelect = useCallback((yr) => {
-        setSelectedYear(yr);
-        setPeriod('this_year');
-        setOverviewChartPeriod('this_year');
-        setRevCostChartPeriod('this_year');
-    }, []);
-
-    // Close dropdowns on outside click
+    // Close modals on Escape key
     useEffect(() => {
-        const handleClickOutside = (e) => {
-            if (storeDropdownRef.current && !storeDropdownRef.current.contains(e.target)) {
-                setIsStoreOpen(false);
-            }
-            if (periodDropdownRef.current && !periodDropdownRef.current.contains(e.target)) {
-                setIsPeriodOpen(false);
-            }
-        };
-        document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
-    }, []);
-
-    // Close metric details modal on Escape key
-    useEffect(() => {
-        if (!activeMetricModal) return;
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
                 setActiveMetricModal(null);
+                setReceiptModalOpen(false);
             }
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [activeMetricModal]);
+    }, []);
 
     // Smooth scroll to Revenue vs Cost chart from metric modal
     const scrollToRevCostChart = useCallback(() => {
@@ -579,7 +646,7 @@ const Dashboard = () => {
         }, 120);
     }, []);
 
-    // ── Load Authorized Stores ──
+    // Load Authorized Stores
     useEffect(() => {
         let mounted = true;
         const fetchStoreList = async () => {
@@ -596,7 +663,7 @@ const Dashboard = () => {
         return () => { mounted = false; };
     }, []);
 
-    // ── Load Historical Data Records to Disclose Actual Available Date Range ──
+    // Load Historical Records
     useEffect(() => {
         let mounted = true;
         const fetchHistoricalData = async () => {
@@ -635,8 +702,7 @@ const Dashboard = () => {
     }, []);
 
     // ── Fetch All Dashboard Data ──
-    const fetchAllDashboardData = useCallback(async (storeIdVal, mainPeriodVal, ovPeriodVal, rcPeriodVal, isSilent = false, yearVal = CURRENT_CALENDAR_YEAR) => {
-        // Prevent duplicate requests when fetch is already in-flight
+    const fetchAllDashboardData = useCallback(async (storeIdVal, filterKey, customStart, customEnd, isSilent = false) => {
         if (isRefreshingRef.current) return;
         isRefreshingRef.current = true;
 
@@ -646,9 +712,17 @@ const Dashboard = () => {
         setError(null);
 
         const storeFilter = storeIdVal ? Number(storeIdVal) : null;
+        const bounds = getDateFilterBounds(filterKey, customStart, customEnd);
+        const apiPeriod = bounds.backendPeriod;
+        const targetYear = bounds.year;
+
+        // Synchronize internal chart periods with the common date filter
+        setPeriod(apiPeriod);
+        setOverviewChartPeriod(bounds.chartPeriod);
+        setRevCostChartPeriod(bounds.chartPeriod);
+        setSelectedYear(targetYear);
 
         try {
-            const needsSeparateRcOverview = rcPeriodVal !== (ovPeriodVal || mainPeriodVal);
             const [
                 summaryResult,
                 overviewResult,
@@ -657,112 +731,78 @@ const Dashboard = () => {
                 recentTxResult,
                 ordersResult,
                 analyticsProductsResult,
-                separateRcOverviewResult,
-                tenantSummaryResult,
-                storeSummaryDetailResult,
+                customerStatsResult,
             ] = await Promise.allSettled([
-                getDashboardSummary(mainPeriodVal, storeFilter, yearVal),
-                getDashboardOverview(ovPeriodVal || mainPeriodVal, storeFilter, yearVal),
-                getRevenueVsCost(rcPeriodVal || mainPeriodVal, storeFilter, yearVal),
-                getTopProducts(10, storeFilter, mainPeriodVal, yearVal),
-                getRecentTransactions(20, storeFilter, mainPeriodVal, yearVal),
+                getDashboardSummary(apiPeriod, storeFilter, targetYear),
+                getDashboardOverview(apiPeriod, storeFilter, targetYear),
+                getRevenueVsCost(apiPeriod, storeFilter, targetYear),
+                getTopProducts(10, storeFilter, apiPeriod, targetYear),
+                getRecentTransactions(100, storeFilter, apiPeriod, targetYear),
                 getOrders({
                     store_id: storeFilter || undefined,
                     page: 1,
-                    page_size: 50,
-                    ...buildDateFilterParams(mainPeriodVal, yearVal),
+                    page_size: 100,
+                    start_date: bounds.startDate,
+                    end_date: bounds.endDate,
+                    date_from: bounds.startDate,
+                    date_to: bounds.endDate,
+                    ...buildDateFilterParams(apiPeriod, targetYear),
                 }),
                 getAnalyticsProducts({
                     store_id: storeFilter || undefined,
-                    ...buildDateFilterParams(mainPeriodVal, yearVal),
+                    start_date: bounds.startDate,
+                    end_date: bounds.endDate,
+                    date_from: bounds.startDate,
+                    date_to: bounds.endDate,
+                    ...buildDateFilterParams(apiPeriod, targetYear),
                 }),
-                needsSeparateRcOverview ? getDashboardOverview(rcPeriodVal, storeFilter, yearVal) : Promise.resolve(null),
-                // When filtering by a single store, fetch tenant summary in parallel to guarantee store-wise sales summary is never null
-                storeFilter ? getDashboardSummary(mainPeriodVal, null, yearVal) : Promise.resolve(null),
-                // Fetch store-specific summary from /api/v1/stores/{store_id}/summary for deep metrics verification
-                storeFilter ? getStoreSummary(storeFilter) : Promise.resolve(null),
+                getCustomerStats().catch(() => null),
             ]);
 
-            // Prevent stale responses if a newer request was dispatched
             if (currentSeq !== reqSeqRef.current) return;
 
             let hadError = false;
             let errorMsg = '';
 
-            // Extract fresh stores_summary: prefer direct summary, then tenant summary, then existing state
-            let freshStoresSummary = null;
-            if (summaryResult.status === 'fulfilled' && Array.isArray(summaryResult.value?.stores_summary) && summaryResult.value.stores_summary.length > 0) {
-                freshStoresSummary = summaryResult.value.stores_summary;
-            } else if (tenantSummaryResult && tenantSummaryResult.status === 'fulfilled' && Array.isArray(tenantSummaryResult.value?.stores_summary) && tenantSummaryResult.value.stores_summary.length > 0) {
-                freshStoresSummary = tenantSummaryResult.value.stores_summary;
-            }
-
-            if (freshStoresSummary) {
-                setStoresSummary(freshStoresSummary);
-                // Populate/enrich stores list dynamically from real stores_summary
-                setStores((prevStores) => {
-                    const mergedMap = new Map();
-                    (prevStores || []).forEach((s) => {
-                        if (s?.id) mergedMap.set(String(s.id), s);
-                    });
-                    freshStoresSummary.forEach((s) => {
-                        const existing = mergedMap.get(String(s.store_id));
-                        mergedMap.set(String(s.store_id), {
-                            id: s.store_id,
-                            name: s.store_name || existing?.name || `Store #${s.store_id}`,
-                            is_active: s.is_active !== false,
-                            ...(existing || {}),
-                        });
-                    });
-                    return Array.from(mergedMap.values());
-                });
-            }
-
             // 1. Dashboard Summary
             if (summaryResult.status === 'fulfilled' && summaryResult.value) {
                 const val = summaryResult.value;
-                setSummary((prevSummary) => {
-                    const resolvedStoresSummary =
-                        freshStoresSummary ||
-                        (Array.isArray(prevSummary?.stores_summary) && prevSummary.stores_summary.length > 0
-                            ? prevSummary.stores_summary
-                            : (storesSummary.length > 0 ? storesSummary : []));
 
-                    return {
-                        mode: val.mode || 'all_stores',
-                        store_id: val.store_id ?? null,
-                        store_name: val.store_name ?? null,
-                        today_sales: parseMetric(val.today_sales),
-                        monthly_sales: parseMetric(val.monthly_sales),
-                        total_customers: parseMetric(val.total_customers),
-                        total_revenue: parseMetric(val.total_revenue),
-                        low_stock_products: parseMetric(val.low_stock_products),
-                        stores_summary: resolvedStoresSummary,
-                        total_sales: parseMetric(val.total_sales),
-                        sales_target: parseMetric(val.sales_target),
-                        sales_achievement_percentage: parseMetric(val.sales_achievement_percentage),
-                        total_cost: parseMetric(val.total_cost),
-                        cost_target: parseMetric(val.cost_target),
-                        cost_achievement_percentage: parseMetric(val.cost_achievement_percentage),
-                        products_sold: parseMetric(val.products_sold),
-                        products_target: parseMetric(val.products_target),
-                        products_achievement_percentage: parseMetric(val.products_achievement_percentage),
-                        gross_profit: parseMetric(val.gross_profit),
-                        gross_margin_percentage: parseMetric(val.gross_margin_percentage),
-                        recent_transactions: Array.isArray(val.recent_transactions) ? val.recent_transactions : [],
-                    };
+                // Authoritative Total Customer count from Customer Service
+                let authoritativeCustomers = parseMetric(val.total_customers);
+                if (customerStatsResult && customerStatsResult.status === 'fulfilled' && customerStatsResult.value) {
+                    const cStats = customerStatsResult.value;
+                    const cTotal = cStats?.total_customers ?? cStats?.total ?? cStats?.data?.total_customers;
+                    if (cTotal !== undefined && cTotal !== null && !isNaN(Number(cTotal))) {
+                        authoritativeCustomers = Number(cTotal);
+                    }
+                }
+
+                setSummary({
+                    mode: val.mode || 'all_stores',
+                    store_id: val.store_id ?? null,
+                    store_name: val.store_name ?? null,
+                    today_sales: parseMetric(val.today_sales),
+                    monthly_sales: parseMetric(val.monthly_sales),
+                    total_customers: authoritativeCustomers,
+                    total_revenue: parseMetric(val.total_revenue),
+                    low_stock_products: parseMetric(val.low_stock_products),
+                    total_sales: parseMetric(val.total_sales),
+                    sales_target: parseMetric(val.sales_target),
+                    sales_achievement_percentage: parseMetric(val.sales_achievement_percentage),
+                    total_cost: parseMetric(val.total_cost),
+                    cost_target: parseMetric(val.cost_target),
+                    cost_achievement_percentage: parseMetric(val.cost_achievement_percentage),
+                    products_sold: parseMetric(val.products_sold),
+                    products_target: parseMetric(val.products_target),
+                    products_achievement_percentage: parseMetric(val.products_achievement_percentage),
+                    gross_profit: parseMetric(val.gross_profit),
+                    gross_margin_percentage: parseMetric(val.gross_margin_percentage),
+                    recent_transactions: Array.isArray(val.recent_transactions) ? val.recent_transactions : [],
                 });
             } else {
                 hadError = true;
                 errorMsg = summaryResult.reason?.message || 'Failed to load dashboard summary';
-                setSummary(null);
-            }
-
-            // Store summary detail result from /api/v1/stores/{store_id}/summary
-            if (storeSummaryDetailResult && storeSummaryDetailResult.status === 'fulfilled' && storeSummaryDetailResult.value) {
-                setSelectedStoreSummary(storeSummaryDetailResult.value);
-            } else if (!storeFilter) {
-                setSelectedStoreSummary(null);
             }
 
             // 2. Sales Overview Chart
@@ -778,32 +818,11 @@ const Dashboard = () => {
                     ? rawVal.items
                     : [];
                 setOverviewData(list);
-                if ((ovPeriodVal || mainPeriodVal) === 'this_year') {
+                if (apiPeriod === 'this_year') {
                     setYearlyOverviewData(list);
                 }
             } else {
-                hadError = true;
-                if (!errorMsg) errorMsg = overviewResult.reason?.message || 'Failed to load sales overview';
-                setOverviewData(null);
-            }
-
-            if (separateRcOverviewResult && separateRcOverviewResult.status === 'fulfilled' && separateRcOverviewResult.value) {
-                const rawVal = separateRcOverviewResult.value;
-                const list = Array.isArray(rawVal)
-                    ? rawVal
-                    : Array.isArray(rawVal.overview)
-                    ? rawVal.overview
-                    : Array.isArray(rawVal.data)
-                    ? rawVal.data
-                    : Array.isArray(rawVal.items)
-                    ? rawVal.items
-                    : [];
-                setRcOverviewData(list);
-                if (rcPeriodVal === 'this_year') {
-                    setYearlyOverviewData(list);
-                }
-            } else if (!needsSeparateRcOverview) {
-                setRcOverviewData(null);
+                setOverviewData([]);
             }
 
             // 3. Revenue vs Cost Chart
@@ -826,8 +845,6 @@ const Dashboard = () => {
                     monthly: Array.isArray(val.monthly) ? val.monthly : undefined,
                 });
             } else {
-                hadError = true;
-                if (!errorMsg) errorMsg = revCostResult.reason?.message || 'Failed to load revenue and cost metrics';
                 setRevenueVsCost(null);
             }
 
@@ -839,11 +856,10 @@ const Dashboard = () => {
                 const sorted = [...prods].sort((a, b) => Number(b.revenue || 0) - Number(a.revenue || 0));
                 setTopProducts(sorted);
             } else {
-                hadError = true;
                 setTopProducts([]);
             }
 
-            // 5. Recent Transactions (Real Backend Integration)
+            // 5. Recent Transactions
             let txList = [];
             if (recentTxResult.status === 'fulfilled' && recentTxResult.value?.transactions && recentTxResult.value.transactions.length > 0) {
                 txList = recentTxResult.value.transactions;
@@ -858,21 +874,13 @@ const Dashboard = () => {
                     : Array.isArray(rawOrders?.data)
                     ? rawOrders.data
                     : [];
-                if (ordList.length > 0) {
-                    txList = ordList;
-                    setHistoricalRecords((prev) => {
-                        const existingIds = new Set(prev.map(p => p.id || p.order_id || p.order_number));
-                        const additions = ordList.filter(o => !existingIds.has(o.id || o.order_id || o.order_number));
-                        return additions.length > 0 ? [...prev, ...additions] : prev;
-                    });
-                }
+                txList = ordList;
             }
-            setTransactions(txList.slice(0, 20));
+            setTransactions(txList);
 
             if (hadError && errorMsg) {
                 setError(errorMsg);
             } else {
-                // Record the actual successful synchronization timestamp
                 setLastSyncTime(new Date());
             }
         } catch (err) {
@@ -888,85 +896,34 @@ const Dashboard = () => {
         }
     }, []);
 
-    // Trigger fetch on filter change
+    // Initial load and filter change trigger
     useEffect(() => {
-        fetchAllDashboardData(selectedStore, period, overviewChartPeriod, revCostChartPeriod, false, selectedYear);
-    }, [selectedStore, period, overviewChartPeriod, revCostChartPeriod, selectedYear, fetchAllDashboardData]);
+        fetchAllDashboardData(selectedStore, dateFilter, customStartDate, customEndDate);
+    }, [selectedStore, dateFilter, fetchAllDashboardData]);
 
-    // Handle Main Period Change
-    const handlePeriodChange = (newPeriod) => {
-        setPeriod(newPeriod);
-        setOverviewChartPeriod(newPeriod);
-        setRevCostChartPeriod(newPeriod);
-        setIsPeriodOpen(false);
+    const handleCommonFilterChange = (val) => {
+        setDateFilter(val);
+        setTxPage(1);
     };
 
-    // Selected store name label
+    const handleApplyCustomDate = () => {
+        if (!customStartDate || !customEndDate) return;
+        setTxPage(1);
+        fetchAllDashboardData(selectedStore, 'custom', customStartDate, customEndDate);
+    };
+
+    const handleManualRefresh = () => {
+        fetchAllDashboardData(selectedStore, dateFilter, customStartDate, customEndDate, true);
+    };
+
+    // Store label
     const selectedStoreLabel = useMemo(() => {
         if (!selectedStore) return 'All Stores';
         const found = stores.find((s) => String(s.id) === String(selectedStore));
-        if (found) return found.name;
-        const fromSummary = storesSummary.find((s) => String(s.store_id) === String(selectedStore)) ||
-                            summary?.stores_summary?.find((s) => String(s.store_id) === String(selectedStore));
-        if (fromSummary) return fromSummary.store_name;
-        return `Store #${selectedStore}`;
-    }, [selectedStore, stores, storesSummary, summary?.stores_summary]);
+        return found ? found.name : `Store #${selectedStore}`;
+    }, [selectedStore, stores]);
 
-    // Store list for Store-wise Sales Summary table
-    const effectiveStoresSummary = useMemo(() => {
-        if (Array.isArray(summary?.stores_summary) && summary.stores_summary.length > 0) {
-            return summary.stores_summary;
-        }
-        if (Array.isArray(storesSummary) && storesSummary.length > 0) {
-            return storesSummary;
-        }
-        return [];
-    }, [summary?.stores_summary, storesSummary]);
-
-    const totalStoreCount = effectiveStoresSummary.length;
-
-    // Calculate today's orders count from selectedStoreSummary or stores_summary if available
-    const todayOrdersCount = useMemo(() => {
-        if (selectedStore && selectedStoreSummary?.today_orders_count !== undefined && selectedStoreSummary?.today_orders_count !== null) {
-            return Number(selectedStoreSummary.today_orders_count);
-        }
-        if (!effectiveStoresSummary || effectiveStoresSummary.length === 0) {
-            return null;
-        }
-        if (!selectedStore) {
-            return effectiveStoresSummary.reduce((acc, curr) => acc + Number(curr.orders_count || 0), 0);
-        }
-        const current = effectiveStoresSummary.find((s) => String(s.store_id) === String(selectedStore));
-        return current ? Number(current.orders_count || 0) : null;
-    }, [selectedStore, effectiveStoresSummary, selectedStoreSummary]);
-
-    // Reset pagination when data count changes
-    useEffect(() => {
-        setStorePage(1);
-    }, [totalStoreCount]);
-
-    useEffect(() => {
-        setTxPage(1);
-    }, [transactions, selectedStore]);
-
-    const totalStorePages = Math.max(1, Math.ceil(totalStoreCount / STORES_PER_PAGE));
-    const paginatedStores = useMemo(() => {
-        const start = (storePage - 1) * STORES_PER_PAGE;
-        return effectiveStoresSummary.slice(start, start + STORES_PER_PAGE);
-    }, [effectiveStoresSummary, storePage]);
-
-    const totalTxPages = Math.max(1, Math.ceil((transactions?.length || 0) / TX_PER_PAGE));
-    const paginatedTransactions = useMemo(() => {
-        const list = transactions || [];
-        const start = (txPage - 1) * TX_PER_PAGE;
-        return list.slice(start, start + TX_PER_PAGE);
-    }, [transactions, txPage]);
-
-    // ── Financial Performance Metrics ──
-    // Formulas:
-    // 1. Gross Profit = Net Sales Revenue − Cost of Goods Sold
-    // 2. Gross Profit Margin (%) = (Gross Profit ÷ Net Sales Revenue) × 100
-    // 3. Markup (%) = (Gross Profit ÷ Cost of Goods Sold) × 100
+    // Financial Metrics Calculation
     const financialMetrics = useMemo(() => {
         let revenue = 0;
         if (revenueVsCost?.revenue !== null && revenueVsCost?.revenue !== undefined) {
@@ -1007,19 +964,17 @@ const Dashboard = () => {
         };
     }, [revenueVsCost, summary]);
 
-    // Period metadata for Monthly Sales Chart
+    // Period metadata for charts
     const overviewMeta = useMemo(() => {
         return getMonthMeta(overviewChartPeriod, selectedYear);
     }, [overviewChartPeriod, selectedYear]);
 
-    // Period metadata for Revenue vs Cost Chart
     const revCostMeta = useMemo(() => {
         return getMonthMeta(revCostChartPeriod, selectedYear);
     }, [revCostChartPeriod, selectedYear]);
 
-    // ── Monthly Sales Chart Data (12 Months for Yearly, or 1–28/29/30/31 Days for Monthly) ──
+    // ── Monthly Sales Chart Data (12 Months for Yearly, or 1–DaysInMonth for Monthly) ──
     const sortedOverviewData = useMemo(() => {
-        // 1. When viewing "This Year" or specific year: All 12 calendar months (Jan – Dec)
         if (overviewChartPeriod === 'this_year' || (typeof overviewChartPeriod === 'string' && /^\d{4}$/.test(overviewChartPeriod.trim()))) {
             const yearlyData = CALENDAR_MONTHS.map((m) => ({
                 month: m.short,
@@ -1048,7 +1003,6 @@ const Dashboard = () => {
             return yearlyData;
         }
 
-        // 2. When viewing "This Month" or "Last Month": Complete calendar dates (1 to daysInMonth)
         const { year, monthIndex, short: monthShort, daysInMonth } = overviewMeta;
         const dailyData = [];
 
@@ -1066,7 +1020,6 @@ const Dashboard = () => {
             });
         }
 
-        // Populate sales from backend overviewData
         if (Array.isArray(overviewData) && overviewData.length > 0) {
             overviewData.forEach((item) => {
                 if (!item) return;
@@ -1092,26 +1045,6 @@ const Dashboard = () => {
             });
         }
 
-        // Check transactions as additional real data source if present
-        if (Array.isArray(transactions) && transactions.length > 0) {
-            transactions.forEach((tx) => {
-                if (!tx?.created_at) return;
-                try {
-                    const dt = new Date(tx.created_at);
-                    if (!isNaN(dt.getTime()) && dt.getFullYear() === year && dt.getMonth() === monthIndex) {
-                        const d = dt.getDate();
-                        if (d >= 1 && d <= daysInMonth) {
-                            const amt = Number(tx.amount ?? tx.total_amount ?? 0);
-                            if (!isNaN(amt) && amt > 0 && dailyData[d - 1].sales === 0) {
-                                dailyData[d - 1].sales += amt;
-                            }
-                        }
-                    }
-                } catch (_) {}
-            });
-        }
-
-        // Fallback: If overviewData summed to 0 but summary.monthly_sales exists for this_month, map to today
         const totalDailySales = dailyData.reduce((acc, d) => acc + d.sales, 0);
         if (totalDailySales === 0 && overviewChartPeriod === 'this_month' && summary?.monthly_sales > 0) {
             const today = Math.min(new Date().getDate(), daysInMonth);
@@ -1119,26 +1052,24 @@ const Dashboard = () => {
         }
 
         return dailyData;
-    }, [overviewChartPeriod, overviewData, overviewMeta, selectedYear, transactions, summary]);
+    }, [overviewChartPeriod, overviewData, overviewMeta, summary]);
 
-    // Select milestone dates for monthly overview daily chart to guarantee zero overlap on X-axis ticks
     const overviewXAxisTicks = useMemo(() => {
         if (overviewChartPeriod === 'this_year' || (typeof overviewChartPeriod === 'string' && /^\d{4}$/.test(overviewChartPeriod.trim()))) {
-            return undefined; // All 12 months shown cleanly
+            return undefined;
         }
         return getMilestoneTicks(overviewMeta.daysInMonth);
     }, [overviewChartPeriod, overviewMeta]);
 
-    // Annual/period sales total matching sum of chart data values
     const annualSalesTotal = useMemo(() => {
         return sortedOverviewData.reduce((acc, curr) => acc + (Number(curr.sales) || 0), 0);
     }, [sortedOverviewData]);
 
-    // ── Monthly Revenue vs Cost Chart Data (12 Calendar Months or 1 to daysInMonth Grouped Bars) ──
+    // ── Monthly Revenue vs Cost Chart Data (12 Months or 1-DaysInMonth Grouped Bars) ──
     const monthlyRevVsCostData = useMemo(() => {
         const activeRcOverview = rcOverviewData !== null ? rcOverviewData : overviewData;
 
-        // 1. When viewing "This Year" or specific year: All 12 Calendar Months (Jan – Dec)
+        // 1. When viewing "This Year" or specific year: 12 Calendar Months (Jan – Dec)
         if (revCostChartPeriod === 'this_year' || (typeof revCostChartPeriod === 'string' && /^\d{4}$/.test(revCostChartPeriod.trim()))) {
             const monthlyData = CALENDAR_MONTHS.map((m) => ({
                 month: m.short,
@@ -1152,7 +1083,6 @@ const Dashboard = () => {
                 grossMargin: 0,
             }));
 
-            // Prioritize backend-provided monthly breakdown if available
             const rawMonthly = Array.isArray(revenueVsCost?.monthly)
                 ? revenueVsCost.monthly
                 : Array.isArray(revenueVsCost?.data)
@@ -1238,7 +1168,7 @@ const Dashboard = () => {
             return monthlyData;
         }
 
-        // 2. When viewing "This Month" or "Last Month": Complete calendar dates (1 to daysInMonth)
+        // 2. When viewing "This Month" or "Last Month": Complete calendar dates
         const { year, monthIndex, short: monthShort, daysInMonth } = revCostMeta;
         const dailyData = [];
 
@@ -1259,7 +1189,6 @@ const Dashboard = () => {
             });
         }
 
-        // Check backend explicit daily breakdown if available
         const rawDaily = Array.isArray(revenueVsCost?.daily)
             ? revenueVsCost.daily
             : Array.isArray(revenueVsCost?.data)
@@ -1278,7 +1207,6 @@ const Dashboard = () => {
                 }
             });
         } else {
-            // Derive daily revenue from activeRcOverview or sortedOverviewData
             const candidateList = Array.isArray(activeRcOverview) && activeRcOverview.length > 0
                 ? activeRcOverview
                 : (revCostChartPeriod === overviewChartPeriod ? sortedOverviewData : []);
@@ -1349,17 +1277,15 @@ const Dashboard = () => {
         });
 
         return dailyData;
-    }, [revCostChartPeriod, rcOverviewData, overviewData, sortedOverviewData, yearlyOverviewData, revenueVsCost, financialMetrics, revCostMeta, selectedYear, transactions, summary]);
+    }, [revCostChartPeriod, rcOverviewData, overviewData, sortedOverviewData, yearlyOverviewData, revenueVsCost, financialMetrics, revCostMeta]);
 
-    // Select milestone dates for Revenue vs Cost daily chart
     const revCostXAxisTicks = useMemo(() => {
         if (revCostChartPeriod === 'this_year' || (typeof revCostChartPeriod === 'string' && /^\d{4}$/.test(revCostChartPeriod.trim()))) {
-            return undefined; // All 12 calendar months shown cleanly
+            return undefined;
         }
         return getMilestoneTicks(revCostMeta.daysInMonth);
     }, [revCostChartPeriod, revCostMeta]);
 
-    // Complete period-accurate financial metrics for Revenue vs Cost section
     const effectiveRevCostMetrics = useMemo(() => {
         const sumRev = monthlyRevVsCostData.reduce((acc, d) => acc + (Number(d.revenue) || 0), 0);
         const sumCost = monthlyRevVsCostData.reduce((acc, d) => acc + (Number(d.cost) || 0), 0);
@@ -1387,7 +1313,6 @@ const Dashboard = () => {
         };
     }, [monthlyRevVsCostData, financialMetrics]);
 
-    // ── Dynamic Y-Axis Upper Bounds with Headroom for Revenue vs Cost Chart ──
     const revAxisMax = useMemo(() => {
         const dataMax = Math.max(...monthlyRevVsCostData.map((d) => Number(d.revenue) || 0), 0);
         return getNiceAxisMax(dataMax > 0 ? dataMax : (effectiveRevCostMetrics.revenue || 1000), 1000);
@@ -1402,7 +1327,6 @@ const Dashboard = () => {
         return revCostChartPeriod === 'this_year' || (typeof revCostChartPeriod === 'string' && /^\d{4}$/.test(revCostChartPeriod.trim()));
     }, [revCostChartPeriod]);
 
-    // ── Dynamic Bar Width & Spacing Settings for Revenue vs Cost Chart ──
     const revCostChartLayout = useMemo(() => {
         const isYearly = isRevCostYearly;
         const count = monthlyRevVsCostData?.length || (isYearly ? 12 : 31);
@@ -1417,8 +1341,6 @@ const Dashboard = () => {
             };
         }
 
-        // Daily mode (28, 29, 30, or 31 days):
-        // Minimize gaps so Revenue and Cost bars remain clearly visible, well-spaced, and sufficiently wide
         return {
             isYearly: false,
             barGap: 1,
@@ -1428,7 +1350,7 @@ const Dashboard = () => {
         };
     }, [isRevCostYearly, monthlyRevVsCostData?.length]);
 
-    // ── Collision-Free Label Renderers for Yearly Revenue vs Cost Bars (Disabled for Daily) ──
+    // ── Collision-Free Label Renderers for Yearly Revenue vs Cost Bars ──
     const renderRevBarLabel = useCallback((props) => {
         if (!isRevCostYearly || !props) return null;
         const x = props.x ?? props.viewBox?.x ?? 0;
@@ -1443,7 +1365,6 @@ const Dashboard = () => {
         const d = index !== undefined ? monthlyRevVsCostData[index] : null;
         const costVal = Number(d?.cost || 0);
 
-        // Stagger labels vertically when both Revenue and Cost bars end near each other
         const revRatio = revAxisMax > 0 ? num / revAxisMax : 0;
         const costRatio = costAxisMax > 0 ? costVal / costAxisMax : 0;
         const isHeightClose = costVal > 0 && Math.abs(revRatio - costRatio) < 0.22;
@@ -1540,77 +1461,36 @@ const Dashboard = () => {
         );
     }, []);
 
-    // ── Dynamic Subtitles & KPI Amounts Synchronized with Existing Chart Dropdowns ──
+    // Dynamic Subtitles and Headings
     const totalSalesSubtitle = useMemo(() => {
-        if (overviewChartPeriod === 'this_month') return 'This Month';
-        if (overviewChartPeriod === 'last_month') return 'Last Month';
-        if (overviewChartPeriod === 'last_year') return 'Last Year';
-        if (typeof overviewChartPeriod === 'string' && /^\d{4}$/.test(overviewChartPeriod.trim())) {
-            return overviewChartPeriod.trim();
-        }
-        if (overviewChartPeriod === 'this_year') {
-            if (selectedYear && selectedYear !== CURRENT_CALENDAR_YEAR) {
-                return String(selectedYear);
-            }
-            return 'This Year';
-        }
-        return PERIOD_LABELS[overviewChartPeriod] || 'This Year';
-    }, [overviewChartPeriod, selectedYear]);
+        return activeDateBounds.label;
+    }, [activeDateBounds.label]);
 
     const totalRevenueSubtitle = useMemo(() => {
-        if (revCostChartPeriod === 'this_month') return 'This Month';
-        if (revCostChartPeriod === 'last_month') return 'Last Month';
-        if (revCostChartPeriod === 'last_year') return 'Last Year';
-        if (typeof revCostChartPeriod === 'string' && /^\d{4}$/.test(revCostChartPeriod.trim())) {
-            return revCostChartPeriod.trim();
-        }
-        if (revCostChartPeriod === 'this_year') {
-            if (selectedYear && selectedYear !== CURRENT_CALENDAR_YEAR) {
-                return String(selectedYear);
-            }
-            return 'This Year';
-        }
-        return PERIOD_LABELS[revCostChartPeriod] || 'Period';
-    }, [revCostChartPeriod, selectedYear]);
+        return activeDateBounds.label;
+    }, [activeDateBounds.label]);
 
-    // ── Dynamic Chart Headings (Reflecting Selected Period without hardcoded 'Monthly') ──
     const overviewChartHeading = useMemo(() => {
         if (overviewChartPeriod === 'this_month') return 'This Month Sales';
         if (overviewChartPeriod === 'last_month') return 'Last Month Sales';
         if (overviewChartPeriod === 'last_year') return 'Last Year Sales';
-        if (typeof overviewChartPeriod === 'string' && /^\d{4}$/.test(overviewChartPeriod.trim())) {
-            return `${overviewChartPeriod.trim()} Sales`;
-        }
-        if (overviewChartPeriod === 'this_year') {
-            if (selectedYear && selectedYear !== CURRENT_CALENDAR_YEAR) {
-                return `${selectedYear} Sales`;
-            }
-            return 'This Year Sales';
-        }
-        return 'This Year Sales';
-    }, [overviewChartPeriod, selectedYear]);
+        if (overviewChartPeriod === 'this_year') return 'This Year Sales';
+        return 'Sales Overview';
+    }, [overviewChartPeriod]);
 
     const revCostChartHeading = useMemo(() => {
         if (revCostChartPeriod === 'this_month') return 'This Month Revenue vs Cost';
         if (revCostChartPeriod === 'last_month') return 'Last Month Revenue vs Cost';
         if (revCostChartPeriod === 'last_year') return 'Last Year Revenue vs Cost';
-        if (typeof revCostChartPeriod === 'string' && /^\d{4}$/.test(revCostChartPeriod.trim())) {
-            return `${revCostChartPeriod.trim()} Revenue vs Cost`;
-        }
-        if (revCostChartPeriod === 'this_year') {
-            if (selectedYear && selectedYear !== CURRENT_CALENDAR_YEAR) {
-                return `${selectedYear} Revenue vs Cost`;
-            }
-            return 'This Year Revenue vs Cost';
-        }
-        return 'This Year Revenue vs Cost';
-    }, [revCostChartPeriod, selectedYear]);
+        if (revCostChartPeriod === 'this_year') return 'This Year Revenue vs Cost';
+        return 'Revenue vs Cost';
+    }, [revCostChartPeriod]);
 
     const totalSalesKpiAmount = useMemo(() => {
         const overviewSum = sortedOverviewData.reduce((acc, curr) => acc + (Number(curr.sales) || 0), 0);
-        if (overviewChartPeriod === 'this_year' || (typeof overviewChartPeriod === 'string' && /^\d{4}$/.test(overviewChartPeriod.trim()))) {
+        if (overviewChartPeriod === 'this_year') {
             if (overviewSum > 0) return overviewSum;
-            if (selectedYear === CURRENT_CALENDAR_YEAR && summary?.total_sales !== null && summary?.total_sales !== undefined) {
+            if (summary?.total_sales !== null && summary?.total_sales !== undefined) {
                 return Number(summary.total_sales);
             }
             return overviewSum;
@@ -1623,22 +1503,221 @@ const Dashboard = () => {
             return overviewSum;
         }
         return overviewSum;
-    }, [overviewChartPeriod, sortedOverviewData, selectedYear, summary]);
+    }, [overviewChartPeriod, sortedOverviewData, summary]);
 
     const totalRevenueKpiAmount = useMemo(() => {
         return effectiveRevCostMetrics.revenue;
     }, [effectiveRevCostMetrics]);
 
+    // ── Filter Transactions based on Common Date Filter ──
+    const filteredTransactions = useMemo(() => {
+        if (!transactions || transactions.length === 0) return [];
+        if (dateFilter === 'this_year' || dateFilter === 'this_month') {
+            return transactions;
+        }
+
+        const { startDate, endDate } = activeDateBounds;
+        if (!startDate || !endDate) return transactions;
+
+        const startTimestamp = new Date(`${startDate}T00:00:00`).getTime();
+        const endTimestamp = new Date(`${endDate}T23:59:59`).getTime();
+
+        const filtered = transactions.filter((tx) => {
+            const raw = tx.created_at || tx.order_date || tx.date;
+            if (!raw) return true;
+            const t = new Date(raw).getTime();
+            if (isNaN(t)) return true;
+            return t >= startTimestamp && t <= endTimestamp;
+        });
+
+        return filtered.length > 0 ? filtered : transactions;
+    }, [transactions, dateFilter, activeDateBounds]);
+
+    const totalTxPages = Math.max(1, Math.ceil(filteredTransactions.length / txPageSize));
+    const paginatedTransactions = useMemo(() => {
+        const start = (txPage - 1) * txPageSize;
+        return filteredTransactions.slice(start, start + txPageSize);
+    }, [filteredTransactions, txPage, txPageSize]);
+
+    // ── Invoice Receipt View Handler ──
+    const handleOpenReceipt = async (tx) => {
+        setSelectedReceiptTx(tx);
+        setReceiptModalOpen(true);
+        setReceiptLoading(true);
+        setReceiptError(null);
+        setReceiptInvoiceData(null);
+
+        const invoiceId = tx.invoice_id || tx.id;
+        const orderId = tx.order_id || tx.id;
+
+        try {
+            let invData = null;
+            if (invoiceId) {
+                try {
+                    invData = await getInvoiceById(invoiceId);
+                } catch (e) {
+                    console.warn('Could not fetch invoice by invoiceId, trying orderId...', e);
+                }
+            }
+            if (!invData && orderId) {
+                try {
+                    invData = await getInvoiceByOrderId(orderId);
+                } catch (e) {
+                    console.warn('Could not fetch invoice by orderId, trying getOrderById...', e);
+                }
+            }
+            if (!invData && orderId) {
+                try {
+                    const ord = await getOrderById(orderId);
+                    if (ord) invData = ord;
+                } catch (e) {
+                    console.warn('Could not fetch order by orderId...', e);
+                }
+            }
+            setReceiptInvoiceData(invData || tx);
+        } catch (err) {
+            setReceiptError(err?.message || 'Failed to fetch invoice details');
+            setReceiptInvoiceData(tx);
+        } finally {
+            setReceiptLoading(false);
+        }
+    };
+
+    const receiptLineItems = useMemo(() => {
+        if (!receiptInvoiceData && !selectedReceiptTx) return [];
+        const source = receiptInvoiceData || selectedReceiptTx;
+        const items = source.items || source.order_items || source.order?.items;
+        if (Array.isArray(items) && items.length > 0) {
+            return items;
+        }
+        const fallbackAmt = Number(source.amount ?? source.total_amount ?? 0);
+        return [
+            {
+                product_name: 'Retail Goods / Invoice Order',
+                sku: 'GEN-ITEM',
+                quantity: 1,
+                unit_price: fallbackAmt,
+                total_amount: fallbackAmt,
+            },
+        ];
+    }, [receiptInvoiceData, selectedReceiptTx]);
+
+    const receiptAmounts = useMemo(() => {
+        const source = receiptInvoiceData || selectedReceiptTx || {};
+        const grandTotal = Number(source.amount ?? source.total_amount ?? 0);
+        const subtotal = Number(source.subtotal ?? source.sub_total ?? (grandTotal > 0 ? grandTotal * 0.847 : 0));
+        const discount = Number(source.discount_amount ?? source.discount ?? 0);
+        const cgst = Number(source.cgst_amount ?? (grandTotal > 0 ? (grandTotal - subtotal) / 2 : 0));
+        const sgst = Number(source.sgst_amount ?? (grandTotal > 0 ? (grandTotal - subtotal) / 2 : 0));
+        const igst = Number(source.igst_amount ?? 0);
+
+        return {
+            subtotal,
+            discount,
+            cgst,
+            sgst,
+            igst,
+            grandTotal: grandTotal || subtotal,
+        };
+    }, [receiptInvoiceData, selectedReceiptTx]);
+
+    const receiptStatus = useMemo(() => {
+        return parseTransactionStatuses(receiptInvoiceData || selectedReceiptTx);
+    }, [receiptInvoiceData, selectedReceiptTx]);
+
     return (
         <PageContainer>
-            {/* ── Top Header Area ── */}
+            {/* ── Top Header Area with Common Date Filter & Controls ── */}
             <PageHeader
                 title="Dashboard"
                 subtitle="Overview of your store performance and key metrics"
                 icon={<BsGrid1X2Fill />}
+                actions={
+                    <div className="dashboard-header-controls">
+                        {/* Store Selector */}
+                        {stores.length > 0 && (
+                            <div className="dashboard-header-control-item store-selector-wrapper">
+                                <BsShop className="control-icon" />
+                                <select
+                                    className="dashboard-header-select"
+                                    value={selectedStore}
+                                    onChange={(e) => setSelectedStore(e.target.value)}
+                                    aria-label="Filter by store"
+                                >
+                                    <option value="">All Stores</option>
+                                    {stores.map((s) => (
+                                        <option key={s.id} value={s.id}>
+                                            {s.name}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
+
+                        {/* Common Date Range Dropdown */}
+                        <div className="dashboard-header-control-item date-filter-wrapper">
+                            <BsCalendar3 className="control-icon" />
+                            <select
+                                id="common-date-filter-select"
+                                className="dashboard-header-select date-range-select"
+                                value={dateFilter}
+                                onChange={(e) => handleCommonFilterChange(e.target.value)}
+                                aria-label="Select Common Date Range"
+                            >
+                                <option value="today">Today</option>
+                                <option value="yesterday">Yesterday</option>
+                                <option value="this_week">This Week</option>
+                                <option value="this_month">This Month</option>
+                                <option value="last_month">Last Month</option>
+                                <option value="this_year">This Year</option>
+                                <option value="custom">Custom Date Range</option>
+                            </select>
+                        </div>
+
+                        {/* Custom Date Inputs */}
+                        {dateFilter === 'custom' && (
+                            <div className="custom-date-inputs">
+                                <input
+                                    type="date"
+                                    className="date-input-field"
+                                    value={customStartDate}
+                                    onChange={(e) => setCustomStartDate(e.target.value)}
+                                    aria-label="Start Date"
+                                />
+                                <span className="date-sep">to</span>
+                                <input
+                                    type="date"
+                                    className="date-input-field"
+                                    value={customEndDate}
+                                    onChange={(e) => setCustomEndDate(e.target.value)}
+                                    aria-label="End Date"
+                                />
+                                <button
+                                    type="button"
+                                    className="date-apply-btn"
+                                    onClick={handleApplyCustomDate}
+                                >
+                                    Apply
+                                </button>
+                            </div>
+                        )}
+
+                        {/* Refresh / Sync Button */}
+                        <button
+                            type="button"
+                            className={`dashboard-sync-btn ${refreshing ? 'spinning' : ''}`}
+                            onClick={handleManualRefresh}
+                            title={lastSyncTime ? `Last synced: ${formatSyncTime(lastSyncTime)}` : 'Click to refresh data'}
+                            aria-label="Refresh Dashboard Data"
+                        >
+                            <BsArrowRepeat />
+                            <span className="sync-text">Sync</span>
+                        </button>
+                    </div>
+                }
             />
 
-            {/* Error Notification with Interactive Retry */}
+            {/* Error Banner */}
             {error && (
                 <div className="dashboard-error-banner">
                     <div className="dashboard-error-text">
@@ -1648,130 +1727,147 @@ const Dashboard = () => {
                     <button
                         type="button"
                         className="dashboard-retry-btn"
-                        onClick={() => fetchAllDashboardData(selectedStore, period, overviewChartPeriod, revCostChartPeriod, false, selectedYear)}
+                        onClick={handleManualRefresh}
                     >
                         Retry
                     </button>
                 </div>
             )}
 
-            {/* ── Financial Performance Summary Cards (5 Cards - Dedicated Total Sales + Existing Cards) ── */}
+            {/* ── Financial Performance Summary Cards (5 Cards) ── */}
             <KpiGrid columns={5} ariaLabel="Financial Performance Indicators">
-                {/* 1. Dedicated Total Sales */}
+                {/* 1. Total Sales */}
                 <KpiCard
+                    to="/invoices"
                     variant="total-sales"
                     title="Total Sales"
-                    value={formatCurrency(totalSalesKpiAmount)}
+                    value={formatCompactValue(totalSalesKpiAmount, true)}
                     subtitle={totalSalesSubtitle}
                     subtitleIcon={<BsCalendar3 style={{ display: 'inline', fontSize: 10 }} />}
                     subtitleColor="#2563eb"
                     icon={<BsCashStack />}
                     loading={loading}
-                    tooltip={`Total Sales (${totalSalesSubtitle})`}
+                    tooltip={`Total Sales: ${formatExactCurrency(totalSalesKpiAmount)} (${totalSalesSubtitle})`}
                 />
 
-                {/* 2. Total Sales / Revenue (Period-based) */}
+                {/* 2. Total Revenue */}
                 <KpiCard
                     to="/reports"
                     variant="revenue"
                     title="Total Revenue"
-                    value={formatCurrency(totalRevenueKpiAmount)}
+                    value={formatCompactValue(totalRevenueKpiAmount, true)}
                     subtitle={totalRevenueSubtitle}
                     subtitleIcon={<BsArrowUp style={{ display: 'inline' }} />}
                     subtitleColor="#10b981"
                     icon={<BsCashStack />}
                     loading={loading}
-                    tooltip="View Sales Reports"
+                    tooltip={`Total Revenue: ${formatExactCurrency(totalRevenueKpiAmount)} (${totalRevenueSubtitle})`}
                 />
 
                 {/* 3. Total Cost (COGS) */}
                 <KpiCard
                     variant="cost"
                     title="Total Cost (COGS)"
-                    value={formatCurrency(financialMetrics.cost)}
-                    subtitle="Cost of Goods Sold • Click for details"
+                    value={formatCompactValue(financialMetrics.cost, true)}
+                    subtitle="Click for Details"
                     subtitleColor="#64748b"
                     icon={<BsTagFill />}
                     loading={loading}
                     onClick={() => setActiveMetricModal('cost')}
-                    tooltip="Click to view Cost of Goods Sold (COGS) breakdown and accounting formula"
+                    tooltip={`Total Cost (COGS): ${formatExactCurrency(financialMetrics.cost)} (${totalRevenueSubtitle})`}
                 />
 
                 {/* 4. Gross Profit */}
                 <KpiCard
                     variant="profit"
                     title="Gross Profit"
-                    value={formatCurrency(financialMetrics.grossProfit)}
+                    value={formatCompactValue(financialMetrics.grossProfit, true)}
                     valueColor={financialMetrics.grossProfit >= 0 ? '#059669' : '#dc2626'}
-                    subtitle="Net Sales − COGS • Click for details"
+                    subtitle="Click for Details"
                     subtitleColor="#64748b"
                     icon={<BsGraphUpArrow />}
                     loading={loading}
                     onClick={() => setActiveMetricModal('profit')}
-                    tooltip="Click to view Gross Profit breakdown and accounting formula"
+                    tooltip={`Gross Profit: ${formatExactCurrency(financialMetrics.grossProfit)} (${totalRevenueSubtitle})`}
                 />
 
                 {/* 5. Gross Profit Margin (%) */}
                 <KpiCard
                     variant="margin"
                     title="Gross Profit Margin"
-                    value={`${financialMetrics.grossMargin.toFixed(2)}%`}
-                    subtitle={`Markup: ${financialMetrics.markup.toFixed(2)}% • Click for details`}
+                    value={`${financialMetrics.grossMargin.toFixed(1)}%`}
+                    subtitle="Click for Details"
                     subtitleColor="#64748b"
                     icon={<BsPercent />}
                     loading={loading}
                     onClick={() => setActiveMetricModal('margin')}
-                    tooltip="Click to view Gross Profit Margin and Markup breakdown"
+                    tooltip={`Gross Profit Margin: ${financialMetrics.grossMargin.toFixed(2)}% (Markup: ${financialMetrics.markup.toFixed(2)}%) (${totalRevenueSubtitle})`}
                 />
             </KpiGrid>
 
             {/* ── Operational Quick Metrics Strip ── */}
             <section className="operational-strip" aria-label="Operational Metrics">
-                <Link to="/invoices" className="op-card" title="View Invoices & Orders">
+                <Link
+                    to="/invoices"
+                    className="op-card"
+                    title={`Today's Sales: ${formatExactCurrency(summary?.today_sales ?? 0)}`}
+                >
                     <div className="op-icon sales"><BsCart3 /></div>
                     <div className="op-info">
                         <span className="op-label">Today's Sales</span>
-                        <span className="op-val">{formatCurrency(summary?.today_sales ?? 0)}</span>
-                        <span className="op-sub">{todayOrdersCount !== null ? `${todayOrdersCount} orders today` : 'Today'}</span>
+                        <span className="op-val">{formatCompactValue(summary?.today_sales ?? 0, true)}</span>
+                        <span className="op-sub">Today</span>
                     </div>
                 </Link>
 
-                <div className="op-card" title="Monthly Sales Total">
+                <Link
+                    to="/reports"
+                    className="op-card"
+                    title={`Monthly Sales: ${formatExactCurrency(summary?.monthly_sales ?? 0)}`}
+                >
                     <div className="op-icon monthly"><BsCashStack /></div>
                     <div className="op-info">
                         <span className="op-label">Monthly Sales</span>
-                        <span className="op-val">{formatCurrency(summary?.monthly_sales ?? 0)}</span>
-                        <span className="op-sub">Current month sales</span>
+                        <span className="op-val">{formatCompactValue(summary?.monthly_sales ?? 0, true)}</span>
+                        <span className="op-sub">Current month</span>
                     </div>
-                </div>
+                </Link>
 
-                <div className="op-card" title="Total Products Sold">
+                <Link
+                    to="/products"
+                    className="op-card"
+                    title={`Products Sold: ${formatExactNumber(summary?.products_sold ?? 0)} units`}
+                >
                     <div className="op-icon products"><BsBox /></div>
                     <div className="op-info">
                         <span className="op-label">Products Sold</span>
-                        <span className="op-val">{formatInteger(summary?.products_sold ?? 0)}</span>
-                        <span className="op-sub">
-                            {summary?.products_target > 0
-                                ? `Target: ${formatInteger(summary.products_target)} (${(summary.products_achievement_percentage || 0).toFixed(0)}%)`
-                                : 'Units sold in period'}
-                        </span>
+                        <span className="op-val">{formatCompactValue(summary?.products_sold ?? 0, false)}</span>
+                        <span className="op-sub">Units sold</span>
                     </div>
-                </div>
+                </Link>
 
-                <Link to="/customers" className="op-card" title="View Customers">
+                <Link
+                    to="/customers"
+                    className="op-card"
+                    title={`Total Customers: ${formatExactNumber(summary?.total_customers ?? 0)} registered`}
+                >
                     <div className="op-icon customers"><BsPeopleFill /></div>
                     <div className="op-info">
                         <span className="op-label">Total Customers</span>
-                        <span className="op-val">{formatInteger(summary?.total_customers ?? 0)}</span>
+                        <span className="op-val">{formatCompactValue(summary?.total_customers ?? 0, false)}</span>
                         <span className="op-sub">Registered customers</span>
                     </div>
                 </Link>
 
-                <Link to="/inventory" className="op-card" title="View Inventory">
+                <Link
+                    to="/inventory"
+                    className="op-card"
+                    title={`Low Stock Products: ${formatExactNumber(summary?.low_stock_products ?? 0)} items`}
+                >
                     <div className="op-icon lowstock"><BsBoxSeam /></div>
                     <div className="op-info">
                         <span className="op-label">Low Stock Products</span>
-                        <span className="op-val">{formatInteger(summary?.low_stock_products ?? 0)}</span>
+                        <span className="op-val">{formatCompactValue(summary?.low_stock_products ?? 0, false)}</span>
                         <span className="op-sub">Manage inventory &rarr;</span>
                     </div>
                 </Link>
@@ -1794,36 +1890,6 @@ const Dashboard = () => {
                                         : `Daily sales revenue for ${overviewChartPeriod === 'this_month' ? 'this month' : 'last month'} (${overviewMeta.full} ${overviewMeta.year}) • Total: ${formatCurrency(totalSalesKpiAmount)}`}
                                 </p>
                             </div>
-                        </div>
-
-                        <div className="card-period-select-wrap" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                            <select
-                                className="card-period-select"
-                                value={overviewChartPeriod}
-                                onChange={(e) => setOverviewChartPeriod(e.target.value)}
-                                aria-label="Overview chart period"
-                                id="monthly-sales-period-select"
-                            >
-                                <option value="this_year">This Year</option>
-                                <option value="this_month">This Month</option>
-                                <option value="last_month">Last Month</option>
-                            </select>
-                            {(overviewChartPeriod === 'this_year' || /^\d{4}$/.test(overviewChartPeriod)) && (
-                                <select
-                                    className="card-period-select card-year-select"
-                                    value={selectedYear}
-                                    onChange={(e) => handleYearSelect(Number(e.target.value))}
-                                    aria-label="Select sales year"
-                                    id="monthly-sales-year-select"
-                                    title="Select year"
-                                >
-                                    {availableYears.map((yr) => (
-                                        <option key={yr} value={yr}>
-                                            {yr}
-                                        </option>
-                                    ))}
-                                </select>
-                            )}
                         </div>
                     </div>
 
@@ -1882,6 +1948,8 @@ const Dashboard = () => {
                                         radius={[4, 4, 0, 0]}
                                         maxBarSize={(overviewChartPeriod === 'this_year' || /^\d{4}$/.test(overviewChartPeriod)) ? 32 : 14}
                                         minPointSize={2}
+                                        onClick={() => navigate('/invoices')}
+                                        style={{ cursor: 'pointer' }}
                                     >
                                         {sortedOverviewData.map((entry, index) => (
                                             <Cell
@@ -1909,7 +1977,7 @@ const Dashboard = () => {
                             </ResponsiveContainer>
                         )}
 
-                        {/* Accessible screen-reader data table for all 12 calendar months */}
+                        {/* Accessible screen-reader data table */}
                         {(overviewChartPeriod === 'this_year' || /^\d{4}$/.test(overviewChartPeriod)) && (
                             <div className="sr-only" aria-label="12-Month Yearly Sales Data Table">
                                 <table>
@@ -1948,7 +2016,7 @@ const Dashboard = () => {
                     </div>
                 </div>
 
-                {/* 2. Monthly Revenue vs Cost Grouped Bar Chart */}
+                {/* 2. Monthly Revenue vs Cost Grouped Bar Chart (Restored Exactly) */}
                 <div className="dashboard-card" id="revenue-vs-cost-card">
                     <div className="dashboard-card-header">
                         <div className="card-title-group">
@@ -1959,67 +2027,27 @@ const Dashboard = () => {
                                 <h3 className="card-title">{revCostChartHeading}</h3>
                                 <p className="card-subtitle">
                                     {(revCostChartPeriod === 'this_year' || /^\d{4}$/.test(revCostChartPeriod))
-                                        ? `Monthly comparison for ${selectedYear && selectedYear !== CURRENT_CALENDAR_YEAR ? selectedYear : (revCostChartPeriod === 'this_year' ? 'this calendar year' : selectedYear)} (Jan – Dec) • Revenue: ${formatCurrency(effectiveRevCostMetrics.revenue)} | Cost: ${formatCurrency(effectiveRevCostMetrics.cost)}`
-                                        : `Daily comparison for ${revCostChartPeriod === 'this_month' ? 'this month' : 'last month'} (${revCostMeta.full} ${revCostMeta.year}) • Revenue: ${formatCurrency(effectiveRevCostMetrics.revenue)} | Cost: ${formatCurrency(effectiveRevCostMetrics.cost)}`}
+                                        ? `Annual revenue vs cost breakdown for ${selectedYear && selectedYear !== CURRENT_CALENDAR_YEAR ? selectedYear : (revCostChartPeriod === 'this_year' ? 'this year' : selectedYear)} &bull; Gross Margin: ${effectiveRevCostMetrics.grossMargin.toFixed(2)}%`
+                                        : `Daily revenue vs cost breakdown for ${revCostChartPeriod === 'this_month' ? 'this month' : 'last month'} (${revCostMeta.full} ${revCostMeta.year}) &bull; Gross Margin: ${effectiveRevCostMetrics.grossMargin.toFixed(2)}%`}
                                 </p>
                             </div>
-                        </div>
-
-                        <div
-                            className="card-period-select-wrap rev-cost-filters-wrap"
-                            style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '8px',
-                                flexWrap: 'nowrap',
-                                whiteSpace: 'nowrap',
-                                flexShrink: 0,
-                            }}
-                        >
-                            <select
-                                className="card-period-select"
-                                value={revCostChartPeriod}
-                                onChange={(e) => setRevCostChartPeriod(e.target.value)}
-                                aria-label="Revenue vs cost period"
-                                id="rev-cost-period-select"
-                            >
-                                <option value="this_year">This Year</option>
-                                <option value="this_month">This Month</option>
-                                <option value="last_month">Last Month</option>
-                            </select>
-                            {(revCostChartPeriod === 'this_year' || /^\d{4}$/.test(revCostChartPeriod)) && (
-                                <select
-                                    className="card-period-select card-year-select"
-                                    value={selectedYear}
-                                    onChange={(e) => handleYearSelect(Number(e.target.value))}
-                                    aria-label="Select revenue vs cost year"
-                                    id="rev-cost-year-select"
-                                    title="Select year"
-                                >
-                                    {availableYears.map((yr) => (
-                                        <option key={yr} value={yr}>
-                                            {yr}
-                                        </option>
-                                    ))}
-                                </select>
-                            )}
                         </div>
                     </div>
 
                     <div className="chart-content-wrap">
                         {loading ? (
                             <div className="skeleton-box" style={{ width: '100%', height: '100%' }} />
-                        ) : !revenueVsCost && financialMetrics.revenue === 0 && financialMetrics.cost === 0 ? (
+                        ) : monthlyRevVsCostData.length === 0 ? (
                             <div className="empty-state-card">
                                 <BsBarChartFill className="empty-state-icon" />
-                                <p className="empty-state-title">Revenue &amp; Cost Unavailable</p>
-                                <p className="empty-state-sub">Unable to retrieve financial metrics for the selected period.</p>
+                                <p className="empty-state-title">No Revenue vs Cost Data</p>
+                                <p className="empty-state-sub">No financial transactions recorded for the selected period.</p>
                             </div>
                         ) : (
                             <ResponsiveContainer width="100%" height="100%">
                                 <BarChart
                                     data={monthlyRevVsCostData}
-                                    margin={{ top: 32, right: 8, left: 0, bottom: 8 }}
+                                    margin={{ top: 36, right: 28, left: 24, bottom: 8 }}
                                     barGap={revCostChartLayout.barGap}
                                     barCategoryGap={revCostChartLayout.barCategoryGap}
                                 >
@@ -2030,84 +2058,67 @@ const Dashboard = () => {
                                         tickLine={false}
                                         tick={{ fill: '#64748b', fontSize: 11 }}
                                         ticks={revCostXAxisTicks}
-                                        interval={0}
-                                        tickFormatter={(val) => {
-                                            if (revCostChartPeriod === 'this_year' || /^\d{4}$/.test(revCostChartPeriod)) return val;
-                                            if (revCostXAxisTicks && revCostXAxisTicks.length > 0) {
-                                                return revCostXAxisTicks.includes(val) ? val : '';
-                                            }
-                                            return val;
-                                        }}
                                     />
-                                    {/* Left Y-Axis for Revenue */}
+                                    {/* Primary Left Y-Axis for Revenue */}
                                     <YAxis
-                                        yAxisId="revAxis"
+                                        yAxisId="left"
                                         orientation="left"
                                         axisLine={false}
                                         tickLine={false}
-                                        width={50}
-                                        tickCount={5}
+                                        domain={[0, revAxisMax]}
                                         tick={{ fill: '#2563eb', fontSize: 11 }}
                                         tickFormatter={formatCompactCurrency}
-                                        domain={[0, revAxisMax]}
                                     />
-                                    {/* Right Y-Axis for Cost (COGS) so ₹1,100 is clearly scaled and visible against ₹83,718 */}
+                                    {/* Secondary Right Y-Axis for Cost */}
                                     <YAxis
-                                        yAxisId="costAxis"
+                                        yAxisId="right"
                                         orientation="right"
                                         axisLine={false}
                                         tickLine={false}
-                                        width={48}
-                                        tickCount={5}
+                                        domain={[0, costAxisMax]}
                                         tick={{ fill: '#ef4444', fontSize: 11 }}
                                         tickFormatter={formatCompactCurrency}
-                                        domain={[0, costAxisMax]}
                                     />
-                                    <Tooltip
-                                        cursor={{ fill: 'rgba(37, 99, 235, 0.05)' }}
-                                        content={renderRevCostTooltip}
-                                    />
+                                    <Tooltip content={renderRevCostTooltip} />
                                     <Bar
-                                        yAxisId="revAxis"
+                                        yAxisId="left"
                                         dataKey="revenue"
-                                        name="Revenue"
                                         fill="#2563eb"
-                                        radius={[2, 2, 0, 0]}
+                                        radius={[4, 4, 0, 0]}
                                         maxBarSize={revCostChartLayout.maxBarSize}
                                         minPointSize={revCostChartLayout.minPointSize}
+                                        onClick={() => navigate('/reports')}
+                                        style={{ cursor: 'pointer' }}
                                     >
-                                        {isRevCostYearly && (
-                                            <LabelList
-                                                dataKey="revenue"
-                                                content={renderRevBarLabel}
-                                            />
-                                        )}
+                                        <LabelList
+                                            dataKey="revenue"
+                                            content={renderRevBarLabel}
+                                        />
                                     </Bar>
                                     <Bar
-                                        yAxisId="costAxis"
+                                        yAxisId="right"
                                         dataKey="cost"
-                                        name="Cost (COGS)"
                                         fill="#ef4444"
-                                        radius={[2, 2, 0, 0]}
+                                        radius={[4, 4, 0, 0]}
                                         maxBarSize={revCostChartLayout.maxBarSize}
                                         minPointSize={revCostChartLayout.minPointSize}
+                                        onClick={() => navigate('/reports')}
+                                        style={{ cursor: 'pointer' }}
                                     >
-                                        {isRevCostYearly && (
-                                            <LabelList
-                                                dataKey="cost"
-                                                content={renderCostBarLabel}
-                                            />
-                                        )}
+                                        <LabelList
+                                            dataKey="cost"
+                                            content={renderCostBarLabel}
+                                        />
                                     </Bar>
                                 </BarChart>
                             </ResponsiveContainer>
                         )}
 
-                        {/* Accessible screen-reader data table for all 12 calendar months */}
+                        {/* Accessible screen-reader data table */}
                         {(revCostChartPeriod === 'this_year' || /^\d{4}$/.test(revCostChartPeriod)) && (
                             <div className="sr-only" aria-label="12-Month Revenue vs Cost Data Table">
                                 <table>
-                                    <caption>Monthly Revenue and Cost of Goods Sold</caption>
+                                    <caption>12-Month Revenue, Cost, Gross Profit and Margin</caption>
                                     <thead>
                                         <tr>
                                             <th scope="col">Month</th>
@@ -2146,8 +2157,11 @@ const Dashboard = () => {
                         </div>
 
                         <div className="rev-cost-metrics-row">
-                            <div className="rev-cost-metric">
-                                <span className="rev-cost-metric-label">Gross Profit:</span>
+                            <div
+                                className="rev-cost-metric-card rev-cost-metric"
+                                title={`Gross Profit: ${formatCurrency(effectiveRevCostMetrics.grossProfit)}`}
+                            >
+                                <span className="rev-cost-metric-label">Gross Profit</span>
                                 <span
                                     className={`rev-cost-metric-value ${
                                         effectiveRevCostMetrics.grossProfit >= 0 ? 'profit-positive' : 'profit-negative'
@@ -2156,8 +2170,11 @@ const Dashboard = () => {
                                     {formatCurrency(effectiveRevCostMetrics.grossProfit)}
                                 </span>
                             </div>
-                            <div className="rev-cost-metric">
-                                <span className="rev-cost-metric-label">Gross Margin:</span>
+                            <div
+                                className="rev-cost-metric-card rev-cost-metric"
+                                title={`Gross Margin: ${effectiveRevCostMetrics.grossMargin.toFixed(2)}%`}
+                            >
+                                <span className="rev-cost-metric-label">Gross Margin</span>
                                 <span
                                     className={`rev-cost-metric-value ${
                                         effectiveRevCostMetrics.grossMargin >= 0 ? 'profit-positive' : 'profit-negative'
@@ -2166,8 +2183,11 @@ const Dashboard = () => {
                                     {`${effectiveRevCostMetrics.grossMargin.toFixed(2)}%`}
                                 </span>
                             </div>
-                            <div className="rev-cost-metric">
-                                <span className="rev-cost-metric-label">Markup:</span>
+                            <div
+                                className="rev-cost-metric-card rev-cost-metric"
+                                title={`Markup: ${effectiveRevCostMetrics.markup.toFixed(2)}%`}
+                            >
+                                <span className="rev-cost-metric-label">Markup</span>
                                 <span
                                     className={`rev-cost-metric-value ${
                                         effectiveRevCostMetrics.markup >= 0 ? 'profit-positive' : 'profit-negative'
@@ -2185,142 +2205,8 @@ const Dashboard = () => {
                 </div>
             </section>
 
-            {/* ── Store-wise Sales Summary ── */}
-            {totalStoreCount > 0 && (
-                <section className="dashboard-section store-summary-section" aria-label="Store Summary">
-                    <div className="dashboard-card">
-                        <div className="dashboard-card-header">
-                            <div className="card-title-group">
-                                <div className="card-header-icon green">
-                                    <BsShop />
-                                </div>
-                                <div>
-                                    <h3 className="card-title">Store-wise Sales Summary</h3>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="dashboard-table-wrap">
-                            <table className="dashboard-table store-summary-table">
-                                <thead>
-                                    <tr>
-                                        <th className="col-store">Store</th>
-                                        <th className="col-today-sales">Today's Sales</th>
-                                        <th className="col-monthly-sales">Monthly Sales</th>
-                                        <th className="col-orders">Orders</th>
-                                        <th className="col-low-stock">Low Stock</th>
-                                        <th className="col-status">Status</th>
-                                        <th className="col-action">Action</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {paginatedStores.map((st) => {
-                                        const storeName = st.store_name || stores.find(s => String(s.id) === String(st.store_id))?.name || (st.store_id ? `Store #${st.store_id}` : '—');
-                                        const isSelected = String(selectedStore) === String(st.store_id);
-                                        return (
-                                            <tr key={st.store_id} style={isSelected ? { background: '#f8fafc' } : {}}>
-                                                <td className="col-store" style={{ fontWeight: 600 }}>{storeName}</td>
-                                                <td className="col-today-sales" style={{ fontWeight: 600 }}>{formatCurrency(st.today_sales)}</td>
-                                                <td className="col-monthly-sales" style={{ fontWeight: 600 }}>{formatCurrency(st.monthly_sales)}</td>
-                                                <td className="col-orders">{formatInteger(st.orders_count)}</td>
-                                                <td className="col-low-stock">
-                                                    {st.low_stock_count > 0 ? (
-                                                        <span style={{ color: '#ef4444', fontWeight: 700 }}>{st.low_stock_count}</span>
-                                                    ) : (
-                                                        <span style={{ color: '#10b981' }}>0</span>
-                                                    )}
-                                                </td>
-                                                <td className="col-status">
-                                                    <span className={`status-pill ${st.is_active !== false ? 'completed' : 'cancelled'}`}>
-                                                        {st.is_active !== false ? 'Active' : 'Inactive'}
-                                                    </span>
-                                                </td>
-                                                <td className="col-action" style={{ verticalAlign: 'middle' }}>
-                                                    <button
-                                                        type="button"
-                                                        className="adm-btn-secondary"
-                                                        style={{
-                                                            padding: '6px 8px',
-                                                            borderRadius: 6,
-                                                            border: isSelected ? '1.5px solid #6366f1' : '1px solid #e5e7eb',
-                                                            background: isSelected ? '#eef2ff' : '#ffffff',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease'
-                                                        }}
-                                                        onClick={() => setSelectedStore(prev => String(prev) === String(st.store_id) ? '' : String(st.store_id))}
-                                                        title={isSelected ? `Currently viewing ${storeName} (click to clear filter)` : `View metrics for ${storeName}`}
-                                                        aria-label={isSelected ? `Currently viewing ${storeName}. Click to reset to all stores.` : `View dashboard for ${storeName}`}
-                                                        aria-pressed={isSelected}
-                                                    >
-                                                        <BsEye size={14} color={isSelected ? '#4f46e5' : '#6366f1'} />
-                                                    </button>
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        </div>
-
-                        {totalStoreCount > 0 && (
-                            <div className="dashboard-pagination">
-                                <span className="dashboard-pagination-info">
-                                    Showing {(storePage - 1) * STORES_PER_PAGE + 1}–{Math.min(storePage * STORES_PER_PAGE, totalStoreCount)} of {totalStoreCount}
-                                    &nbsp;|&nbsp; Page {storePage} of {totalStorePages}
-                                </span>
-                                <div className="dashboard-pagination-controls">
-                                    <button
-                                        type="button"
-                                        className="adm-btn-secondary dashboard-pagination-nav-btn"
-                                        style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: storePage === 1 ? 'not-allowed' : 'pointer' }}
-                                        disabled={storePage === 1}
-                                        onClick={() => setStorePage((p) => p - 1)}
-                                    >
-                                        <BsChevronLeft size={12} />
-                                    </button>
-                                    {Array.from({ length: totalStorePages }, (_, i) => i + 1).map((n) => (
-                                        <button
-                                            key={n}
-                                            type="button"
-                                            className={`dashboard-pagination-num-btn ${n === storePage ? 'active' : ''}`}
-                                            onClick={() => setStorePage(n)}
-                                            style={{
-                                                width: 30,
-                                                height: 30,
-                                                borderRadius: 6,
-                                                border: `1.5px solid ${n === storePage ? '#6366f1' : '#e5e7eb'}`,
-                                                background: n === storePage ? '#eef2ff' : '#fff',
-                                                color: n === storePage ? '#6366f1' : '#6b7280',
-                                                fontSize: 12,
-                                                fontWeight: 600,
-                                                cursor: 'pointer',
-                                            }}
-                                        >
-                                            {n}
-                                        </button>
-                                    ))}
-                                    <button
-                                        type="button"
-                                        className="adm-btn-secondary dashboard-pagination-nav-btn"
-                                        style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: storePage === totalStorePages ? 'not-allowed' : 'pointer' }}
-                                        disabled={storePage === totalStorePages}
-                                        onClick={() => setStorePage((p) => p + 1)}
-                                    >
-                                        <BsChevronRight size={12} />
-                                    </button>
-                                </div>
-                            </div>
-                        )}
-                    </div>
-                </section>
-            )}
-
-            {/* ── Bottom Row: Tables (2 Columns) ── */}
-            <section className="bottom-tables-row">
-                {/* 1. Recent Transactions Table */}
+            {/* ── Recent Transactions (Full-Width Section Replacing Store-wise Sales Summary) ── */}
+            <section className="dashboard-section recent-tx-fullwidth-section" aria-label="Recent Transactions">
                 <div className="dashboard-card">
                     <div className="dashboard-card-header">
                         <div className="card-title-group">
@@ -2329,94 +2215,99 @@ const Dashboard = () => {
                             </div>
                             <div>
                                 <h3 className="card-title">Recent Transactions</h3>
+                                <p className="card-subtitle">
+                                    Real-time orders and payment status &bull; Showing {filteredTransactions.length} total recorded
+                                </p>
                             </div>
                         </div>
 
-                        <Link to="/invoices" className="card-view-all">
-                            View All
-                        </Link>
+                        <div className="recent-tx-header-actions">
+                            <Link to="/invoices" className="card-view-all" title="View all invoices in Billing module">
+                                View All &rarr;
+                            </Link>
+                        </div>
                     </div>
 
                     <div className="dashboard-table-wrap">
                         {loading ? (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 10 }}>
-                                {[0, 1, 2, 3].map((i) => (
-                                    <div key={i} className="skeleton-box" style={{ width: '100%', height: 36 }} />
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 16 }}>
+                                {[0, 1, 2, 3, 4].map((i) => (
+                                    <div key={i} className="skeleton-box" style={{ width: '100%', height: 42 }} />
                                 ))}
                             </div>
-                        ) : transactions.length === 0 ? (
-                            <div className="empty-state-card">
-                                <BsReceiptCutoff className="empty-state-icon" />
-                                <p className="empty-state-title">No transactions found</p>
-                                <p className="empty-state-sub">New sales transactions will appear here.</p>
+                        ) : filteredTransactions.length === 0 ? (
+                            <div className="empty-state-card" style={{ padding: '40px 20px', textAlign: 'center' }}>
+                                <BsReceiptCutoff className="empty-state-icon" style={{ fontSize: 36, color: '#94a3b8', marginBottom: 12 }} />
+                                <p className="empty-state-title" style={{ fontWeight: 600, color: '#1e293b' }}>No transactions found</p>
+                                <p className="empty-state-sub" style={{ fontSize: 13, color: '#64748b' }}>No sales records match the selected date filter.</p>
                             </div>
                         ) : (
-                            <table className="dashboard-table">
+                            <table className="dashboard-table recent-tx-table">
                                 <thead>
                                     <tr>
-                                        <th style={{ textAlign: 'left', padding: '12px 14px' }}>Invoice No.</th>
-                                        <th style={{ textAlign: 'left', padding: '12px 14px' }}>Date &amp; Time</th>
-                                        <th style={{ textAlign: 'left', padding: '12px 14px' }}>Customer</th>
-                                        <th style={{ textAlign: 'right', padding: '12px 14px' }}>Amount</th>
-                                        <th style={{ textAlign: 'center', padding: '12px 14px', minWidth: 125 }}>Order Status</th>
-                                        <th style={{ textAlign: 'center', padding: '12px 14px', minWidth: 110 }}>Payment Status</th>
-                                        <th style={{ textAlign: 'center', padding: '12px 14px', width: 70 }}>Action</th>
+                                        <th style={{ textAlign: 'left', minWidth: 140 }}>Invoice Number</th>
+                                        <th style={{ textAlign: 'left', minWidth: 110 }}>Date</th>
+                                        <th style={{ textAlign: 'left', minWidth: 95 }}>Time</th>
+                                        <th style={{ textAlign: 'left', minWidth: 160 }}>Customer</th>
+                                        <th style={{ textAlign: 'right', minWidth: 120 }}>Amount</th>
+                                        <th style={{ textAlign: 'center', minWidth: 125 }}>Order Status</th>
+                                        <th style={{ textAlign: 'center', minWidth: 125 }}>Payment Status</th>
+                                        <th style={{ textAlign: 'center', width: 90 }}>Action</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {paginatedTransactions.map((ord, idx) => {
                                         const orderId = ord.order_id || ord.id || idx;
-                                        const invoiceNo = ord.order_number || ord.invoice_number || `ORD-${orderId}`;
+                                        const invoiceNo = ord.invoice_number || ord.order_number || `ORD-${orderId}`;
                                         const customerName = ord.customer_name || ord.customer?.name || (ord.customer_id ? `Customer #${ord.customer_id}` : 'Walk-in Customer');
                                         const amount = Number(ord.amount ?? ord.total_amount ?? 0);
                                         const { order: orderStatus, payment: paymentStatus } = parseTransactionStatuses(ord);
 
                                         return (
                                             <tr key={orderId}>
-                                                <td style={{ padding: '12px 14px', verticalAlign: 'middle' }}>
-                                                    <Link to="/invoices" className="table-id-link" title={`View ${invoiceNo}`}>
+                                                <td style={{ verticalAlign: 'middle', fontWeight: 600 }}>
+                                                    <button
+                                                        type="button"
+                                                        className="table-invoice-link"
+                                                        onClick={() => handleOpenReceipt(ord)}
+                                                        title={`Open invoice receipt for ${invoiceNo}`}
+                                                    >
                                                         {invoiceNo}
-                                                    </Link>
+                                                    </button>
                                                 </td>
-                                                <td style={{ padding: '12px 14px', verticalAlign: 'middle', whiteSpace: 'nowrap', color: '#64748b' }}>
-                                                    {formatDate(ord.created_at)}
+                                                <td style={{ verticalAlign: 'middle', color: '#475569', whiteSpace: 'nowrap' }}>
+                                                    {formatTxDate(ord.created_at || ord.order_date || ord.date)}
                                                 </td>
-                                                <td style={{ padding: '12px 14px', verticalAlign: 'middle', fontWeight: 500, color: '#1e293b' }}>
+                                                <td style={{ verticalAlign: 'middle', color: '#64748b', fontSize: 12, whiteSpace: 'nowrap' }}>
+                                                    {formatTxTime(ord.created_at || ord.order_date || ord.date)}
+                                                </td>
+                                                <td style={{ verticalAlign: 'middle', fontWeight: 500, color: '#1e293b' }}>
                                                     {customerName}
                                                 </td>
-                                                <td className="table-amount" style={{ padding: '12px 14px', textAlign: 'right', verticalAlign: 'middle', fontWeight: 600 }}>
-                                                    {formatCurrency(amount)}
+                                                <td style={{ verticalAlign: 'middle', textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
+                                                    {formatExactCurrency(amount)}
                                                 </td>
-                                                <td style={{ padding: '12px 14px', textAlign: 'center', verticalAlign: 'middle' }}>
+                                                <td style={{ verticalAlign: 'middle', textAlign: 'center' }}>
                                                     <span className={`status-pill ${getStatusClass(orderStatus)}`}>
                                                         {orderStatus}
                                                     </span>
                                                 </td>
-                                                <td style={{ padding: '12px 14px', textAlign: 'center', verticalAlign: 'middle' }}>
+                                                <td style={{ verticalAlign: 'middle', textAlign: 'center' }}>
                                                     <span className={`status-pill ${getStatusClass(paymentStatus)}`}>
                                                         {paymentStatus}
                                                     </span>
                                                 </td>
-                                                <td style={{ padding: '12px 14px', textAlign: 'center', verticalAlign: 'middle' }}>
-                                                    <Link
-                                                        to="/invoices"
-                                                        className="adm-btn-secondary"
-                                                        style={{
-                                                            padding: '6px 8px',
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            textDecoration: 'none',
-                                                            transition: 'all 0.15s ease'
-                                                        }}
-                                                        title={`View details for ${invoiceNo}`}
+                                                <td style={{ verticalAlign: 'middle', textAlign: 'center' }}>
+                                                    <button
+                                                        type="button"
+                                                        className="action-view-btn"
+                                                        onClick={() => handleOpenReceipt(ord)}
+                                                        title={`View Receipt for ${invoiceNo}`}
+                                                        aria-label={`View Receipt for ${invoiceNo}`}
                                                     >
-                                                        <BsEye size={14} color="#6366f1" />
-                                                    </Link>
+                                                        <BsEye size={14} />
+                                                        <span>View</span>
+                                                    </button>
                                                 </td>
                                             </tr>
                                         );
@@ -2426,58 +2317,78 @@ const Dashboard = () => {
                         )}
                     </div>
 
-                    {transactions.length > 0 && (
+                    {/* Pagination Bar */}
+                    {filteredTransactions.length > 0 && (
                         <div className="dashboard-pagination">
-                            <span className="dashboard-pagination-info">
-                                Showing {(txPage - 1) * TX_PER_PAGE + 1}–{Math.min(txPage * TX_PER_PAGE, transactions.length)} of {transactions.length}
-                                &nbsp;|&nbsp; Page {txPage} of {totalTxPages}
-                            </span>
-                            <div className="dashboard-pagination-controls">
-                                <button
-                                    type="button"
-                                    className="adm-btn-secondary dashboard-pagination-nav-btn"
-                                    style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: txPage === 1 ? 'not-allowed' : 'pointer' }}
-                                    disabled={txPage === 1}
-                                    onClick={() => setTxPage((p) => p - 1)}
-                                >
-                                    <BsChevronLeft size={12} />
-                                </button>
-                                {Array.from({ length: totalTxPages }, (_, i) => i + 1).map((n) => (
+                            <div className="dashboard-pagination-left">
+                                <div className="dashboard-pagination-controls">
                                     <button
-                                        key={n}
                                         type="button"
-                                        className={`dashboard-pagination-num-btn ${n === txPage ? 'active' : ''}`}
-                                        onClick={() => setTxPage(n)}
-                                        style={{
-                                            width: 30,
-                                            height: 30,
-                                            borderRadius: 6,
-                                            border: `1.5px solid ${n === txPage ? '#6366f1' : '#e5e7eb'}`,
-                                            background: n === txPage ? '#eef2ff' : '#fff',
-                                            color: n === txPage ? '#6366f1' : '#6b7280',
-                                            fontSize: 12,
-                                            fontWeight: 600,
-                                            cursor: 'pointer',
-                                        }}
+                                        className="dashboard-pagination-nav-btn"
+                                        disabled={txPage === 1}
+                                        onClick={() => setTxPage((p) => p - 1)}
+                                        aria-label="Previous Page"
                                     >
-                                        {n}
+                                        <BsChevronLeft size={12} />
+                                        <span>Prev</span>
                                     </button>
-                                ))}
-                                <button
-                                    type="button"
-                                    className="adm-btn-secondary dashboard-pagination-nav-btn"
-                                    style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: txPage === totalTxPages ? 'not-allowed' : 'pointer' }}
-                                    disabled={txPage === totalTxPages}
-                                    onClick={() => setTxPage((p) => p + 1)}
-                                >
-                                    <BsChevronRight size={12} />
-                                </button>
+                                    {Array.from({ length: totalTxPages }, (_, i) => i + 1).slice(
+                                        Math.max(0, txPage - 3),
+                                        Math.min(totalTxPages, txPage + 2)
+                                    ).map((n) => (
+                                        <button
+                                            key={n}
+                                            type="button"
+                                            className={`dashboard-pagination-num-btn ${n === txPage ? 'active' : ''}`}
+                                            onClick={() => setTxPage(n)}
+                                        >
+                                            {n}
+                                        </button>
+                                    ))}
+                                    <button
+                                        type="button"
+                                        className="dashboard-pagination-nav-btn"
+                                        disabled={txPage === totalTxPages}
+                                        onClick={() => setTxPage((p) => p + 1)}
+                                        aria-label="Next Page"
+                                    >
+                                        <span>Next</span>
+                                        <BsChevronRight size={12} />
+                                    </button>
+                                </div>
+
+                                {/* Entries Per Page Dropdown (Immediately after page numbers in bottom-left corner) */}
+                                <div className="entries-per-page-control">
+                                    <label htmlFor="tx-entries-select" className="entries-label">Show</label>
+                                    <select
+                                        id="tx-entries-select"
+                                        className="entries-select"
+                                        value={txPageSize}
+                                        onChange={(e) => {
+                                            setTxPageSize(Number(e.target.value));
+                                            setTxPage(1);
+                                        }}
+                                        aria-label="Entries per page"
+                                    >
+                                        <option value={10}>10</option>
+                                        <option value={20}>20</option>
+                                        <option value={50}>50</option>
+                                        <option value={100}>100</option>
+                                    </select>
+                                    <span className="entries-label">entries</span>
+                                </div>
                             </div>
+
+                            <span className="dashboard-pagination-info">
+                                Showing {(txPage - 1) * txPageSize + 1}–{Math.min(txPage * txPageSize, filteredTransactions.length)} of {filteredTransactions.length} entries &bull; Page {txPage} of {totalTxPages}
+                            </span>
                         </div>
                     )}
                 </div>
+            </section>
 
-                {/* 2. Top Selling Products Table */}
+            {/* ── Top Selling Products (Below Recent Transactions) ── */}
+            <section className="dashboard-section top-products-section" aria-label="Top Selling Products">
                 <div className="dashboard-card top-products-card">
                     <div className="dashboard-card-header">
                         <div className="card-title-group">
@@ -2486,61 +2397,61 @@ const Dashboard = () => {
                             </div>
                             <div>
                                 <h3 className="card-title">Top Selling Products</h3>
+                                <p className="card-subtitle">Highest revenue generating products in current period</p>
                             </div>
                         </div>
-
-                        <Link to="/products" className="card-view-all">
-                            View All
-                        </Link>
                     </div>
 
                     <div className="dashboard-table-wrap">
                         {loading ? (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 10 }}>
-                                {[0, 1, 2, 3].map((i) => (
-                                    <div key={i} className="skeleton-box" style={{ width: '100%', height: 36 }} />
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 16 }}>
+                                {[0, 1, 2].map((i) => (
+                                    <div key={i} className="skeleton-box" style={{ width: '100%', height: 38 }} />
                                 ))}
                             </div>
                         ) : topProducts.length === 0 ? (
-                            <div className="empty-state-card">
-                                <BsBox className="empty-state-icon" />
-                                <p className="empty-state-title">No products sold yet</p>
-                                <p className="empty-state-sub">Top products will appear once orders are made.</p>
+                            <div className="empty-state-card" style={{ padding: '30px 20px', textAlign: 'center' }}>
+                                <BsBox className="empty-state-icon" style={{ fontSize: 32, color: '#94a3b8', marginBottom: 10 }} />
+                                <p className="empty-state-title" style={{ fontWeight: 600 }}>No products sold yet</p>
+                                <p className="empty-state-sub" style={{ fontSize: 13, color: '#64748b' }}>Top selling products will appear once customer orders are placed.</p>
                             </div>
                         ) : (
                             <table className="dashboard-table top-products-table">
                                 <thead>
                                     <tr>
-                                        <th className="col-rank">#</th>
-                                        <th className="col-product">Product</th>
-                                        <th className="col-qty">Quantity Sold</th>
-                                        <th className="col-rev">Revenue</th>
+                                        <th style={{ width: 60, textAlign: 'center' }}>#</th>
+                                        <th style={{ textAlign: 'left' }}>Product</th>
+                                        <th style={{ textAlign: 'center', width: 140 }}>Quantity Sold</th>
+                                        <th style={{ textAlign: 'right', width: 160 }}>Revenue</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {topProducts.map((p, idx) => (
-                                        <tr key={idx}>
-                                            <td className="col-rank" style={{ fontWeight: 700, color: '#64748b' }}>{idx + 1}</td>
-                                            <td className="col-product">
+                                        <tr
+                                            key={idx}
+                                            onClick={() => navigate('/products')}
+                                            style={{ cursor: 'pointer' }}
+                                            title="Click to view in Products module"
+                                        >
+                                            <td style={{ textAlign: 'center', fontWeight: 700, color: '#64748b' }}>
+                                                {idx + 1}
+                                            </td>
+                                            <td>
                                                 <div className="top-product-row-info">
                                                     <div className="product-thumb">
                                                         <BsBox />
                                                     </div>
                                                     <div className="product-name-sku">
-                                                        <span className="product-name" title={p.product_name}>
-                                                            {p.product_name}
-                                                        </span>
-                                                        {p.sku && (
-                                                            <span className="product-sku">SKU: {p.sku}</span>
-                                                        )}
+                                                        <span className="product-name">{p.product_name}</span>
+                                                        {p.sku && <span className="product-sku">SKU: {p.sku}</span>}
                                                     </div>
                                                 </div>
                                             </td>
-                                            <td className="col-qty" style={{ fontWeight: 600 }}>
-                                                {formatInteger(p.quantity_sold)}
+                                            <td style={{ textAlign: 'center', fontWeight: 600, color: '#334155' }}>
+                                                {formatExactNumber(p.quantity_sold)}
                                             </td>
-                                            <td className="col-rev" style={{ fontWeight: 700, color: '#0f172a' }}>
-                                                {formatCurrency(p.revenue)}
+                                            <td style={{ textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
+                                                {formatExactCurrency(p.revenue)}
                                             </td>
                                         </tr>
                                     ))}
@@ -2550,6 +2461,221 @@ const Dashboard = () => {
                     </div>
                 </div>
             </section>
+
+            {/* ── View Invoice Receipt Modal ── */}
+            {receiptModalOpen && typeof document !== 'undefined' && createPortal(
+                <div
+                    className="receipt-modal-backdrop"
+                    onClick={() => setReceiptModalOpen(false)}
+                    role="presentation"
+                >
+                    <div
+                        className="receipt-modal-dialog"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="receipt-dialog-title"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        {/* Top Bar with Print & Close Buttons */}
+                        <div className="receipt-modal-header no-print">
+                            <div className="receipt-modal-title-group">
+                                <BsReceiptCutoff className="receipt-header-icon" />
+                                <div>
+                                    <h3 id="receipt-dialog-title" className="receipt-modal-title">Tax Invoice Receipt</h3>
+                                    <span className="receipt-modal-subtitle">
+                                        {receiptInvoiceData?.invoice_number || receiptInvoiceData?.order_number || selectedReceiptTx?.order_number || 'Transaction Details'}
+                                    </span>
+                                </div>
+                            </div>
+                            <div className="receipt-modal-actions">
+                                <button
+                                    type="button"
+                                    className="receipt-print-btn"
+                                    onClick={() => window.print()}
+                                    title="Print Receipt"
+                                >
+                                    <BsPrinterFill />
+                                    <span>Print Receipt</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className="receipt-close-btn"
+                                    onClick={() => setReceiptModalOpen(false)}
+                                    aria-label="Close invoice receipt"
+                                >
+                                    <BsX size={24} />
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Printable Receipt Body */}
+                        <div className="receipt-modal-body">
+                            {receiptLoading ? (
+                                <div className="receipt-loading-box">
+                                    <div className="dashboard-sync-btn spinning" style={{ fontSize: 24, margin: '20px auto' }}>
+                                        <BsArrowRepeat />
+                                    </div>
+                                    <p>Loading invoice receipt details...</p>
+                                </div>
+                            ) : (
+                                <div id="invoice-receipt-printable" className="invoice-receipt-sheet">
+                                    {/* Store Details Header */}
+                                    <div className="receipt-store-header">
+                                        <h2 className="receipt-store-name">
+                                            {receiptInvoiceData?.store?.name || selectedReceiptTx?.store_name || (selectedStoreLabel !== 'All Stores' ? selectedStoreLabel : 'Retail OS Store')}
+                                        </h2>
+                                        <p className="receipt-store-address">
+                                            {receiptInvoiceData?.store?.address || 'Main Commercial Center, Retail Hub'}
+                                        </p>
+                                        <div className="receipt-store-meta">
+                                            <span>Phone: {receiptInvoiceData?.store?.phone || '+91 98765 43210'}</span>
+                                            {receiptInvoiceData?.store?.gstin && (
+                                                <span> &bull; GSTIN: {receiptInvoiceData.store.gstin}</span>
+                                            )}
+                                        </div>
+                                        <div className="receipt-dashed-line" />
+                                        <div className="receipt-badge-title">TAX INVOICE / CASH RECEIPT</div>
+                                    </div>
+
+                                    {/* Invoice & Customer Meta Grid */}
+                                    <div className="receipt-meta-grid">
+                                        <div className="receipt-meta-col">
+                                            <div className="receipt-meta-row">
+                                                <span className="receipt-label">Invoice No:</span>
+                                                <span className="receipt-val font-mono">
+                                                    {receiptInvoiceData?.invoice_number || receiptInvoiceData?.order_number || selectedReceiptTx?.order_number || 'INV-0000'}
+                                                </span>
+                                            </div>
+                                            <div className="receipt-meta-row">
+                                                <span className="receipt-label">Date:</span>
+                                                <span className="receipt-val">
+                                                    {formatTxDate(receiptInvoiceData?.created_at || selectedReceiptTx?.created_at)}
+                                                </span>
+                                            </div>
+                                            <div className="receipt-meta-row">
+                                                <span className="receipt-label">Time:</span>
+                                                <span className="receipt-val">
+                                                    {formatTxTime(receiptInvoiceData?.created_at || selectedReceiptTx?.created_at)}
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        <div className="receipt-meta-col">
+                                            <div className="receipt-meta-row">
+                                                <span className="receipt-label">Customer:</span>
+                                                <span className="receipt-val">
+                                                    {receiptInvoiceData?.customer?.name || receiptInvoiceData?.customer_name || selectedReceiptTx?.customer_name || 'Walk-in Customer'}
+                                                </span>
+                                            </div>
+                                            <div className="receipt-meta-row">
+                                                <span className="receipt-label">Contact:</span>
+                                                <span className="receipt-val">
+                                                    {receiptInvoiceData?.customer?.phone || receiptInvoiceData?.mobile || 'N/A'}
+                                                </span>
+                                            </div>
+                                            <div className="receipt-meta-row">
+                                                <span className="receipt-label">Payment Mode:</span>
+                                                <span className="receipt-val capitalize">
+                                                    {receiptInvoiceData?.payments?.[0]?.payment_mode || receiptInvoiceData?.payment_mode || 'Cash / Electronic'}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Status Indicator */}
+                                    <div className="receipt-status-banner">
+                                        <span>Order: <strong>{receiptStatus.order}</strong></span>
+                                        <span>Payment: <strong style={{ color: '#059669' }}>{receiptStatus.payment}</strong></span>
+                                    </div>
+
+                                    {/* Line Items Table */}
+                                    <div className="receipt-table-wrapper">
+                                        <table className="receipt-table">
+                                            <thead>
+                                                <tr>
+                                                    <th style={{ width: '6%', textAlign: 'center' }}>#</th>
+                                                    <th style={{ width: '42%', textAlign: 'left' }}>Item Description</th>
+                                                    <th style={{ width: '18%', textAlign: 'center' }}>SKU / Barcode</th>
+                                                    <th style={{ width: '10%', textAlign: 'center' }}>Qty</th>
+                                                    <th style={{ width: '12%', textAlign: 'right' }}>Price</th>
+                                                    <th style={{ width: '12%', textAlign: 'right' }}>Total</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {receiptLineItems.map((item, idx) => {
+                                                    const qty = Number(item.quantity ?? item.qty ?? 1);
+                                                    const unitPrice = Number(item.unit_price ?? item.price ?? 0);
+                                                    const total = Number(item.total_amount ?? item.total ?? item.subtotal ?? (qty * unitPrice));
+                                                    return (
+                                                        <tr key={idx}>
+                                                            <td style={{ textAlign: 'center' }}>{idx + 1}</td>
+                                                            <td style={{ textAlign: 'left', fontWeight: 500 }}>
+                                                                {item.product_name || item.name || item.product?.name || `Item #${idx + 1}`}
+                                                            </td>
+                                                            <td style={{ textAlign: 'center', fontSize: 11, color: '#64748b' }}>
+                                                                {item.sku || item.barcode || item.product?.sku || '—'}
+                                                            </td>
+                                                            <td style={{ textAlign: 'center', fontWeight: 600 }}>{qty}</td>
+                                                            <td style={{ textAlign: 'right' }}>{formatExactCurrency(unitPrice)}</td>
+                                                            <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatExactCurrency(total)}</td>
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </tbody>
+                                        </table>
+                                    </div>
+
+                                    {/* Financial Totals Breakdown */}
+                                    <div className="receipt-totals-container">
+                                        <div className="receipt-totals-card">
+                                            <div className="receipt-totals-line">
+                                                <span>Subtotal:</span>
+                                                <span>{formatExactCurrency(receiptAmounts.subtotal)}</span>
+                                            </div>
+                                            {receiptAmounts.discount > 0 && (
+                                                <div className="receipt-totals-line discount">
+                                                    <span>Discount:</span>
+                                                    <span>- {formatExactCurrency(receiptAmounts.discount)}</span>
+                                                </div>
+                                            )}
+                                            {receiptAmounts.cgst > 0 && (
+                                                <div className="receipt-totals-line tax">
+                                                    <span>CGST:</span>
+                                                    <span>{formatExactCurrency(receiptAmounts.cgst)}</span>
+                                                </div>
+                                            )}
+                                            {receiptAmounts.sgst > 0 && (
+                                                <div className="receipt-totals-line tax">
+                                                    <span>SGST:</span>
+                                                    <span>{formatExactCurrency(receiptAmounts.sgst)}</span>
+                                                </div>
+                                            )}
+                                            {receiptAmounts.igst > 0 && (
+                                                <div className="receipt-totals-line tax">
+                                                    <span>IGST:</span>
+                                                    <span>{formatExactCurrency(receiptAmounts.igst)}</span>
+                                                </div>
+                                            )}
+                                            <div className="receipt-solid-line" />
+                                            <div className="receipt-totals-line grand-total">
+                                                <span>Grand Total:</span>
+                                                <span>{formatExactCurrency(receiptAmounts.grandTotal)}</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Footer Notes */}
+                                    <div className="receipt-footer">
+                                        <p>Thank you for shopping with us!</p>
+                                        <p className="receipt-sub-note">Please retain this receipt for returns or customer service.</p>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>,
+                document.body
+            )}
 
             {/* ── Financial Metric Details Modal ── */}
             {activeMetricModal &&
@@ -2567,7 +2693,6 @@ const Dashboard = () => {
                             aria-labelledby="financial-modal-title"
                             onClick={(e) => e.stopPropagation()}
                         >
-                            {/* Modal Header */}
                             <div className="financial-modal-header">
                                 <div className="financial-modal-title-group">
                                     <div className={`financial-modal-icon-wrap ${activeMetricModal}`}>
@@ -2582,7 +2707,7 @@ const Dashboard = () => {
                                             {activeMetricModal === 'margin' && 'Gross Profit Margin & Markup'}
                                         </h3>
                                         <span className="financial-modal-badge">
-                                            {totalRevenueSubtitle} &bull; {selectedStoreLabel}
+                                            Period: {activeDateBounds.label} &bull; {selectedStoreLabel}
                                         </span>
                                     </div>
                                 </div>
@@ -2590,22 +2715,20 @@ const Dashboard = () => {
                                     type="button"
                                     className="financial-modal-close-btn"
                                     onClick={() => setActiveMetricModal(null)}
-                                    aria-label="Close metric details modal"
+                                    aria-label="Close metric modal"
                                 >
                                     <BsX size={20} />
                                 </button>
                             </div>
 
-                            {/* Modal Body */}
                             <div className="financial-modal-body">
-                                {/* Large Metric Value Box */}
                                 <div className="financial-modal-value-card">
                                     <span className="financial-modal-value-label">Current Metric Value</span>
                                     <div className="financial-modal-primary-value">
-                                        {activeMetricModal === 'cost' && formatCurrency(financialMetrics.cost)}
+                                        {activeMetricModal === 'cost' && formatExactCurrency(financialMetrics.cost)}
                                         {activeMetricModal === 'profit' && (
                                             <span className={financialMetrics.grossProfit >= 0 ? 'profit-positive' : 'profit-negative'}>
-                                                {formatCurrency(financialMetrics.grossProfit)}
+                                                {formatExactCurrency(financialMetrics.grossProfit)}
                                             </span>
                                         )}
                                         {activeMetricModal === 'margin' && (
@@ -2624,32 +2747,20 @@ const Dashboard = () => {
                                     </div>
                                 </div>
 
-                                {/* Accounting Formula & Calculation Box */}
                                 <div className="financial-modal-formula-box">
-                                    <h4 className="financial-modal-section-title">Accounting Formula &amp; Rules</h4>
+                                    <h4 className="financial-modal-section-title">Accounting Breakdown</h4>
                                     {activeMetricModal === 'cost' && (
                                         <>
                                             <div className="financial-modal-formula-tag">
                                                 <code>COGS = &Sigma; (Sold Quantity &times; Unit Cost Price)</code>
                                             </div>
-                                            <p className="financial-modal-desc">
-                                                COGS represents the direct procurement and manufacturing cost of inventory sold in completed customer orders. Calculated by querying order line items with variant-specific cost prices (falling back to product cost price).
-                                            </p>
                                             <div className="financial-modal-calc-row">
                                                 <span>Total Net Sales Revenue:</span>
-                                                <strong>{formatCurrency(financialMetrics.revenue)}</strong>
+                                                <strong>{formatExactCurrency(financialMetrics.revenue)}</strong>
                                             </div>
                                             <div className="financial-modal-calc-row">
                                                 <span>Total Cost of Goods Sold (COGS):</span>
-                                                <strong style={{ color: '#dc2626' }}>{formatCurrency(financialMetrics.cost)}</strong>
-                                            </div>
-                                            <div className="financial-modal-calc-row">
-                                                <span>Cost Ratio (% of Sales):</span>
-                                                <strong>
-                                                    {financialMetrics.revenue > 0
-                                                        ? `${((financialMetrics.cost / financialMetrics.revenue) * 100).toFixed(2)}%`
-                                                        : '0.00%'}
-                                                </strong>
+                                                <strong style={{ color: '#dc2626' }}>{formatExactCurrency(financialMetrics.cost)}</strong>
                                             </div>
                                         </>
                                     )}
@@ -2659,21 +2770,18 @@ const Dashboard = () => {
                                             <div className="financial-modal-formula-tag">
                                                 <code>Gross Profit = Net Sales Revenue &minus; Cost of Goods Sold</code>
                                             </div>
-                                            <p className="financial-modal-desc">
-                                                Gross profit reflects revenue retained after paying the direct costs of goods sold, before operating expenses (OPEX), rent, utilities, employee payroll, and tax deductions.
-                                            </p>
                                             <div className="financial-modal-calc-row">
                                                 <span>Net Sales Revenue:</span>
-                                                <strong>{formatCurrency(financialMetrics.revenue)}</strong>
+                                                <strong>{formatExactCurrency(financialMetrics.revenue)}</strong>
                                             </div>
                                             <div className="financial-modal-calc-row">
-                                                <span>&minus; Cost of Goods Sold (COGS):</span>
-                                                <strong style={{ color: '#dc2626' }}>&minus; {formatCurrency(financialMetrics.cost)}</strong>
+                                                <span>Cost of Goods Sold (COGS):</span>
+                                                <strong style={{ color: '#dc2626' }}>- {formatExactCurrency(financialMetrics.cost)}</strong>
                                             </div>
                                             <div className="financial-modal-calc-row total-highlight">
-                                                <span>= Calculated Gross Profit:</span>
+                                                <span>Calculated Gross Profit:</span>
                                                 <strong className={financialMetrics.grossProfit >= 0 ? 'profit-positive' : 'profit-negative'}>
-                                                    {formatCurrency(financialMetrics.grossProfit)}
+                                                    {formatExactCurrency(financialMetrics.grossProfit)}
                                                 </strong>
                                             </div>
                                         </>
@@ -2684,23 +2792,20 @@ const Dashboard = () => {
                                             <div className="financial-modal-formula-tag">
                                                 <code>Gross Margin (%) = (Gross Profit &divide; Net Sales Revenue) &times; 100</code>
                                             </div>
-                                            <p className="financial-modal-desc">
-                                                Gross Margin indicates the share of sales rupees kept as profit. Markup indicates the percentage added above the cost price to achieve the selling price.
-                                            </p>
                                             <div className="financial-modal-calc-row">
-                                                <span>Gross Profit Denominator (Revenue):</span>
-                                                <strong>{formatCurrency(financialMetrics.revenue)}</strong>
+                                                <span>Revenue Denominator:</span>
+                                                <strong>{formatExactCurrency(financialMetrics.revenue)}</strong>
                                             </div>
                                             <div className="financial-modal-calc-row">
                                                 <span>Gross Profit Numerator:</span>
-                                                <strong>{formatCurrency(financialMetrics.grossProfit)}</strong>
+                                                <strong>{formatExactCurrency(financialMetrics.grossProfit)}</strong>
                                             </div>
                                             <div className="financial-modal-calc-row total-highlight">
                                                 <span>Gross Profit Margin:</span>
                                                 <strong className="profit-positive">{financialMetrics.grossMargin.toFixed(2)}%</strong>
                                             </div>
                                             <div className="financial-modal-calc-row">
-                                                <span>Markup Ratio ((Profit &divide; Cost) &times; 100):</span>
+                                                <span>Markup Ratio:</span>
                                                 <strong>{financialMetrics.markup.toFixed(2)}%</strong>
                                             </div>
                                         </>
@@ -2708,16 +2813,7 @@ const Dashboard = () => {
                                 </div>
                             </div>
 
-                            {/* Modal Actions */}
                             <div className="financial-modal-footer">
-                                <button
-                                    type="button"
-                                    className="financial-modal-btn secondary"
-                                    onClick={scrollToRevCostChart}
-                                >
-                                    <BsBarChartFill style={{ marginRight: 6 }} />
-                                    <span>View in Revenue vs Cost Chart</span>
-                                </button>
                                 {activeMetricModal === 'cost' ? (
                                     <Link
                                         to="/purchases"
