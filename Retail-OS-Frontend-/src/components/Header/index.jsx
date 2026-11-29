@@ -99,20 +99,29 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     const bellButtonRef = useRef(null);
     const notificationDropdownRef = useRef(null);
 
-    // Listen for global real-time notifications across modules
+    // Listen for global real-time notifications & dashboard summary updates across modules
     useEffect(() => {
         const handleSystemNotif = (e) => {
             if (e.detail) {
                 setSystemNotifications((prev) => [e.detail, ...prev.slice(0, 19)]);
             }
         };
+        const handleDashboardSummary = (e) => {
+            if (e.detail) {
+                setNotificationSummary(e.detail);
+            }
+        };
         window.addEventListener('retail-os:notification', handleSystemNotif);
-        return () => window.removeEventListener('retail-os:notification', handleSystemNotif);
+        window.addEventListener('retail-os:dashboard-summary', handleDashboardSummary);
+        return () => {
+            window.removeEventListener('retail-os:notification', handleSystemNotif);
+            window.removeEventListener('retail-os:dashboard-summary', handleDashboardSummary);
+        };
     }, []);
 
-    // Fetch dashboard summary for real inventory alerts (skip on Inventory Stock page)
+    // Fetch dashboard summary for real inventory alerts (skip on Inventory Stock & Dashboard pages)
     useEffect(() => {
-        if (isInventoryStock) return;
+        if (isInventoryStock || isDashboard) return;
         let isMounted = true;
         getDashboardSummary()
             .then((data) => {
@@ -124,7 +133,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
         return () => {
             isMounted = false;
         };
-    }, [location.pathname, isInventoryStock]);
+    }, [location.pathname, isInventoryStock, isDashboard]);
 
     // Notification items derived from summary & real-time system notifications
     const notificationItems = useMemo(() => {

@@ -1091,6 +1091,34 @@
     user-select: none;
 }
 
+/* Center pagination info text exclusively on the Store Transfers page */
+.store-transfers-page-root .common-pagination {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.store-transfers-page-root .common-pagination .common-pagination-left {
+    display: contents;
+}
+
+.store-transfers-page-root .common-pagination .common-page-size-wrap {
+    justify-self: start;
+}
+
+.store-transfers-page-root .common-pagination .dashboard-pagination-info {
+    justify-self: center;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.store-transfers-page-root .common-pagination .dashboard-pagination-controls {
+    justify-self: end;
+}
+
 /* ── Responsive Pagination ── */
 @media (max-width: 768px) {
     .store-transfers-page-root .store-transfers-pagination-footer {
@@ -1104,6 +1132,30 @@
     .store-transfers-page-root .store-transfers-pagination-left,
     .store-transfers-page-root .store-transfers-pagination-center,
     .store-transfers-page-root .store-transfers-pagination-right {
+        width: 100%;
+        justify-content: center;
+        justify-self: center;
+        text-align: center;
+    }
+
+    .store-transfers-page-root .common-pagination {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .store-transfers-page-root .common-pagination .common-pagination-left {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+    }
+
+    .store-transfers-page-root .common-pagination .common-page-size-wrap,
+    .store-transfers-page-root .common-pagination .dashboard-pagination-info,
+    .store-transfers-page-root .common-pagination .dashboard-pagination-controls {
         width: 100%;
         justify-content: center;
         justify-self: center;

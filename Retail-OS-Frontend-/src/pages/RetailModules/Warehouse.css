@@ -1204,6 +1204,59 @@
     user-select: none;
 }
 
+/* Center pagination info text exclusively on the Warehouses page */
+.warehouse-page-root .common-pagination {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.warehouse-page-root .common-pagination .common-pagination-left {
+    display: contents;
+}
+
+.warehouse-page-root .common-pagination .common-page-size-wrap {
+    justify-self: start;
+}
+
+.warehouse-page-root .common-pagination .dashboard-pagination-info {
+    justify-self: center;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.warehouse-page-root .common-pagination .dashboard-pagination-controls,
+.common-pagination.grn-pagination .dashboard-pagination-controls {
+    justify-self: end;
+}
+
+/* Center pagination info text exclusively on the GRN page */
+.common-pagination.grn-pagination {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.common-pagination.grn-pagination .common-pagination-left {
+    display: contents;
+}
+
+.common-pagination.grn-pagination .common-page-size-wrap {
+    justify-self: start;
+}
+
+.common-pagination.grn-pagination .dashboard-pagination-info {
+    justify-self: center;
+    text-align: center;
+    white-space: nowrap;
+}
+
 /* ── 7. Responsive Queries ── */
 @media (max-width: 768px) {
     .warehouse-page-root .wh-page-header {
@@ -1228,6 +1281,54 @@
     .warehouse-page-root .wh-pagination-left,
     .warehouse-page-root .wh-pagination-center,
     .warehouse-page-root .wh-pagination-right {
+        width: 100%;
+        justify-content: center;
+        justify-self: center;
+        text-align: center;
+    }
+
+    .warehouse-page-root .common-pagination {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .warehouse-page-root .common-pagination .common-pagination-left {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+    }
+
+    .warehouse-page-root .common-pagination .common-page-size-wrap,
+    .warehouse-page-root .common-pagination .dashboard-pagination-info,
+    .warehouse-page-root .common-pagination .dashboard-pagination-controls {
+        width: 100%;
+        justify-content: center;
+        justify-self: center;
+        text-align: center;
+    }
+
+    .common-pagination.grn-pagination {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .common-pagination.grn-pagination .common-pagination-left {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+    }
+
+    .common-pagination.grn-pagination .common-page-size-wrap,
+    .common-pagination.grn-pagination .dashboard-pagination-info,
+    .common-pagination.grn-pagination .dashboard-pagination-controls {
         width: 100%;
         justify-content: center;
         justify-self: center;

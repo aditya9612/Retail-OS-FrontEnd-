@@ -1,8 +1,34 @@
 import axiosInstance from "./axios";
 
+const inFlightSupplierRequests = new Map();
+
+const deduplicateGet = (key, fetcher) => {
+  if (inFlightSupplierRequests.has(key)) {
+    return inFlightSupplierRequests.get(key);
+  }
+  const promise = fetcher().finally(() => {
+    inFlightSupplierRequests.delete(key);
+  });
+  inFlightSupplierRequests.set(key, promise);
+  return promise;
+};
+
 export const listSuppliers = async (params = {}) => {
-  const response = await axiosInstance.get("/suppliers", { params });
-  return response.data;
+  const sortedParams = params && typeof params === "object"
+    ? Object.keys(params)
+        .sort()
+        .reduce((acc, k) => {
+          if (params[k] !== undefined && params[k] !== null && params[k] !== "") {
+            acc[k] = params[k];
+          }
+          return acc;
+        }, {})
+    : {};
+  const cacheKey = `/suppliers?${JSON.stringify(sortedParams)}`;
+  return deduplicateGet(cacheKey, async () => {
+    const response = await axiosInstance.get("/suppliers", { params });
+    return response.data;
+  });
 };
 
 export const getSuppliers = listSuppliers;

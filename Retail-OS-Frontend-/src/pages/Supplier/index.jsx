@@ -1799,7 +1799,11 @@ const Supplier = () => {
     }
   };
 
+  const hasFetchedSuppliersRef = useRef(false);
+
   useEffect(() => {
+    if (hasFetchedSuppliersRef.current) return;
+    hasFetchedSuppliersRef.current = true;
     loadSuppliers();
   }, []);
 

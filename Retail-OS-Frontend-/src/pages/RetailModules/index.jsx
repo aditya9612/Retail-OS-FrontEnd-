@@ -5798,10 +5798,15 @@ export const GRNPage = () => {
         }
     }, []);
 
+    const hasFetchedMetadataRef = useRef(false);
+
     useEffect(() => {
         fetchGrnData();
         fetchGrnStats();
-        fetchMetadata();
+        if (!hasFetchedMetadataRef.current) {
+            hasFetchedMetadataRef.current = true;
+            fetchMetadata();
+        }
     }, [fetchGrnData, fetchGrnStats, fetchMetadata]);
 
     const handleCloseCreateModal = () => {
@@ -7761,6 +7766,7 @@ export const GRNPage = () => {
                 {/* GRN List Pagination Controls */}
                 {!loading && grns.length > 0 && (
                     <Pagination
+                        className="grn-pagination"
                         page={currentPage}
                         totalPages={totalPages}
                         totalItems={grns.length}

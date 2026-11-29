@@ -735,6 +735,7 @@ const Dashboard = () => {
             // 1. Dashboard Summary
             if (summaryResult.status === 'fulfilled' && summaryResult.value) {
                 const val = summaryResult.value;
+                window.dispatchEvent(new CustomEvent('retail-os:dashboard-summary', { detail: val }));
                 setSummary((prevSummary) => {
                     const resolvedStoresSummary =
                         freshStoresSummary ||

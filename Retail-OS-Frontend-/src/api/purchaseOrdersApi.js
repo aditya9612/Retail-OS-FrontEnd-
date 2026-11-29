@@ -1,5 +1,18 @@
 import axiosInstance from "./axios";
 
+const inFlightPurchaseOrderRequests = new Map();
+
+const deduplicateGet = (key, fetcher) => {
+  if (inFlightPurchaseOrderRequests.has(key)) {
+    return inFlightPurchaseOrderRequests.get(key);
+  }
+  const promise = fetcher().finally(() => {
+    inFlightPurchaseOrderRequests.delete(key);
+  });
+  inFlightPurchaseOrderRequests.set(key, promise);
+  return promise;
+};
+
 // =====================================================
 // HELPER - Extract Array from API Responses
 // =====================================================
@@ -50,11 +63,21 @@ export const getPurchaseOrders = async (
     }
   });
 
-  const response = await axiosInstance.get("/purchase-orders", {
-    params: cleanParams,
-  });
+  const sortedParams = Object.keys(cleanParams)
+    .sort()
+    .reduce((acc, k) => {
+      acc[k] = cleanParams[k];
+      return acc;
+    }, {});
+  const cacheKey = `/purchase-orders?${JSON.stringify(sortedParams)}`;
 
-  return response.data;
+  return deduplicateGet(cacheKey, async () => {
+    const response = await axiosInstance.get("/purchase-orders", {
+      params: cleanParams,
+    });
+
+    return response.data;
+  });
 };
 
 // =====================================================
