@@ -1604,7 +1604,7 @@ const Billing = () => {
                             <input
                                 type="text"
                                 className="pos-search-input"
-                                placeholder="Search products by name or barcode…"
+                                placeholder="Search products by name"
                                 value={searchQuery}
                                 onChange={e => setSearchQuery(e.target.value)}
                             />
@@ -1625,7 +1625,7 @@ const Billing = () => {
                                 ref={scanInputRef}
                                 type="text"
                                 className="pos-search-input"
-                                placeholder="Scan barcode (e.g. 1001)…"
+                                placeholder="Scan barcode"
                                 value={scannerValue}
                                 onChange={handleScanner}
                                 onKeyDown={e => e.key === 'Enter' && handleScanSubmit()}
