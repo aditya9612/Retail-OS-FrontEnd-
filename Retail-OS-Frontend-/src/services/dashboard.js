@@ -1,5 +1,18 @@
 import apiClient from "../api/axios";
 
+const inFlightRequests = new Map();
+
+const deduplicateGet = (key, fetcher) => {
+    if (inFlightRequests.has(key)) {
+        return inFlightRequests.get(key);
+    }
+    const promise = fetcher().finally(() => {
+        inFlightRequests.delete(key);
+    });
+    inFlightRequests.set(key, promise);
+    return promise;
+};
+
 /**
  * Normalizes endpoint URL to avoid duplicate /api/v1 prefix if baseURL already contains it.
  */
@@ -94,8 +107,18 @@ export const getDashboardSummary = async (period = "this_year", storeId = null, 
     if (storeId !== null && storeId !== undefined && storeId !== "") {
         params.store_id = Number(storeId);
     }
-    const response = await apiClient.get(resolveUrl("/api/v1/dashboard"), { params });
-    return response.data;
+    const url = resolveUrl("/api/v1/dashboard");
+    const sortedParams = Object.keys(params)
+        .sort()
+        .reduce((acc, k) => {
+            acc[k] = params[k];
+            return acc;
+        }, {});
+    const cacheKey = `${url}?${JSON.stringify(sortedParams)}`;
+    return deduplicateGet(cacheKey, async () => {
+        const response = await apiClient.get(url, { params });
+        return response.data;
+    });
 };
 
 /**
@@ -225,6 +248,21 @@ export const getAnalyticsProducts = async (queryParams = {}) => {
     }
 };
 
+/**
+ * Fetch inventory valuation breakdown (summary, store breakdown, category breakdown).
+ * Endpoint: GET /api/v1/inventory/valuation/breakdown
+ * @param {number|string|null} storeId - Optional store ID filter
+ * @returns {Promise<Object>} ValuationBreakdownResponse: { summary, stores_breakdown, categories_breakdown }
+ */
+export const getInventoryValuationBreakdown = async (storeId = null) => {
+    const params = {};
+    if (storeId !== null && storeId !== undefined && storeId !== "" && storeId !== "all") {
+        params.store_id = Number(storeId);
+    }
+    const response = await apiClient.get(resolveUrl("/api/v1/inventory/valuation/breakdown"), { params });
+    return response.data;
+};
+
 const dashboardService = {
     getDashboard: getDashboardSummary,
     getDashboardSummary,
@@ -236,6 +274,7 @@ const dashboardService = {
     getStores,
     getStoreSummary,
     getAnalyticsProducts,
+    getInventoryValuationBreakdown,
 };
 
 export default dashboardService;

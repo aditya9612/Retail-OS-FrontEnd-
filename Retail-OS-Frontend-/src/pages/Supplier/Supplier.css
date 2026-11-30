@@ -4,23 +4,50 @@
    ========================================================= */
 
 .sup-page {
-  width: 100% !important;
-  max-width: 100% !important;
-  margin: 0 !important;
-  padding: 16px 20px 24px !important;
-  box-sizing: border-box !important;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  background-color: #f8fafc;
 }
 
-@media (max-width: 768px) {
-  .sup-page {
-    padding: 14px 12px 20px !important;
-  }
+.sup-search-input-container {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 280px;
+  min-width: 220px;
 }
 
-@media (max-width: 480px) {
-  .sup-page {
-    padding: 12px 10px 18px !important;
-  }
+.sup-search-input-wrap {
+  width: 100%;
+}
+
+.sup-search-input-wrap .search-input-field {
+  height: 38px;
+  padding-right: 32px;
+  font-size: 13px;
+}
+
+.sup-btn-reset-common {
+  height: 38px;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+
+.sup-table-responsive {
+  width: 100%;
+  max-height: 600px;
+  overflow-x: auto;
+  overflow-y: auto;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+}
+
+.sup-table-responsive thead th {
+  position: sticky;
+  top: 0;
+  background: #fafafa;
+  z-index: 2;
 }
 
 .sup-page * {
@@ -1116,6 +1143,34 @@
   color: #374151;
 }
 
+/* Center pagination info text exclusively on the Suppliers page */
+.sup-page .common-pagination {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.sup-page .common-pagination .common-pagination-left {
+  display: contents;
+}
+
+.sup-page .common-pagination .common-page-size-wrap {
+  justify-self: start;
+}
+
+.sup-page .common-pagination .dashboard-pagination-info {
+  justify-self: center;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.sup-page .common-pagination .dashboard-pagination-controls {
+  justify-self: end;
+}
+
 /* =========================================================
    RESPONSIVE LAYOUT
    ========================================================= */
@@ -1150,6 +1205,27 @@
   .sup-pagination-left,
   .sup-pagination-center,
   .sup-pagination-right {
+    width: 100%;
+    justify-content: center;
+    justify-self: center;
+    text-align: center;
+  }
+  .sup-page .common-pagination {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .sup-page .common-pagination .common-pagination-left {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+  .sup-page .common-pagination .common-page-size-wrap,
+  .sup-page .common-pagination .dashboard-pagination-info,
+  .sup-page .common-pagination .dashboard-pagination-controls {
     width: 100%;
     justify-content: center;
     justify-self: center;

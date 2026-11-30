@@ -1,5 +1,6 @@
 import React from "react";
 import "./InventoryTable.css";
+import { StatusBadge } from "./Common";
 
 import {
   PackagePlus,
@@ -10,8 +11,6 @@ import {
 
 import {
   BsBoxSeam,
-  BsEye,
-  BsClockHistory,
 } from "react-icons/bs";
 
 const MRP_FIELD_NAMES = [
@@ -103,15 +102,13 @@ const InventoryTable = ({
   stockStatus,
   fmt,
   setStockModal,
+  suppliers = [],
 
   // Inventory API actions
   onView,
   onHistory,
   onAdjust,
 }) => {
-  console.log("PAGINATED INSIDE TABLE =>", paginated);
-  console.log("PAGINATED LENGTH =>", paginated?.length);
-
   /* =========================================================
      EXPIRY STATUS
   ========================================================= */
@@ -207,32 +204,42 @@ const InventoryTable = ({
     return date.toLocaleDateString("en-IN");
   };
 
+  if (!paginated || paginated.length === 0) {
+    return (
+      <div className="empty-state-card inv-empty-state">
+        <BsBoxSeam className="empty-state-icon" />
+        <p className="empty-state-title">No inventory items found</p>
+        <p className="empty-state-sub">
+          Try adjusting your search or filter criteria, or add new stock to get started.
+        </p>
+      </div>
+    );
+  }
+
   return (
-    <div className="inventory-table-container">
-      <table className="inventory-table">
+    <div className="inventory-table-container dashboard-table-wrap">
+      <table className="inventory-table dashboard-table">
         <thead>
           <tr>
             <th>Product</th>
             <th>SKU</th>
             <th>Category</th>
+            <th>Supplier</th>
             <th>Store Name</th>
             <th>Store ID</th>
             <th>Available Qty</th>
             <th>Reorder Level</th>
             <th>Expiry Date</th>
-            <th>MRP PRICE</th>
-            <th>Selling Price</th>
-            <th>Margin</th>
-            <th>Status</th>
-            <th>Actions</th>
+            <th style={{ textAlign: "right" }}>MRP Price</th>
+            <th style={{ textAlign: "right" }}>Selling Price</th>
+            <th style={{ textAlign: "right" }}>Margin</th>
+            <th style={{ textAlign: "center" }}>Status</th>
+            <th style={{ textAlign: "center" }}>Actions</th>
           </tr>
         </thead>
 
         <tbody>
-          {paginated?.map((item, idx) => {
-            console.log("TABLE ITEM =>", item);
-            console.log("Product Name =>", item.name);
-            console.log("SKU =>", item.sku);
+          {paginated.map((item, idx) => {
 
             /* =====================================================
                PRODUCT
@@ -269,6 +276,29 @@ const InventoryTable = ({
               item.category_name ||
               item.categoryName ||
               (item.category_id ? `Category #${item.category_id}` : "—");
+
+            /* =====================================================
+               SUPPLIER
+            ===================================================== */
+
+            const supplierName =
+              (typeof item.supplier_name === "string" && item.supplier_name.trim() && item.supplier_name.trim() !== "—" && item.supplier_name.trim() !== "-" ? item.supplier_name.trim() : null) ||
+              (typeof item.supplierName === "string" && item.supplierName.trim() && item.supplierName.trim() !== "—" && item.supplierName.trim() !== "-" ? item.supplierName.trim() : null) ||
+              (typeof item.supplier === "string" && item.supplier.trim() && item.supplier.trim() !== "—" && item.supplier.trim() !== "-" ? item.supplier.trim() : null) ||
+              (typeof item.supplier === "object" ? (item.supplier?.name || item.supplier?.supplier_name) : null) ||
+              (typeof item.product?.supplier_name === "string" && item.product.supplier_name.trim() ? item.product.supplier_name.trim() : null) ||
+              (typeof item.product?.supplierName === "string" && item.product.supplierName.trim() ? item.product.supplierName.trim() : null) ||
+              (typeof item.product?.supplier === "string" && item.product.supplier.trim() ? item.product.supplier.trim() : null) ||
+              (typeof item.product?.supplier === "object" ? (item.product?.supplier?.name || item.product?.supplier?.supplier_name) : null) ||
+              (typeof item.vendor === "string" && item.vendor.trim() ? item.vendor.trim() : null) ||
+              (typeof item.vendor_name === "string" && item.vendor_name.trim() ? item.vendor_name.trim() : null) ||
+              (typeof item.product?.vendor === "string" && item.product.vendor.trim() ? item.product.vendor.trim() : null) ||
+              (typeof item.product?.vendor_name === "string" && item.product.vendor_name.trim() ? item.product.vendor_name.trim() : null) ||
+              (item.supplier_id && Array.isArray(suppliers) ? (suppliers.find((s) => Number(s?.id) === Number(item.supplier_id))?.name || suppliers.find((s) => Number(s?.id) === Number(item.supplier_id))?.supplier_name) : null) ||
+              (item.product?.supplier_id && Array.isArray(suppliers) ? (suppliers.find((s) => Number(s?.id) === Number(item.product.supplier_id))?.name || suppliers.find((s) => Number(s?.id) === Number(item.product.supplier_id))?.supplier_name) : null) ||
+              (item.supplier_id && Number(item.supplier_id) > 0 ? `Supplier #${item.supplier_id}` : null) ||
+              (item.product?.supplier_id && Number(item.product.supplier_id) > 0 ? `Supplier #${item.product.supplier_id}` : null) ||
+              "—";
 
             /* =====================================================
                LOCATION / WAREHOUSE
@@ -526,49 +556,22 @@ const isMissingRequiredExpiry =
                 ================================================= */}
 
                 <td>
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 10,
-                    }}
-                  >
+                  <div>
                     <div
                       style={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: 8,
-                        background: "#f3f4f6",
-                        display: "flex",
-                        alignItems:
-                          "center",
-                        justifyContent:
-                          "center",
+                        fontWeight: 600,
                       }}
                     >
-                      <BsBoxSeam
-                        size={14}
-                        color="#9ca3af"
-                      />
+                      {name}
                     </div>
 
-                    <div>
-                      <div
-                        style={{
-                          fontWeight: 600,
-                        }}
-                      >
-                        {name}
-                      </div>
-
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: "#6b7280",
-                        }}
-                      >
-                        {brand} • {storeName}
-                      </div>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        color: "#6b7280",
+                      }}
+                    >
+                      {brand} • {storeName}
                     </div>
                   </div>
                 </td>
@@ -595,6 +598,22 @@ const isMissingRequiredExpiry =
                     }}
                   >
                     {category || "—"}
+                  </span>
+                </td>
+
+                {/* =================================================
+                   SUPPLIER
+                ================================================= */}
+
+                <td className="inv-col-supplier">
+                  <span
+                    style={{
+                      fontWeight: supplierName && supplierName !== "—" ? 600 : 400,
+                      color: supplierName && supplierName !== "—" ? "#1e293b" : "#9ca3af",
+                      fontSize: 13,
+                    }}
+                  >
+                    {supplierName}
                   </span>
                 </td>
 
@@ -740,24 +759,19 @@ const isMissingRequiredExpiry =
                    STOCK STATUS
                 ================================================= */}
 
-                <td>
-                  <span
-                    style={{
-                      display:
-                        "inline-flex",
-                      alignItems:
-                        "center",
-                      padding:
-                        "4px 10px",
-                      borderRadius: "20px",
-                      background: st.bg,
-                      color: st.color,
-                      fontSize: 12,
-                      fontWeight: 700,
-                    }}
-                  >
-                    {st.label}
-                  </span>
+                <td style={{ textAlign: "center" }}>
+                  <StatusBadge
+                    label={st.label}
+                    variant={
+                      st.label === "In Stock"
+                        ? "success"
+                        : st.label === "Low Stock"
+                        ? "warning"
+                        : st.label === "At Reorder"
+                        ? "info"
+                        : "danger"
+                    }
+                  />
                 </td>
 
                 {/* =================================================
