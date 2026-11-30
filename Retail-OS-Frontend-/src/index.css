@@ -347,6 +347,14 @@ body {
   gap: 8px;
 }
 
+.sidebar-footer-admin {
+  transition: opacity 0.15s ease;
+}
+
+.sidebar-footer-admin:hover {
+  opacity: 0.85;
+}
+
 .sidebar-footer-store {
   display: flex;
   flex-direction: column;
