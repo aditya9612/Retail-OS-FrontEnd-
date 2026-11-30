@@ -2261,7 +2261,7 @@ export const WarehousesPage = () => {
                             <option value="all">All Stores</option>
                             {storeOptions.map(st => (
                                 <option key={st.id} value={st.id}>
-                                    Store #{st.id} {st.name && st.name !== `Store #${st.id}` ? `(${st.name})` : ''}
+                                    {st.name}
                                 </option>
                             ))}
                         </select>
