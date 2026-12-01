@@ -203,8 +203,8 @@ const productService = {
     },
 
     getCategories: () => {
-        return apiClient.get("/api/v1/products/categories/list").catch(() => {
-            return apiClient.get("/api/v1/categories");
+        return apiClient.get("/api/v1/categories").catch(() => {
+            return apiClient.get("/api/v1/products/categories/list");
         });
     },
 

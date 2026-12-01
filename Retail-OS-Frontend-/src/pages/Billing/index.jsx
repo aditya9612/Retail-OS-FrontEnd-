@@ -35,7 +35,9 @@ import {
     sendCustomerWhatsapp
 } from '../../services/customer';
 import productService from '../../services/product';
-import { inventoryService, clearInventoryCache } from '../../services/inventoryService';
+import { inventoryService, listInventory, clearInventoryCache } from '../../services/inventoryService';
+import storeService from '../../services/storeService';
+import { getAvailableStoresForTransfers } from '../../services/storeTransferService';
 import { resolveProductImage, LOCAL_PRODUCT_IMAGES } from '../../utils/productImages';
 import {
     BsSearch,
@@ -179,6 +181,23 @@ const isProductInStock = (p, stockCount) => {
     return stockCount > 0;
 };
 
+const extractArray = (res, extraKeys = []) => {
+    const body = res?.data ?? res;
+    if (Array.isArray(body)) return body;
+    const keys = ['items', 'data', 'results', 'content', ...extraKeys];
+    for (const key of keys) {
+        if (Array.isArray(body?.[key])) return body[key];
+        if (Array.isArray(res?.[key])) return res[key];
+    }
+    return [];
+};
+
+const getInventoryRowQty = (row) => {
+    const raw = row?.quantity ?? row?.qty ?? row?.available_quantity ?? row?.available_stock ?? row?.current_stock ?? row?.stock ?? 0;
+    const val = Number(raw);
+    return Number.isFinite(val) ? Math.max(0, val) : 0;
+};
+
 const Billing = () => {
     const [customer, setCustomer] = useState({ name: '', phone: '', gstin: '' });
     const [cart, setCart] = useState([]);
@@ -197,6 +216,11 @@ const Billing = () => {
         };
     }, []);
     const [searchQuery, setSearchQuery] = useState('');
+    const [stores, setStores] = useState([]);
+    const [storesLoading, setStoresLoading] = useState(true);
+    const [selectedStoreId, setSelectedStoreId] = useState(() => getActiveStoreId());
+    const [storeStockCounts, setStoreStockCounts] = useState({});
+    const userSelectedStoreRef = useRef(false);
     const [categories, setCategories] = useState([]);
     const [selectedCategory, setSelectedCategory] = useState('all'); // 'all' or String(category_id)
     const lastCatalogFetchRef = useRef(0);
@@ -238,6 +262,11 @@ const Billing = () => {
     // ── Quantity limit warning ─────────────────────────────────────────────
     const [qtyLimitWarning, setQtyLimitWarning] = useState('');
     const [stockWarning, setStockWarning] = useState('');
+    const [stockValidation, setStockValidation] = useState({
+        status: 'idle', // 'idle' | 'loading' | 'valid' | 'invalid' | 'error'
+        message: '',
+        shortages: [],
+    });
     const showStockWarning = useCallback((productName, availableStock) => {
         if (typeof availableStock === 'number' && availableStock > 0) {
             setStockWarning(`Only ${availableStock} unit${availableStock === 1 ? '' : 's'} of "${productName}" available in stock.`);
@@ -247,16 +276,43 @@ const Billing = () => {
         setTimeout(() => setStockWarning(''), 3000);
     }, []);
 
+    const runValidateCartStock = useCallback(async (overrideStoreId = null) => {
+        const targetStoreId = Number(overrideStoreId ?? selectedStoreId) || getActiveStoreId();
+        const storeLabel = stores.find(s => Number(s.id) === targetStoreId)?.name || `Store #${targetStoreId}`;
+        setStockValidation(prev => ({ ...prev, status: 'loading' }));
+        try {
+            const stockCheck = await validateCartStock(targetStoreId);
+            const shortages = stockCheck?.items?.filter(
+                i => i.in_stock === false || (i.available_stock != null && i.available_stock < i.quantity)
+            ) || [];
+            if (stockCheck && (stockCheck.has_insufficient_stock || stockCheck.valid === false || shortages.length > 0)) {
+                const desc = shortages.length > 0
+                    ? shortages.map(s => s.product_name || `Product #${s.product_id}`).join(', ')
+                    : 'one or more cart items';
+                const msg = `Insufficient stock in ${storeLabel} for: ${desc}. Please adjust quantities.`;
+                setStockValidation({ status: 'invalid', message: msg, shortages });
+                return { valid: false, message: msg, shortages };
+            }
+            const okMsg = `All cart items verified in stock (${storeLabel})`;
+            setStockValidation({ status: 'valid', message: okMsg, shortages: [] });
+            return { valid: true, message: okMsg, shortages: [] };
+        } catch (err) {
+            const errMsg = err?.message || 'Unable to validate stock with server';
+            setStockValidation({ status: 'error', message: errMsg, shortages: [] });
+            return { valid: null, message: errMsg, shortages: [] };
+        }
+    }, [selectedStoreId, stores]);
+
     // ── Hold & Recall (Parked Bills) State ─────────────────────────────────
     const [heldCarts, setHeldCarts] = useState([]);
     const [heldLoading, setHeldLoading] = useState(false);
     const [showHeldModal, setShowHeldModal] = useState(false);
 
-    // Load held carts on mount
+    // Load held carts on mount and when active store changes
     const loadHeldCarts = useCallback(async () => {
         setHeldLoading(true);
         try {
-            const data = await getHeldCarts();
+            const data = await getHeldCarts({ store_id: selectedStoreId });
             const list = Array.isArray(data) ? data : (data?.items || data?.data || []);
             setHeldCarts(list);
         } catch (_) {
@@ -264,7 +320,7 @@ const Billing = () => {
         } finally {
             setHeldLoading(false);
         }
-    }, []);
+    }, [selectedStoreId]);
 
     useEffect(() => {
         loadHeldCarts();
@@ -275,6 +331,7 @@ const Billing = () => {
         setApiError('');
         try {
             await holdCart({
+                store_id: selectedStoreId,
                 notes: `Parked at POS - Bill #${invoiceNo}`,
                 customer_name: customer.name.trim() || selectedCustomer?.name || 'Walk-in Customer',
                 customer_phone: customer.phone.trim() || selectedCustomer?.phone || null,
@@ -395,16 +452,120 @@ const Billing = () => {
     const [productsLoading, setProductsLoading] = useState(true);
     const [productsError, setProductsError] = useState(null);
 
+    // Fetch active backend stores + multi-store stock counts for Store selector dropdown
+    useEffect(() => {
+        let cancelled = false;
+        const fetchStores = async () => {
+            setStoresLoading(true);
+            try {
+                const [storesRes, allInvRes] = await Promise.allSettled([
+                    storeService.listStores({ include_inactive: false }).catch(() => getAvailableStoresForTransfers()),
+                    inventoryService.getAll().catch(() => listInventory().catch(() => [])),
+                ]);
+                if (cancelled) return;
+
+                let list = storesRes.status === 'fulfilled'
+                    ? extractArray(storesRes.value, ['stores'])
+                    : [];
+                if (list.length === 0) {
+                    const fallbackStores = await getAvailableStoresForTransfers().catch(() => []);
+                    if (cancelled) return;
+                    list = Array.isArray(fallbackStores) ? fallbackStores : [];
+                }
+
+                const storeMap = new Map();
+                list.forEach(s => {
+                    const rawId = s?.id ?? s?.store_id;
+                    const id = Number(rawId);
+                    if (s && Number.isFinite(id) && id > 0 && s.is_active !== false) {
+                        storeMap.set(id, {
+                            id,
+                            name: s.name || s.store_name || `Store #${id}`,
+                            is_main: Boolean(s.is_main),
+                        });
+                    }
+                });
+
+                // Count stocked products per store from /api/v1/inventory across all stores
+                const storeProductQty = {};
+                if (allInvRes.status === 'fulfilled') {
+                    const allRows = extractArray(allInvRes.value, ['inventory', 'records', 'stocks']);
+                    allRows.forEach(row => {
+                        const sid = Number(row?.store_id ?? row?.storeId ?? row?.store?.id);
+                        const pid = row?.product_id ?? row?.productId ?? row?.product?.id;
+                        if (!Number.isFinite(sid) || sid <= 0 || pid == null) return;
+                        if (!storeMap.has(sid)) {
+                            storeMap.set(sid, {
+                                id: sid,
+                                name: row?.store_name || row?.store?.name || `Store #${sid}`,
+                                is_main: false,
+                            });
+                        }
+                        if (!storeProductQty[sid]) storeProductQty[sid] = {};
+                        storeProductQty[sid][String(pid)] = (storeProductQty[sid][String(pid)] ?? 0) + getInventoryRowQty(row);
+                    });
+                }
+
+                const counts = {};
+                Object.entries(storeProductQty).forEach(([sid, pidMap]) => {
+                    counts[Number(sid)] = Object.values(pidMap).filter(q => q > 0).length;
+                });
+                setStoreStockCounts(counts);
+
+                const normalized = Array.from(storeMap.values());
+                setStores(normalized);
+                if (normalized.length > 0 && !userSelectedStoreRef.current) {
+                    setSelectedStoreId(prev => {
+                        const prevId = Number(prev);
+                        const hasPrev = normalized.some(s => s.id === prevId);
+                        if (hasPrev && (counts[prevId] || 0) > 0) return prevId;
+                        const stockedStore = normalized.find(s => (counts[s.id] || 0) > 0);
+                        if (stockedStore) return stockedStore.id;
+                        if (hasPrev) return prevId;
+                        const mainStore = normalized.find(s => s.is_main) || normalized[0];
+                        return mainStore.id;
+                    });
+                }
+            } catch (_) {
+                if (!cancelled) setStores([]);
+            } finally {
+                if (!cancelled) setStoresLoading(false);
+            }
+        };
+        fetchStores();
+        return () => { cancelled = true; };
+    }, []);
+
+    const selectedStoreName = useMemo(() => {
+        const matched = stores.find(s => Number(s.id) === Number(selectedStoreId));
+        return matched?.name || `Store #${selectedStoreId}`;
+    }, [stores, selectedStoreId]);
+
+    const handleStoreChange = useCallback((nextValue) => {
+        const nextId = Number(nextValue);
+        if (!Number.isFinite(nextId) || nextId <= 0 || nextId === Number(selectedStoreId)) return;
+        userSelectedStoreRef.current = true;
+        clearInventoryCache();
+        setSelectedStoreId(nextId);
+        setCart([]);
+        setServerCart(null);
+        setApiError('');
+        setStockWarning('');
+        setQtyLimitWarning('');
+        setStockValidation({ status: 'idle', message: '', shortages: [] });
+    }, [selectedStoreId]);
+
     const loadProducts = useCallback(async () => {
         lastCatalogFetchRef.current = Date.now();
         setProductsLoading(true);
         setProductsError(null);
         try {
-            // Fetch ALL backend product pages, categories, and store inventory in parallel
+            // Fetch ALL backend product pages, categories, and selected store inventory in parallel
+            const activeStoreId = Number(selectedStoreId) || getActiveStoreId();
             const [prodRes, catRes, invRes] = await Promise.allSettled([
                 productService.getAllPages(true),
                 productService.getCategories(),
-                inventoryService.getAll(),
+                listInventory({ store_id: activeStoreId }).catch(() => inventoryService.getAll()),
             ]);
 
             // Build dynamic categories state & lookup map (id -> name) from backend API
@@ -445,27 +606,44 @@ const Billing = () => {
             });
 
             // Build store inventory stock map (product_id -> summed quantity for active store)
-            const activeStoreId = getActiveStoreId();
             const inventoryMap = {};
-            if (invRes.status === 'fulfilled') {
-                const invBody = invRes.value?.data ?? invRes.value;
-                const invList = Array.isArray(invBody)
-                    ? invBody
-                    : Array.isArray(invBody?.items)
-                        ? invBody.items
-                        : Array.isArray(invBody?.data)
-                            ? invBody.data
-                            : [];
-                invList.forEach(row => {
-                    const pid = row?.product_id;
-                    const sid = row?.store_id;
+            const populateInventoryMap = (rows) => {
+                rows.forEach(row => {
+                    const pid = row?.product_id ?? row?.productId ?? row?.product?.id;
+                    const sid = row?.store_id ?? row?.storeId ?? row?.store?.id;
                     if (pid != null && (sid == null || Number(sid) === Number(activeStoreId))) {
-                        const qty = Number(row.quantity ?? row.stock ?? row.available_stock ?? 0);
-                        if (!isNaN(qty)) {
-                            inventoryMap[String(pid)] = (inventoryMap[String(pid)] ?? 0) + Math.max(0, qty);
-                        }
+                        const qty = getInventoryRowQty(row);
+                        inventoryMap[String(pid)] = (inventoryMap[String(pid)] ?? 0) + qty;
                     }
                 });
+            };
+
+            let invLoaded = invRes.status === 'fulfilled';
+            if (invLoaded) {
+                const invList = extractArray(invRes.value, ['inventory', 'records', 'stocks']);
+                populateInventoryMap(invList);
+            }
+
+            // Fallback: if ?store_id=... returned empty/0 stocked items, check full /inventory list for activeStoreId
+            if (Object.values(inventoryMap).filter(q => q > 0).length === 0) {
+                try {
+                    const allInv = await inventoryService.getAll();
+                    const allRows = extractArray(allInv, ['inventory', 'records', 'stocks']);
+                    const matchingRows = allRows.filter(row => {
+                        const sid = row?.store_id ?? row?.storeId ?? row?.store?.id;
+                        return sid != null && Number(sid) === Number(activeStoreId);
+                    });
+                    if (matchingRows.length > 0) {
+                        Object.keys(inventoryMap).forEach(k => delete inventoryMap[k]);
+                        populateInventoryMap(matchingRows);
+                        invLoaded = true;
+                    }
+                } catch (_) { }
+            }
+
+            const inStockForStore = Object.values(inventoryMap).filter(q => q > 0).length;
+            if (invLoaded) {
+                setStoreStockCounts(prev => ({ ...prev, [activeStoreId]: inStockForStore }));
             }
 
             // Extract products array safely across all backend response shapes
@@ -486,6 +664,27 @@ const Billing = () => {
                 }
             } else {
                 throw prodRes.reason || new Error('Failed to connect to backend product catalog');
+            }
+
+            // Ensure any product stocked in this store that wasn't in the paged product list is also fetched
+            const rawIdSet = new Set(rawList.map(p => String(p?.id)));
+            const missingStockedIds = Object.entries(inventoryMap)
+                .filter(([pid, qty]) => qty > 0 && !rawIdSet.has(String(pid)))
+                .map(([pid]) => Number(pid))
+                .filter(pid => Number.isFinite(pid) && pid > 0);
+            if (missingStockedIds.length > 0) {
+                const fetchedMissing = await Promise.allSettled(
+                    missingStockedIds.map(pid => productService.getById(pid))
+                );
+                fetchedMissing.forEach(res => {
+                    if (res.status === 'fulfilled' && res.value) {
+                        const prod = res.value?.data ?? res.value;
+                        if (prod && prod.id != null && !rawIdSet.has(String(prod.id))) {
+                            rawIdSet.add(String(prod.id));
+                            rawList = [...rawList, prod];
+                        }
+                    }
+                });
             }
 
             if (rawList && rawList.length > 0) {
@@ -512,9 +711,14 @@ const Billing = () => {
                     const gstVal = rawGst != null ? Number(rawGst) : 18;
                     const barcodeVal = p.barcode || p.barcode_number || p.barcodeNumber || p.sku || String(p.id);
 
-                    const hasStoreInv = Object.prototype.hasOwnProperty.call(inventoryMap, String(p.id));
-                    const stockVal = hasStoreInv ? inventoryMap[String(p.id)] : extractProductStock(p);
-                    const inStock = p.is_active === false ? false : (hasStoreInv ? stockVal > 0 : isProductInStock(p, stockVal));
+                    const prodKey = String(p.id ?? p.product_id ?? '');
+                    const hasStoreInv = prodKey !== '' && Object.prototype.hasOwnProperty.call(inventoryMap, prodKey);
+                    const stockVal = hasStoreInv
+                        ? inventoryMap[prodKey]
+                        : (invLoaded ? 0 : extractProductStock(p));
+                    const inStock = (hasStoreInv || invLoaded)
+                        ? stockVal > 0
+                        : (p.is_active === false ? false : isProductInStock(p, stockVal));
                     const finalStock = inStock ? Math.max(stockVal, 1) : stockVal;
                     const formattedName = formatSystematicProductName(p.name || p.title || p.product_name, p.id);
 
@@ -539,6 +743,13 @@ const Billing = () => {
                         status: inStock ? 'In Stock' : 'Out of Stock',
                     };
                 });
+                console.info('[Billing Stock]', {
+                    activeStoreId,
+                    invLoaded,
+                    inventoryMapInStock: inStockForStore,
+                    mappedTotal: mapped.length,
+                    mappedInStock: mapped.filter(m => m.isInStock).length,
+                });
                 setProducts(mapped);
             } else {
                 setProducts([]);
@@ -551,7 +762,7 @@ const Billing = () => {
         } finally {
             setProductsLoading(false);
         }
-    }, []);
+    }, [selectedStoreId]);
 
     useEffect(() => {
         loadProducts();
@@ -579,67 +790,127 @@ const Billing = () => {
         ];
     }, [categories]);
 
+    const stockSummary = useMemo(() => {
+        let inStock = 0;
+        let outOfStock = 0;
+        products.forEach(p => {
+            const avail = p.stock != null ? Number(p.stock) : MAX_QTY;
+            if (isProductOutOfStock(p) || avail <= 0) {
+                outOfStock += 1;
+            } else {
+                inStock += 1;
+            }
+        });
+        return { inStock, outOfStock };
+    }, [products]);
+
     const filteredProducts = useMemo(() => {
         const query = (searchQuery || '').trim().toLowerCase();
         const isAll = !selectedCategory || selectedCategory === 'all';
 
-        return products.filter(p => {
-            const catMatches = isAll || (p.category_id != null && Number(p.category_id) === Number(selectedCategory));
-            const nameMatches = p.name && p.name.toLowerCase().includes(query);
-            const barcodeMatches = p.barcode && String(p.barcode).toLowerCase().includes(query);
-            const skuMatches = p.sku && String(p.sku).toLowerCase().includes(query);
-            const idMatches = p.id && String(p.id).includes(query);
-            return catMatches && (!query || nameMatches || barcodeMatches || skuMatches || idMatches);
-        });
+        return products
+            .filter(p => {
+                const catMatches = isAll || (p.category_id != null && Number(p.category_id) === Number(selectedCategory));
+                const nameMatches = p.name && p.name.toLowerCase().includes(query);
+                const barcodeMatches = p.barcode && String(p.barcode).toLowerCase().includes(query);
+                const skuMatches = p.sku && String(p.sku).toLowerCase().includes(query);
+                const idMatches = p.id && String(p.id).includes(query);
+                return catMatches && (!query || nameMatches || barcodeMatches || skuMatches || idMatches);
+            })
+            .sort((a, b) => {
+                const aOut = isProductOutOfStock(a) || (a.stock != null && Number(a.stock) <= 0);
+                const bOut = isProductOutOfStock(b) || (b.stock != null && Number(b.stock) <= 0);
+                if (aOut === bOut) return 0;
+                return aOut ? 1 : -1;
+            });
     }, [products, selectedCategory, searchQuery]);
 
     const handleScanner = (e) => {
-        const val = e.target.value;
-        setScannerValue(val);
-        const trimmed = val.trim().toLowerCase();
-        if (!trimmed) return;
-        const product = products.find(p =>
-            String(p.barcode).toLowerCase() === trimmed ||
-            String(p.id).toLowerCase() === trimmed
-        );
-        if (product) {
-            addToCart(product);
-            setScannerValue('');
-            setLastScanned({ barcode: product.barcode, name: product.name, success: true });
-        }
+        setScannerValue(e.target.value);
     };
 
     const handleScanSubmit = async (codeToScan) => {
-        const val = (codeToScan !== undefined ? codeToScan : scannerValue).trim().toLowerCase();
-        if (!val) return;
+        const rawBarcode = String(codeToScan !== undefined ? codeToScan : scannerValue).trim();
+        if (!rawBarcode) return;
+        const val = rawBarcode.toLowerCase();
         setApiError('');
 
-        // 1. First attempt backend Swagger barcode scanning endpoint
+        // 1. Call backend POST /api/v1/billing/cart/scan first
         try {
-            const serverRes = await scanCartItem({ barcode: val, quantity: 1 });
-            if (serverRes?.items && serverRes.items.length > 0) {
-                syncCartWithServer(serverRes.items);
+            const serverRes = await scanCartItem({
+                barcode: rawBarcode,
+                quantity: 1,
+                store_id: selectedStoreId,
+            });
+            const serverItems = serverRes?.items || serverRes?.cart?.items || serverRes?.data?.items;
+            if (Array.isArray(serverItems) && serverItems.length > 0) {
+                syncCartWithServer(serverItems);
+                setServerCart(serverRes?.cart || serverRes);
                 setScannerValue('');
                 setManualBarcodeInput('');
-                const lastItem = serverRes.items[serverRes.items.length - 1];
-                setLastScanned({ barcode: val, name: lastItem?.product_name || val, success: true });
+                const matchedItem = serverItems.find(it =>
+                    String(it?.barcode || '').toLowerCase() === val
+                ) || serverItems[serverItems.length - 1];
+                setLastScanned({
+                    barcode: rawBarcode,
+                    name: matchedItem?.product_name || matchedItem?.name || rawBarcode,
+                    success: true,
+                });
                 return;
             }
-        } catch (_) { }
+            if (serverRes) {
+                try {
+                    const freshCart = await getCart(selectedStoreId);
+                    if (freshCart?.items && freshCart.items.length > 0) {
+                        syncCartWithServer(freshCart.items);
+                        setServerCart(freshCart);
+                    }
+                } catch (_) { }
+                setScannerValue('');
+                setManualBarcodeInput('');
+                setLastScanned({
+                    barcode: rawBarcode,
+                    name: serverRes?.product_name || serverRes?.name || rawBarcode,
+                    success: true,
+                });
+                return;
+            }
+        } catch (err) {
+            const status = err?.status ?? err?.response?.status;
+            // Surface backend business/validation errors (e.g., 400/409/422 out of stock or inactive)
+            if (status && status !== 404 && status !== 405 && status !== 501) {
+                setLastScanned({
+                    barcode: rawBarcode,
+                    error: err?.message || 'Unable to scan barcode into cart',
+                    success: false,
+                });
+                return;
+            }
+        }
 
-        // 2. Fallback to local catalog resolution
+        // 2. Fallback to local catalog resolution only when /billing/cart/scan is unavailable or 404
         const product = products.find(p =>
             String(p.barcode).toLowerCase() === val ||
+            String(p.sku || '').toLowerCase() === val ||
             String(p.id).toLowerCase() === val ||
             p.name.toLowerCase().includes(val)
         );
         if (product) {
+            const avail = product.stock != null ? Number(product.stock) : MAX_QTY;
+            if (isProductOutOfStock(product) || avail <= 0) {
+                setLastScanned({
+                    barcode: rawBarcode,
+                    error: `"${product.name}" is Out of Stock in ${selectedStoreName}`,
+                    success: false,
+                });
+                return;
+            }
             addToCart(product);
             setScannerValue('');
             setManualBarcodeInput('');
-            setLastScanned({ barcode: product.barcode, name: product.name, success: true });
+            setLastScanned({ barcode: product.barcode || rawBarcode, name: product.name, success: true });
         } else {
-            setLastScanned({ barcode: val, error: 'Product with this barcode not found in catalog', success: false });
+            setLastScanned({ barcode: rawBarcode, error: 'Product with this barcode not found in catalog', success: false });
         }
     };
 
@@ -651,13 +922,13 @@ const Billing = () => {
         }
     }, [lastScanned]);
 
-    // ── Fetch cart from server on mount ──────────────────────────────────────
+    // ── Fetch cart from server on mount and store switch ─────────────────────
     useEffect(() => {
         let cancelled = false;
         const fetchCart = async () => {
             setCartLoading(true);
             try {
-                const data = await getCart();
+                const data = await getCart(selectedStoreId);
                 if (cancelled) return;
                 setServerCart(data);
                 setOfflineMode(false);
@@ -681,8 +952,26 @@ const Billing = () => {
         fetchCart();
         return () => { cancelled = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [selectedStoreId]);
     // ────────────────────────────────────────────────────────────────────────
+
+    // ── Auto-validate server cart stock when cart items change or Current Order opens ──
+    const cartValidationKey = useMemo(
+        () => cart.map(i => `${i.id}:${i.qty}`).join(','),
+        [cart]
+    );
+
+    useEffect(() => {
+        if (cart.length === 0) {
+            setStockValidation({ status: 'idle', message: '', shortages: [] });
+            return;
+        }
+        if (cartLoading) return;
+        const timer = setTimeout(() => {
+            runValidateCartStock(selectedStoreId);
+        }, 450);
+        return () => clearTimeout(timer);
+    }, [cartValidationKey, cart.length, cartLoading, selectedStoreId, isOrderPanelOpen, runValidateCartStock]);
 
     const syncCartWithServer = useCallback((responseItems) => {
         // Only merge if server provides valid item list; never clear cart on empty array
@@ -770,6 +1059,7 @@ const Billing = () => {
                 quantity: currentQty + 1,
                 unit_price: product.price,
                 discount: product.discount || 0,
+                store_id: selectedStoreId,
             };
 
             let response;
@@ -795,7 +1085,7 @@ const Billing = () => {
         }
 
         setAddingItemId(null);
-    }, [cart, syncCartWithServer, showQtyLimitWarning, showStockWarning]);
+    }, [cart, selectedStoreId, syncCartWithServer, showQtyLimitWarning, showStockWarning]);
 
     const removeFromCart = useCallback(async (id) => {
         setApiError(''); // Clear error banner on cart modification
@@ -1114,7 +1404,7 @@ const Billing = () => {
         const custId = cust.id || cust.backendId;
         if (custId) {
             try {
-                await setCartCustomer({ customer_id: custId });
+                await setCartCustomer({ customer_id: custId, store_id: selectedStoreId });
             } catch (_) { }
             setLoyaltyLoading(true);
             try {
@@ -1232,8 +1522,9 @@ const Billing = () => {
         let remainingExtraDiscount = extraBillDiscount;
 
         // Prepare live backend InvoiceCreate payload
+        const activeBillingStoreId = Number(selectedStoreId) || getActiveStoreId();
         const invoicePayload = {
-            store_id: getActiveStoreId(),
+            store_id: activeBillingStoreId,
             customer_id: activeCustomerId,
             same_state: totals.sameState !== false,
             items: cart.map((item, idx) => {
@@ -1258,19 +1549,13 @@ const Billing = () => {
             payments: paymentSplits,
         };
 
-        // Pre-validate stock availability via Swagger stock validator
-        try {
-            const stockCheck = await validateCartStock();
-            if (stockCheck && (stockCheck.has_insufficient_stock || stockCheck.valid === false)) {
-                const shortages = stockCheck.items?.filter(i => !i.in_stock || (i.available_stock != null && i.available_stock < i.quantity)) || [];
-                if (shortages.length > 0) {
-                    const desc = shortages.map(s => s.product_name || `Product #${s.product_id}`).join(', ');
-                    setApiError(`Insufficient stock in Store for: ${desc}. Please adjust quantities.`);
-                    setSaleLoading(false);
-                    return;
-                }
-            }
-        } catch (_) { }
+        // Pre-validate stock availability via GET /api/v1/billing/cart/validate-stock
+        const stockResult = await runValidateCartStock(activeBillingStoreId);
+        if (stockResult.valid === false) {
+            setApiError(stockResult.message);
+            setSaleLoading(false);
+            return;
+        }
 
         let serverRes = null;
         try {
@@ -1487,14 +1772,15 @@ const Billing = () => {
     const handleReset = async () => {
         setApiError('');
         try {
-            await clearCart();
+            await clearCart(selectedStoreId);
         } catch (_) { }
         try {
-            await removeCartCustomer();
+            await removeCartCustomer(selectedStoreId);
         } catch (_) { }
         setCart([]);
         setServerCart(null);
         setOfflineMode(false);
+        setStockValidation({ status: 'idle', message: '', shortages: [] });
         setCustomer({ name: '', phone: '', gstin: '' });
         setSelectedCustomer(null);
         setCustomerLoyaltyPoints(0);
@@ -1749,11 +2035,62 @@ const Billing = () => {
                                 }}
                             >
                                 <span className="pos-status-dot" style={{ display: 'inline-block' }} />
-                                Active Terminal • {productsLoading ? 'Loading Catalog…' : `${products.length} Products Available`}
+                                Active Terminal • {selectedStoreName} • {productsLoading ? 'Loading Catalog…' : `${stockSummary.inStock} In Stock • ${stockSummary.outOfStock} Out of Stock`}
                             </div>
                         </div>
                     </div>
                     <div className="pos-search-row" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                        <div
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                height: 40,
+                                padding: '0 10px',
+                                borderRadius: 10,
+                                border: '1.5px solid #cbd5e1',
+                                background: '#ffffff',
+                                boxSizing: 'border-box',
+                                flexShrink: 0,
+                            }}
+                        >
+                            <BsShop size={14} color="#4f46e5" style={{ flexShrink: 0 }} />
+                            <select
+                                id="pos-store-dropdown"
+                                aria-label="Select store for billing"
+                                value={selectedStoreId}
+                                onChange={(e) => handleStoreChange(e.target.value)}
+                                disabled={storesLoading && stores.length === 0}
+                                style={{
+                                    border: 'none',
+                                    background: 'transparent',
+                                    color: '#0f172a',
+                                    fontSize: 13,
+                                    fontWeight: 600,
+                                    fontFamily: 'inherit',
+                                    cursor: 'pointer',
+                                    outline: 'none',
+                                    minWidth: 140,
+                                    maxWidth: 230,
+                                }}
+                            >
+                                {stores.length > 0 ? (
+                                    stores.map(store => {
+                                        const countKnown = Object.keys(storeStockCounts).length > 0;
+                                        const stockedQty = storeStockCounts[store.id] ?? 0;
+                                        return (
+                                            <option key={store.id} value={store.id}>
+                                                {countKnown ? `${store.name} (${stockedQty} in stock)` : store.name}
+                                            </option>
+                                        );
+                                    })
+                                ) : (
+                                    <option value={selectedStoreId}>
+                                        {storesLoading ? 'Loading stores…' : `Store #${selectedStoreId}`}
+                                    </option>
+                                )}
+                            </select>
+                        </div>
                         <select
                             id="pos-category-dropdown"
                             aria-label="Filter products by category"
@@ -1863,18 +2200,31 @@ const Billing = () => {
                                 </button>
                             )}
                         </div>
-                        <div className="pos-search-wrap pos-scanner-wrap">
-                            <BsUpcScan className="pos-search-icon" size={13} />
-                            <input
-                                ref={scanInputRef}
-                                type="text"
-                                className="pos-search-input"
-                                placeholder="Scan barcode"
-                                value={scannerValue}
-                                onChange={handleScanner}
-                                onKeyDown={e => e.key === 'Enter' && handleScanSubmit()}
-                            />
-                        </div>
+                        <button
+                            type="button"
+                            id="pos-scan-barcode-btn"
+                            onClick={() => setShowBarcodeModal(true)}
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                height: 40,
+                                padding: '0 14px',
+                                background: '#eef2ff',
+                                border: '1px solid #c7d2fe',
+                                color: '#4338ca',
+                                borderRadius: 10,
+                                fontSize: 13,
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                                boxSizing: 'border-box',
+                            }}
+                            title="Open Barcode Scanner & Product Barcodes"
+                        >
+                            <BsUpcScan size={14} />
+                            <span>Scan Barcode</span>
+                        </button>
                     </div>
 
                     {/* Scan Barcode Section feedback */}
@@ -2075,6 +2425,29 @@ const Billing = () => {
                                         )}
                                     </div>
                                     <div className="pos-product-actions-row">
+                                        <span style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 4,
+                                            fontSize: 9.5,
+                                            fontWeight: 700,
+                                            color: isOutOfStock ? '#ef4444' : '#059669',
+                                            background: isOutOfStock ? '#fef2f2' : '#ecfdf5',
+                                            border: `1px solid ${isOutOfStock ? '#fecaca' : '#a7f3d0'}`,
+                                            borderRadius: 6,
+                                            padding: '2px 6px',
+                                            whiteSpace: 'nowrap',
+                                            flexShrink: 0,
+                                        }}>
+                                            <span style={{
+                                                width: 5,
+                                                height: 5,
+                                                borderRadius: '50%',
+                                                background: isOutOfStock ? '#ef4444' : '#10b981',
+                                                display: 'inline-block',
+                                            }} />
+                                            {isOutOfStock ? 'Out of Stock' : `${availableStock} In Stock`}
+                                        </span>
                                         <div
                                             className="pos-card-qty-ctrl"
                                             onClick={(e) => e.stopPropagation()}
@@ -2359,29 +2732,74 @@ const Billing = () => {
                             </span>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                 {cart.length > 0 && (
-                                    <button
-                                        type="button"
-                                        onClick={handleHoldBill}
-                                        style={{
-                                            background: '#fef3c7',
-                                            border: '1px solid #fde68a',
-                                            fontSize: 11,
-                                            color: '#92400e',
-                                            fontWeight: 700,
-                                            cursor: 'pointer',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 4,
-                                            padding: '3px 8px',
-                                            borderRadius: 5
-                                        }}
-                                        title="Park / Hold this bill to attend next customer"
-                                    >
-                                        <BsPauseCircleFill size={11} color="#b45309" /> Hold Bill
-                                    </button>
+                                    <>
+                                        <button
+                                            type="button"
+                                            id="pos-validate-stock-btn"
+                                            onClick={() => runValidateCartStock(selectedStoreId)}
+                                            disabled={stockValidation.status === 'loading'}
+                                            style={{
+                                                background: stockValidation.status === 'valid' ? '#ecfdf5' : '#eef2ff',
+                                                border: `1px solid ${stockValidation.status === 'valid' ? '#a7f3d0' : '#c7d2fe'}`,
+                                                fontSize: 11,
+                                                color: stockValidation.status === 'valid' ? '#047857' : '#4338ca',
+                                                fontWeight: 700,
+                                                cursor: stockValidation.status === 'loading' ? 'wait' : 'pointer',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: 4,
+                                                padding: '3px 8px',
+                                                borderRadius: 5,
+                                                opacity: stockValidation.status === 'loading' ? 0.7 : 1,
+                                            }}
+                                            title="Validate cart stock via GET /api/v1/billing/cart/validate-stock"
+                                        >
+                                            <BsCheckCircleFill size={10} color={stockValidation.status === 'valid' ? '#059669' : '#4f46e5'} />
+                                            {stockValidation.status === 'loading' ? 'Checking…' : 'Validate Stock'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handleHoldBill}
+                                            style={{
+                                                background: '#fef3c7',
+                                                border: '1px solid #fde68a',
+                                                fontSize: 11,
+                                                color: '#92400e',
+                                                fontWeight: 700,
+                                                cursor: 'pointer',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: 4,
+                                                padding: '3px 8px',
+                                                borderRadius: 5
+                                            }}
+                                            title="Park / Hold this bill to attend next customer"
+                                        >
+                                            <BsPauseCircleFill size={11} color="#b45309" /> Hold Bill
+                                        </button>
+                                    </>
                                 )}
                             </div>
                         </div>
+
+                        {cart.length > 0 && stockValidation.status === 'invalid' && (
+                            <div style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 8,
+                                padding: '5px 10px',
+                                marginBottom: 8,
+                                borderRadius: 7,
+                                fontSize: 11,
+                                fontWeight: 600,
+                                background: '#fef2f2',
+                                color: '#991b1b',
+                                border: '1px solid #fecaca',
+                            }}>
+                                <span>{stockValidation.message}</span>
+                            </div>
+                        )}
 
                         {/* Cart items list */}
                         <div className="pos-cart-list custom-scrollbar">
@@ -3571,6 +3989,30 @@ const Billing = () => {
                         </div>
 
                         <div style={{ padding: '20px' }}>
+                            {lastScanned && (
+                                <div style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    padding: '8px 12px',
+                                    borderRadius: 8,
+                                    fontSize: 12,
+                                    fontWeight: 600,
+                                    background: lastScanned.success ? '#ecfdf5' : '#fef2f2',
+                                    color: lastScanned.success ? '#065f46' : '#991b1b',
+                                    border: `1px solid ${lastScanned.success ? '#a7f3d0' : '#fecaca'}`,
+                                    marginBottom: 14,
+                                }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                        <BsUpcScan size={13} />
+                                        {lastScanned.success ? (
+                                            <span>Scanned: <strong>{lastScanned.barcode}</strong> — {lastScanned.name} added to cart!</span>
+                                        ) : (
+                                            <span>Barcode <strong>"{lastScanned.barcode}"</strong>: {lastScanned.error}</span>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
                             {/* Manual scan input */}
                             <div style={{
                                 background: '#f8fafc', border: '1px solid #e2e8f0',
@@ -3694,8 +4136,7 @@ const Billing = () => {
                                             <button
                                                 type="button"
                                                 onClick={() => {
-                                                    addToCart(p);
-                                                    setLastScanned({ barcode: p.barcode, name: p.name, success: true });
+                                                    handleScanSubmit(p.barcode);
                                                 }}
                                                 style={{
                                                     width: '100%',

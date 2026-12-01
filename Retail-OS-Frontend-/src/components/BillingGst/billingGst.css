@@ -312,7 +312,9 @@
 .pos-shell .pos-product-actions-row {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
   width: 100%;
   min-width: 0;
   flex-shrink: 0;
@@ -325,6 +327,7 @@
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+  margin-left: auto;
   padding: 2px;
   border-radius: 9px;
   background: #f5f3ff;
@@ -333,8 +336,8 @@
 }
 
 .pos-shell .pos-card-qty-ctrl .pos-card-qty-btn {
-  width: 28px;
-  height: 27px;
+  width: 26px;
+  height: 26px;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;

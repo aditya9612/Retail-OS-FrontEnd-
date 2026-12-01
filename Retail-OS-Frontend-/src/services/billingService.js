@@ -39,7 +39,10 @@ export const handleApiError = (error) => {
     if (!message) {
         message = error?.message || 'An unexpected API error occurred.';
     }
-    throw new Error(message);
+    const wrapped = new Error(message);
+    wrapped.status = error?.response?.status;
+    wrapped.response = error?.response;
+    throw wrapped;
 };
 
 /**
