@@ -35,7 +35,6 @@ import {
     BsGraphUpArrow,
     BsPercent,
     BsCashStack,
-    BsTags,
     BsPrinterFill,
     BsX,
     BsCheckCircleFill,
@@ -51,7 +50,6 @@ import {
     getStores,
     getStoreSummary,
     getAnalyticsProducts,
-    getInventoryValuationBreakdown,
     getSales,
     buildDateFilterParams,
 } from '../../services/dashboard';
@@ -213,12 +211,6 @@ const getNiceAxisMax = (val, defaultMax = 1000) => {
 export const formatInteger = (val) => {
     if (val === null || val === undefined || isNaN(Number(val))) return '—';
     return Number(val).toLocaleString('en-IN');
-};
-
-const formatPercentage = (val) => {
-    if (val === null || val === undefined || isNaN(Number(val))) return '—';
-    const num = Number(val);
-    return `${num.toFixed(2)}%`;
 };
 
 const formatSyncTime = (date) => {
@@ -622,12 +614,8 @@ const Dashboard = () => {
 
     // ── Global & Dropdown Selectors ──
     const [stores, setStores] = useState([]);
-    const [storesSummary, setStoresSummary] = useState([]);
     const [selectedStore, setSelectedStore] = useState(''); // '' means All Stores
-    const [selectedStoreSummary, setSelectedStoreSummary] = useState(null);
     const [dateFilter, setDateFilter] = useState('this_year');
-    const [storePage, setStorePage] = useState(1);
-    const STORES_PER_PAGE = 5;
 
     // Automatically detect calendar year change (e.g. at midnight or simulated dates)
     const [calendarYear, setCalendarYear] = useState(() => new Date().getFullYear());
@@ -714,11 +702,6 @@ const Dashboard = () => {
             </span>
         );
     }, [showAmountTooltip, hideAmountTooltip]);
-
-    // ── Inventory Valuation Breakdown State ──
-    const [valuationData, setValuationData] = useState(null);
-    const [valuationError, setValuationError] = useState(null);
-    const [valuationActiveTab, setValuationActiveTab] = useState('categories'); // 'categories' | 'stores'
 
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
@@ -907,9 +890,6 @@ const Dashboard = () => {
                 analyticsProductsResult,
                 customerStatsResult,
                 salesReportResult,
-                tenantSummaryResult,
-                storeSummaryDetailResult,
-                valuationResult,
             ] = await Promise.allSettled([
                 getDashboardSummary(apiPeriod, storeFilter, targetYear),
                 getDashboardOverview(apiPeriod, storeFilter, targetYear),
@@ -941,11 +921,6 @@ const Dashboard = () => {
                     month: bounds.monthIndex !== undefined ? bounds.monthIndex + 1 : undefined,
                     store_id: storeFilter || undefined,
                 }),
-                // When filtering by a single store, fetch tenant summary in parallel to guarantee store-wise sales summary is never null
-                storeFilter ? getDashboardSummary(apiPeriod, null, targetYear) : Promise.resolve(null),
-                // Fetch store-specific summary from /api/v1/stores/{store_id}/summary for deep metrics verification
-                storeFilter ? getStoreSummary(storeFilter) : Promise.resolve(null),
-                getInventoryValuationBreakdown(storeFilter),
             ]);
 
             if (currentSeq !== reqSeqRef.current) return;
@@ -978,38 +953,9 @@ const Dashboard = () => {
                 ? salesReport.monthly_breakdown
                 : [];
 
-            // Extract fresh stores_summary: prefer direct summary, then tenant summary, then existing state
-            let freshStoresSummary = null;
-            if (summaryResult.status === 'fulfilled' && Array.isArray(summaryResult.value?.stores_summary) && summaryResult.value.stores_summary.length > 0) {
-                freshStoresSummary = summaryResult.value.stores_summary;
-            } else if (tenantSummaryResult && tenantSummaryResult.status === 'fulfilled' && Array.isArray(tenantSummaryResult.value?.stores_summary) && tenantSummaryResult.value.stores_summary.length > 0) {
-                freshStoresSummary = tenantSummaryResult.value.stores_summary;
-            }
-
-            if (freshStoresSummary) {
-                setStoresSummary(freshStoresSummary);
-                setStores((prevStores) => {
-                    const mergedMap = new Map();
-                    (prevStores || []).forEach((s) => {
-                        if (s?.id) mergedMap.set(String(s.id), s);
-                    });
-                    freshStoresSummary.forEach((s) => {
-                        const existing = mergedMap.get(String(s.store_id));
-                        mergedMap.set(String(s.store_id), {
-                            id: s.store_id,
-                            name: s.store_name || existing?.name || `Store #${s.store_id}`,
-                            is_active: s.is_active !== false,
-                            ...(existing || {}),
-                        });
-                    });
-                    return Array.from(mergedMap.values());
-                });
-            }
-
             // 1. Dashboard Summary
             if (summaryResult.status === 'fulfilled' && summaryResult.value) {
                 const val = summaryResult.value;
-                window.dispatchEvent(new CustomEvent('retail-os:dashboard-summary', { detail: val }));
 
                 // Authoritative Total Customer count from Customer Service
                 let authoritativeCustomers = parseMetric(val.total_customers);
@@ -1064,47 +1010,31 @@ const Dashboard = () => {
                     }
                 }
 
-                setSummary((prevSummary) => {
-                    const resolvedStoresSummary =
-                        freshStoresSummary ||
-                        (Array.isArray(prevSummary?.stores_summary) && prevSummary.stores_summary.length > 0
-                            ? prevSummary.stores_summary
-                            : (storesSummary.length > 0 ? storesSummary : []));
-
-                    return {
-                        mode: val.mode || 'all_stores',
-                        store_id: val.store_id ?? null,
-                        store_name: val.store_name ?? null,
-                        today_sales: finalTodaySales,
-                        monthly_sales: finalMonthlySales,
-                        total_customers: authoritativeCustomers,
-                        total_revenue: finalTotalRevenue,
-                        low_stock_products: parseMetric(val.low_stock_products),
-                        stores_summary: resolvedStoresSummary,
-                        total_sales: finalTotalSales,
-                        sales_target: parseMetric(val.sales_target),
-                        sales_achievement_percentage: parseMetric(val.sales_achievement_percentage),
-                        total_cost: finalTotalCost,
-                        cost_target: parseMetric(val.cost_target),
-                        cost_achievement_percentage: parseMetric(val.cost_achievement_percentage),
-                        products_sold: finalProductsSold,
-                        products_target: parseMetric(val.products_target),
-                        products_achievement_percentage: parseMetric(val.products_achievement_percentage),
-                        gross_profit: finalGrossProfit,
-                        gross_margin_percentage: finalGrossMargin,
-                        recent_transactions: Array.isArray(val.recent_transactions) ? val.recent_transactions : [],
-                    };
+                setSummary({
+                    mode: val.mode || 'all_stores',
+                    store_id: val.store_id ?? null,
+                    store_name: val.store_name ?? null,
+                    today_sales: finalTodaySales,
+                    monthly_sales: finalMonthlySales,
+                    total_customers: authoritativeCustomers,
+                    total_revenue: finalTotalRevenue,
+                    low_stock_products: parseMetric(val.low_stock_products),
+                    total_sales: finalTotalSales,
+                    sales_target: parseMetric(val.sales_target),
+                    sales_achievement_percentage: parseMetric(val.sales_achievement_percentage),
+                    total_cost: finalTotalCost,
+                    cost_target: parseMetric(val.cost_target),
+                    cost_achievement_percentage: parseMetric(val.cost_achievement_percentage),
+                    products_sold: finalProductsSold,
+                    products_target: parseMetric(val.products_target),
+                    products_achievement_percentage: parseMetric(val.products_achievement_percentage),
+                    gross_profit: finalGrossProfit,
+                    gross_margin_percentage: finalGrossMargin,
+                    recent_transactions: Array.isArray(val.recent_transactions) ? val.recent_transactions : [],
                 });
             } else {
                 hadError = true;
                 errorMsg = summaryResult.reason?.message || 'Failed to load dashboard summary';
-            }
-
-            // Store summary detail result from /api/v1/stores/{store_id}/summary
-            if (storeSummaryDetailResult && storeSummaryDetailResult.status === 'fulfilled' && storeSummaryDetailResult.value) {
-                setSelectedStoreSummary(storeSummaryDetailResult.value);
-            } else if (!storeFilter) {
-                setSelectedStoreSummary(null);
             }
 
             // 2. Sales Overview Chart
@@ -1268,18 +1198,6 @@ const Dashboard = () => {
             }
             setTransactions(txList);
 
-            // 6. Inventory Valuation Breakdown (Real Backend Integration)
-            if (valuationResult.status === 'fulfilled' && valuationResult.value) {
-                const rawVal = valuationResult.value;
-                const valObj = rawVal?.data ?? rawVal;
-                setValuationData(valObj);
-                setValuationError(null);
-            } else if (valuationResult.status === 'rejected') {
-                console.warn('Inventory Valuation Breakdown API notice:', valuationResult.reason);
-                setValuationError(valuationResult.reason?.message || 'Failed to load inventory valuation breakdown');
-                setValuationData(null);
-            }
-
             if (hadError && errorMsg) {
                 setError(errorMsg);
             } else {
@@ -1324,107 +1242,6 @@ const Dashboard = () => {
         const found = stores.find((s) => String(s.id) === String(selectedStore));
         return found ? found.name : `Store #${selectedStore}`;
     }, [selectedStore, stores]);
-
-    // Store list for Store-wise Sales Summary table
-    const effectiveStoresSummary = useMemo(() => {
-        if (Array.isArray(summary?.stores_summary) && summary.stores_summary.length > 0) {
-            return summary.stores_summary;
-        }
-        if (Array.isArray(storesSummary) && storesSummary.length > 0) {
-            return storesSummary;
-        }
-        return [];
-    }, [summary?.stores_summary, storesSummary]);
-
-    const totalStoreCount = effectiveStoresSummary.length;
-
-    // Calculate today's orders count from selectedStoreSummary or stores_summary if available
-    const todayOrdersCount = useMemo(() => {
-        if (selectedStore && selectedStoreSummary?.today_orders_count !== undefined && selectedStoreSummary?.today_orders_count !== null) {
-            return Number(selectedStoreSummary.today_orders_count);
-        }
-        if (!effectiveStoresSummary || effectiveStoresSummary.length === 0) {
-            return null;
-        }
-        if (!selectedStore) {
-            return effectiveStoresSummary.reduce((acc, curr) => acc + Number(curr.orders_count || 0), 0);
-        }
-        const current = effectiveStoresSummary.find((s) => String(s.store_id) === String(selectedStore));
-        return current ? Number(current.orders_count || 0) : null;
-    }, [selectedStore, effectiveStoresSummary, selectedStoreSummary]);
-
-    // Reset pagination when data count changes
-    useEffect(() => {
-        setStorePage(1);
-    }, [totalStoreCount]);
-
-    useEffect(() => {
-        setTxPage(1);
-    }, [transactions, selectedStore]);
-
-    const totalStorePages = Math.max(1, Math.ceil(totalStoreCount / STORES_PER_PAGE));
-    const paginatedStores = useMemo(() => {
-        const start = (storePage - 1) * STORES_PER_PAGE;
-        return effectiveStoresSummary.slice(start, start + STORES_PER_PAGE);
-    }, [effectiveStoresSummary, storePage]);
-
-    // ── Inventory Valuation Breakdown Data Extraction ──
-    const valuationSummary = useMemo(() => {
-        if (!valuationData) return null;
-        const s = valuationData.summary || {};
-        const totalItems = s.total_items ?? s.totalItems ?? s.item_count ?? s.items_count;
-        const totalQuantity = s.total_quantity ?? s.totalQuantity ?? s.quantity;
-        const totalCostValue = s.total_cost_value ?? s.totalCostValue ?? s.cost_value;
-        const totalRetailValue = s.total_retail_value ?? s.totalRetailValue ?? s.retail_value;
-        const grossProfit = s.potential_gross_profit ?? s.potentialGrossProfit ?? 
-            (totalRetailValue !== null && totalCostValue !== null ? Number(totalRetailValue) - Number(totalCostValue) : null);
-        const marginPct = s.potential_margin_percentage ?? s.potentialMarginPercentage ?? s.potential_margin_percent ??
-            (totalRetailValue && Number(totalRetailValue) > 0 && grossProfit !== null ? (Number(grossProfit) / Number(totalRetailValue)) * 100 : null);
-
-        return {
-            total_items: totalItems != null ? Number(totalItems) : null,
-            total_quantity: totalQuantity != null ? Number(totalQuantity) : null,
-            total_cost_value: totalCostValue != null ? Number(totalCostValue) : null,
-            total_retail_value: totalRetailValue != null ? Number(totalRetailValue) : null,
-            potential_gross_profit: grossProfit != null ? Number(grossProfit) : null,
-            potential_margin_percentage: marginPct != null ? Number(marginPct) : null,
-        };
-    }, [valuationData]);
-
-    const valuationStores = useMemo(() => {
-        if (!valuationData) return [];
-        const list = Array.isArray(valuationData.stores_breakdown)
-            ? valuationData.stores_breakdown
-            : Array.isArray(valuationData.stores)
-            ? valuationData.stores
-            : [];
-        return list;
-    }, [valuationData]);
-
-    const valuationCategories = useMemo(() => {
-        if (!valuationData) return [];
-        const list = Array.isArray(valuationData.categories_breakdown)
-            ? valuationData.categories_breakdown
-            : Array.isArray(valuationData.categories)
-            ? valuationData.categories
-            : [];
-        return list;
-    }, [valuationData]);
-
-    const getCategoryDisplayName = useCallback((cat) => {
-        const rawName = cat?.category_name ?? cat?.categoryName ?? cat?.name;
-        if (typeof rawName === 'string') {
-            const trimmed = rawName.trim();
-            if (trimmed && trimmed.toLowerCase() !== 'null' && trimmed.toLowerCase() !== 'undefined' && trimmed !== '—' && trimmed !== '-') {
-                return trimmed;
-            }
-        }
-        const catId = cat?.category_id ?? cat?.categoryId ?? cat?.id;
-        if (catId !== null && catId !== undefined && Number(catId) > 0) {
-            return `Category #${catId}`;
-        }
-        return 'Uncategorized';
-    }, []);
 
     // Financial Metrics Calculation
     const financialMetrics = useMemo(() => {
@@ -2624,499 +2441,7 @@ const Dashboard = () => {
                 </div>
             </section>
 
-            {/* ── Store-wise Sales Summary ── */}
-            {totalStoreCount > 0 && (
-                <section className="dashboard-section store-summary-section" aria-label="Store Summary">
-                    <div className="dashboard-card">
-                        <div className="dashboard-card-header">
-                            <div className="card-title-group">
-                                <div className="card-header-icon green">
-                                    <BsShop />
-                                </div>
-                                <div>
-                                    <h3 className="card-title">Store-wise Sales Summary</h3>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="dashboard-table-wrap">
-                            <table className="dashboard-table store-summary-table">
-                                <thead>
-                                    <tr>
-                                        <th className="col-store">Store</th>
-                                        <th className="col-today-sales">Today's Sales</th>
-                                        <th className="col-monthly-sales">Monthly Sales</th>
-                                        <th className="col-orders">Orders</th>
-                                        <th className="col-low-stock">Low Stock</th>
-                                        <th className="col-status">Status</th>
-                                        <th className="col-action">Action</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {paginatedStores.map((st) => {
-                                        const storeName = st.store_name || stores.find(s => String(s.id) === String(st.store_id))?.name || (st.store_id ? `Store #${st.store_id}` : '—');
-                                        const isSelected = String(selectedStore) === String(st.store_id);
-                                        return (
-                                            <tr key={st.store_id} style={isSelected ? { background: '#f8fafc' } : {}}>
-                                                <td className="col-store" style={{ fontWeight: 600 }}>{storeName}</td>
-                                                <td className="col-today-sales" style={{ fontWeight: 600 }}>{formatCurrency(st.today_sales)}</td>
-                                                <td className="col-monthly-sales" style={{ fontWeight: 600 }}>{formatCurrency(st.monthly_sales)}</td>
-                                                <td className="col-orders">{formatInteger(st.orders_count)}</td>
-                                                <td className="col-low-stock">
-                                                    {st.low_stock_count > 0 ? (
-                                                        <span style={{ color: '#ef4444', fontWeight: 700 }}>{st.low_stock_count}</span>
-                                                    ) : (
-                                                        <span style={{ color: '#10b981' }}>0</span>
-                                                    )}
-                                                </td>
-                                                <td className="col-status">
-                                                    <span className={`status-pill ${st.is_active !== false ? 'completed' : 'cancelled'}`}>
-                                                        {st.is_active !== false ? 'Active' : 'Inactive'}
-                                                    </span>
-                                                </td>
-                                                <td className="col-action" style={{ verticalAlign: 'middle' }}>
-                                                    <button
-                                                        type="button"
-                                                        className="adm-btn-secondary"
-                                                        style={{
-                                                            padding: '6px 8px',
-                                                            borderRadius: 6,
-                                                            border: isSelected ? '1.5px solid #6366f1' : '1px solid #e5e7eb',
-                                                            background: isSelected ? '#eef2ff' : '#ffffff',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease'
-                                                        }}
-                                                        onClick={() => setSelectedStore(prev => String(prev) === String(st.store_id) ? '' : String(st.store_id))}
-                                                        title={isSelected ? `Currently viewing ${storeName} (click to clear filter)` : `View metrics for ${storeName}`}
-                                                        aria-label={isSelected ? `Currently viewing ${storeName}. Click to reset to all stores.` : `View dashboard for ${storeName}`}
-                                                        aria-pressed={isSelected}
-                                                    >
-                                                        <BsEye size={14} color={isSelected ? '#4f46e5' : '#6366f1'} />
-                                                    </button>
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        </div>
-
-                        {totalStoreCount > 0 && (
-                            <div className="dashboard-pagination">
-                                <span className="dashboard-pagination-info">
-                                    Showing {(storePage - 1) * STORES_PER_PAGE + 1}–{Math.min(storePage * STORES_PER_PAGE, totalStoreCount)} of {totalStoreCount}
-                                    &nbsp;|&nbsp; Page {storePage} of {totalStorePages}
-                                </span>
-                                <div className="dashboard-pagination-controls">
-                                    <button
-                                        type="button"
-                                        className="adm-btn-secondary dashboard-pagination-nav-btn"
-                                        style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: storePage === 1 ? 'not-allowed' : 'pointer' }}
-                                        disabled={storePage === 1}
-                                        onClick={() => setStorePage((p) => p - 1)}
-                                    >
-                                        <BsChevronLeft size={12} />
-                                    </button>
-                                    {Array.from({ length: totalStorePages }, (_, i) => i + 1).map((n) => (
-                                        <button
-                                            key={n}
-                                            type="button"
-                                            className={`dashboard-pagination-num-btn ${n === storePage ? 'active' : ''}`}
-                                            onClick={() => setStorePage(n)}
-                                            style={{
-                                                width: 30,
-                                                height: 30,
-                                                borderRadius: 6,
-                                                border: `1.5px solid ${n === storePage ? '#6366f1' : '#e5e7eb'}`,
-                                                background: n === storePage ? '#eef2ff' : '#fff',
-                                                color: n === storePage ? '#6366f1' : '#6b7280',
-                                                fontSize: 12,
-                                                fontWeight: 600,
-                                                cursor: 'pointer',
-                                            }}
-                                        >
-                                            {n}
-                                        </button>
-                                    ))}
-                                    <button
-                                        type="button"
-                                        className="adm-btn-secondary dashboard-pagination-nav-btn"
-                                        style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: storePage === totalStorePages ? 'not-allowed' : 'pointer' }}
-                                        disabled={storePage === totalStorePages}
-                                        onClick={() => setStorePage((p) => p + 1)}
-                                    >
-                                        <BsChevronRight size={12} />
-                                    </button>
-                                </div>
-                            </div>
-                        )}
-                    </div>
-                </section>
-            )}
-
-            {/* ── Inventory Valuation & Breakdown Section ── */}
-            <section className="dashboard-section inventory-valuation-section" aria-label="Inventory Valuation Breakdown">
-                <div className="dashboard-card valuation-card">
-                    {/* Header */}
-                    <div className="dashboard-card-header valuation-card-header">
-                        <div className="card-title-group">
-                            <div className="card-header-icon indigo">
-                                <BsBoxSeam />
-                            </div>
-                            <div>
-                                <div className="valuation-title-row">
-                                    <h3 className="card-title">Inventory Valuation Breakdown</h3>
-                                    <span className="valuation-live-pill">
-                                        <BsShop style={{ marginRight: 5 }} />
-                                        {selectedStoreLabel}
-                                    </span>
-                                </div>
-                                <p className="card-subtitle">
-                                    {selectedStore
-                                        ? `Real-time asset valuation, stock quantity, cost basis, and category breakdown for ${selectedStoreLabel}`
-                                        : 'Consolidated asset valuation, potential margins, store distribution, and category breakdown across all inventory'}
-                                </p>
-                            </div>
-                        </div>
-
-                        {/* View Tabs: Categories vs Stores */}
-                        <div className="valuation-tab-group" role="tablist">
-                            <button
-                                type="button"
-                                className={`valuation-tab-btn ${valuationActiveTab === 'categories' ? 'active' : ''}`}
-                                onClick={() => setValuationActiveTab('categories')}
-                                role="tab"
-                                aria-selected={valuationActiveTab === 'categories'}
-                            >
-                                <BsTags style={{ marginRight: 6 }} />
-                                Category Breakdown
-                                {valuationCategories.length > 0 && (
-                                    <span className="valuation-tab-count">{valuationCategories.length}</span>
-                                )}
-                            </button>
-                            <button
-                                type="button"
-                                className={`valuation-tab-btn ${valuationActiveTab === 'stores' ? 'active' : ''}`}
-                                onClick={() => setValuationActiveTab('stores')}
-                                role="tab"
-                                aria-selected={valuationActiveTab === 'stores'}
-                            >
-                                <BsShop style={{ marginRight: 6 }} />
-                                Store Breakdown
-                                {valuationStores.length > 0 && (
-                                    <span className="valuation-tab-count">{valuationStores.length}</span>
-                                )}
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Valuation Summary 6 Cards Grid */}
-                    <div className="valuation-summary-grid">
-                        {/* 1. Total Items */}
-                        <div className="val-stat-card">
-                            <div className="val-stat-icon blue">
-                                <BsBoxSeam />
-                            </div>
-                            <div className="val-stat-content">
-                                <span className="val-stat-label">Total Items</span>
-                                <span className="val-stat-value">
-                                    {loading ? <span className="skeleton-line sm" /> : formatInteger(valuationSummary?.total_items)}
-                                </span>
-                                <span className="val-stat-hint">Catalog product lines</span>
-                            </div>
-                        </div>
-
-                        {/* 2. Total Quantity */}
-                        <div className="val-stat-card">
-                            <div className="val-stat-icon teal">
-                                <BsBox />
-                            </div>
-                            <div className="val-stat-content">
-                                <span className="val-stat-label">Total Quantity</span>
-                                <span className="val-stat-value">
-                                    {loading ? <span className="skeleton-line sm" /> : formatInteger(valuationSummary?.total_quantity)}
-                                </span>
-                                <span className="val-stat-hint">Total physical units in stock</span>
-                            </div>
-                        </div>
-
-                        {/* 3. Total Cost Value */}
-                        <div className="val-stat-card">
-                            <div className="val-stat-icon indigo">
-                                <BsCashStack />
-                            </div>
-                            <div className="val-stat-content">
-                                <div className="val-stat-label-row">
-                                    <span className="val-stat-label">Total Cost Value</span>
-                                    <span className="val-badge cost">Cost Basis</span>
-                                </div>
-                                <span className="val-stat-value cost">
-                                    {loading ? <span className="skeleton-line sm" /> : formatCurrency(valuationSummary?.total_cost_value)}
-                                </span>
-                                <span className="val-stat-hint">Purchased cost valuation</span>
-                            </div>
-                        </div>
-
-                        {/* 4. Total Retail Value */}
-                        <div className="val-stat-card">
-                            <div className="val-stat-icon purple">
-                                <BsTagFill />
-                            </div>
-                            <div className="val-stat-content">
-                                <div className="val-stat-label-row">
-                                    <span className="val-stat-label">Total Retail Value</span>
-                                    <span className="val-badge retail">Retail Price</span>
-                                </div>
-                                <span className="val-stat-value retail">
-                                    {loading ? <span className="skeleton-line sm" /> : formatCurrency(valuationSummary?.total_retail_value)}
-                                </span>
-                                <span className="val-stat-hint">Expected retail revenue</span>
-                            </div>
-                        </div>
-
-                        {/* 5. Potential Gross Profit */}
-                        <div className="val-stat-card">
-                            <div className="val-stat-icon green">
-                                <BsGraphUpArrow />
-                            </div>
-                            <div className="val-stat-content">
-                                <div className="val-stat-label-row">
-                                    <span className="val-stat-label">Potential Gross Profit</span>
-                                    <span className="val-badge profit">Profit</span>
-                                </div>
-                                <span className="val-stat-value profit">
-                                    {loading ? <span className="skeleton-line sm" /> : formatCurrency(valuationSummary?.potential_gross_profit)}
-                                </span>
-                                <span className="val-stat-hint">Retail value − cost basis</span>
-                            </div>
-                        </div>
-
-                        {/* 6. Potential Margin Percentage */}
-                        <div className="val-stat-card">
-                            <div className="val-stat-icon amber">
-                                <BsPercent />
-                            </div>
-                            <div className="val-stat-content">
-                                <div className="val-stat-label-row">
-                                    <span className="val-stat-label">Potential Margin</span>
-                                    <span className="val-badge margin">Margin</span>
-                                </div>
-                                <span className="val-stat-value margin">
-                                    {loading ? <span className="skeleton-line sm" /> : formatPercentage(valuationSummary?.potential_margin_percentage)}
-                                </span>
-                                <span className="val-stat-hint">Gross profit ÷ retail value</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Notice if Valuation API had an issue */}
-                    {valuationError && !valuationSummary && (
-                        <div className="valuation-error-notice">
-                            <BsExclamationCircleFill style={{ marginRight: 8, color: '#f59e0b', flexShrink: 0 }} />
-                            <span>{valuationError}</span>
-                        </div>
-                    )}
-
-                    {/* Breakdown Tables Container */}
-                    <div className="valuation-tables-container">
-                        {/* TAB 1: CATEGORY-WISE BREAKDOWN */}
-                        {valuationActiveTab === 'categories' && (
-                            <div className="valuation-table-view">
-                                <div className="valuation-table-subhead">
-                                    <div className="valuation-subhead-info">
-                                        <h4 className="valuation-subhead-title">Category-wise Valuation Breakdown</h4>
-                                        <p className="valuation-subhead-desc">
-                                            Inventory assets, quantity, and valuation distributed by product category
-                                        </p>
-                                    </div>
-                                    <Link to="/inventory" className="card-view-all">
-                                        Open Inventory
-                                    </Link>
-                                </div>
-
-                                <div className="dashboard-table-wrap">
-                                    <table className="dashboard-table valuation-table">
-                                        <thead>
-                                            <tr>
-                                                <th>Category Name</th>
-                                                <th style={{ textAlign: 'center' }}>Item Count</th>
-                                                <th style={{ textAlign: 'center' }}>Total Quantity</th>
-                                                <th style={{ textAlign: 'right' }}>Total Cost Value</th>
-                                                <th style={{ textAlign: 'right' }}>Total Retail Value</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {loading ? (
-                                                Array.from({ length: 4 }).map((_, i) => (
-                                                    <tr key={`val-cat-skel-${i}`}>
-                                                        <td><span className="skeleton-line md" /></td>
-                                                        <td style={{ textAlign: 'center' }}><span className="skeleton-line sm" /></td>
-                                                        <td style={{ textAlign: 'center' }}><span className="skeleton-line sm" /></td>
-                                                        <td style={{ textAlign: 'right' }}><span className="skeleton-line sm" /></td>
-                                                        <td style={{ textAlign: 'right' }}><span className="skeleton-line sm" /></td>
-                                                    </tr>
-                                                ))
-                                            ) : valuationCategories.length === 0 ? (
-                                                <tr>
-                                                    <td colSpan={5} className="valuation-empty-cell">
-                                                        No category breakdown data available for the selected store.
-                                                    </td>
-                                                </tr>
-                                            ) : (
-                                                valuationCategories.map((cat, idx) => {
-                                                    const displayName = getCategoryDisplayName(cat);
-                                                    const isUncategorized = displayName === 'Uncategorized';
-                                                    const catId = cat.category_id ?? cat.categoryId ?? cat.id;
-
-                                                    return (
-                                                        <tr key={catId ?? `cat-${idx}`}>
-                                                            <td>
-                                                                <div className="val-cat-name-cell">
-                                                                    <span className={`valuation-cat-badge ${isUncategorized ? 'uncategorized' : ''}`}>
-                                                                        {displayName}
-                                                                    </span>
-                                                                    {catId && !isUncategorized && (
-                                                                        <span className="val-cat-id">ID: #{catId}</span>
-                                                                    )}
-                                                                </div>
-                                                            </td>
-                                                            <td style={{ textAlign: 'center', fontWeight: 600 }}>
-                                                                {formatInteger(cat.item_count ?? cat.itemCount ?? cat.total_items)}
-                                                            </td>
-                                                            <td style={{ textAlign: 'center', fontWeight: 600 }}>
-                                                                {formatInteger(cat.total_quantity ?? cat.totalQuantity)}
-                                                            </td>
-                                                            <td style={{ textAlign: 'right', fontWeight: 600, color: '#334155' }}>
-                                                                {formatCurrency(cat.total_cost_value ?? cat.totalCostValue)}
-                                                            </td>
-                                                            <td style={{ textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
-                                                                {formatCurrency(cat.total_retail_value ?? cat.totalRetailValue)}
-                                                            </td>
-                                                        </tr>
-                                                    );
-                                                })
-                                            )}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* TAB 2: STORE-WISE BREAKDOWN */}
-                        {valuationActiveTab === 'stores' && (
-                            <div className="valuation-table-view">
-                                <div className="valuation-table-subhead">
-                                    <div className="valuation-subhead-info">
-                                        <h4 className="valuation-subhead-title">Store-wise Valuation Breakdown</h4>
-                                        <p className="valuation-subhead-desc">
-                                            Asset value, quantities, and potential margins across individual retail stores
-                                        </p>
-                                    </div>
-                                    <Link to="/stores" className="card-view-all">
-                                        Manage Stores
-                                    </Link>
-                                </div>
-
-                                <div className="dashboard-table-wrap">
-                                    <table className="dashboard-table valuation-table">
-                                        <thead>
-                                            <tr>
-                                                <th>Store Name</th>
-                                                <th style={{ textAlign: 'center' }}>Item Count</th>
-                                                <th style={{ textAlign: 'center' }}>Total Quantity</th>
-                                                <th style={{ textAlign: 'right' }}>Total Cost Value</th>
-                                                <th style={{ textAlign: 'right' }}>Total Retail Value</th>
-                                                <th style={{ textAlign: 'right' }}>Potential Gross Profit</th>
-                                                <th style={{ textAlign: 'center' }}>Potential Margin %</th>
-                                                <th style={{ textAlign: 'right' }}>Action</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {loading ? (
-                                                Array.from({ length: 3 }).map((_, i) => (
-                                                    <tr key={`val-st-skel-${i}`}>
-                                                        <td><span className="skeleton-line md" /></td>
-                                                        <td style={{ textAlign: 'center' }}><span className="skeleton-line sm" /></td>
-                                                        <td style={{ textAlign: 'center' }}><span className="skeleton-line sm" /></td>
-                                                        <td style={{ textAlign: 'right' }}><span className="skeleton-line sm" /></td>
-                                                        <td style={{ textAlign: 'right' }}><span className="skeleton-line sm" /></td>
-                                                        <td style={{ textAlign: 'right' }}><span className="skeleton-line sm" /></td>
-                                                        <td style={{ textAlign: 'center' }}><span className="skeleton-line sm" /></td>
-                                                        <td style={{ textAlign: 'right' }}><span className="skeleton-line sm" /></td>
-                                                    </tr>
-                                                ))
-                                            ) : valuationStores.length === 0 ? (
-                                                <tr>
-                                                    <td colSpan={8} className="valuation-empty-cell">
-                                                        No store breakdown data available for the selected store.
-                                                    </td>
-                                                </tr>
-                                            ) : (
-                                                valuationStores.map((st, idx) => {
-                                                    const stName = st.store_name ?? st.storeName ?? (st.store_id ? `Store #${st.store_id}` : 'Store');
-                                                    const isCurrentlyFiltered = String(selectedStore) === String(st.store_id);
-
-                                                    return (
-                                                        <tr key={st.store_id ?? `st-${idx}`}>
-                                                            <td style={{ fontWeight: 600 }}>
-                                                                <div className="val-store-name-cell">
-                                                                    <span>{stName}</span>
-                                                                    {st.store_id && (
-                                                                        <span className="val-store-id-tag">#{st.store_id}</span>
-                                                                    )}
-                                                                </div>
-                                                            </td>
-                                                            <td style={{ textAlign: 'center', fontWeight: 600 }}>
-                                                                {formatInteger(st.item_count ?? st.itemCount ?? st.total_items)}
-                                                            </td>
-                                                            <td style={{ textAlign: 'center', fontWeight: 600 }}>
-                                                                {formatInteger(st.total_quantity ?? st.totalQuantity)}
-                                                            </td>
-                                                            <td style={{ textAlign: 'right', fontWeight: 600, color: '#334155' }}>
-                                                                {formatCurrency(st.total_cost_value ?? st.totalCostValue)}
-                                                            </td>
-                                                            <td style={{ textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
-                                                                {formatCurrency(st.total_retail_value ?? st.totalRetailValue)}
-                                                            </td>
-                                                            <td style={{ textAlign: 'right', fontWeight: 700, color: '#059669' }}>
-                                                                {formatCurrency(st.potential_gross_profit ?? st.potentialGrossProfit)}
-                                                            </td>
-                                                            <td style={{ textAlign: 'center' }}>
-                                                                <span className="val-margin-pill">
-                                                                    {formatPercentage(st.potential_margin_percentage ?? st.potentialMarginPercentage ?? st.potential_margin_percent)}
-                                                                </span>
-                                                            </td>
-                                                            <td style={{ textAlign: 'right' }}>
-                                                                {isCurrentlyFiltered ? (
-                                                                    <span className="val-current-store-tag">Active Filter</span>
-                                                                ) : (
-                                                                    <button
-                                                                        type="button"
-                                                                        className="store-filter-btn"
-                                                                        onClick={() => setSelectedStore(String(st.store_id))}
-                                                                        title={`Filter dashboard for ${stName}`}
-                                                                    >
-                                                                        Filter Store
-                                                                    </button>
-                                                                )}
-                                                            </td>
-                                                        </tr>
-                                                    );
-                                                })
-                                            )}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-                        )}
-                    </div>
-                </div>
-            </section>
-
-            {/* ── Recent Transactions ── */}
+            {/* ── Recent Transactions (Full-Width Section Replacing Store-wise Sales Summary) ── */}
             <section className="dashboard-section recent-tx-fullwidth-section" aria-label="Recent Transactions">
                 <div className="dashboard-card">
                     <div className="dashboard-card-header">
