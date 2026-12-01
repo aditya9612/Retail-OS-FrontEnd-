@@ -37,7 +37,16 @@ import {
     BsShieldCheck,
     BsShieldX
 } from 'react-icons/bs';
-import { INDIAN_STATES, getCitiesForState, isKnownCity, findCanonicalCityName, getDistrictsForState, getGstStateCodes } from '../../utils/indiaLocationData';
+import {
+    INDIAN_STATES,
+    getCitiesForState,
+    isKnownCity,
+    findCanonicalCityName,
+    getDistrictsForState,
+    isKnownDistrict,
+    findCanonicalDistrictName,
+    getGstStateCodes
+} from '../../utils/indiaLocationData';
 import SearchableSelect from '../../components/Common/SearchableSelect';
 
 // Backend TargetType enum options (Requirements 27 & 28)
@@ -233,13 +242,30 @@ const Stores = () => {
     // Dynamic verified districts list for the currently selected state
     const availableDistricts = useMemo(() => {
         if (!storeFormData.state) return [];
-        const baseList = getDistrictsForState(storeFormData.state);
-        // Requirement 3: Do not overwrite existing district values if they are not present in the new dataset
-        if (storeFormData.district && !baseList.includes(storeFormData.district)) {
-            return [storeFormData.district, ...baseList];
-        }
-        return baseList;
-    }, [storeFormData.state, storeFormData.district]);
+        return getDistrictsForState(storeFormData.state);
+    }, [storeFormData.state]);
+
+    const closeStoreModal = () => {
+        setShowStoreModal(false);
+        setEditingStore(null);
+        setIsCustomCity(false);
+        setCustomCityName('');
+        setStoreFormData({
+            name: '',
+            code: '',
+            phone: '',
+            email: '',
+            address: '',
+            district: '',
+            city: '',
+            state: '',
+            pincode: '',
+            gstin: '',
+            is_warehouse: false,
+            is_main: false,
+        });
+        setStoreFormErrors({});
+    };
 
     const openCreateStore = () => {
         setEditingStore(null);
@@ -253,7 +279,7 @@ const Stores = () => {
             address: '',
             district: '',
             city: '',
-            state: 'Maharashtra',
+            state: '',
             pincode: '',
             gstin: '',
             is_warehouse: false,
@@ -524,7 +550,9 @@ const Stores = () => {
         // 8. District Validation (Optional, but if selected must correspond to selected state)
         if (storeFormData.district && storeFormData.district.trim()) {
             const cleanDistrict = storeFormData.district.trim();
-            if (availableDistricts.length > 0 && !availableDistricts.includes(cleanDistrict)) {
+            if (!cleanState) {
+                errors.district = 'Please select a state first';
+            } else if (!isKnownDistrict(cleanState, cleanDistrict)) {
                 errors.district = 'Selected district does not belong to the chosen state';
             }
         }
@@ -593,11 +621,16 @@ const Stores = () => {
                 ? (customCityName?.trim() || null)
                 : (storeFormData.city && storeFormData.city !== 'Other' ? storeFormData.city.trim() : null);
 
+            const cleanDistrict = storeFormData.district?.trim();
+            const canonicalDistrict = cleanDistrict
+                ? (findCanonicalDistrictName(storeFormData.state, cleanDistrict) || cleanDistrict)
+                : null;
+
             const trimmedPayload = {
                 name: storeFormData.name.trim(),
                 code: storeFormData.code?.trim()?.toUpperCase() || null,
                 address: storeFormData.address?.trim() || null,
-                district: storeFormData.district?.trim() || null,
+                district: canonicalDistrict,
                 city: effectiveCity,
                 state: storeFormData.state || null,
                 pincode: storeFormData.pincode?.trim() || null,
@@ -620,7 +653,7 @@ const Stores = () => {
                 const created = await storeService.createStore(createPayload);
                 showSuccess(`Store "${created.name}" created successfully!`);
             }
-            setShowStoreModal(false);
+            closeStoreModal();
             fetchStores();
         } catch (err) {
             console.error('Save Store Error:', err);
@@ -914,16 +947,30 @@ const Stores = () => {
         status: 'active',
     });
 
+    const closeTargetModal = () => {
+        setShowCreateModal(false);
+        setEditingTarget(null);
+        setErrorMsg('');
+        setTargetFormData({
+            store_id: '',
+            target_type: 'Sales',
+            target_value: '',
+            period: 'monthly',
+            start_date: new Date().toISOString().slice(0, 10),
+            end_date: new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().slice(0, 10),
+            status: 'active',
+        });
+    };
+
     const openCreateTarget = () => {
         setEditingTarget(null);
-        const defaultStoreId = stores.length > 0 ? stores[0].id : '';
         const todayStr = new Date().toISOString().slice(0, 10);
         const endOfMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().slice(0, 10);
 
         setTargetFormData({
-            store_id: defaultStoreId,
+            store_id: '',
             target_type: 'Sales',
-            target_value: 100000,
+            target_value: '',
             period: 'monthly',
             start_date: todayStr,
             end_date: endOfMonth,
@@ -979,6 +1026,18 @@ const Stores = () => {
             return;
         }
 
+        if (!targetFormData.store_id) {
+            setErrorMsg('Please select a target store.');
+            setTargetLoading(false);
+            return;
+        }
+
+        if (targetFormData.target_value === '' || isNaN(Number(targetFormData.target_value)) || Number(targetFormData.target_value) <= 0) {
+            setErrorMsg('Target value must be greater than zero.');
+            setTargetLoading(false);
+            return;
+        }
+
         const startISO = `${startDateOnly}T00:00:00`;
         const endISO = `${endDateOnly}T23:59:59`;
 
@@ -1009,7 +1068,7 @@ const Stores = () => {
                 const created = await storeTargetService.createTarget(createPayload);
                 showSuccess(`Store Target for "${created.target_type || targetFormData.target_type}" created successfully!`);
             }
-            setShowCreateModal(false);
+            closeTargetModal();
             fetchTargets();
         } catch (err) {
             console.error('Save Target Error:', err);
@@ -2619,7 +2678,7 @@ const Stores = () => {
                             </div>
                             <button
                                 type="button"
-                                onClick={() => setShowStoreModal(false)}
+                                onClick={closeStoreModal}
                                 style={{
                                     background: 'none', border: 'none', cursor: 'pointer',
                                     color: '#94a3b8', display: 'flex', alignItems: 'center',
@@ -2997,7 +3056,7 @@ const Stores = () => {
                             }}>
                                 <button
                                     type="button"
-                                    onClick={() => setShowStoreModal(false)}
+                                    onClick={closeStoreModal}
                                     style={{
                                         height: 40, padding: '0 20px', borderRadius: 8,
                                         border: '1px solid #cbd5e1', background: '#fff',
@@ -3367,7 +3426,7 @@ const Stores = () => {
                                 </div>
                             </div>
                             <button
-                                onClick={() => setShowCreateModal(false)}
+                                onClick={closeTargetModal}
                                 style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', display: 'flex', padding: 4 }}
                             >
                                 <BsX size={22} />
@@ -3531,7 +3590,7 @@ const Stores = () => {
                             }}>
                                 <button
                                     type="button"
-                                    onClick={() => setShowCreateModal(false)}
+                                    onClick={closeTargetModal}
                                     style={{
                                         padding: '9px 16px', borderRadius: 8,
                                         border: '1px solid #cbd5e1', background: '#fff',

@@ -13,7 +13,6 @@ import {
     Tooltip,
     CartesianGrid,
     Cell,
-    LabelList,
 } from 'recharts';
 import {
     BsShop,
@@ -51,10 +50,12 @@ import {
     getStores,
     getStoreSummary,
     getAnalyticsProducts,
+    getSales,
     buildDateFilterParams,
 } from '../../services/dashboard';
 import { getOrders, getOrderById } from '../../services/orderService';
 import { getInvoices, getInvoiceById, getInvoiceByOrderId } from '../../services/invoiceService';
+import { getSalesReport } from '../../services/reportService';
 import './dashboard.css';
 
 /* ==========================================================================
@@ -62,14 +63,9 @@ import './dashboard.css';
    ========================================================================== */
 
 const PERIOD_LABELS = {
-    today: 'Today',
-    yesterday: 'Yesterday',
-    this_week: 'This Week',
     this_year: 'This Year',
     this_month: 'This Month',
     last_month: 'Last Month',
-    last_year: 'Last Year',
-    custom: 'Custom Range',
 };
 
 const CALENDAR_MONTHS = [
@@ -161,6 +157,29 @@ export const formatExactCurrency = (val) => {
     });
 };
 
+export const formatShortIndianCurrency = (val) => {
+    if (val === null || val === undefined || isNaN(Number(val))) return '—';
+    const num = Number(val);
+    if (num === 0) return '₹0';
+    const abs = Math.abs(num);
+    const sign = num < 0 ? '-' : '';
+    const trimDecimals = (n) => Number(n.toFixed(2)).toString();
+
+    if (abs >= 10000000) {
+        return `${sign}₹${trimDecimals(abs / 10000000)}Cr`;
+    }
+    if (abs >= 100000) {
+        return `${sign}₹${trimDecimals(abs / 100000)}L`;
+    }
+    if (abs >= 1000) {
+        return `${sign}₹${trimDecimals(abs / 1000)}K`;
+    }
+    const formattedSmall = Number(abs.toFixed(2)).toLocaleString('en-IN', {
+        maximumFractionDigits: 2,
+    });
+    return `${sign}₹${formattedSmall}`;
+};
+
 export const formatExactNumber = (val) => {
     if (val === null || val === undefined || isNaN(Number(val))) return '0';
     return Number(val).toLocaleString('en-IN');
@@ -220,6 +239,30 @@ const getStatusClass = (status) => {
         return 'status-info';
     }
     return 'status-default';
+};
+
+const getPaymentStatusClass = (status) => {
+    if (!status) return 'payment-default';
+    const s = String(status).toLowerCase().trim().replace(/[_-]+/g, ' ');
+    if (['paid', 'completed', 'settled', 'success'].includes(s)) {
+        return 'payment-paid';
+    }
+    if (['pending', 'unpaid', 'due', 'awaiting payment', 'initiated'].includes(s)) {
+        return 'payment-pending';
+    }
+    if (['failed', 'declined', 'rejected', 'error'].includes(s)) {
+        return 'payment-failed';
+    }
+    if (['partially paid', 'partial', 'partial paid'].includes(s)) {
+        return 'payment-partially-paid';
+    }
+    if (['refunded', 'partially refunded', 'returned'].includes(s)) {
+        return 'payment-refunded';
+    }
+    if (['cancelled', 'canceled', 'void', 'voided'].includes(s)) {
+        return 'payment-cancelled';
+    }
+    return 'payment-default';
 };
 
 const parseTransactionStatuses = (ord) => {
@@ -349,12 +392,16 @@ const parseCalendarDay = (val) => {
     return null;
 };
 
-const CURRENT_CALENDAR_YEAR = new Date().getFullYear();
+export const getCurrentCalendarYear = () => new Date().getFullYear();
 
-const getMonthMeta = (periodType, yearVal = CURRENT_CALENDAR_YEAR) => {
-    const now = new Date();
+export const getMonthMeta = (periodType, yearVal, refDate = new Date()) => {
+    const now = refDate instanceof Date ? refDate : new Date();
+    const currentYear = now.getFullYear();
+    const refYear = Number(yearVal) || currentYear;
+    const currentMonthIdx = now.getMonth();
+
     if (periodType === 'last_month') {
-        const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+        const lastMonthDate = new Date(refYear, currentMonthIdx - 1, 1);
         const y = lastMonthDate.getFullYear();
         const mIdx = lastMonthDate.getMonth();
         const days = new Date(y, mIdx + 1, 0).getDate();
@@ -368,16 +415,29 @@ const getMonthMeta = (periodType, yearVal = CURRENT_CALENDAR_YEAR) => {
         };
     }
 
-    const y = yearVal || now.getFullYear();
-    const mIdx = now.getMonth();
-    const days = new Date(y, mIdx + 1, 0).getDate();
+    if (periodType === 'this_month') {
+        const y = refYear;
+        const mIdx = currentMonthIdx;
+        const days = new Date(y, mIdx + 1, 0).getDate();
+        return {
+            year: y,
+            monthIndex: mIdx,
+            short: CALENDAR_MONTHS[mIdx].short,
+            full: CALENDAR_MONTHS[mIdx].full,
+            daysInMonth: days,
+            label: `${CALENDAR_MONTHS[mIdx].full} ${y}`,
+        };
+    }
+
+    // Default: 'this_year'
+    const y = refYear;
     return {
         year: y,
-        monthIndex: mIdx,
-        short: CALENDAR_MONTHS[mIdx].short,
-        full: CALENDAR_MONTHS[mIdx].full,
-        daysInMonth: days,
-        label: `${CALENDAR_MONTHS[mIdx].full} ${y}`,
+        monthIndex: 0,
+        short: 'Year',
+        full: `Year ${y}`,
+        daysInMonth: 365,
+        label: `${y}`,
     };
 };
 
@@ -388,104 +448,161 @@ const getMilestoneTicks = (daysInMonth) => {
     return ticks;
 };
 
-const getDateFilterBounds = (filterKey, customStart, customEnd) => {
-    const today = new Date();
+export const getDateFilterBounds = (filterKey, yearVal, refDate = new Date()) => {
+    const today = refDate instanceof Date ? refDate : new Date();
+    const currentYear = today.getFullYear();
     const pad = (n) => String(n).padStart(2, '0');
     const toYMD = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-    if (filterKey === 'today') {
-        const ymd = toYMD(today);
-        return {
-            startDate: ymd,
-            endDate: ymd,
-            backendPeriod: 'this_month',
-            year: today.getFullYear(),
-            label: 'Today',
-            chartPeriod: 'this_month',
-        };
-    }
-    if (filterKey === 'yesterday') {
-        const yest = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-        const ymd = toYMD(yest);
-        return {
-            startDate: ymd,
-            endDate: ymd,
-            backendPeriod: 'this_month',
-            year: yest.getFullYear(),
-            label: 'Yesterday',
-            chartPeriod: 'this_month',
-        };
-    }
-    if (filterKey === 'this_week') {
-        const dayOfWeek = today.getDay();
-        const diffToMonday = (dayOfWeek === 0 ? -6 : 1) - dayOfWeek;
-        const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() + diffToMonday);
-        return {
-            startDate: toYMD(monday),
-            endDate: toYMD(today),
-            backendPeriod: 'this_month',
-            year: today.getFullYear(),
-            label: 'This Week',
-            chartPeriod: 'this_month',
-        };
-    }
+    const refYear = Number(yearVal) || currentYear;
+    const currentMonth = today.getMonth();
+
     if (filterKey === 'this_month') {
-        const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-        const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+        const firstDay = new Date(refYear, currentMonth, 1);
+        const lastDay = new Date(refYear, currentMonth + 1, 0);
+        const monthName = CALENDAR_MONTHS[currentMonth].full;
         return {
             startDate: toYMD(firstDay),
             endDate: toYMD(lastDay),
             backendPeriod: 'this_month',
-            year: today.getFullYear(),
-            label: 'This Month',
+            year: refYear,
+            monthIndex: currentMonth,
+            label: `${monthName} ${refYear}`,
             chartPeriod: 'this_month',
         };
     }
+
     if (filterKey === 'last_month') {
-        const firstDay = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-        const lastDay = new Date(today.getFullYear(), today.getMonth(), 0);
+        const firstDay = new Date(refYear, currentMonth - 1, 1);
+        const lastDay = new Date(refYear, currentMonth, 0);
+        const lmYear = firstDay.getFullYear();
+        const lmMonthIdx = firstDay.getMonth();
+        const monthName = CALENDAR_MONTHS[lmMonthIdx].full;
         return {
             startDate: toYMD(firstDay),
             endDate: toYMD(lastDay),
             backendPeriod: 'last_month',
-            year: firstDay.getFullYear(),
-            label: 'Last Month',
+            year: lmYear,
+            monthIndex: lmMonthIdx,
+            label: `${monthName} ${lmYear}`,
             chartPeriod: 'last_month',
         };
     }
-    if (filterKey === 'this_year') {
-        const firstDay = new Date(today.getFullYear(), 0, 1);
-        const lastDay = new Date(today.getFullYear(), 11, 31);
-        return {
-            startDate: toYMD(firstDay),
-            endDate: toYMD(lastDay),
-            backendPeriod: 'this_year',
-            year: today.getFullYear(),
-            label: 'This Year',
-            chartPeriod: 'this_year',
-        };
-    }
-    if (filterKey === 'custom') {
-        const s = customStart || toYMD(new Date(today.getFullYear(), today.getMonth(), 1));
-        const e = customEnd || toYMD(today);
-        return {
-            startDate: s,
-            endDate: e,
-            backendPeriod: 'this_year',
-            year: today.getFullYear(),
-            label: `${s} to ${e}`,
-            chartPeriod: 'this_year',
-        };
-    }
 
+    // Default: 'this_year'
+    const firstDay = new Date(refYear, 0, 1);
+    const lastDay = new Date(refYear, 11, 31);
     return {
-        startDate: toYMD(new Date(today.getFullYear(), 0, 1)),
-        endDate: toYMD(today),
+        startDate: toYMD(firstDay),
+        endDate: toYMD(lastDay),
         backendPeriod: 'this_year',
-        year: today.getFullYear(),
-        label: 'This Year',
+        year: refYear,
+        monthIndex: undefined,
+        label: refYear === currentYear ? 'This Year' : `Year ${refYear}`,
         chartPeriod: 'this_year',
     };
+};
+
+export const extractYearFromValue = (val) => {
+    if (!val) return null;
+    if (typeof val === 'number') {
+        if (val >= 1970 && val <= 3000) return val;
+        const d = new Date(val > 1e11 ? val : val * 1000);
+        if (!isNaN(d.getTime())) {
+            const y = d.getFullYear();
+            if (y >= 1970 && y <= 3000) return y;
+        }
+        return null;
+    }
+    if (typeof val === 'string') {
+        const str = val.trim();
+        if (!str) return null;
+        if (/^\d{4}$/.test(str)) {
+            const y = parseInt(str, 10);
+            if (y >= 1970 && y <= 3000) return y;
+        }
+        const isoMatch = str.match(/^(\d{4})[-\/]/);
+        if (isoMatch) {
+            const y = parseInt(isoMatch[1], 10);
+            if (y >= 1970 && y <= 3000) return y;
+        }
+        const d = new Date(str);
+        if (!isNaN(d.getTime())) {
+            const y = d.getFullYear();
+            if (y >= 1970 && y <= 3000) return y;
+        }
+    }
+    return null;
+};
+
+/**
+ * Dynamically computes available years for the Dashboard Year dropdown:
+ * - Automatically includes the current year from new Date().getFullYear().
+ * - In 2027 shows 2027 as latest year; in 2028 shows 2028 as latest year.
+ * - Generates previous years dynamically based on the earliest year available in backend records.
+ * - Never hardcodes a fixed year array or permanent minimum (such as 2020).
+ * - Preserves user-selected historical year.
+ */
+export const computeAvailableYears = (
+    currentSystemYear = new Date().getFullYear(),
+    backendItems = [],
+    selectedYear = null
+) => {
+    const currentYear = Number(currentSystemYear) || new Date().getFullYear();
+    const foundBackendYears = new Set();
+
+    const scan = (item) => {
+        if (!item) return;
+        if (typeof item === 'number' || typeof item === 'string') {
+            const yr = extractYearFromValue(item);
+            if (yr) foundBackendYears.add(yr);
+            return;
+        }
+        if (typeof item === 'object') {
+            const directYr = extractYearFromValue(item.year || item.sales_year || item.fiscal_year);
+            if (directYr) foundBackendYears.add(directYr);
+
+            const dateKeys = [
+                'created_at', 'order_date', 'date', 'invoice_date',
+                'updated_at', 'timestamp', 'bill_date', 'sale_date',
+                'start_date', 'end_date', 'expense_date',
+            ];
+            for (const k of dateKeys) {
+                if (item[k]) {
+                    const yr = extractYearFromValue(item[k]);
+                    if (yr) foundBackendYears.add(yr);
+                }
+            }
+        }
+    };
+
+    (backendItems || []).forEach(scan);
+
+    let minBackendYear = currentYear;
+    let maxBackendYear = currentYear;
+
+    if (foundBackendYears.size > 0) {
+        minBackendYear = Math.min(...foundBackendYears);
+        maxBackendYear = Math.max(...foundBackendYears);
+    }
+
+    let latestYear = Math.max(currentYear, maxBackendYear);
+    let earliestYear = Math.min(currentYear, minBackendYear);
+
+    if (selectedYear) {
+        const sy = Number(selectedYear);
+        if (!isNaN(sy) && sy >= 1970 && sy <= 3000) {
+            if (sy > latestYear) latestYear = sy;
+            if (sy < earliestYear) earliestYear = sy;
+        }
+    }
+
+    const yearsList = [];
+    for (let y = latestYear; y >= earliestYear; y--) {
+        yearsList.push(y);
+    }
+
+    return yearsList.length > 0 ? yearsList : [currentYear];
 };
 
 /* ==========================================================================
@@ -499,14 +616,34 @@ const Dashboard = () => {
     const [stores, setStores] = useState([]);
     const [selectedStore, setSelectedStore] = useState(''); // '' means All Stores
     const [dateFilter, setDateFilter] = useState('this_year');
-    const [customStartDate, setCustomStartDate] = useState('');
-    const [customEndDate, setCustomEndDate] = useState('');
+
+    // Automatically detect calendar year change (e.g. at midnight or simulated dates)
+    const [calendarYear, setCalendarYear] = useState(() => new Date().getFullYear());
+
+    useEffect(() => {
+        const syncCurrentYear = () => {
+            const liveYear = new Date().getFullYear();
+            setCalendarYear((prevYear) => {
+                if (prevYear !== liveYear) {
+                    setSelectedYear((prevSelected) => (prevSelected === prevYear ? liveYear : prevSelected));
+                    return liveYear;
+                }
+                return prevYear;
+            });
+        };
+        const timer = setInterval(syncCurrentYear, 30000);
+        window.addEventListener('focus', syncCurrentYear);
+        return () => {
+            clearInterval(timer);
+            window.removeEventListener('focus', syncCurrentYear);
+        };
+    }, []);
 
     // Internal chart periods driven by the common date filter
     const [period, setPeriod] = useState('this_year');
     const [overviewChartPeriod, setOverviewChartPeriod] = useState('this_year');
     const [revCostChartPeriod, setRevCostChartPeriod] = useState('this_year');
-    const [selectedYear, setSelectedYear] = useState(CURRENT_CALENDAR_YEAR);
+    const [selectedYear, setSelectedYear] = useState(() => new Date().getFullYear());
 
     // ── Metric Drilldown Modal State ──
     const [activeMetricModal, setActiveMetricModal] = useState(null); // 'cost' | 'profit' | 'margin' | null
@@ -528,9 +665,43 @@ const Dashboard = () => {
     const [transactions, setTransactions] = useState([]);
     const [historicalRecords, setHistoricalRecords] = useState([]);
 
-    // ── Recent Transactions Pagination State ──
+    // ── Recent Transactions Pagination & Amount Tooltip State ──
     const [txPage, setTxPage] = useState(1);
     const [txPageSize, setTxPageSize] = useState(10); // 10, 20, 50, 100
+    const [amountTooltip, setAmountTooltip] = useState(null);
+
+    const showAmountTooltip = useCallback((e, text) => {
+        const rect = e?.currentTarget?.getBoundingClientRect?.();
+        if (!rect) return;
+        setAmountTooltip({
+            text,
+            top: rect.top - 8,
+            left: rect.left + rect.width / 2,
+        });
+    }, []);
+
+    const hideAmountTooltip = useCallback(() => {
+        setAmountTooltip(null);
+    }, []);
+
+    const renderShortAmountTrigger = useCallback((val, className = 'tx-amount-trigger') => {
+        const shortVal = formatShortIndianCurrency(val);
+        const exactVal = formatExactCurrency(val);
+        return (
+            <span
+                className={className}
+                tabIndex={0}
+                title={exactVal}
+                aria-label={`${shortVal} (${exactVal})`}
+                onMouseEnter={(e) => showAmountTooltip(e, exactVal)}
+                onMouseLeave={hideAmountTooltip}
+                onFocus={(e) => showAmountTooltip(e, exactVal)}
+                onBlur={hideAmountTooltip}
+            >
+                {shortVal}
+            </span>
+        );
+    }, [showAmountTooltip, hideAmountTooltip]);
 
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
@@ -539,87 +710,42 @@ const Dashboard = () => {
 
     const reqSeqRef = useRef(0);
     const isRefreshingRef = useRef(false);
+    const [selectedKpiChart, setSelectedKpiChart] = useState(null); // null | 'sales' | 'revenue'
+    const salesChartRef = useRef(null);
+    const revCostChartRef = useRef(null);
 
-    // Computed date boundaries for common filter
-    const activeDateBounds = useMemo(() => {
-        return getDateFilterBounds(dateFilter, customStartDate, customEndDate);
-    }, [dateFilter, customStartDate, customEndDate]);
-
-    // Available years from historical records & transactions
-    const availableYears = useMemo(() => {
-        const currentYear = new Date().getFullYear();
-        const yearsSet = new Set();
-        yearsSet.add(currentYear);
-
-        if (selectedYear) {
-            const sy = Number(selectedYear);
-            if (!isNaN(sy) && sy >= 1970 && sy <= 3000) {
-                yearsSet.add(sy);
+    const handleKpiChartSelect = useCallback((kpiKey) => {
+        const next = selectedKpiChart === kpiKey ? null : kpiKey;
+        setSelectedKpiChart(next);
+        if (next) {
+            const targetEl = next === 'sales' ? salesChartRef.current : revCostChartRef.current;
+            if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+                const runScroll = () => targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+                    window.requestAnimationFrame(runScroll);
+                } else {
+                    runScroll();
+                }
             }
         }
+    }, [selectedKpiChart]);
 
-        const extractYear = (val) => {
-            if (!val) return null;
-            if (typeof val === 'number') {
-                if (val >= 1970 && val <= 3000) return val;
-                const d = new Date(val > 1e11 ? val : val * 1000);
-                if (!isNaN(d.getTime())) {
-                    const y = d.getFullYear();
-                    if (y >= 1970 && y <= 3000) return y;
-                }
-                return null;
-            }
-            if (typeof val === 'string') {
-                const str = val.trim();
-                if (!str) return null;
-                if (/^\d{4}$/.test(str)) {
-                    const y = parseInt(str, 10);
-                    if (y >= 1970 && y <= 3000) return y;
-                }
-                const isoMatch = str.match(/^(\d{4})[-\/]/);
-                if (isoMatch) {
-                    const y = parseInt(isoMatch[1], 10);
-                    if (y >= 1970 && y <= 3000) return y;
-                }
-                const d = new Date(str);
-                if (!isNaN(d.getTime())) {
-                    const y = d.getFullYear();
-                    if (y >= 1970 && y <= 3000) return y;
-                }
-            }
-            return null;
-        };
+    // Computed date boundaries for common filter and selected year
+    const activeDateBounds = useMemo(() => {
+        return getDateFilterBounds(dateFilter, selectedYear);
+    }, [dateFilter, selectedYear]);
 
-        const scanItem = (item) => {
-            if (!item) return;
-            if (typeof item === 'number' || typeof item === 'string') {
-                const yr = extractYear(item);
-                if (yr) yearsSet.add(yr);
-                return;
-            }
-            if (typeof item === 'object') {
-                const directYr = extractYear(item.year || item.sales_year || item.fiscal_year);
-                if (directYr) yearsSet.add(directYr);
-
-                const dateKeys = [
-                    'created_at', 'order_date', 'date', 'invoice_date',
-                    'updated_at', 'timestamp', 'bill_date', 'sale_date',
-                ];
-                for (const k of dateKeys) {
-                    if (item[k]) {
-                        const yr = extractYear(item[k]);
-                        if (yr) yearsSet.add(yr);
-                    }
-                }
-            }
-        };
-
-        (transactions || []).forEach(scanItem);
-        (historicalRecords || []).forEach(scanItem);
-
-        const result = Array.from(yearsSet).sort((a, b) => b - a);
-        return result.length > 0 ? result : [currentYear];
-    }, [transactions, historicalRecords, selectedYear]);
+    // Available years dynamically populated from backend records and current year
+    const availableYears = useMemo(() => {
+        const allItems = [
+            ...(historicalRecords || []),
+            ...(transactions || []),
+            ...(overviewData || []),
+            ...(yearlyOverviewData || []),
+            ...(stores || []),
+        ];
+        return computeAvailableYears(calendarYear, allItems, selectedYear);
+    }, [calendarYear, historicalRecords, transactions, overviewData, yearlyOverviewData, stores, selectedYear]);
 
     // Close modals on Escape key
     useEffect(() => {
@@ -663,14 +789,15 @@ const Dashboard = () => {
         return () => { mounted = false; };
     }, []);
 
-    // Load Historical Records
+    // Load Historical Records (Orders, Invoices, Sales) across oldest and newest pages
     useEffect(() => {
         let mounted = true;
         const fetchHistoricalData = async () => {
             try {
-                const [ordersRes, invoicesRes] = await Promise.allSettled([
+                const [ordersRes, invoicesRes, salesRes] = await Promise.allSettled([
                     getOrders({ page: 1, page_size: 100 }),
                     getInvoices({ page: 1, limit: 100 }),
+                    getSales({ page: 1, page_size: 100 }),
                 ]);
                 if (!mounted) return;
                 const records = [];
@@ -679,13 +806,43 @@ const Dashboard = () => {
                         ? ordersRes.value
                         : (ordersRes.value?.items || ordersRes.value?.data || []);
                     records.push(...list);
+
+                    // If more than 1 page exists, fetch oldest page to capture earliest historical records
+                    const totalPages = Number(ordersRes.value?.total_pages || 1);
+                    if (totalPages > 1) {
+                        try {
+                            const oldestOrders = await getOrders({ page: totalPages, page_size: 100 });
+                            const oldestList = Array.isArray(oldestOrders)
+                                ? oldestOrders
+                                : (oldestOrders?.items || oldestOrders?.data || []);
+                            records.push(...oldestList);
+                        } catch (_) {}
+                    }
                 }
                 if (invoicesRes.status === 'fulfilled' && invoicesRes.value) {
                     const list = Array.isArray(invoicesRes.value)
                         ? invoicesRes.value
                         : (invoicesRes.value?.items || invoicesRes.value?.data || []);
                     records.push(...list);
+
+                    const totalPages = Number(invoicesRes.value?.total_pages || 1);
+                    if (totalPages > 1) {
+                        try {
+                            const oldestInvoices = await getInvoices({ page: totalPages, limit: 100 });
+                            const oldestList = Array.isArray(oldestInvoices)
+                                ? oldestInvoices
+                                : (oldestInvoices?.items || oldestInvoices?.data || []);
+                            records.push(...oldestList);
+                        } catch (_) {}
+                    }
                 }
+                if (salesRes.status === 'fulfilled' && salesRes.value) {
+                    const list = Array.isArray(salesRes.value)
+                        ? salesRes.value
+                        : (salesRes.value?.items || salesRes.value?.data || []);
+                    records.push(...list);
+                }
+
                 if (records.length > 0) {
                     setHistoricalRecords((prev) => {
                         const existingIds = new Set(prev.map(p => p.id || p.order_id || p.order_number || p.invoice_number));
@@ -702,7 +859,7 @@ const Dashboard = () => {
     }, []);
 
     // ── Fetch All Dashboard Data ──
-    const fetchAllDashboardData = useCallback(async (storeIdVal, filterKey, customStart, customEnd, isSilent = false) => {
+    const fetchAllDashboardData = useCallback(async (storeIdVal, filterKey, yearVal, isSilent = false) => {
         if (isRefreshingRef.current) return;
         isRefreshingRef.current = true;
 
@@ -712,15 +869,15 @@ const Dashboard = () => {
         setError(null);
 
         const storeFilter = storeIdVal ? Number(storeIdVal) : null;
-        const bounds = getDateFilterBounds(filterKey, customStart, customEnd);
+        const currentYear = new Date().getFullYear();
+        const targetYear = Number(yearVal) || currentYear;
+        const bounds = getDateFilterBounds(filterKey, targetYear);
         const apiPeriod = bounds.backendPeriod;
-        const targetYear = bounds.year;
 
         // Synchronize internal chart periods with the common date filter
         setPeriod(apiPeriod);
         setOverviewChartPeriod(bounds.chartPeriod);
         setRevCostChartPeriod(bounds.chartPeriod);
-        setSelectedYear(targetYear);
 
         try {
             const [
@@ -732,6 +889,7 @@ const Dashboard = () => {
                 ordersResult,
                 analyticsProductsResult,
                 customerStatsResult,
+                salesReportResult,
             ] = await Promise.allSettled([
                 getDashboardSummary(apiPeriod, storeFilter, targetYear),
                 getDashboardOverview(apiPeriod, storeFilter, targetYear),
@@ -757,12 +915,43 @@ const Dashboard = () => {
                     ...buildDateFilterParams(apiPeriod, targetYear),
                 }),
                 getCustomerStats().catch(() => null),
+                getSalesReport({
+                    period: apiPeriod === 'this_year' ? 'yearly' : 'monthly',
+                    year: targetYear,
+                    month: bounds.monthIndex !== undefined ? bounds.monthIndex + 1 : undefined,
+                    store_id: storeFilter || undefined,
+                }),
             ]);
 
             if (currentSeq !== reqSeqRef.current) return;
 
             let hadError = false;
             let errorMsg = '';
+
+            const isHistoricalYear = targetYear !== currentYear;
+            let matchingOrders = [];
+            if (ordersResult.status === 'fulfilled' && ordersResult.value) {
+                const raw = ordersResult.value;
+                const list = Array.isArray(raw) ? raw : (raw?.items || raw?.data || []);
+                const sTime = new Date(`${bounds.startDate}T00:00:00`).getTime();
+                const eTime = new Date(`${bounds.endDate}T23:59:59`).getTime();
+                matchingOrders = list.filter((o) => {
+                    const rawD = o.created_at || o.order_date || o.date;
+                    if (!rawD) return false;
+                    const t = new Date(rawD).getTime();
+                    return !isNaN(t) && t >= sTime && t <= eTime;
+                });
+            }
+
+            // Sales Report from backend /reports/sales
+            const salesReport = (salesReportResult.status === 'fulfilled' && salesReportResult.value)
+                ? salesReportResult.value
+                : null;
+            const reportTotalSales = salesReport ? parseMetric(salesReport.total_sales) : null;
+            const reportOrdersCount = salesReport ? Number(salesReport.total_orders ?? salesReport.total_sales_count ?? 0) : 0;
+            const reportMonthlyBreakdown = salesReport && Array.isArray(salesReport.monthly_breakdown)
+                ? salesReport.monthly_breakdown
+                : [];
 
             // 1. Dashboard Summary
             if (summaryResult.status === 'fulfilled' && summaryResult.value) {
@@ -778,26 +967,69 @@ const Dashboard = () => {
                     }
                 }
 
+                let finalTodaySales = parseMetric(val.today_sales);
+                let finalMonthlySales = parseMetric(val.monthly_sales);
+                let finalTotalSales = parseMetric(val.total_sales);
+                let finalTotalRevenue = parseMetric(val.total_revenue);
+                let finalProductsSold = parseMetric(val.products_sold);
+                let finalTotalCost = parseMetric(val.total_cost);
+                let finalGrossProfit = parseMetric(val.gross_profit);
+                let finalGrossMargin = parseMetric(val.gross_margin_percentage);
+
+                if (isHistoricalYear) {
+                    if (matchingOrders.length > 0) {
+                        const sumSales = matchingOrders.reduce((acc, o) => acc + Number(o.total_amount ?? o.amount ?? 0), 0);
+                        const sumProds = matchingOrders.reduce((acc, o) => {
+                            const items = o.items || o.order_items || [];
+                            const q = items.reduce((iq, it) => iq + Number(it.quantity || 1), 0);
+                            return acc + (q || 1);
+                        }, 0);
+                        finalTodaySales = 0;
+                        finalMonthlySales = sumSales;
+                        finalTotalSales = (reportTotalSales !== null && reportTotalSales > 0) ? reportTotalSales : sumSales;
+                        finalTotalRevenue = finalTotalSales;
+                        finalProductsSold = sumProds;
+                    } else if (reportTotalSales !== null && reportTotalSales > 0) {
+                        finalTodaySales = 0;
+                        finalMonthlySales = reportTotalSales;
+                        finalTotalSales = reportTotalSales;
+                        finalTotalRevenue = reportTotalSales;
+                        finalProductsSold = reportOrdersCount;
+                        finalTotalCost = 0;
+                        finalGrossProfit = reportTotalSales;
+                        finalGrossMargin = 100;
+                    } else {
+                        finalTodaySales = 0;
+                        finalMonthlySales = 0;
+                        finalTotalSales = 0;
+                        finalTotalRevenue = 0;
+                        finalProductsSold = 0;
+                        finalTotalCost = 0;
+                        finalGrossProfit = 0;
+                        finalGrossMargin = 0;
+                    }
+                }
+
                 setSummary({
                     mode: val.mode || 'all_stores',
                     store_id: val.store_id ?? null,
                     store_name: val.store_name ?? null,
-                    today_sales: parseMetric(val.today_sales),
-                    monthly_sales: parseMetric(val.monthly_sales),
+                    today_sales: finalTodaySales,
+                    monthly_sales: finalMonthlySales,
                     total_customers: authoritativeCustomers,
-                    total_revenue: parseMetric(val.total_revenue),
+                    total_revenue: finalTotalRevenue,
                     low_stock_products: parseMetric(val.low_stock_products),
-                    total_sales: parseMetric(val.total_sales),
+                    total_sales: finalTotalSales,
                     sales_target: parseMetric(val.sales_target),
                     sales_achievement_percentage: parseMetric(val.sales_achievement_percentage),
-                    total_cost: parseMetric(val.total_cost),
+                    total_cost: finalTotalCost,
                     cost_target: parseMetric(val.cost_target),
                     cost_achievement_percentage: parseMetric(val.cost_achievement_percentage),
-                    products_sold: parseMetric(val.products_sold),
+                    products_sold: finalProductsSold,
                     products_target: parseMetric(val.products_target),
                     products_achievement_percentage: parseMetric(val.products_achievement_percentage),
-                    gross_profit: parseMetric(val.gross_profit),
-                    gross_margin_percentage: parseMetric(val.gross_margin_percentage),
+                    gross_profit: finalGrossProfit,
+                    gross_margin_percentage: finalGrossMargin,
                     recent_transactions: Array.isArray(val.recent_transactions) ? val.recent_transactions : [],
                 });
             } else {
@@ -808,7 +1040,7 @@ const Dashboard = () => {
             // 2. Sales Overview Chart
             if (overviewResult.status === 'fulfilled' && overviewResult.value) {
                 const rawVal = overviewResult.value;
-                const list = Array.isArray(rawVal)
+                let list = Array.isArray(rawVal)
                     ? rawVal
                     : Array.isArray(rawVal.overview)
                     ? rawVal.overview
@@ -817,6 +1049,24 @@ const Dashboard = () => {
                     : Array.isArray(rawVal.items)
                     ? rawVal.items
                     : [];
+
+                if (isHistoricalYear) {
+                    if (apiPeriod === 'this_year' && reportMonthlyBreakdown.length > 0) {
+                        list = reportMonthlyBreakdown.map((m) => ({
+                            date: m.month_name || m.month,
+                            month: m.month_name || m.month,
+                            sales: Number(m.total_sales ?? 0),
+                        }));
+                    } else if (matchingOrders.length > 0) {
+                        list = matchingOrders.map((o) => ({
+                            date: o.created_at || o.order_date || o.date,
+                            sales: Number(o.total_amount ?? o.amount ?? 0),
+                        }));
+                    } else {
+                        list = [];
+                    }
+                }
+
                 setOverviewData(list);
                 if (apiPeriod === 'this_year') {
                     setYearlyOverviewData(list);
@@ -828,21 +1078,69 @@ const Dashboard = () => {
             // 3. Revenue vs Cost Chart
             if (revCostResult.status === 'fulfilled' && revCostResult.value) {
                 const val = revCostResult.value;
-                const rev = parseMetric(val.revenue);
-                const cst = parseMetric(val.cost);
-                const gp = val.gross_profit !== undefined && val.gross_profit !== null
+                let rev = parseMetric(val.revenue);
+                let cst = parseMetric(val.cost);
+                let gp = val.gross_profit !== undefined && val.gross_profit !== null
                     ? parseMetric(val.gross_profit)
                     : (rev !== null && cst !== null ? rev - cst : null);
-                const gm = val.gross_margin_percentage !== undefined && val.gross_margin_percentage !== null
+                let gm = val.gross_margin_percentage !== undefined && val.gross_margin_percentage !== null
                     ? parseMetric(val.gross_margin_percentage)
                     : (rev !== null && rev > 0 && gp !== null ? (gp / rev) * 100 : (rev === 0 ? 0 : null));
+                let monthlyData = Array.isArray(val.monthly) ? val.monthly : undefined;
+
+                if (isHistoricalYear) {
+                    if (matchingOrders.length > 0) {
+                        rev = matchingOrders.reduce((acc, o) => acc + Number(o.total_amount ?? o.amount ?? 0), 0);
+                        if (reportTotalSales !== null && reportTotalSales > 0) {
+                            rev = reportTotalSales;
+                        }
+                        cst = 0;
+                        gp = rev - cst;
+                        gm = rev > 0 ? (gp / rev) * 100 : 0;
+                        if (apiPeriod === 'this_year' && reportMonthlyBreakdown.length > 0) {
+                            monthlyData = reportMonthlyBreakdown.map((m) => ({
+                                date: m.month_name || m.month,
+                                month: m.month_name || m.month,
+                                revenue: Number(m.total_sales ?? 0),
+                                cost: 0,
+                            }));
+                        } else {
+                            monthlyData = matchingOrders.map((o) => ({
+                                date: o.created_at || o.order_date || o.date,
+                                revenue: Number(o.total_amount ?? o.amount ?? 0),
+                                cost: 0,
+                            }));
+                        }
+                    } else if (reportTotalSales !== null && reportTotalSales > 0) {
+                        rev = reportTotalSales;
+                        cst = 0;
+                        gp = rev;
+                        gm = 100;
+                        if (apiPeriod === 'this_year' && reportMonthlyBreakdown.length > 0) {
+                            monthlyData = reportMonthlyBreakdown.map((m) => ({
+                                date: m.month_name || m.month,
+                                month: m.month_name || m.month,
+                                revenue: Number(m.total_sales ?? 0),
+                                cost: 0,
+                            }));
+                        } else {
+                            monthlyData = [];
+                        }
+                    } else {
+                        rev = 0;
+                        cst = 0;
+                        gp = 0;
+                        gm = 0;
+                        monthlyData = [];
+                    }
+                }
 
                 setRevenueVsCost({
                     revenue: rev,
                     cost: cst,
                     gross_profit: gp,
                     gross_margin_percentage: gm,
-                    monthly: Array.isArray(val.monthly) ? val.monthly : undefined,
+                    monthly: monthlyData,
                 });
             } else {
                 setRevenueVsCost(null);
@@ -850,9 +1148,29 @@ const Dashboard = () => {
 
             // 4. Top Selling Products
             if (topProductsResult.status === 'fulfilled' && topProductsResult.value) {
-                const prods = Array.isArray(topProductsResult.value.top_products)
+                let prods = Array.isArray(topProductsResult.value.top_products)
                     ? topProductsResult.value.top_products
                     : [];
+
+                if (isHistoricalYear) {
+                    if (matchingOrders.length > 0) {
+                        const prodMap = new Map();
+                        matchingOrders.forEach((o) => {
+                            const items = o.items || o.order_items || [];
+                            items.forEach((it) => {
+                                const name = it.product_name || it.name || 'Product';
+                                const existing = prodMap.get(name) || { product_name: name, sku: it.sku, quantity_sold: 0, revenue: 0 };
+                                existing.quantity_sold += Number(it.quantity || 1);
+                                existing.revenue += Number(it.total_amount || it.price || 0);
+                                prodMap.set(name, existing);
+                            });
+                        });
+                        prods = Array.from(prodMap.values());
+                    } else {
+                        prods = [];
+                    }
+                }
+
                 const sorted = [...prods].sort((a, b) => Number(b.revenue || 0) - Number(a.revenue || 0));
                 setTopProducts(sorted);
             } else {
@@ -861,7 +1179,9 @@ const Dashboard = () => {
 
             // 5. Recent Transactions
             let txList = [];
-            if (recentTxResult.status === 'fulfilled' && recentTxResult.value?.transactions && recentTxResult.value.transactions.length > 0) {
+            if (isHistoricalYear) {
+                txList = matchingOrders;
+            } else if (recentTxResult.status === 'fulfilled' && recentTxResult.value?.transactions && recentTxResult.value.transactions.length > 0) {
                 txList = recentTxResult.value.transactions;
             } else if (summaryResult.status === 'fulfilled' && Array.isArray(summaryResult.value?.recent_transactions) && summaryResult.value.recent_transactions.length > 0) {
                 txList = summaryResult.value.recent_transactions;
@@ -896,24 +1216,24 @@ const Dashboard = () => {
         }
     }, []);
 
-    // Initial load and filter change trigger
+    // Initial load and filter/year change trigger
     useEffect(() => {
-        fetchAllDashboardData(selectedStore, dateFilter, customStartDate, customEndDate);
-    }, [selectedStore, dateFilter, fetchAllDashboardData]);
+        fetchAllDashboardData(selectedStore, dateFilter, selectedYear);
+    }, [selectedStore, dateFilter, selectedYear, fetchAllDashboardData]);
 
     const handleCommonFilterChange = (val) => {
         setDateFilter(val);
         setTxPage(1);
     };
 
-    const handleApplyCustomDate = () => {
-        if (!customStartDate || !customEndDate) return;
+    const handleYearChange = (yr) => {
+        setSelectedYear(Number(yr));
         setTxPage(1);
-        fetchAllDashboardData(selectedStore, 'custom', customStartDate, customEndDate);
     };
 
     const handleManualRefresh = () => {
-        fetchAllDashboardData(selectedStore, dateFilter, customStartDate, customEndDate, true);
+        if (refreshing || isRefreshingRef.current) return;
+        fetchAllDashboardData(selectedStore, dateFilter, selectedYear, true);
     };
 
     // Store label
@@ -1350,75 +1670,6 @@ const Dashboard = () => {
         };
     }, [isRevCostYearly, monthlyRevVsCostData?.length]);
 
-    // ── Collision-Free Label Renderers for Yearly Revenue vs Cost Bars ──
-    const renderRevBarLabel = useCallback((props) => {
-        if (!isRevCostYearly || !props) return null;
-        const x = props.x ?? props.viewBox?.x ?? 0;
-        const y = props.y ?? props.viewBox?.y ?? 0;
-        const width = props.width ?? props.viewBox?.width ?? 0;
-        const index = props.index;
-        const value = props.value ?? (index !== undefined ? monthlyRevVsCostData[index]?.revenue : null);
-
-        const num = Number(value);
-        if (!num || num <= 0) return null;
-
-        const d = index !== undefined ? monthlyRevVsCostData[index] : null;
-        const costVal = Number(d?.cost || 0);
-
-        const revRatio = revAxisMax > 0 ? num / revAxisMax : 0;
-        const costRatio = costAxisMax > 0 ? costVal / costAxisMax : 0;
-        const isHeightClose = costVal > 0 && Math.abs(revRatio - costRatio) < 0.22;
-
-        const yPos = Math.max(14, y - (isHeightClose ? 14 : 6));
-
-        return (
-            <text
-                x={x + width / 2}
-                y={yPos}
-                fill="#1d4ed8"
-                textAnchor="middle"
-                fontSize={9}
-                fontWeight={700}
-            >
-                {formatCompactCurrency(num)}
-            </text>
-        );
-    }, [isRevCostYearly, monthlyRevVsCostData, revAxisMax, costAxisMax]);
-
-    const renderCostBarLabel = useCallback((props) => {
-        if (!isRevCostYearly || !props) return null;
-        const x = props.x ?? props.viewBox?.x ?? 0;
-        const y = props.y ?? props.viewBox?.y ?? 0;
-        const width = props.width ?? props.viewBox?.width ?? 0;
-        const index = props.index;
-        const value = props.value ?? (index !== undefined ? monthlyRevVsCostData[index]?.cost : null);
-
-        const num = Number(value);
-        if (!num || num <= 0) return null;
-
-        const d = index !== undefined ? monthlyRevVsCostData[index] : null;
-        const revVal = Number(d?.revenue || 0);
-
-        const revRatio = revAxisMax > 0 ? revVal / revAxisMax : 0;
-        const costRatio = costAxisMax > 0 ? num / costAxisMax : 0;
-        const isHeightClose = revVal > 0 && Math.abs(revRatio - costRatio) < 0.22;
-
-        const yPos = Math.max(14, y - (isHeightClose ? 2 : 6));
-
-        return (
-            <text
-                x={x + width / 2}
-                y={yPos}
-                fill="#b91c1c"
-                textAnchor="middle"
-                fontSize={9}
-                fontWeight={700}
-            >
-                {formatCompactCurrency(num)}
-            </text>
-        );
-    }, [isRevCostYearly, monthlyRevVsCostData, revAxisMax, costAxisMax]);
-
     // ── Dedicated Tooltip Display for Revenue vs Cost Chart ──
     const renderRevCostTooltip = useCallback(({ active, payload, label }) => {
         if (!active || !payload || !payload.length) return null;
@@ -1471,20 +1722,26 @@ const Dashboard = () => {
     }, [activeDateBounds.label]);
 
     const overviewChartHeading = useMemo(() => {
-        if (overviewChartPeriod === 'this_month') return 'This Month Sales';
-        if (overviewChartPeriod === 'last_month') return 'Last Month Sales';
-        if (overviewChartPeriod === 'last_year') return 'Last Year Sales';
-        if (overviewChartPeriod === 'this_year') return 'This Year Sales';
-        return 'Sales Overview';
-    }, [overviewChartPeriod]);
+        const isCurrentYear = selectedYear === calendarYear;
+        if (overviewChartPeriod === 'this_month') {
+            return isCurrentYear ? 'This Month Sales' : `${overviewMeta.full} Sales`;
+        }
+        if (overviewChartPeriod === 'last_month') {
+            return isCurrentYear ? 'Last Month Sales' : `${overviewMeta.full} Sales`;
+        }
+        return isCurrentYear ? 'This Year Sales' : `${selectedYear} Sales`;
+    }, [overviewChartPeriod, selectedYear, calendarYear, overviewMeta.full]);
 
     const revCostChartHeading = useMemo(() => {
-        if (revCostChartPeriod === 'this_month') return 'This Month Revenue vs Cost';
-        if (revCostChartPeriod === 'last_month') return 'Last Month Revenue vs Cost';
-        if (revCostChartPeriod === 'last_year') return 'Last Year Revenue vs Cost';
-        if (revCostChartPeriod === 'this_year') return 'This Year Revenue vs Cost';
-        return 'Revenue vs Cost';
-    }, [revCostChartPeriod]);
+        const isCurrentYear = selectedYear === calendarYear;
+        if (revCostChartPeriod === 'this_month') {
+            return isCurrentYear ? 'This Month Revenue vs Cost' : `${revCostMeta.full} Revenue vs Cost`;
+        }
+        if (revCostChartPeriod === 'last_month') {
+            return isCurrentYear ? 'Last Month Revenue vs Cost' : `${revCostMeta.full} Revenue vs Cost`;
+        }
+        return isCurrentYear ? 'This Year Revenue vs Cost' : `${selectedYear} Revenue vs Cost`;
+    }, [revCostChartPeriod, selectedYear, calendarYear, revCostMeta.full]);
 
     const totalSalesKpiAmount = useMemo(() => {
         const overviewSum = sortedOverviewData.reduce((acc, curr) => acc + (Number(curr.sales) || 0), 0);
@@ -1509,12 +1766,9 @@ const Dashboard = () => {
         return effectiveRevCostMetrics.revenue;
     }, [effectiveRevCostMetrics]);
 
-    // ── Filter Transactions based on Common Date Filter ──
+    // ── Filter Transactions based on Common Date Filter and Year ──
     const filteredTransactions = useMemo(() => {
         if (!transactions || transactions.length === 0) return [];
-        if (dateFilter === 'this_year' || dateFilter === 'this_month') {
-            return transactions;
-        }
 
         const { startDate, endDate } = activeDateBounds;
         if (!startDate || !endDate) return transactions;
@@ -1522,22 +1776,28 @@ const Dashboard = () => {
         const startTimestamp = new Date(`${startDate}T00:00:00`).getTime();
         const endTimestamp = new Date(`${endDate}T23:59:59`).getTime();
 
-        const filtered = transactions.filter((tx) => {
-            const raw = tx.created_at || tx.order_date || tx.date;
-            if (!raw) return true;
+        return transactions.filter((tx) => {
+            const raw = tx.created_at || tx.order_date || tx.date || tx.updated_at;
+            if (!raw) return false;
             const t = new Date(raw).getTime();
-            if (isNaN(t)) return true;
+            if (isNaN(t)) return false;
             return t >= startTimestamp && t <= endTimestamp;
         });
-
-        return filtered.length > 0 ? filtered : transactions;
-    }, [transactions, dateFilter, activeDateBounds]);
+    }, [transactions, activeDateBounds]);
 
     const totalTxPages = Math.max(1, Math.ceil(filteredTransactions.length / txPageSize));
+    const safeTxPage = Math.min(txPage, totalTxPages);
+
+    useEffect(() => {
+        if (txPage > totalTxPages) {
+            setTxPage(totalTxPages);
+        }
+    }, [txPage, totalTxPages]);
+
     const paginatedTransactions = useMemo(() => {
-        const start = (txPage - 1) * txPageSize;
+        const start = (safeTxPage - 1) * txPageSize;
         return filteredTransactions.slice(start, start + txPageSize);
-    }, [filteredTransactions, txPage, txPageSize]);
+    }, [filteredTransactions, safeTxPage, txPageSize]);
 
     // ── Invoice Receipt View Handler ──
     const handleOpenReceipt = async (tx) => {
@@ -1626,7 +1886,7 @@ const Dashboard = () => {
     }, [receiptInvoiceData, selectedReceiptTx]);
 
     return (
-        <PageContainer>
+        <PageContainer className="dashboard-page">
             {/* ── Top Header Area with Common Date Filter & Controls ── */}
             <PageHeader
                 title="Dashboard"
@@ -1662,56 +1922,44 @@ const Dashboard = () => {
                                 className="dashboard-header-select date-range-select"
                                 value={dateFilter}
                                 onChange={(e) => handleCommonFilterChange(e.target.value)}
-                                aria-label="Select Common Date Range"
+                                aria-label="Select Date Filter"
                             >
-                                <option value="today">Today</option>
-                                <option value="yesterday">Yesterday</option>
-                                <option value="this_week">This Week</option>
+                                <option value="this_year">This Year</option>
                                 <option value="this_month">This Month</option>
                                 <option value="last_month">Last Month</option>
-                                <option value="this_year">This Year</option>
-                                <option value="custom">Custom Date Range</option>
                             </select>
                         </div>
 
-                        {/* Custom Date Inputs */}
-                        {dateFilter === 'custom' && (
-                            <div className="custom-date-inputs">
-                                <input
-                                    type="date"
-                                    className="date-input-field"
-                                    value={customStartDate}
-                                    onChange={(e) => setCustomStartDate(e.target.value)}
-                                    aria-label="Start Date"
-                                />
-                                <span className="date-sep">to</span>
-                                <input
-                                    type="date"
-                                    className="date-input-field"
-                                    value={customEndDate}
-                                    onChange={(e) => setCustomEndDate(e.target.value)}
-                                    aria-label="End Date"
-                                />
-                                <button
-                                    type="button"
-                                    className="date-apply-btn"
-                                    onClick={handleApplyCustomDate}
-                                >
-                                    Apply
-                                </button>
-                            </div>
-                        )}
+                        {/* Year Dropdown */}
+                        <div className="dashboard-header-control-item year-filter-wrapper">
+                            <BsCalendar3 className="control-icon" />
+                            <select
+                                id="dashboard-year-select"
+                                className="dashboard-header-select year-select"
+                                value={selectedYear}
+                                onChange={(e) => handleYearChange(Number(e.target.value))}
+                                aria-label="Select Year"
+                            >
+                                {availableYears.map((yr) => (
+                                    <option key={yr} value={yr}>
+                                        {yr}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
 
-                        {/* Refresh / Sync Button */}
+                        {/* Refresh Button */}
                         <button
                             type="button"
                             className={`dashboard-sync-btn ${refreshing ? 'spinning' : ''}`}
                             onClick={handleManualRefresh}
-                            title={lastSyncTime ? `Last synced: ${formatSyncTime(lastSyncTime)}` : 'Click to refresh data'}
+                            disabled={refreshing}
+                            aria-busy={refreshing}
+                            title={refreshing ? 'Refreshing dashboard data...' : (lastSyncTime ? `Last refreshed: ${formatSyncTime(lastSyncTime)}` : 'Click to refresh data')}
                             aria-label="Refresh Dashboard Data"
                         >
                             <BsArrowRepeat />
-                            <span className="sync-text">Sync</span>
+                            <span className="sync-text">{refreshing ? 'Refreshing...' : 'Refresh'}</span>
                         </button>
                     </div>
                 }
@@ -1738,7 +1986,6 @@ const Dashboard = () => {
             <KpiGrid columns={5} ariaLabel="Financial Performance Indicators">
                 {/* 1. Total Sales */}
                 <KpiCard
-                    to="/invoices"
                     variant="total-sales"
                     title="Total Sales"
                     value={formatCompactValue(totalSalesKpiAmount, true)}
@@ -1747,12 +1994,14 @@ const Dashboard = () => {
                     subtitleColor="#2563eb"
                     icon={<BsCashStack />}
                     loading={loading}
-                    tooltip={`Total Sales: ${formatExactCurrency(totalSalesKpiAmount)} (${totalSalesSubtitle})`}
+                    active={selectedKpiChart === 'sales'}
+                    onClick={() => handleKpiChartSelect('sales')}
+                    aria-pressed={selectedKpiChart === 'sales'}
+                    tooltip={`Total Sales: ${formatExactCurrency(totalSalesKpiAmount)} (${totalSalesSubtitle}) — Click to highlight Sales chart`}
                 />
 
                 {/* 2. Total Revenue */}
                 <KpiCard
-                    to="/reports"
                     variant="revenue"
                     title="Total Revenue"
                     value={formatCompactValue(totalRevenueKpiAmount, true)}
@@ -1761,7 +2010,10 @@ const Dashboard = () => {
                     subtitleColor="#10b981"
                     icon={<BsCashStack />}
                     loading={loading}
-                    tooltip={`Total Revenue: ${formatExactCurrency(totalRevenueKpiAmount)} (${totalRevenueSubtitle})`}
+                    active={selectedKpiChart === 'revenue'}
+                    onClick={() => handleKpiChartSelect('revenue')}
+                    aria-pressed={selectedKpiChart === 'revenue'}
+                    tooltip={`Total Revenue: ${formatExactCurrency(totalRevenueKpiAmount)} (${totalRevenueSubtitle}) — Click to highlight Revenue vs Cost chart`}
                 />
 
                 {/* 3. Total Cost (COGS) */}
@@ -1781,13 +2033,18 @@ const Dashboard = () => {
                 <KpiCard
                     variant="profit"
                     title="Gross Profit"
-                    value={formatCompactValue(financialMetrics.grossProfit, true)}
+                    value={formatShortIndianCurrency(financialMetrics.grossProfit)}
                     valueColor={financialMetrics.grossProfit >= 0 ? '#059669' : '#dc2626'}
                     subtitle="Click for Details"
                     subtitleColor="#64748b"
                     icon={<BsGraphUpArrow />}
                     loading={loading}
                     onClick={() => setActiveMetricModal('profit')}
+                    onMouseEnter={(e) => showAmountTooltip(e, formatExactCurrency(financialMetrics.grossProfit))}
+                    onMouseLeave={hideAmountTooltip}
+                    onFocus={(e) => showAmountTooltip(e, formatExactCurrency(financialMetrics.grossProfit))}
+                    onBlur={hideAmountTooltip}
+                    aria-label={`Gross Profit ${formatShortIndianCurrency(financialMetrics.grossProfit)} (${formatExactCurrency(financialMetrics.grossProfit)})`}
                     tooltip={`Gross Profit: ${formatExactCurrency(financialMetrics.grossProfit)} (${totalRevenueSubtitle})`}
                 />
 
@@ -1829,7 +2086,7 @@ const Dashboard = () => {
                     <div className="op-info">
                         <span className="op-label">Monthly Sales</span>
                         <span className="op-val">{formatCompactValue(summary?.monthly_sales ?? 0, true)}</span>
-                        <span className="op-sub">Current month</span>
+                        <span className="op-sub">{dateFilter === 'this_year' ? (selectedYear === calendarYear ? 'Current month' : `${selectedYear} monthly`) : overviewMeta.full}</span>
                     </div>
                 </Link>
 
@@ -1876,7 +2133,12 @@ const Dashboard = () => {
             {/* ── Charts Row (2 Columns) ── */}
             <section className="charts-row">
                 {/* 1. Monthly Sales Chart */}
-                <div className="dashboard-card">
+                <div
+                    ref={salesChartRef}
+                    id="sales-revenue-card"
+                    className={`dashboard-card ${selectedKpiChart === 'sales' ? 'chart-card-active chart-card-active-sales' : ''}`.trim()}
+                    data-chart-selected={selectedKpiChart === 'sales' ? 'true' : 'false'}
+                >
                     <div className="dashboard-card-header">
                         <div className="card-title-group">
                             <div className="card-header-icon blue">
@@ -1884,13 +2146,11 @@ const Dashboard = () => {
                             </div>
                             <div>
                                 <h3 className="card-title">{overviewChartHeading}</h3>
-                                <p className="card-subtitle">
-                                    {(overviewChartPeriod === 'this_year' || /^\d{4}$/.test(overviewChartPeriod))
-                                        ? `Sales revenue for ${selectedYear && selectedYear !== CURRENT_CALENDAR_YEAR ? selectedYear : (overviewChartPeriod === 'this_year' ? 'this year' : selectedYear)} (January – December) • Total: ${formatCurrency(totalSalesKpiAmount)}`
-                                        : `Daily sales revenue for ${overviewChartPeriod === 'this_month' ? 'this month' : 'last month'} (${overviewMeta.full} ${overviewMeta.year}) • Total: ${formatCurrency(totalSalesKpiAmount)}`}
-                                </p>
                             </div>
                         </div>
+                        {selectedKpiChart === 'sales' && (
+                            <span className="chart-active-badge sales">Selected: Total Sales</span>
+                        )}
                     </div>
 
                     <div className="chart-content-wrap">
@@ -1959,19 +2219,6 @@ const Dashboard = () => {
                                                 strokeWidth={1}
                                             />
                                         ))}
-                                        <LabelList
-                                            dataKey="sales"
-                                            position="top"
-                                            formatter={(val) => {
-                                                const num = Number(val);
-                                                return num > 0 ? formatCompactCurrency(num) : '';
-                                            }}
-                                            style={{
-                                                fontSize: (overviewChartPeriod === 'this_year' || /^\d{4}$/.test(overviewChartPeriod)) ? 10 : 8,
-                                                fill: '#1e40af',
-                                                fontWeight: 700,
-                                            }}
-                                        />
                                     </Bar>
                                 </BarChart>
                             </ResponsiveContainer>
@@ -2006,10 +2253,6 @@ const Dashboard = () => {
                             <span className="legend-dot" style={{ backgroundColor: '#2563eb' }} />
                             <span>Sales Revenue</span>
                         </span>
-                        <span className="legend-item">
-                            <span className="legend-dot" style={{ backgroundColor: '#e2e8f0', border: '1px solid #cbd5e1' }} />
-                            <span>Zero Sales (₹0.00)</span>
-                        </span>
                         <span className="legend-item legend-total">
                             <span>{(overviewChartPeriod === 'this_year' || /^\d{4}$/.test(overviewChartPeriod)) ? 'Annual Total: ' : `${overviewMeta.short} Total: `}<strong>{formatCurrency(totalSalesKpiAmount)}</strong></span>
                         </span>
@@ -2017,7 +2260,12 @@ const Dashboard = () => {
                 </div>
 
                 {/* 2. Monthly Revenue vs Cost Grouped Bar Chart (Restored Exactly) */}
-                <div className="dashboard-card" id="revenue-vs-cost-card">
+                <div
+                    ref={revCostChartRef}
+                    className={`dashboard-card ${selectedKpiChart === 'revenue' ? 'chart-card-active chart-card-active-revenue' : ''}`.trim()}
+                    id="revenue-vs-cost-card"
+                    data-chart-selected={selectedKpiChart === 'revenue' ? 'true' : 'false'}
+                >
                     <div className="dashboard-card-header">
                         <div className="card-title-group">
                             <div className="card-header-icon blue">
@@ -2025,13 +2273,11 @@ const Dashboard = () => {
                             </div>
                             <div>
                                 <h3 className="card-title">{revCostChartHeading}</h3>
-                                <p className="card-subtitle">
-                                    {(revCostChartPeriod === 'this_year' || /^\d{4}$/.test(revCostChartPeriod))
-                                        ? `Annual revenue vs cost breakdown for ${selectedYear && selectedYear !== CURRENT_CALENDAR_YEAR ? selectedYear : (revCostChartPeriod === 'this_year' ? 'this year' : selectedYear)} &bull; Gross Margin: ${effectiveRevCostMetrics.grossMargin.toFixed(2)}%`
-                                        : `Daily revenue vs cost breakdown for ${revCostChartPeriod === 'this_month' ? 'this month' : 'last month'} (${revCostMeta.full} ${revCostMeta.year}) &bull; Gross Margin: ${effectiveRevCostMetrics.grossMargin.toFixed(2)}%`}
-                                </p>
                             </div>
                         </div>
+                        {selectedKpiChart === 'revenue' && (
+                            <span className="chart-active-badge revenue">Selected: Total Revenue</span>
+                        )}
                     </div>
 
                     <div className="chart-content-wrap">
@@ -2089,12 +2335,7 @@ const Dashboard = () => {
                                         minPointSize={revCostChartLayout.minPointSize}
                                         onClick={() => navigate('/reports')}
                                         style={{ cursor: 'pointer' }}
-                                    >
-                                        <LabelList
-                                            dataKey="revenue"
-                                            content={renderRevBarLabel}
-                                        />
-                                    </Bar>
+                                    />
                                     <Bar
                                         yAxisId="right"
                                         dataKey="cost"
@@ -2104,12 +2345,7 @@ const Dashboard = () => {
                                         minPointSize={revCostChartLayout.minPointSize}
                                         onClick={() => navigate('/reports')}
                                         style={{ cursor: 'pointer' }}
-                                    >
-                                        <LabelList
-                                            dataKey="cost"
-                                            content={renderCostBarLabel}
-                                        />
-                                    </Bar>
+                                    />
                                 </BarChart>
                             </ResponsiveContainer>
                         )}
@@ -2148,18 +2384,18 @@ const Dashboard = () => {
                         <div className="chart-legend">
                             <span className="legend-item">
                                 <span className="legend-dot" style={{ backgroundColor: '#2563eb' }} />
-                                <span>Revenue (Left Axis): {formatCurrency(effectiveRevCostMetrics.revenue)}</span>
+                                <span>Revenue (Left Axis): {renderShortAmountTrigger(effectiveRevCostMetrics.revenue)}</span>
                             </span>
                             <span className="legend-item">
                                 <span className="legend-dot" style={{ backgroundColor: '#ef4444' }} />
-                                <span>Cost (Right Axis): {formatCurrency(effectiveRevCostMetrics.cost)}</span>
+                                <span>Cost (Right Axis): {renderShortAmountTrigger(effectiveRevCostMetrics.cost)}</span>
                             </span>
                         </div>
 
                         <div className="rev-cost-metrics-row">
                             <div
                                 className="rev-cost-metric-card rev-cost-metric"
-                                title={`Gross Profit: ${formatCurrency(effectiveRevCostMetrics.grossProfit)}`}
+                                title={`Gross Profit: ${formatExactCurrency(effectiveRevCostMetrics.grossProfit)}`}
                             >
                                 <span className="rev-cost-metric-label">Gross Profit</span>
                                 <span
@@ -2167,7 +2403,7 @@ const Dashboard = () => {
                                         effectiveRevCostMetrics.grossProfit >= 0 ? 'profit-positive' : 'profit-negative'
                                     }`}
                                 >
-                                    {formatCurrency(effectiveRevCostMetrics.grossProfit)}
+                                    {renderShortAmountTrigger(effectiveRevCostMetrics.grossProfit)}
                                 </span>
                             </div>
                             <div
@@ -2215,15 +2451,12 @@ const Dashboard = () => {
                             </div>
                             <div>
                                 <h3 className="card-title">Recent Transactions</h3>
-                                <p className="card-subtitle">
-                                    Real-time orders and payment status &bull; Showing {filteredTransactions.length} total recorded
-                                </p>
                             </div>
                         </div>
 
                         <div className="recent-tx-header-actions">
                             <Link to="/invoices" className="card-view-all" title="View all invoices in Billing module">
-                                View All &rarr;
+                                View All
                             </Link>
                         </div>
                     </div>
@@ -2285,7 +2518,7 @@ const Dashboard = () => {
                                                     {customerName}
                                                 </td>
                                                 <td style={{ verticalAlign: 'middle', textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
-                                                    {formatExactCurrency(amount)}
+                                                    {renderShortAmountTrigger(amount)}
                                                 </td>
                                                 <td style={{ verticalAlign: 'middle', textAlign: 'center' }}>
                                                     <span className={`status-pill ${getStatusClass(orderStatus)}`}>
@@ -2293,7 +2526,7 @@ const Dashboard = () => {
                                                     </span>
                                                 </td>
                                                 <td style={{ verticalAlign: 'middle', textAlign: 'center' }}>
-                                                    <span className={`status-pill ${getStatusClass(paymentStatus)}`}>
+                                                    <span className={`status-pill ${getPaymentStatusClass(paymentStatus)}`}>
                                                         {paymentStatus}
                                                     </span>
                                                 </td>
@@ -2306,7 +2539,6 @@ const Dashboard = () => {
                                                         aria-label={`View Receipt for ${invoiceNo}`}
                                                     >
                                                         <BsEye size={14} />
-                                                        <span>View</span>
                                                     </button>
                                                 </td>
                                             </tr>
@@ -2317,29 +2549,69 @@ const Dashboard = () => {
                         )}
                     </div>
 
-                    {/* Pagination Bar */}
-                    {filteredTransactions.length > 0 && (
-                        <div className="dashboard-pagination">
-                            <div className="dashboard-pagination-left">
+                    {/* Pagination Bar (Consistent with Product Master) */}
+                    {filteredTransactions.length > 0 && (() => {
+                        const txStart = (safeTxPage - 1) * txPageSize + 1;
+                        const txEnd = Math.min(safeTxPage * txPageSize, filteredTransactions.length);
+                        const txPages = [];
+                        if (totalTxPages <= 7) {
+                            for (let i = 1; i <= totalTxPages; i++) txPages.push(i);
+                        } else {
+                            txPages.push(1);
+                            const left = Math.max(2, safeTxPage - 1);
+                            const right = Math.min(totalTxPages - 1, safeTxPage + 1);
+                            if (left > 2) txPages.push('...');
+                            for (let i = left; i <= right; i++) txPages.push(i);
+                            if (right < totalTxPages - 1) txPages.push('...');
+                            txPages.push(totalTxPages);
+                        }
+
+                        return (
+                            <div className="dashboard-pagination">
+                                <div className="dashboard-pagination-left">
+                                    <div className="entries-per-page-control">
+                                        <label htmlFor="tx-entries-select" className="entries-label">Show</label>
+                                        <select
+                                            id="tx-entries-select"
+                                            className="entries-select"
+                                            value={txPageSize}
+                                            onChange={(e) => {
+                                                setTxPageSize(Number(e.target.value));
+                                                setTxPage(1);
+                                            }}
+                                            aria-label="Entries per page"
+                                        >
+                                            <option value={10}>10</option>
+                                            <option value={20}>20</option>
+                                            <option value={50}>50</option>
+                                            <option value={100}>100</option>
+                                        </select>
+                                        <span className="entries-label">entries</span>
+                                    </div>
+
+                                    <span className="dashboard-pagination-info">
+                                        Showing {txStart}&ndash;{txEnd} of {filteredTransactions.length} entries &bull; Page {safeTxPage} of {totalTxPages}
+                                    </span>
+                                </div>
+
                                 <div className="dashboard-pagination-controls">
                                     <button
                                         type="button"
                                         className="dashboard-pagination-nav-btn"
-                                        disabled={txPage === 1}
-                                        onClick={() => setTxPage((p) => p - 1)}
+                                        disabled={safeTxPage === 1}
+                                        onClick={() => setTxPage((p) => Math.max(1, p - 1))}
                                         aria-label="Previous Page"
+                                        title="Previous Page"
                                     >
                                         <BsChevronLeft size={12} />
-                                        <span>Prev</span>
                                     </button>
-                                    {Array.from({ length: totalTxPages }, (_, i) => i + 1).slice(
-                                        Math.max(0, txPage - 3),
-                                        Math.min(totalTxPages, txPage + 2)
-                                    ).map((n) => (
+                                    {txPages.map((n, idx) => n === '...' ? (
+                                        <span key={`tx-ellipsis-${idx}`} className="dashboard-pagination-ellipsis">&hellip;</span>
+                                    ) : (
                                         <button
                                             key={n}
                                             type="button"
-                                            className={`dashboard-pagination-num-btn ${n === txPage ? 'active' : ''}`}
+                                            className={`dashboard-pagination-num-btn ${n === safeTxPage ? 'active' : ''}`}
                                             onClick={() => setTxPage(n)}
                                         >
                                             {n}
@@ -2348,42 +2620,17 @@ const Dashboard = () => {
                                     <button
                                         type="button"
                                         className="dashboard-pagination-nav-btn"
-                                        disabled={txPage === totalTxPages}
-                                        onClick={() => setTxPage((p) => p + 1)}
+                                        disabled={safeTxPage === totalTxPages}
+                                        onClick={() => setTxPage((p) => Math.min(totalTxPages, p + 1))}
                                         aria-label="Next Page"
+                                        title="Next Page"
                                     >
-                                        <span>Next</span>
                                         <BsChevronRight size={12} />
                                     </button>
                                 </div>
-
-                                {/* Entries Per Page Dropdown (Immediately after page numbers in bottom-left corner) */}
-                                <div className="entries-per-page-control">
-                                    <label htmlFor="tx-entries-select" className="entries-label">Show</label>
-                                    <select
-                                        id="tx-entries-select"
-                                        className="entries-select"
-                                        value={txPageSize}
-                                        onChange={(e) => {
-                                            setTxPageSize(Number(e.target.value));
-                                            setTxPage(1);
-                                        }}
-                                        aria-label="Entries per page"
-                                    >
-                                        <option value={10}>10</option>
-                                        <option value={20}>20</option>
-                                        <option value={50}>50</option>
-                                        <option value={100}>100</option>
-                                    </select>
-                                    <span className="entries-label">entries</span>
-                                </div>
                             </div>
-
-                            <span className="dashboard-pagination-info">
-                                Showing {(txPage - 1) * txPageSize + 1}–{Math.min(txPage * txPageSize, filteredTransactions.length)} of {filteredTransactions.length} entries &bull; Page {txPage} of {totalTxPages}
-                            </span>
-                        </div>
-                    )}
+                        );
+                    })()}
                 </div>
             </section>
 
@@ -2397,7 +2644,6 @@ const Dashboard = () => {
                             </div>
                             <div>
                                 <h3 className="card-title">Top Selling Products</h3>
-                                <p className="card-subtitle">Highest revenue generating products in current period</p>
                             </div>
                         </div>
                     </div>
@@ -2419,10 +2665,9 @@ const Dashboard = () => {
                             <table className="dashboard-table top-products-table">
                                 <thead>
                                     <tr>
-                                        <th style={{ width: 60, textAlign: 'center' }}>#</th>
                                         <th style={{ textAlign: 'left' }}>Product</th>
-                                        <th style={{ textAlign: 'center', width: 140 }}>Quantity Sold</th>
-                                        <th style={{ textAlign: 'right', width: 160 }}>Revenue</th>
+                                        <th style={{ textAlign: 'center', width: 180, whiteSpace: 'nowrap' }}>Quantity Sold</th>
+                                        <th style={{ textAlign: 'right', width: 200, whiteSpace: 'nowrap' }}>Revenue</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -2433,10 +2678,7 @@ const Dashboard = () => {
                                             style={{ cursor: 'pointer' }}
                                             title="Click to view in Products module"
                                         >
-                                            <td style={{ textAlign: 'center', fontWeight: 700, color: '#64748b' }}>
-                                                {idx + 1}
-                                            </td>
-                                            <td>
+                                            <td style={{ textAlign: 'left' }}>
                                                 <div className="top-product-row-info">
                                                     <div className="product-thumb">
                                                         <BsBox />
@@ -2447,10 +2689,10 @@ const Dashboard = () => {
                                                     </div>
                                                 </div>
                                             </td>
-                                            <td style={{ textAlign: 'center', fontWeight: 600, color: '#334155' }}>
+                                            <td style={{ textAlign: 'center', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
                                                 {formatExactNumber(p.quantity_sold)}
                                             </td>
-                                            <td style={{ textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
+                                            <td style={{ textAlign: 'right', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
                                                 {formatExactCurrency(p.revenue)}
                                             </td>
                                         </tr>
@@ -2461,6 +2703,21 @@ const Dashboard = () => {
                     </div>
                 </div>
             </section>
+
+            {/* ── Recent Transactions Amount Tooltip (Hover & Keyboard Focus) ── */}
+            {amountTooltip && typeof document !== 'undefined' && createPortal(
+                <div
+                    role="tooltip"
+                    className="tx-amount-floating-tooltip"
+                    style={{
+                        top: amountTooltip.top,
+                        left: amountTooltip.left,
+                    }}
+                >
+                    {amountTooltip.text}
+                </div>,
+                document.body
+            )}
 
             {/* ── View Invoice Receipt Modal ── */}
             {receiptModalOpen && typeof document !== 'undefined' && createPortal(
@@ -2585,7 +2842,7 @@ const Dashboard = () => {
                                     {/* Status Indicator */}
                                     <div className="receipt-status-banner">
                                         <span>Order: <strong>{receiptStatus.order}</strong></span>
-                                        <span>Payment: <strong style={{ color: '#059669' }}>{receiptStatus.payment}</strong></span>
+                                        <span>Payment: <span className={`status-pill ${getPaymentStatusClass(receiptStatus.payment)}`}>{receiptStatus.payment}</span></span>
                                     </div>
 
                                     {/* Line Items Table */}

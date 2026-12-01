@@ -968,6 +968,80 @@ button.kpi-card {
     border: 1px solid #bfdbfe;
 }
 
+/* Order & Generic Status Classes */
+.status-pill.status-success {
+    background-color: #ecfdf5;
+    color: #059669;
+    border: 1px solid #a7f3d0;
+}
+
+.status-pill.status-warning {
+    background-color: #fffbeb;
+    color: #d97706;
+    border: 1px solid #fde68a;
+}
+
+.status-pill.status-danger {
+    background-color: #fef2f2;
+    color: #dc2626;
+    border: 1px solid #fecaca;
+}
+
+.status-pill.status-info {
+    background-color: #eff6ff;
+    color: #2563eb;
+    border: 1px solid #bfdbfe;
+}
+
+.status-pill.status-default {
+    background-color: #f8fafc;
+    color: #475569;
+    border: 1px solid #e2e8f0;
+}
+
+/* Payment Status Badges */
+.status-pill.payment-paid {
+    background-color: #ecfdf5;
+    color: #15803d;
+    border: 1px solid #a7f3d0;
+}
+
+.status-pill.payment-pending {
+    background-color: #fff7ed;
+    color: #ea580c;
+    border: 1px solid #fed7aa;
+}
+
+.status-pill.payment-failed {
+    background-color: #fef2f2;
+    color: #dc2626;
+    border: 1px solid #fecaca;
+}
+
+.status-pill.payment-partially-paid {
+    background-color: #eff6ff;
+    color: #2563eb;
+    border: 1px solid #bfdbfe;
+}
+
+.status-pill.payment-refunded {
+    background-color: #f5f3ff;
+    color: #7c3aed;
+    border: 1px solid #ddd6fe;
+}
+
+.status-pill.payment-cancelled {
+    background-color: #f1f5f9;
+    color: #475569;
+    border: 1px solid #cbd5e1;
+}
+
+.status-pill.payment-default {
+    background-color: #f8fafc;
+    color: #334155;
+    border: 1px solid #e2e8f0;
+}
+
 /* Top Products Table */
 .top-product-row-info {
     display: flex;
@@ -1784,7 +1858,9 @@ button.kpi-card {
 }
 
 .dashboard-pagination-nav-btn {
-    padding: 5px 10px;
+    width: 30px;
+    height: 30px;
+    padding: 0;
     border-radius: 6px;
     border: 1px solid #e5e7eb;
     background: #ffffff;
@@ -1832,6 +1908,13 @@ button.kpi-card {
     border-color: #6366f1;
     background: #eef2ff;
     color: #6366f1;
+}
+
+.dashboard-pagination-ellipsis {
+    padding: 0 4px;
+    color: #9ca3af;
+    font-size: 12px;
+    user-select: none;
 }
 
 
@@ -2367,6 +2450,15 @@ a.category-card {
     padding-right: 6px;
 }
 
+.year-filter-wrapper {
+    min-width: 90px;
+}
+
+.year-select {
+    cursor: pointer;
+    font-weight: 600;
+}
+
 .custom-date-inputs {
     display: inline-flex;
     align-items: center;
@@ -2430,9 +2522,14 @@ a.category-card {
     transition: all 0.2s ease;
 }
 
-.dashboard-sync-btn:hover {
+.dashboard-sync-btn:hover:not(:disabled) {
     background: #e2e8f0;
     color: #0f172a;
+}
+
+.dashboard-sync-btn:disabled {
+    opacity: 0.7;
+    cursor: wait;
 }
 
 .dashboard-sync-btn.spinning svg {
@@ -2510,6 +2607,51 @@ a.category-card {
     background: #f8fafc;
 }
 
+.tx-amount-trigger {
+    display: inline-block;
+    cursor: default;
+    border-radius: 4px;
+    padding: 1px 3px;
+    transition: background-color 0.15s ease;
+}
+
+.tx-amount-trigger:hover,
+.tx-amount-trigger:focus-visible {
+    background-color: #f1f5f9;
+    outline: 2px solid #93c5fd;
+    outline-offset: 1px;
+}
+
+.tx-amount-trigger:hover:not(:focus-visible) {
+    outline: none;
+}
+
+.tx-amount-floating-tooltip {
+    position: fixed;
+    transform: translate(-50%, -100%);
+    background: #0f172a;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 6px;
+    white-space: nowrap;
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.2);
+    pointer-events: none;
+    z-index: 9999;
+}
+
+.tx-amount-floating-tooltip::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    border-width: 5px;
+    border-style: solid;
+    border-color: #0f172a transparent transparent transparent;
+}
+
 .table-invoice-link {
     background: none;
     border: none;
@@ -2530,12 +2672,12 @@ a.category-card {
 .action-view-btn {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    justify-content: center;
     background: #eef2ff;
     color: #4f46e5;
     border: 1px solid #c7d2fe;
     border-radius: 6px;
-    padding: 5px 10px;
+    padding: 6px 8px;
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
@@ -2873,6 +3015,402 @@ a.category-card {
 .receipt-sub-note {
     font-size: 11px;
     color: #94a3b8;
+}
+
+/* ─────────────────────────────────────────────────────────────
+   Dashboard Responsive Layout (1024px, 768px, 430px–320px)
+   Scoped to .dashboard-page so other modules are unaffected
+   ───────────────────────────────────────────────────────────── */
+
+.dashboard-page {
+    min-width: 0;
+    overflow-x: clip;
+}
+
+.dashboard-page .dashboard-card,
+.dashboard-page .charts-row > *,
+.dashboard-page .dashboard-section,
+.dashboard-page .chart-content-wrap,
+.dashboard-page .rev-cost-metric-card {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.dashboard-page .dashboard-table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.dashboard-page .recent-tx-table {
+    min-width: 680px;
+}
+
+.dashboard-page .recent-tx-table .status-pill {
+    white-space: nowrap;
+}
+
+.dashboard-page .chart-legend {
+    flex-wrap: wrap;
+}
+
+/* Interactive KPI -> Chart Highlighting */
+.dashboard-page .kpi-category-card.total-sales,
+.dashboard-page .kpi-category-card.revenue {
+    cursor: pointer;
+    transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.dashboard-page .kpi-category-card.total-sales:hover {
+    border-color: #93c5fd;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.1);
+}
+
+.dashboard-page .kpi-category-card.revenue:hover {
+    border-color: #a5b4fc;
+    box-shadow: 0 4px 12px rgba(99, 102, 241, 0.1);
+}
+
+.dashboard-page .kpi-category-card.total-sales.active-card {
+    border-color: #2563eb !important;
+    background-color: #f8fbff !important;
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.22), 0 6px 14px rgba(37, 99, 235, 0.12) !important;
+}
+
+.dashboard-page .kpi-category-card.revenue.active-card {
+    border-color: #6366f1 !important;
+    background-color: #fafaff !important;
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.22), 0 6px 14px rgba(99, 102, 241, 0.12) !important;
+}
+
+.dashboard-page .dashboard-card {
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.dashboard-page .dashboard-card.chart-card-active-sales {
+    border: 1.5px solid #2563eb;
+    background: linear-gradient(180deg, #f8fbff 0%, #ffffff 100%);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14), 0 10px 22px -6px rgba(37, 99, 235, 0.18);
+}
+
+.dashboard-page .dashboard-card.chart-card-active-revenue {
+    border: 1.5px solid #6366f1;
+    background: linear-gradient(180deg, #fafaff 0%, #ffffff 100%);
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15), 0 10px 22px -6px rgba(99, 102, 241, 0.18);
+}
+
+.dashboard-page .chart-active-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.dashboard-page .chart-active-badge.sales {
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+}
+
+.dashboard-page .chart-active-badge.revenue {
+    background: #eef2ff;
+    color: #4338ca;
+    border: 1px solid #c7d2fe;
+}
+
+@media (max-width: 1024px) {
+    .dashboard-page {
+        padding: 14px 18px 24px;
+    }
+
+    .dashboard-page .dashboard-header {
+        gap: 14px;
+    }
+
+    .dashboard-page .dashboard-header-controls {
+        gap: 10px;
+    }
+}
+
+@media (max-width: 768px) {
+    .dashboard-page {
+        padding: 12px 14px 22px;
+        gap: 14px;
+    }
+
+    .dashboard-page .dashboard-header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 12px;
+    }
+
+    .dashboard-page .dashboard-title {
+        font-size: 22px;
+    }
+
+    .dashboard-page .dashboard-header-controls {
+        width: 100%;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .dashboard-page .dashboard-header-control-item {
+        flex: 1 1 135px;
+        min-width: 0;
+        min-height: 40px;
+        height: auto;
+        padding: 4px 10px;
+    }
+
+    .dashboard-page .store-selector-wrapper {
+        flex: 1 1 100%;
+    }
+
+    .dashboard-page .dashboard-header-select {
+        width: 100%;
+        min-width: 0;
+        font-size: 13px;
+        min-height: 32px;
+    }
+
+    .dashboard-page .dashboard-sync-btn {
+        min-height: 40px;
+        height: 40px;
+        padding: 0 14px;
+        flex: 0 0 auto;
+        justify-content: center;
+    }
+
+    .dashboard-page .dashboard-error-banner {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 10px;
+    }
+
+    .dashboard-page .dashboard-card {
+        padding: 14px;
+    }
+
+    .dashboard-page .dashboard-card-header {
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .dashboard-page .card-title-group {
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+
+    .dashboard-page .chart-content-wrap {
+        height: 220px;
+    }
+
+    .dashboard-page .chart-legend {
+        gap: 8px 14px;
+        justify-content: flex-start;
+    }
+
+    .dashboard-page .legend-total {
+        margin-left: 0;
+        padding-left: 0;
+        border-left: none;
+        width: 100%;
+    }
+
+    .dashboard-page .cost-transparency-note {
+        text-align: left;
+        overflow-wrap: anywhere;
+    }
+
+    .dashboard-page .recent-tx-fullwidth-section,
+    .dashboard-page .top-products-section {
+        margin-top: 8px;
+    }
+
+    .dashboard-page .dashboard-pagination {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        padding: 12px;
+    }
+
+    .dashboard-page .dashboard-pagination-left {
+        width: 100%;
+        justify-content: space-between;
+        gap: 10px;
+    }
+
+    .dashboard-page .dashboard-pagination-controls {
+        width: 100%;
+        justify-content: center;
+        gap: 6px;
+    }
+
+    .dashboard-page .dashboard-pagination-nav-btn,
+    .dashboard-page .dashboard-pagination-num-btn {
+        min-width: 34px;
+        min-height: 34px;
+        width: 34px;
+        height: 34px;
+    }
+
+    .dashboard-page .entries-select {
+        min-height: 34px;
+        padding: 4px 10px;
+    }
+
+    .dashboard-page .action-view-btn {
+        min-width: 34px;
+        min-height: 34px;
+    }
+
+    .receipt-modal-backdrop,
+    .financial-modal-backdrop {
+        padding: 12px;
+    }
+
+    .receipt-meta-grid {
+        grid-template-columns: 1fr;
+        gap: 10px;
+    }
+
+    .receipt-modal-body {
+        padding: 14px;
+    }
+
+    .invoice-receipt-sheet {
+        padding: 16px;
+    }
+
+    .receipt-table-wrapper {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .receipt-table {
+        min-width: 480px;
+    }
+
+    .receipt-totals-card {
+        width: 100%;
+        max-width: 280px;
+    }
+}
+
+@media (max-width: 480px) {
+    .dashboard-page {
+        padding: 10px 10px 20px;
+        gap: 12px;
+    }
+
+    .dashboard-page .dashboard-title {
+        font-size: 20px;
+    }
+
+    .dashboard-page .dashboard-subtitle {
+        font-size: 12px;
+    }
+
+    .dashboard-page .dashboard-header-controls {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .dashboard-page .store-selector-wrapper,
+    .dashboard-page .date-filter-wrapper {
+        grid-column: 1 / -1;
+    }
+
+    .dashboard-page .year-filter-wrapper {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .dashboard-page .dashboard-sync-btn {
+        width: 100%;
+    }
+
+    .dashboard-page .kpi-category-card {
+        padding: 14px;
+    }
+
+    .dashboard-page .kpi-value {
+        font-size: 20px;
+    }
+
+    .dashboard-page .chart-content-wrap {
+        height: 205px;
+    }
+
+    .dashboard-page .dashboard-pagination-left {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+    }
+
+    .dashboard-page .top-products-table th,
+    .dashboard-page .top-products-table td {
+        padding: 10px 8px;
+        font-size: 12px;
+    }
+
+    .dashboard-page .top-products-table .product-name {
+        word-break: break-word;
+    }
+
+    .receipt-modal-header,
+    .financial-modal-header {
+        padding: 12px 14px;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .receipt-print-btn span {
+        font-size: 12px;
+    }
+}
+
+@media (max-width: 360px) {
+    .dashboard-page {
+        padding: 8px 8px 18px;
+        gap: 10px;
+    }
+
+    .dashboard-page .dashboard-card {
+        padding: 12px 10px;
+        border-radius: 10px;
+    }
+
+    .dashboard-page .card-title {
+        font-size: 14px;
+    }
+
+    .dashboard-page .dashboard-pagination {
+        padding: 10px 8px;
+    }
+
+    .dashboard-page .dashboard-pagination-controls {
+        gap: 4px;
+    }
+
+    .dashboard-page .dashboard-pagination-nav-btn,
+    .dashboard-page .dashboard-pagination-num-btn {
+        min-width: 30px;
+        min-height: 30px;
+        width: 30px;
+        height: 30px;
+        font-size: 11px;
+    }
 }
 
 /* ── Print Stylesheet ── */

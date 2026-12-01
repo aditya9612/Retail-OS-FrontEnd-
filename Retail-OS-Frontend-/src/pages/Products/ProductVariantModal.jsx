@@ -142,8 +142,6 @@ export const ProductVariantModal = ({
     products = [],
     onRefresh
 }) => {
-    if (!isOpen) return null;
-
     const responsiveFilterStyles = `
         @media (max-width: 992px) {
             .variant-horizontal-filter-bar {
@@ -178,61 +176,6 @@ export const ProductVariantModal = ({
     const [backendProducts, setBackendProducts] = useState(Array.isArray(products) && products.length > 0 ? products : []);
     const [backendVariantCounts, setBackendVariantCounts] = useState({});
 
-    useEffect(() => {
-        let isMounted = true;
-        const loadBackendData = async () => {
-            try {
-                const [prodRes, catRes] = await Promise.allSettled([
-                    productService.getAll(1, 100, true),
-                    categoryService.getAll().catch(() => null)
-                ]);
-
-                let catMap = {};
-                if (catRes.status === 'fulfilled' && catRes.value) {
-                    const cData = catRes.value?.data ?? catRes.value;
-                    const cList = Array.isArray(cData) ? cData : (Array.isArray(cData?.items) ? cData.items : (Array.isArray(cData?.data) ? cData.data : []));
-                    cList.forEach(c => {
-                        if (c && c.id) catMap[c.id] = c.name;
-                    });
-                }
-
-                if (prodRes.status === 'fulfilled' && prodRes.value) {
-                    const pData = prodRes.value?.data ?? prodRes.value;
-                    const pList = Array.isArray(pData) ? pData : (Array.isArray(pData?.items) ? pData.items : (Array.isArray(pData?.data) ? pData.data : []));
-                    if (pList.length > 0 && isMounted) {
-                        const enriched = pList.map(p => ({
-                            ...p,
-                            category_name: p.category_name || catMap[p.category_id] || (typeof p.category === 'object' ? p.category?.name : p.category) || ''
-                        }));
-                        setBackendProducts(enriched);
-                    }
-                }
-
-                // Fetch total variants count per product
-                const varRes = await productService.getVariants({ page: 1, page_size: 100 });
-                const vData = varRes?.data ?? varRes;
-                const vItems = Array.isArray(vData?.items) ? vData.items : (Array.isArray(vData) ? vData : (Array.isArray(vData?.data) ? vData.data : []));
-                if (isMounted && vItems.length > 0) {
-                    const counts = {};
-                    vItems.forEach(v => {
-                        const pid = v.product_id;
-                        if (pid) {
-                            counts[pid] = (counts[pid] || 0) + 1;
-                        }
-                    });
-                    setBackendVariantCounts(counts);
-                }
-            } catch (err) {
-                console.warn('Failed to load backend product records for variant modal:', err);
-            }
-        };
-
-        if (isOpen) {
-            loadBackendData();
-        }
-        return () => { isMounted = false; };
-    }, [isOpen]);
-
     const actualProducts = useMemo(() => {
         if (backendProducts.length > 0) return backendProducts;
         return Array.isArray(products) ? products : [];
@@ -250,36 +193,6 @@ export const ProductVariantModal = ({
         }
         return map;
     }, [actualProducts]);
-
-    // Available sizes and colors for dynamic filter and creation
-    const availableSizesList = useMemo(() => {
-        const set = new Set();
-        if (Array.isArray(variants)) {
-            variants.forEach(v => {
-                if (v?.size && typeof v.size === 'string' && v.size.trim()) {
-                    set.add(v.size.trim());
-                }
-            });
-        }
-        if (activeSizeChart?.sizes) {
-            activeSizeChart.sizes.forEach(s => set.add(s));
-        }
-        PRESET_SIZES.forEach(s => set.add(s));
-        return Array.from(set);
-    }, [variants, activeSizeChart]);
-
-    const availableColorsList = useMemo(() => {
-        const set = new Set();
-        if (Array.isArray(variants)) {
-            variants.forEach(v => {
-                if (v?.color && typeof v.color === 'string' && v.color.trim()) {
-                    set.add(v.color.trim());
-                }
-            });
-        }
-        PRESET_COLORS.forEach(c => set.add(c));
-        return Array.from(set);
-    }, [variants]);
 
     // ----------------------------------------------------
     // 1. LIST STATE & ACTIONS
@@ -450,14 +363,44 @@ export const ProductVariantModal = ({
 
     const activeCategoryName = useMemo(() => {
         if (!selectedProduct) return '';
-        return selectedProduct.category_name || 
-               (typeof selectedProduct.category === 'object' ? selectedProduct.category?.name : selectedProduct.category) || 
-               '';
+        return selectedProduct.category_name ||
+            (typeof selectedProduct.category === 'object' ? selectedProduct.category?.name : selectedProduct.category) ||
+            '';
     }, [selectedProduct]);
 
     const activeSizeChart = useMemo(() => {
         return getCategorySizeChart(activeCategoryName);
     }, [activeCategoryName]);
+
+    // Available sizes and colors for dynamic filter and creation
+    const availableSizesList = useMemo(() => {
+        const set = new Set();
+        if (Array.isArray(variants)) {
+            variants.forEach(v => {
+                if (v?.size && typeof v.size === 'string' && v.size.trim()) {
+                    set.add(v.size.trim());
+                }
+            });
+        }
+        if (activeSizeChart?.sizes) {
+            activeSizeChart.sizes.forEach(s => set.add(s));
+        }
+        PRESET_SIZES.forEach(s => set.add(s));
+        return Array.from(set);
+    }, [variants, activeSizeChart]);
+
+    const availableColorsList = useMemo(() => {
+        const set = new Set();
+        if (Array.isArray(variants)) {
+            variants.forEach(v => {
+                if (v?.color && typeof v.color === 'string' && v.color.trim()) {
+                    set.add(v.color.trim());
+                }
+            });
+        }
+        PRESET_COLORS.forEach(c => set.add(c));
+        return Array.from(set);
+    }, [variants]);
 
     // Track previous category to clear/validate incompatible sizes when category changes in create mode
     const prevCatRef = useRef(activeCategoryName);
@@ -492,8 +435,64 @@ export const ProductVariantModal = ({
         setEditingVariantId(null);
     };
 
+    useEffect(() => {
+        let isMounted = true;
+        const loadBackendData = async () => {
+            try {
+                const [prodRes, catRes] = await Promise.allSettled([
+                    productService.getAll(1, 100, true),
+                    categoryService.getAll().catch(() => null)
+                ]);
+
+                let catMap = {};
+                if (catRes.status === 'fulfilled' && catRes.value) {
+                    const cData = catRes.value?.data ?? catRes.value;
+                    const cList = Array.isArray(cData) ? cData : (Array.isArray(cData?.items) ? cData.items : (Array.isArray(cData?.data) ? cData.data : []));
+                    cList.forEach(c => {
+                        if (c && c.id) catMap[c.id] = c.name;
+                    });
+                }
+
+                if (prodRes.status === 'fulfilled' && prodRes.value) {
+                    const pData = prodRes.value?.data ?? prodRes.value;
+                    const pList = Array.isArray(pData) ? pData : (Array.isArray(pData?.items) ? pData.items : (Array.isArray(pData?.data) ? pData.data : []));
+                    if (pList.length > 0 && isMounted) {
+                        const enriched = pList.map(p => ({
+                            ...p,
+                            category_name: p.category_name || catMap[p.category_id] || (typeof p.category === 'object' ? p.category?.name : p.category) || ''
+                        }));
+                        setBackendProducts(enriched);
+                    }
+                }
+
+                // Fetch total variants count per product
+                const varRes = await productService.getVariants({ page: 1, page_size: 100 });
+                const vData = varRes?.data ?? varRes;
+                const vItems = Array.isArray(vData?.items) ? vData.items : (Array.isArray(vData) ? vData : (Array.isArray(vData?.data) ? vData.data : []));
+                if (isMounted && vItems.length > 0) {
+                    const counts = {};
+                    vItems.forEach(v => {
+                        const pid = v.product_id;
+                        if (pid) {
+                            counts[pid] = (counts[pid] || 0) + 1;
+                        }
+                    });
+                    setBackendVariantCounts(counts);
+                }
+            } catch (err) {
+                console.warn('Failed to load backend product records for variant modal:', err);
+            }
+        };
+
+        if (isOpen) {
+            resetVariantForm();
+            loadBackendData();
+        }
+        return () => { isMounted = false; };
+    }, [isOpen]);
+
     const handleOpenCreate = (preselectedProductId = null) => {
-        resetVariantForm(preselectedProductId || filterProduct || '');
+        resetVariantForm(preselectedProductId || '');
         setActiveTab('create');
     };
 
@@ -598,8 +597,8 @@ export const ProductVariantModal = ({
             if (parentSku && skuTrimmed === parentSku) {
                 errors.sku = 'Variant SKU cannot be identical to parent product SKU. Every variant must have its own unique SKU.';
             } else if (Array.isArray(variants)) {
-                const isDuplicateVariant = variants.some(v => 
-                    String(v.id) !== String(editingVariantId) && 
+                const isDuplicateVariant = variants.some(v =>
+                    String(v.id) !== String(editingVariantId) &&
                     (v.sku || '').trim().toUpperCase() === skuTrimmed
                 );
                 if (isDuplicateVariant) {
@@ -607,7 +606,7 @@ export const ProductVariantModal = ({
                 }
             }
             if (!errors.sku && Array.isArray(products)) {
-                const isDuplicateProduct = products.some(p => 
+                const isDuplicateProduct = products.some(p =>
                     (p.sku || '').trim().toUpperCase() === skuTrimmed
                 );
                 if (isDuplicateProduct) {
@@ -699,8 +698,8 @@ export const ProductVariantModal = ({
             }
 
             // Check for duplicate variant name under same product
-            const duplicateName = variants.some(v => 
-                Number(v.product_id) === parentIdNum && 
+            const duplicateName = variants.some(v =>
+                Number(v.product_id) === parentIdNum &&
                 (v.variant_name || '').trim().toLowerCase() === trimmedName.toLowerCase()
             );
             if (duplicateName) {
@@ -711,8 +710,8 @@ export const ProductVariantModal = ({
 
             // Check for duplicate size and color under same product
             if (trimmedSize && trimmedColor) {
-                const duplicateCombo = variants.some(v => 
-                    Number(v.product_id) === parentIdNum && 
+                const duplicateCombo = variants.some(v =>
+                    Number(v.product_id) === parentIdNum &&
                     (v.size || '').trim().toLowerCase() === trimmedSize.toLowerCase() &&
                     (v.color || '').trim().toLowerCase() === trimmedColor.toLowerCase()
                 );
@@ -804,6 +803,7 @@ export const ProductVariantModal = ({
                 showNotify('success', `Variant "${trimmedName}" created successfully!`);
             }
 
+            resetVariantForm();
             // Refresh lists & switch back to list
             fetchVariantsList(1);
             if (typeof onRefresh === 'function') {
@@ -882,9 +882,9 @@ export const ProductVariantModal = ({
 
     const matrixCategoryName = useMemo(() => {
         if (!matrixProduct) return '';
-        return matrixProduct.category_name || 
-               (typeof matrixProduct.category === 'object' ? matrixProduct.category?.name : matrixProduct.category) || 
-               '';
+        return matrixProduct.category_name ||
+            (typeof matrixProduct.category === 'object' ? matrixProduct.category?.name : matrixProduct.category) ||
+            '';
     }, [matrixProduct]);
 
     const matrixSizeChart = useMemo(() => {
@@ -1065,6 +1065,8 @@ export const ProductVariantModal = ({
     };
 
     const totalPages = Math.max(1, Math.ceil(totalVariants / pageSize));
+
+    if (!isOpen) return null;
 
     return (
         <div className="ec-modal-overlay" onClick={onClose} style={{ zIndex: 2500, overflowY: 'auto', padding: '20px 10px' }}>
