@@ -21,6 +21,7 @@ import {
     BsChevronRight,
     BsInfoCircleFill,
     BsFileText,
+    BsBoxArrowUpRight,
 } from 'react-icons/bs';
 
 import {
@@ -35,6 +36,15 @@ import {
     deleteGstRate,
     DEFAULT_RETAIL_GST_SLABS,
 } from '../../services/gstService';
+
+import {
+    BillingPageShell,
+    BillingPageHeader,
+    BillingKpiGrid,
+    BillingKpiCard,
+    BillingSearchBar,
+    BillingPagination,
+} from '../../components/BillingGst/BillingGstCommon';
 
 /* ── Standard Indian Statutory Retail GST Slabs (OpenAPI Schema Valid Slabs) ── */
 const STATUTORY_GST_SLABS = [
@@ -52,6 +62,7 @@ const GSTManagement = () => {
     // ── Data States ──
     const [rates, setRates] = useState([]);
     const [totalCount, setTotalCount] = useState(0);
+    const [isServerPaginated, setIsServerPaginated] = useState(false);
     const [loading, setLoading] = useState(false);
     const [actionLoading, setActionLoading] = useState(false);
     const [errorMsg, setErrorMsg] = useState('');
@@ -115,21 +126,27 @@ const GSTManagement = () => {
                 if (Array.isArray(res)) {
                     setRates(res);
                     setTotalCount(res.length);
+                    setIsServerPaginated(false);
                 } else if (Array.isArray(res.items)) {
                     setRates(res.items);
-                    setTotalCount(res.total ?? res.items.length);
+                    const total = res.total ?? res.items.length;
+                    setTotalCount(total);
+                    setIsServerPaginated(total > res.items.length || page > 1);
                 } else {
                     setRates([]);
                     setTotalCount(0);
+                    setIsServerPaginated(false);
                 }
             } else {
                 setRates(DEFAULT_RETAIL_GST_SLABS);
                 setTotalCount(DEFAULT_RETAIL_GST_SLABS.length);
+                setIsServerPaginated(false);
             }
         } catch (err) {
             setErrorMsg(err.message || 'Failed to load GST Rates.');
             setRates(DEFAULT_RETAIL_GST_SLABS);
             setTotalCount(DEFAULT_RETAIL_GST_SLABS.length);
+            setIsServerPaginated(false);
         } finally {
             setLoading(false);
         }
@@ -163,11 +180,23 @@ const GSTManagement = () => {
         return { total, activeCount, hsnCount, sacCount };
     }, [rates, totalCount]);
 
-    // ── Client-side Filter by Specific Slab Pill ──
-    const displayedRates = useMemo(() => {
+    // ── Client-side Filter by Specific Slab Pill & Safe Pagination ──
+    const filteredRates = useMemo(() => {
         if (selectedSlab === 'ALL') return rates;
         return rates.filter(r => parseFloat(r.gst_rate || 0) === parseFloat(selectedSlab));
     }, [rates, selectedSlab]);
+
+    const displayedRates = useMemo(() => {
+        if (isServerPaginated && selectedSlab === 'ALL') {
+            return filteredRates;
+        }
+        const start = (page - 1) * pageSize;
+        return filteredRates.slice(start, start + pageSize);
+    }, [filteredRates, isServerPaginated, selectedSlab, page, pageSize]);
+
+    const effectiveTotalCount = (isServerPaginated && selectedSlab === 'ALL')
+        ? (totalCount || filteredRates.length)
+        : filteredRates.length;
 
     // ── 2. Add / Edit GST Rate (POST / PUT / PATCH) ──
     const handleOpenAdd = () => {
@@ -400,140 +429,64 @@ const GSTManagement = () => {
     const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
 
     return (
-        <div style={{ padding: '24px 28px', minHeight: '100vh', background: '#f8fafc', color: '#0f172a' }}>
+        <BillingPageShell>
             {/* ── Page Header ── */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24, flexWrap: 'wrap', gap: 16 }}>
-                <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div
-                            style={{
-                                width: 40,
-                                height: 40,
-                                borderRadius: 12,
-                                background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
-                                color: '#ffffff',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                fontSize: 20,
-                                boxShadow: '0 4px 10px rgba(79, 70, 229, 0.25)',
+            <BillingPageHeader
+                icon={<BsPercent />}
+                iconBg="linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)"
+                title="GST Rates & Slabs"
+                subtitle="GST tax slab definitions and HSN/SAC rate configurations (/api/v1/gst-rates)"
+                actions={
+                    <>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setLookupHsn('');
+                                setLookupResult(null);
+                                setShowLookupModal(true);
                             }}
+                            className="bgst-btn-secondary"
+                            title="Lookup GST rate by HSN/SAC code"
                         >
-                            <BsPercent />
-                        </div>
-                        <div>
-                            <h1 style={{ fontSize: 22, fontWeight: 800, margin: 0, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                                GST Rates & Slabs
-                            </h1>
-                            <p style={{ fontSize: 13, color: '#64748b', margin: '2px 0 0 0' }}>
-                                GST tax slab definitions and HSN/SAC rate configurations (/api/v1/gst-rates)
-                            </p>
-                        </div>
-                    </div>
-                </div>
+                            <BsSearch size={13} style={{ color: '#4f46e5' }} />
+                            HSN Lookup
+                        </button>
 
-                {/* Primary Action Buttons */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setLookupHsn('');
-                            setLookupResult(null);
-                            setShowLookupModal(true);
-                        }}
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            padding: '9px 15px',
-                            background: '#ffffff',
-                            border: '1px solid #cbd5e1',
-                            borderRadius: 10,
-                            color: '#334155',
-                            fontSize: 13,
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-                        }}
-                        title="Lookup GST rate by HSN/SAC code"
-                    >
-                        <BsSearch size={13} style={{ color: '#4f46e5' }} />
-                        HSN Lookup
-                    </button>
+                        <button
+                            type="button"
+                            onClick={handleSeedDefaults}
+                            disabled={actionLoading}
+                            className="bgst-btn-secondary"
+                            title="Seed statutory standard retail slabs (0%, 5%, 12%, 18%, 28%)"
+                        >
+                            <BsLightningChargeFill size={13} style={{ color: '#f59e0b' }} />
+                            Seed Defaults
+                        </button>
 
-                    <button
-                        type="button"
-                        onClick={handleSeedDefaults}
-                        disabled={actionLoading}
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            padding: '9px 15px',
-                            background: '#ffffff',
-                            border: '1px solid #cbd5e1',
-                            borderRadius: 10,
-                            color: '#334155',
-                            fontSize: 13,
-                            fontWeight: 600,
-                            cursor: actionLoading ? 'not-allowed' : 'pointer',
-                            boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-                        }}
-                        title="Seed statutory standard retail slabs (0%, 5%, 12%, 18%, 28%)"
-                    >
-                        <BsLightningChargeFill size={13} style={{ color: '#f59e0b' }} />
-                        Seed Defaults
-                    </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setBulkResult(null);
+                                setShowBulkModal(true);
+                            }}
+                            className="bgst-btn-secondary"
+                            title="Bulk Import HSN/SAC rates"
+                        >
+                            <BsUpload size={13} style={{ color: '#059669' }} />
+                            Bulk Import
+                        </button>
 
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setBulkResult(null);
-                            setShowBulkModal(true);
-                        }}
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            padding: '9px 15px',
-                            background: '#ffffff',
-                            border: '1px solid #cbd5e1',
-                            borderRadius: 10,
-                            color: '#334155',
-                            fontSize: 13,
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-                        }}
-                        title="Bulk Import HSN/SAC rates"
-                    >
-                        <BsUpload size={13} style={{ color: '#059669' }} />
-                        Bulk Import
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={handleOpenAdd}
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            padding: '9px 18px',
-                            background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
-                            border: 'none',
-                            borderRadius: 10,
-                            color: '#ffffff',
-                            fontSize: 13.5,
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            boxShadow: '0 3px 8px rgba(79, 70, 229, 0.3)',
-                        }}
-                    >
-                        <BsPlus size={18} />
-                        Add GST Rate
-                    </button>
-                </div>
-            </div>
+                        <button
+                            type="button"
+                            onClick={handleOpenAdd}
+                            className="bgst-btn-primary"
+                        >
+                            <BsPlus size={18} />
+                            Add GST Rate
+                        </button>
+                    </>
+                }
+            />
 
             {/* ── Banners: Success / Error ── */}
             {successMsg && (
@@ -596,281 +549,184 @@ const GSTManagement = () => {
                 </div>
             )}
 
-            {/* ── KPI Summary Cards ── */}
-            <div
-                style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-                    gap: 16,
-                    marginBottom: 22,
-                }}
-            >
-                <div
-                    style={{
-                        background: '#ffffff',
-                        borderRadius: 14,
-                        padding: '18px 20px',
-                        border: '1px solid #f1f5f9',
-                        boxShadow: '0 2px 8px -2px rgba(15, 23, 42, 0.04)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                    }}
-                >
-                    <div>
-                        <div style={{ fontSize: 12, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                            Total Configured
-                        </div>
-                        <div style={{ fontSize: 26, fontWeight: 800, color: '#0f172a', marginTop: 4 }}>
-                            {kpiSummary.total}
-                        </div>
-                        <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>
-                            HSN/SAC rate definitions
-                        </div>
-                    </div>
-                    <div style={{ width: 44, height: 44, borderRadius: 12, background: '#eef2ff', color: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>
-                        <BsLayers />
-                    </div>
-                </div>
-
-                <div
-                    style={{
-                        background: '#ffffff',
-                        borderRadius: 14,
-                        padding: '18px 20px',
-                        border: '1px solid #f1f5f9',
-                        boxShadow: '0 2px 8px -2px rgba(15, 23, 42, 0.04)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                    }}
-                >
-                    <div>
-                        <div style={{ fontSize: 12, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                            Active Slabs
-                        </div>
-                        <div style={{ fontSize: 26, fontWeight: 800, color: '#059669', marginTop: 4 }}>
-                            {kpiSummary.activeCount}
-                        </div>
-                        <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>
-                            Currently enabled
-                        </div>
-                    </div>
-                    <div style={{ width: 44, height: 44, borderRadius: 12, background: '#ecfdf5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>
-                        <BsCheckCircleFill />
-                    </div>
-                </div>
-
-                <div
-                    style={{
-                        background: '#ffffff',
-                        borderRadius: 14,
-                        padding: '18px 20px',
-                        border: '1px solid #f1f5f9',
-                        boxShadow: '0 2px 8px -2px rgba(15, 23, 42, 0.04)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                    }}
-                >
-                    <div>
-                        <div style={{ fontSize: 12, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                            Goods (HSN)
-                        </div>
-                        <div style={{ fontSize: 26, fontWeight: 800, color: '#0284c7', marginTop: 4 }}>
-                            {kpiSummary.hsnCount}
-                        </div>
-                        <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>
-                            Retail & physical items
-                        </div>
-                    </div>
-                    <div style={{ width: 44, height: 44, borderRadius: 12, background: '#e0f2fe', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>
-                        <BsBoxSeam />
-                    </div>
-                </div>
-
-                <div
-                    style={{
-                        background: '#ffffff',
-                        borderRadius: 14,
-                        padding: '18px 20px',
-                        border: '1px solid #f1f5f9',
-                        boxShadow: '0 2px 8px -2px rgba(15, 23, 42, 0.04)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                    }}
-                >
-                    <div>
-                        <div style={{ fontSize: 12, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                            Services (SAC)
-                        </div>
-                        <div style={{ fontSize: 26, fontWeight: 800, color: '#7c3aed', marginTop: 4 }}>
-                            {kpiSummary.sacCount}
-                        </div>
-                        <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>
-                            Consulting & service codes
-                        </div>
-                    </div>
-                    <div style={{ width: 44, height: 44, borderRadius: 12, background: '#f3e8ff', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>
-                        <BsGearFill />
-                    </div>
-                </div>
-            </div>
+            {/* ── Standardized KPI Summary Cards (Minimal, No subtitles) ── */}
+            <BillingKpiGrid columns={4}>
+                <BillingKpiCard
+                    title="Total Configured"
+                    value={kpiSummary.total}
+                    icon={<BsLayers />}
+                    iconBg="#eef2ff"
+                    iconColor="#4f46e5"
+                />
+                <BillingKpiCard
+                    title="Active Slabs"
+                    value={kpiSummary.activeCount}
+                    valueColor="#059669"
+                    icon={<BsCheckCircleFill />}
+                    iconBg="#ecfdf5"
+                    iconColor="#059669"
+                />
+                <BillingKpiCard
+                    title="Goods (HSN)"
+                    value={kpiSummary.hsnCount}
+                    valueColor="#0284c7"
+                    icon={<BsBoxSeam />}
+                    iconBg="#e0f2fe"
+                    iconColor="#0284c7"
+                />
+                <BillingKpiCard
+                    title="Services (SAC)"
+                    value={kpiSummary.sacCount}
+                    valueColor="#7c3aed"
+                    icon={<BsGearFill />}
+                    iconBg="#f3e8ff"
+                    iconColor="#7c3aed"
+                />
+            </BillingKpiGrid>
 
             {/* ── Main Data Card ── */}
             <div
                 style={{
                     background: '#ffffff',
-                    borderRadius: 16,
-                    border: '1px solid #f1f5f9',
-                    boxShadow: '0 4px 16px -2px rgba(15, 23, 42, 0.05)',
+                    border: '1px solid #e5e7eb',
+                    borderRadius: 12,
                     overflow: 'hidden',
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
                 }}
             >
-                {/* Filter Bar (1:1 with GET /api/v1/gst-rates query parameters) */}
-                <div
-                    style={{
-                        padding: '16px 20px',
-                        borderBottom: '1px solid #f1f5f9',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 12,
-                    }}
-                >
-                    {/* Top Row: Search & Dropdown Filters */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                        {/* Search Input */}
-                        <div style={{ position: 'relative', flex: '1 1 260px', minWidth: 200 }}>
-                            <BsSearch
-                                size={14}
-                                style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }}
-                            />
-                            <input
-                                type="text"
-                                placeholder="Search by HSN/SAC code or description..."
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                style={{
-                                    width: '100%',
-                                    padding: '9px 12px 9px 34px',
-                                    border: '1px solid #e2e8f0',
-                                    borderRadius: 10,
-                                    fontSize: 13,
-                                    color: '#0f172a',
-                                    background: '#f8fafc',
-                                    outline: 'none',
-                                    boxSizing: 'border-box',
-                                }}
-                            />
-                        </div>
+                {/* Search & Filters Toolbar */}
+                <div style={{ padding: '10px 16px', borderBottom: '1px solid #f3f4f6' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                            {/* Search bar taking flexible remaining space */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 320 }}>
+                                <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
+                                    <BsSearch size={14} style={{ position: 'absolute', left: 14, color: '#94a3b8', pointerEvents: 'none' }} />
+                                    <input
+                                        id="gst-search-filter-input"
+                                        placeholder="Search by HSN/SAC code or description…"
+                                        value={searchQuery}
+                                        onChange={(e) => {
+                                            setSearchQuery(e.target.value);
+                                            setPage(1);
+                                        }}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter' && searchQuery.trim()) {
+                                                setLookupHsn(searchQuery.trim());
+                                                setShowLookupModal(true);
+                                            }
+                                        }}
+                                        style={{
+                                            width: '100%',
+                                            height: 40,
+                                            padding: '0 110px 0 38px',
+                                            borderRadius: 10,
+                                            border: '1px solid #cbd5e1',
+                                            fontSize: 13.5,
+                                            outline: 'none',
+                                            background: '#ffffff',
+                                            color: '#0f172a',
+                                            boxSizing: 'border-box',
+                                        }}
+                                    />
+                                    {searchQuery ? (
+                                        <div style={{ position: 'absolute', right: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                                            <button
+                                                type="button"
+                                                id="hsn-quick-lookup-btn"
+                                                onClick={() => {
+                                                    setLookupHsn(searchQuery.trim());
+                                                    setShowLookupModal(true);
+                                                }}
+                                                className="bgst-btn-primary"
+                                                style={{ height: 28, padding: '0 8px', fontSize: 11 }}
+                                                title="Direct HSN/SAC Lookup (Enter)"
+                                            >
+                                                <BsBoxArrowUpRight size={10} />
+                                                Quick View
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => { setSearchQuery(''); setPage(1); }}
+                                                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '0 4px', display: 'flex', alignItems: 'center' }}
+                                                title="Clear search"
+                                            >
+                                                <BsX size={16} />
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <span style={{ position: 'absolute', right: 10, fontSize: 10, color: '#94a3b8', pointerEvents: 'none', fontWeight: 500, background: '#f8fafc', padding: '2px 6px', borderRadius: 4, border: '1px solid #e2e8f0' }}>
+                                            ↵ Enter to view
+                                        </span>
+                                    )}
+                                </div>
+                            </div>
 
-                        {/* Code Type Filter: code_type */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <label style={{ fontSize: 12, fontWeight: 600, color: '#64748b' }}>Type:</label>
-                            <select
-                                value={codeTypeFilter}
-                                onChange={(e) => {
-                                    setCodeTypeFilter(e.target.value);
-                                    setPage(1);
-                                }}
-                                style={{
-                                    padding: '8px 12px',
-                                    borderRadius: 8,
-                                    border: '1px solid #e2e8f0',
-                                    fontSize: 12.5,
-                                    color: '#334155',
-                                    background: '#ffffff',
-                                    outline: 'none',
-                                    fontWeight: 500,
-                                    cursor: 'pointer',
-                                }}
-                            >
-                                <option value="ALL">All Types</option>
-                                <option value="HSN">HSN (Goods)</option>
-                                <option value="SAC">SAC (Services)</option>
-                            </select>
-                        </div>
+                            {/* Dropdown Filters & Clear Filters Button (No cluttering labels) */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                                <select
+                                    value={codeTypeFilter}
+                                    onChange={(e) => {
+                                        setCodeTypeFilter(e.target.value);
+                                        setPage(1);
+                                    }}
+                                    className="bgst-filter-select"
+                                    style={{ minWidth: 130 }}
+                                >
+                                    <option value="ALL">All Types</option>
+                                    <option value="HSN">HSN (Goods)</option>
+                                    <option value="SAC">SAC (Services)</option>
+                                </select>
 
-                        {/* Status Filter: status */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <label style={{ fontSize: 12, fontWeight: 600, color: '#64748b' }}>Status:</label>
-                            <select
-                                value={statusFilter}
-                                onChange={(e) => {
-                                    setStatusFilter(e.target.value);
-                                    setPage(1);
-                                }}
-                                style={{
-                                    padding: '8px 12px',
-                                    borderRadius: 8,
-                                    border: '1px solid #e2e8f0',
-                                    fontSize: 12.5,
-                                    color: '#334155',
-                                    background: '#ffffff',
-                                    outline: 'none',
-                                    fontWeight: 500,
-                                    cursor: 'pointer',
-                                }}
-                            >
-                                <option value="ALL">All Status</option>
-                                <option value="true">Active Only</option>
-                                <option value="false">Inactive Only</option>
-                            </select>
-                        </div>
+                                <select
+                                    value={statusFilter}
+                                    onChange={(e) => {
+                                        setStatusFilter(e.target.value);
+                                        setPage(1);
+                                    }}
+                                    className="bgst-filter-select"
+                                    style={{ minWidth: 130 }}
+                                >
+                                    <option value="ALL">All Statuses</option>
+                                    <option value="true">Active Only</option>
+                                    <option value="false">Inactive Only</option>
+                                </select>
 
-                        {/* Supply Type Filter: supply_type */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <label style={{ fontSize: 12, fontWeight: 600, color: '#64748b' }}>Supply Mode:</label>
-                            <select
-                                value={supplyTypeFilter}
-                                onChange={(e) => {
-                                    setSupplyTypeFilter(e.target.value);
-                                    setPage(1);
-                                }}
-                                style={{
-                                    padding: '8px 12px',
-                                    borderRadius: 8,
-                                    border: '1px solid #e2e8f0',
-                                    fontSize: 12.5,
-                                    color: '#334155',
-                                    background: '#ffffff',
-                                    outline: 'none',
-                                    fontWeight: 500,
-                                    cursor: 'pointer',
-                                }}
-                                title="intra_state returns CGST+SGST only; inter_state returns IGST only"
-                            >
-                                <option value="">Standard (All Tax Heads)</option>
-                                <option value="intra_state">Intra-State (CGST + SGST)</option>
-                                <option value="inter_state">Inter-State (IGST)</option>
-                            </select>
-                        </div>
+                                <select
+                                    value={supplyTypeFilter}
+                                    onChange={(e) => {
+                                        setSupplyTypeFilter(e.target.value);
+                                        setPage(1);
+                                    }}
+                                    className="bgst-filter-select"
+                                    style={{ minWidth: 180 }}
+                                    title="intra_state returns CGST+SGST only; inter_state returns IGST only"
+                                >
+                                    <option value="">Standard (All Tax Heads)</option>
+                                    <option value="intra_state">Intra-State (CGST + SGST)</option>
+                                    <option value="inter_state">Inter-State (IGST)</option>
+                                </select>
 
-                        {/* Refresh Button */}
-                        <button
-                            type="button"
-                            onClick={fetchRates}
-                            disabled={loading}
-                            style={{
-                                padding: '8px 12px',
-                                borderRadius: 8,
-                                border: '1px solid #e2e8f0',
-                                background: '#ffffff',
-                                color: '#475569',
-                                cursor: loading ? 'not-allowed' : 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 6,
-                                fontSize: 12.5,
-                                fontWeight: 600,
-                            }}
-                            title="Refresh GST rates from backend"
-                        >
-                            <BsArrowClockwise className={loading ? 'spin' : ''} />
-                            Refresh
-                        </button>
-                    </div>
+                                {(searchQuery || codeTypeFilter !== 'ALL' || statusFilter !== 'ALL' || supplyTypeFilter || selectedSlab !== 'ALL') && (
+                                    <button
+                                        type="button"
+                                        id="reset-gst-filters-btn"
+                                        onClick={() => {
+                                            setSearchQuery('');
+                                            setCodeTypeFilter('ALL');
+                                            setStatusFilter('ALL');
+                                            setSupplyTypeFilter('');
+                                            setSelectedSlab('ALL');
+                                            setPage(1);
+                                        }}
+                                        className="bgst-btn-secondary"
+                                        style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
+                                    >
+                                        <BsX size={14} /> Clear Filters
+                                    </button>
+                                )}
+                            </div>
+                        </div>
 
                     {/* Bottom Row: Quick Slab Filter Pills */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 2 }}>
@@ -879,7 +735,7 @@ const GSTManagement = () => {
                         </span>
                         <button
                             type="button"
-                            onClick={() => setSelectedSlab('ALL')}
+                            onClick={() => { setSelectedSlab('ALL'); setPage(1); }}
                             style={{
                                 padding: '4px 10px',
                                 borderRadius: 20,
@@ -900,7 +756,7 @@ const GSTManagement = () => {
                                 <button
                                     key={slab.rate}
                                     type="button"
-                                    onClick={() => setSelectedSlab(slab.rate)}
+                                    onClick={() => { setSelectedSlab(slab.rate); setPage(1); }}
                                     style={{
                                         padding: '4px 10px',
                                         borderRadius: 20,
@@ -919,26 +775,28 @@ const GSTManagement = () => {
                         })}
                     </div>
                 </div>
+            </div>
 
-                {/* ── GST Rates Data Table ── */}
+            {/* ── GST Rates Data Table ── */}
                 <div style={{ overflowX: 'auto' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
                         <thead>
-                            <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontWeight: 700, fontSize: 11.5, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                                <th style={{ padding: '12px 18px' }}>HSN / SAC Code</th>
-                                <th style={{ padding: '12px 16px' }}>Description</th>
-                                <th style={{ padding: '12px 14px', textAlign: 'center' }}>Total GST</th>
-                                <th style={{ padding: '12px 14px', textAlign: 'center' }}>CGST</th>
-                                <th style={{ padding: '12px 14px', textAlign: 'center' }}>SGST</th>
-                                <th style={{ padding: '12px 14px', textAlign: 'center' }}>IGST</th>
-                                <th style={{ padding: '12px 16px', textAlign: 'center' }}>Status</th>
-                                <th style={{ padding: '12px 18px', textAlign: 'right' }}>Actions</th>
+                            <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                <th style={{ padding: '9px 8px', width: 55, textAlign: 'center' }}>Sr. No.</th>
+                                <th style={{ padding: '9px 14px' }}>HSN / SAC Code</th>
+                                <th style={{ padding: '9px 14px' }}>Description</th>
+                                <th style={{ padding: '9px 14px', textAlign: 'center' }}>Total GST</th>
+                                <th style={{ padding: '9px 14px', textAlign: 'center' }}>CGST</th>
+                                <th style={{ padding: '9px 14px', textAlign: 'center' }}>SGST</th>
+                                <th style={{ padding: '9px 14px', textAlign: 'center' }}>IGST</th>
+                                <th style={{ padding: '9px 14px', textAlign: 'center' }}>Status</th>
+                                <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             {loading ? (
                                 <tr>
-                                    <td colSpan={8} style={{ padding: 48, textAlign: 'center', color: '#64748b' }}>
+                                    <td colSpan={9} style={{ padding: 48, textAlign: 'center', color: '#64748b' }}>
                                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
                                             <BsArrowClockwise size={24} className="spin" style={{ color: '#4f46e5' }} />
                                             <span>Loading GST Rates from backend...</span>
@@ -947,7 +805,7 @@ const GSTManagement = () => {
                                 </tr>
                             ) : displayedRates.length === 0 ? (
                                 <tr>
-                                    <td colSpan={8} style={{ padding: 48, textAlign: 'center', color: '#64748b' }}>
+                                    <td colSpan={9} style={{ padding: 48, textAlign: 'center', color: '#64748b' }}>
                                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                                             <BsPercent size={32} style={{ color: '#cbd5e1' }} />
                                             <div style={{ fontSize: 15, fontWeight: 700, color: '#334155' }}>No GST Rates Found</div>
@@ -975,25 +833,31 @@ const GSTManagement = () => {
                                     </td>
                                 </tr>
                             ) : (
-                                displayedRates.map((rate) => {
+                                displayedRates.map((rate, idx) => {
                                     const rateNum = parseFloat(rate.gst_rate || 0);
                                     const isSac = (rate.code_type || '').toUpperCase() === 'SAC';
                                     const cgstVal = rate.cgst !== undefined ? parseFloat(rate.cgst) : (rateNum / 2);
                                     const sgstVal = rate.sgst !== undefined ? parseFloat(rate.sgst) : (rateNum / 2);
                                     const igstVal = rate.igst !== undefined ? parseFloat(rate.igst) : rateNum;
+                                    const serialNumber = (page - 1) * pageSize + idx + 1;
 
                                     return (
                                         <tr
                                             key={rate.id || rate.hsn_code}
                                             style={{
-                                                borderBottom: '1px solid #f1f5f9',
+                                                borderBottom: '1px solid #f3f4f6',
                                                 transition: 'background-color 0.15s ease',
                                             }}
-                                            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#fafafa')}
+                                            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f9fafb')}
                                             onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                                         >
+                                            {/* Sr. No. */}
+                                            <td style={{ padding: '9px 8px', textAlign: 'center', color: '#6b7280', fontWeight: 600, fontSize: 12, width: 55 }}>
+                                                {serialNumber}
+                                            </td>
+
                                             {/* HSN / SAC Code & Badge */}
-                                            <td style={{ padding: '14px 18px', fontWeight: 700, color: '#0f172a' }}>
+                                            <td style={{ padding: '9px 14px', fontWeight: 700, color: '#0f172a' }}>
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                                     <span
                                                         style={{
@@ -1008,27 +872,27 @@ const GSTManagement = () => {
                                                     >
                                                         {isSac ? 'SAC' : 'HSN'}
                                                     </span>
-                                                    <span style={{ fontSize: 13.5, fontFamily: 'monospace' }}>
+                                                    <span style={{ fontSize: 13, fontFamily: 'monospace' }}>
                                                         {rate.hsn_code}
                                                     </span>
                                                 </div>
                                             </td>
 
                                             {/* Description */}
-                                            <td style={{ padding: '14px 16px', color: '#475569', maxWidth: 280 }}>
+                                            <td style={{ padding: '9px 14px', color: '#475569', maxWidth: 280 }}>
                                                 <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={rate.description || 'No description provided'}>
                                                     {rate.description || <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>—</span>}
                                                 </div>
                                             </td>
 
                                             {/* Total GST Rate */}
-                                            <td style={{ padding: '14px 14px', textAlign: 'center' }}>
+                                            <td style={{ padding: '9px 14px', textAlign: 'center' }}>
                                                 <span
                                                     style={{
-                                                        padding: '4px 10px',
-                                                        borderRadius: 8,
-                                                        fontWeight: 800,
-                                                        fontSize: 12.5,
+                                                        padding: '3px 8px',
+                                                        borderRadius: 6,
+                                                        fontWeight: 700,
+                                                        fontSize: 12,
                                                         background: rateNum === 0 ? '#f1f5f9' : rateNum <= 5 ? '#ecfdf5' : rateNum <= 18 ? '#eef2ff' : '#fef2f2',
                                                         color: rateNum === 0 ? '#64748b' : rateNum <= 5 ? '#059669' : rateNum <= 18 ? '#4f46e5' : '#dc2626',
                                                     }}
@@ -1038,22 +902,22 @@ const GSTManagement = () => {
                                             </td>
 
                                             {/* CGST */}
-                                            <td style={{ padding: '14px 14px', textAlign: 'center', color: '#334155', fontWeight: 600 }}>
+                                            <td style={{ padding: '9px 14px', textAlign: 'center', color: '#334155', fontWeight: 600 }}>
                                                 {cgstVal.toFixed(2)}%
                                             </td>
 
                                             {/* SGST */}
-                                            <td style={{ padding: '14px 14px', textAlign: 'center', color: '#334155', fontWeight: 600 }}>
+                                            <td style={{ padding: '9px 14px', textAlign: 'center', color: '#334155', fontWeight: 600 }}>
                                                 {sgstVal.toFixed(2)}%
                                             </td>
 
                                             {/* IGST */}
-                                            <td style={{ padding: '14px 14px', textAlign: 'center', color: '#4f46e5', fontWeight: 700 }}>
+                                            <td style={{ padding: '9px 14px', textAlign: 'center', color: '#4f46e5', fontWeight: 700 }}>
                                                 {igstVal.toFixed(2)}%
                                             </td>
 
                                             {/* Status: Active / Inactive Toggle Switch */}
-                                            <td style={{ padding: '14px 16px', textAlign: 'center' }}>
+                                            <td style={{ padding: '9px 14px', textAlign: 'center' }}>
                                                 <button
                                                     type="button"
                                                     onClick={() => handleToggleStatus(rate)}
@@ -1062,7 +926,7 @@ const GSTManagement = () => {
                                                         display: 'inline-flex',
                                                         alignItems: 'center',
                                                         gap: 5,
-                                                        padding: '4px 9px',
+                                                        padding: '3px 8px',
                                                         borderRadius: 20,
                                                         border: 'none',
                                                         background: rate.status !== false ? '#ecfdf5' : '#fef2f2',
@@ -1079,24 +943,27 @@ const GSTManagement = () => {
                                             </td>
 
                                             {/* Actions */}
-                                            <td style={{ padding: '14px 18px', textAlign: 'right' }}>
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                            <td style={{ padding: '9px 14px', textAlign: 'center' }}>
+                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                                                     {/* View Detail Button */}
                                                     <button
                                                         type="button"
                                                         onClick={() => handleViewDetail(rate)}
                                                         style={{
-                                                            width: 30,
-                                                            height: 30,
-                                                            borderRadius: 8,
-                                                            border: '1px solid #e2e8f0',
+                                                            width: 28,
+                                                            height: 28,
+                                                            borderRadius: 6,
+                                                            border: '1px solid #e5e7eb',
                                                             background: '#ffffff',
-                                                            color: '#475569',
-                                                            display: 'flex',
+                                                            color: '#4f46e5',
+                                                            display: 'inline-flex',
                                                             alignItems: 'center',
                                                             justifyContent: 'center',
                                                             cursor: 'pointer',
+                                                            transition: 'all 0.15s ease',
                                                         }}
+                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                         title="View full details (GET /api/v1/gst-rates/{rate_id})"
                                                     >
                                                         <BsEye size={13} />
@@ -1107,17 +974,20 @@ const GSTManagement = () => {
                                                         type="button"
                                                         onClick={() => handleOpenEdit(rate)}
                                                         style={{
-                                                            width: 30,
-                                                            height: 30,
-                                                            borderRadius: 8,
-                                                            border: '1px solid #e2e8f0',
+                                                            width: 28,
+                                                            height: 28,
+                                                            borderRadius: 6,
+                                                            border: '1px solid #e5e7eb',
                                                             background: '#ffffff',
                                                             color: '#2563eb',
-                                                            display: 'flex',
+                                                            display: 'inline-flex',
                                                             alignItems: 'center',
                                                             justifyContent: 'center',
                                                             cursor: 'pointer',
+                                                            transition: 'all 0.15s ease',
                                                         }}
+                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                         title="Edit rate (PUT / PATCH /api/v1/gst-rates/{rate_id})"
                                                     >
                                                         <BsPencilFill size={11} />
@@ -1128,17 +998,20 @@ const GSTManagement = () => {
                                                         type="button"
                                                         onClick={() => setDeletingRate(rate)}
                                                         style={{
-                                                            width: 30,
-                                                            height: 30,
-                                                            borderRadius: 8,
+                                                            width: 28,
+                                                            height: 28,
+                                                            borderRadius: 6,
                                                             border: '1px solid #fee2e2',
                                                             background: '#fff5f5',
                                                             color: '#dc2626',
-                                                            display: 'flex',
+                                                            display: 'inline-flex',
                                                             alignItems: 'center',
                                                             justifyContent: 'center',
                                                             cursor: 'pointer',
+                                                            transition: 'all 0.15s ease',
                                                         }}
+                                                        onMouseEnter={e => { e.currentTarget.style.background = '#fee2e2'; e.currentTarget.style.borderColor = '#fca5a5'; }}
+                                                        onMouseLeave={e => { e.currentTarget.style.background = '#fff5f5'; e.currentTarget.style.borderColor = '#fee2e2'; }}
                                                         title="Delete rate (DELETE /api/v1/gst-rates/{rate_id})"
                                                     >
                                                         <BsTrash size={12} />
@@ -1153,92 +1026,17 @@ const GSTManagement = () => {
                     </table>
                 </div>
 
-                {/* ── Pagination Footer ── */}
-                <div
-                    style={{
-                        padding: '14px 20px',
-                        borderTop: '1px solid #f1f5f9',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        flexWrap: 'wrap',
-                        gap: 12,
-                        fontSize: 12.5,
-                        color: '#64748b',
+                {/* ── Standardized Pagination ── */}
+                <BillingPagination
+                    page={page}
+                    pageSize={pageSize}
+                    totalCount={effectiveTotalCount}
+                    onPageChange={setPage}
+                    onPageSizeChange={(sz) => {
+                        setPageSize(sz);
+                        setPage(1);
                     }}
-                >
-                    <div>
-                        Showing <strong>{displayedRates.length}</strong> of <strong>{totalCount || rates.length}</strong> rate entries
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span>Page size:</span>
-                            <select
-                                value={pageSize}
-                                onChange={(e) => {
-                                    setPageSize(Number(e.target.value));
-                                    setPage(1);
-                                }}
-                                style={{
-                                    padding: '4px 8px',
-                                    borderRadius: 6,
-                                    border: '1px solid #cbd5e1',
-                                    fontSize: 12,
-                                    outline: 'none',
-                                    background: '#ffffff',
-                                }}
-                            >
-                                <option value={10}>10</option>
-                                <option value={25}>25</option>
-                                <option value={50}>50</option>
-                                <option value={100}>100</option>
-                            </select>
-                        </div>
-
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <button
-                                type="button"
-                                onClick={() => setPage(p => Math.max(1, p - 1))}
-                                disabled={page <= 1}
-                                style={{
-                                    width: 28,
-                                    height: 28,
-                                    borderRadius: 6,
-                                    border: '1px solid #cbd5e1',
-                                    background: page <= 1 ? '#f8fafc' : '#ffffff',
-                                    color: page <= 1 ? '#cbd5e1' : '#334155',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    cursor: page <= 1 ? 'not-allowed' : 'pointer',
-                                }}
-                            >
-                                <BsChevronLeft size={10} />
-                            </button>
-                            <span style={{ fontWeight: 600 }}>Page {page} of {totalPages}</span>
-                            <button
-                                type="button"
-                                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                                disabled={page >= totalPages}
-                                style={{
-                                    width: 28,
-                                    height: 28,
-                                    borderRadius: 6,
-                                    border: '1px solid #cbd5e1',
-                                    background: page >= totalPages ? '#f8fafc' : '#ffffff',
-                                    color: page >= totalPages ? '#cbd5e1' : '#334155',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    cursor: page >= totalPages ? 'not-allowed' : 'pointer',
-                                }}
-                            >
-                                <BsChevronRight size={10} />
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                />
             </div>
 
             {/* ========================================================================= */}
@@ -1305,6 +1103,12 @@ const GSTManagement = () => {
 
                         {/* Modal Form */}
                         <form onSubmit={handleSaveRate} style={{ padding: '20px 24px' }}>
+                            {errorMsg && (
+                                <div style={{ padding: '10px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: 12.5, fontWeight: 600, marginBottom: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <BsExclamationTriangleFill style={{ color: '#ef4444', flexShrink: 0 }} />
+                                    <span>{errorMsg}</span>
+                                </div>
+                            )}
                             {/* Code Type & HSN Code Row */}
                             <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: 12, marginBottom: 16 }}>
                                 <div>
@@ -1754,6 +1558,12 @@ const GSTManagement = () => {
 
                         {/* Lookup Form */}
                         <form onSubmit={handleLookup} style={{ padding: '20px 24px' }}>
+                            {errorMsg && (
+                                <div style={{ padding: '10px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: 12.5, fontWeight: 600, marginBottom: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <BsExclamationTriangleFill style={{ color: '#ef4444', flexShrink: 0 }} />
+                                    <span>{errorMsg}</span>
+                                </div>
+                            )}
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 150px', gap: 10, marginBottom: 14 }}>
                                 <div>
                                     <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
@@ -2088,7 +1898,7 @@ const GSTManagement = () => {
                     </div>
                 </div>
             )}
-        </div>
+        </BillingPageShell>
     );
 };
 

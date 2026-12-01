@@ -32,6 +32,12 @@ import {
     BsBoxArrowUpRight,
     BsArrowRight,
     BsCopy,
+    BsClockHistory,
+    BsArrowRepeat,
+    BsEyeFill,
+    BsPrinter,
+    BsWhatsapp,
+    BsThreeDotsVertical,
 } from 'react-icons/bs';
 
 import {
@@ -58,6 +64,14 @@ import {
     getWebhookLogById,
 } from '../../services/paymentService';
 
+import {
+    BillingPageShell,
+    BillingPageHeader,
+    BillingKpiGrid,
+    BillingKpiCard,
+    BillingPagination,
+} from '../../components/BillingGst/BillingGstCommon';
+
 /* ── Standard Indian Currency Formatter ── */
 const fmt = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -83,16 +97,18 @@ const Payments = () => {
     const [errorMsg, setErrorMsg] = useState('');
     const [successMsg, setSuccessMsg] = useState('');
 
-    // ── Tab 1: Ledger Filters (GET /api/v1/payments) ──
+    // ── Tab 1: Ledger Filters (GET /api/v1/payments & GET /api/v1/payments/history) ──
+    const [ledgerMode, setLedgerMode] = useState('live'); // 'live' | 'history'
     const [ledgerMethodFilter, setLedgerMethodFilter] = useState('all');
     const [ledgerStatusFilter, setLedgerStatusFilter] = useState('all');
-    const [ledgerOrderIdFilter, setLedgerOrderIdFilter] = useState('');
     const [ledgerSearch, setLedgerSearch] = useState('');
     const [ledgerPage, setLedgerPage] = useState(1);
     const [ledgerPageSize, setLedgerPageSize] = useState(10);
 
-    // ── Tab 2: Split Payments Filters ──
+    // ── Tab 2: Split Payments Filters & Detail (GET /api/v1/payments/payment-splits/{id}) ──
     const [splitTxnFilter, setSplitTxnFilter] = useState('');
+    const [showSplitDetailModal, setShowSplitDetailModal] = useState(false);
+    const [selectedSplit, setSelectedSplit] = useState(null);
 
     // ── Tab 3: UPI QR Generator ──
     const [qrOrderId, setQrOrderId] = useState('101');
@@ -102,12 +118,16 @@ const Payments = () => {
     const [qrResult, setQrResult] = useState(null);
     const [qrLoading, setQrLoading] = useState(false);
 
-    // ── Tab 5: Settlement Filters ──
+    // ── Tab 5: Settlement Filters & Detail (GET /api/v1/payments/settlements/{id}) ──
     const [settleStatusFilter, setSettleStatusFilter] = useState('all');
     const [settleGatewayFilter, setSettleGatewayFilter] = useState('');
+    const [showSettlementDetailModal, setShowSettlementDetailModal] = useState(false);
+    const [selectedSettlement, setSelectedSettlement] = useState(null);
 
-    // ── Tab 6: Webhook Filters ──
+    // ── Tab 6: Webhook Filters & Detail (GET /api/v1/payments/webhooks/{id}) ──
     const [webhookStatusFilter, setWebhookStatusFilter] = useState('all');
+    const [showWebhookDetailModal, setShowWebhookDetailModal] = useState(false);
+    const [selectedWebhook, setSelectedWebhook] = useState(null);
 
     // ── Modals ──
     // Modal 1: Create Payment (POST /api/v1/payments)
@@ -122,6 +142,15 @@ const Payments = () => {
     // Modal 2: View Payment Details (GET /api/v1/payments/{payment_id})
     const [showPaymentDetailModal, setShowPaymentDetailModal] = useState(false);
     const [selectedPayment, setSelectedPayment] = useState(null);
+    const [detailLoading, setDetailLoading] = useState(false);
+
+    // Standard Actions & Quick Modals (Matching Invoices Page)
+    const [openActionMenuId, setOpenActionMenuId] = useState(null);
+    const [showReceiptModal, setShowReceiptModal] = useState(false);
+    const [receiptPayment, setReceiptPayment] = useState(null);
+    const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
+    const [whatsAppPayment, setWhatsAppPayment] = useState(null);
+    const [whatsAppPhone, setWhatsAppPhone] = useState('');
 
     // Modal 3: Verify Payment (POST /api/v1/payments/{payment_id}/verify)
     const [showVerifyModal, setShowVerifyModal] = useState(false);
@@ -166,7 +195,7 @@ const Payments = () => {
         amount: '',
     });
 
-    // Modal 8: Simulate / Create Webhook (POST /api/v1/payments/webhooks)
+    // Modal 8: Simulate / Create Webhook (POST /api/v1/payments/webhooks & POST /api/v1/payments/webhook)
     const [showWebhookModal, setShowWebhookModal] = useState(false);
     const [webhookForm, setWebhookForm] = useState({
         event_type: 'payment.success',
@@ -175,7 +204,7 @@ const Payments = () => {
         payload: '{\n  "payment_id": "PAY_982410",\n  "amount": 2499.00,\n  "currency": "INR",\n  "status": "captured"\n}',
     });
 
-    // ── 1. Fetch Ledger Payments (GET /api/v1/payments) ──
+    // ── 1. Fetch Ledger Payments (GET /api/v1/payments OR GET /api/v1/payments/history) ──
     const fetchPayments = useCallback(async () => {
         setLoading(true);
         setErrorMsg('');
@@ -183,9 +212,11 @@ const Payments = () => {
             const params = {};
             if (ledgerMethodFilter !== 'all') params.payment_method = ledgerMethodFilter;
             if (ledgerStatusFilter !== 'all') params.status = ledgerStatusFilter;
-            if (ledgerOrderIdFilter.trim()) params.order_id = Number(ledgerOrderIdFilter);
 
-            const res = await getPayments(params);
+            const res = ledgerMode === 'history'
+                ? await getPaymentHistory(params)
+                : await getPayments(params);
+
             if (res && typeof res === 'object') {
                 const items = Array.isArray(res) ? res : (res.items || []);
                 const counts = res.counts || {
@@ -202,7 +233,7 @@ const Payments = () => {
         } finally {
             setLoading(false);
         }
-    }, [ledgerMethodFilter, ledgerStatusFilter, ledgerOrderIdFilter]);
+    }, [ledgerMethodFilter, ledgerStatusFilter, ledgerMode]);
 
     // ── 2. Fetch Payment Splits (GET /api/v1/payments/payment-splits) ──
     const fetchSplits = useCallback(async () => {
@@ -210,7 +241,7 @@ const Payments = () => {
             const txnId = splitTxnFilter.trim() ? Number(splitTxnFilter) : null;
             const res = await getPaymentSplits(txnId);
             setSplits(Array.isArray(res) ? res : []);
-        } catch (_) {}
+        } catch (_) { }
     }, [splitTxnFilter]);
 
     // ── 3. Fetch Gateways (GET /api/v1/payments/payment-gateways) ──
@@ -218,7 +249,7 @@ const Payments = () => {
         try {
             const res = await getPaymentGateways();
             setGateways(Array.isArray(res) ? res : []);
-        } catch (_) {}
+        } catch (_) { }
     }, []);
 
     // ── 4. Fetch Settlements (GET /api/v1/payments/settlements) ──
@@ -229,7 +260,7 @@ const Payments = () => {
             if (settleGatewayFilter) params.gateway_id = Number(settleGatewayFilter);
             const res = await getSettlements(params);
             setSettlements(Array.isArray(res) ? res : []);
-        } catch (_) {}
+        } catch (_) { }
     }, [settleStatusFilter, settleGatewayFilter]);
 
     // ── 5. Fetch Webhook Logs (GET /api/v1/payments/webhooks) ──
@@ -239,7 +270,7 @@ const Payments = () => {
             if (webhookStatusFilter !== 'all') params.status = webhookStatusFilter;
             const res = await getWebhookLogs(params);
             setWebhookLogs(Array.isArray(res) ? res : []);
-        } catch (_) {}
+        } catch (_) { }
     }, [webhookStatusFilter]);
 
     // Fetch tab-specific data on change
@@ -265,6 +296,13 @@ const Payments = () => {
         }
     }, [errorMsg]);
 
+    // Close action dropdown menu on outside click
+    useEffect(() => {
+        const handleOutsideClick = () => setOpenActionMenuId(null);
+        window.addEventListener('click', handleOutsideClick);
+        return () => window.removeEventListener('click', handleOutsideClick);
+    }, []);
+
     // ── Filtered Ledger Items ──
     const filteredPayments = useMemo(() => {
         return paymentsData.items.filter(p => {
@@ -276,6 +314,12 @@ const Payments = () => {
             return txnStr.includes(q) || orderStr.includes(q) || methodStr.includes(q);
         });
     }, [paymentsData.items, ledgerSearch]);
+
+    // ── Paginated Ledger Items ──
+    const paginatedPayments = useMemo(() => {
+        const start = (ledgerPage - 1) * ledgerPageSize;
+        return filteredPayments.slice(start, start + ledgerPageSize);
+    }, [filteredPayments, ledgerPage, ledgerPageSize]);
 
     // ── Create Payment Submit (POST /api/v1/payments) ──
     const handleCreatePaymentSubmit = async (e) => {
@@ -366,7 +410,22 @@ const Payments = () => {
         setErrorMsg('');
         try {
             if (editingGateway) {
-                await updatePaymentGateway(editingGateway.id, gatewayForm);
+                const updatePayload = {
+                    gateway_name: gatewayForm.gateway_name,
+                    merchant_id: gatewayForm.merchant_id,
+                    environment: gatewayForm.environment,
+                    status: gatewayForm.status,
+                };
+                if (gatewayForm.api_key && gatewayForm.api_key.trim()) {
+                    updatePayload.api_key = gatewayForm.api_key.trim();
+                }
+                if (gatewayForm.secret_key && gatewayForm.secret_key.trim()) {
+                    updatePayload.secret_key = gatewayForm.secret_key.trim();
+                }
+                if (gatewayForm.webhook_secret && gatewayForm.webhook_secret.trim()) {
+                    updatePayload.webhook_secret = gatewayForm.webhook_secret.trim();
+                }
+                await updatePaymentGateway(editingGateway.id, updatePayload);
                 setSuccessMsg(`Gateway "${gatewayForm.gateway_name}" updated successfully.`);
             } else {
                 await createPaymentGateway(gatewayForm);
@@ -488,170 +547,230 @@ const Payments = () => {
         }
     };
 
+    // ── Process Webhook (POST /api/v1/payments/webhook) ──
+    const handleProcessWebhook = async (e) => {
+        e.preventDefault();
+        setActionLoading(true);
+        setErrorMsg('');
+        try {
+            let parsedPayload = {};
+            try {
+                parsedPayload = typeof webhookForm.payload === 'string' ? JSON.parse(webhookForm.payload) : webhookForm.payload;
+            } catch (_) {
+                parsedPayload = { raw: webhookForm.payload };
+            }
+            await processWebhook({
+                event_type: webhookForm.event_type.trim(),
+                transaction_id: webhookForm.transaction_id.trim() || `TXN-${Date.now().toString().slice(-6)}`,
+                payload: parsedPayload,
+                status: webhookForm.status,
+            });
+            setSuccessMsg('Webhook processed successfully via POST /api/v1/payments/webhook!');
+            setShowWebhookModal(false);
+            fetchWebhooks();
+        } catch (err) {
+            setErrorMsg(err.message || 'Failed to process webhook.');
+        } finally {
+            setActionLoading(false);
+        }
+    };
+
+    // ── View Payment Details (GET /api/v1/payments/{payment_id}) ──
+    const handleViewPaymentDetails = async (p) => {
+        if (!p) return;
+        setSelectedPayment(p);
+        setShowPaymentDetailModal(true);
+        setDetailLoading(true);
+        try {
+            const fresh = await getPaymentById(p.id);
+            if (fresh) setSelectedPayment(fresh);
+        } catch (err) {
+            console.warn('[Payments] getPaymentById fallback to table record:', err.message);
+        } finally {
+            setDetailLoading(false);
+        }
+    };
+
+    // ── View & Edit Gateway Details (GET /api/v1/payments/payment-gateways/{gateway_id}) ──
+    const handleEditGateway = async (g) => {
+        setEditingGateway(g);
+        setGatewayForm({
+            gateway_name: g.gateway_name,
+            merchant_id: g.merchant_id,
+            api_key: '',
+            secret_key: '',
+            webhook_secret: g.webhook_secret || '',
+            environment: g.environment || 'TEST',
+            status: g.status || 'ACTIVE',
+        });
+        setShowGatewayModal(true);
+        try {
+            const fresh = await getPaymentGatewayById(g.id);
+            if (fresh) {
+                setGatewayForm({
+                    gateway_name: fresh.gateway_name || g.gateway_name,
+                    merchant_id: fresh.merchant_id || g.merchant_id,
+                    api_key: '',
+                    secret_key: '',
+                    webhook_secret: fresh.webhook_secret || g.webhook_secret || '',
+                    environment: fresh.environment || g.environment || 'TEST',
+                    status: fresh.status || g.status || 'ACTIVE',
+                });
+            }
+        } catch (err) {
+            console.warn('[Payments] getPaymentGatewayById fallback:', err.message);
+        }
+    };
+
+    // ── View Split Details (GET /api/v1/payments/payment-splits/{split_id}) ──
+    const handleViewSplitDetails = async (s) => {
+        setSelectedSplit(s);
+        setShowSplitDetailModal(true);
+        try {
+            const fresh = await getPaymentSplitById(s.id);
+            if (fresh) setSelectedSplit(fresh);
+        } catch (err) {
+            console.warn('[Payments] getPaymentSplitById fallback:', err.message);
+        }
+    };
+
+    // ── View Settlement Details (GET /api/v1/payments/settlements/{settlement_id}) ──
+    const handleViewSettlementDetails = async (st) => {
+        setSelectedSettlement(st);
+        setShowSettlementDetailModal(true);
+        try {
+            const fresh = await getSettlementById(st.id);
+            if (fresh) setSelectedSettlement(fresh);
+        } catch (err) {
+            console.warn('[Payments] getSettlementById fallback:', err.message);
+        }
+    };
+
+    // ── View Webhook Log Details (GET /api/v1/payments/webhooks/{log_id}) ──
+    const handleViewWebhookDetails = async (w) => {
+        setSelectedWebhook(w);
+        setShowWebhookDetailModal(true);
+        try {
+            const fresh = await getWebhookLogById(w.id);
+            if (fresh) setSelectedWebhook(fresh);
+        } catch (err) {
+            console.warn('[Payments] getWebhookLogById fallback:', err.message);
+        }
+    };
+
     return (
-        <div style={{ padding: '24px 28px', minHeight: '100vh', background: '#f8fafc', color: '#0f172a' }}>
-            {/* ── Page Header ── */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20, flexWrap: 'wrap', gap: 16 }}>
-                <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div
-                            style={{
-                                width: 40,
-                                height: 40,
-                                borderRadius: 12,
-                                background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)',
-                                color: '#ffffff',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                fontSize: 20,
-                                boxShadow: '0 4px 10px rgba(37, 99, 235, 0.25)',
-                            }}
-                        >
-                            <BsCreditCard2Front />
-                        </div>
-                        <div>
-                            <h1 style={{ fontSize: 22, fontWeight: 800, margin: 0, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                                Payment Processing & Records
-                            </h1>
-                            <p style={{ fontSize: 13, color: '#64748b', margin: '2px 0 0 0' }}>
-                                Customer payment processing, split tenders, UPI QR and gateway records (/api/v1/payments)
-                            </p>
-                        </div>
-                    </div>
-                </div>
-
-                {/* Primary Action Button based on tab */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    {activeTab === 'ledger' && (
-                        <button
-                            type="button"
-                            onClick={() => setShowCreatePaymentModal(true)}
-                            style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 6,
-                                padding: '9px 18px',
-                                background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
-                                border: 'none',
-                                borderRadius: 10,
-                                color: '#ffffff',
-                                fontSize: 13.5,
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                                boxShadow: '0 3px 8px rgba(37, 99, 235, 0.3)',
-                            }}
-                        >
-                            <BsPlus size={18} />
-                            Record Payment
-                        </button>
-                    )}
-
-                    {activeTab === 'splits' && (
-                        <button
-                            type="button"
-                            onClick={() => setShowSplitModal(true)}
-                            style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 6,
-                                padding: '9px 18px',
-                                background: '#4f46e5',
-                                border: 'none',
-                                borderRadius: 10,
-                                color: '#ffffff',
-                                fontSize: 13.5,
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                            }}
-                        >
-                            <BsPlus size={18} />
-                            Create Payment Split
-                        </button>
-                    )}
-
-                    {activeTab === 'gateways' && (
+        <BillingPageShell>
+            {/* ── Standardized Page Header (Unified Theme with Invoices & GST) ── */}
+            <BillingPageHeader
+                icon={<BsCreditCard2Front />}
+                iconBg="linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)"
+                title="Payment Processing & Records"
+                subtitle="Customer payment processing, split tenders, UPI QR and gateway records (/api/v1/payments)"
+                actions={
+                    <>
                         <button
                             type="button"
                             onClick={() => {
-                                setEditingGateway(null);
-                                setGatewayForm({
-                                    gateway_name: '',
-                                    merchant_id: '',
-                                    api_key: '',
-                                    secret_key: '',
-                                    webhook_secret: '',
-                                    environment: 'TEST',
-                                    status: 'ACTIVE',
-                                });
-                                setShowGatewayModal(true);
+                                const rows = paymentsData.items.map(p => [
+                                    p.id,
+                                    p.order_id,
+                                    `"${(p.payment_method || '').replace(/"/g, '""')}"`,
+                                    p.amount,
+                                    `"${(p.transaction_id || '').replace(/"/g, '""')}"`,
+                                    p.status,
+                                    `"${(p.created_at || '').replace(/"/g, '""')}"`,
+                                ]);
+                                const csvContent = "data:text/csv;charset=utf-8," + 
+                                    ["Payment ID,Order ID,Method,Amount,Transaction ID,Status,Date"].join(",") + "\n" +
+                                    rows.map(e => e.join(",")).join("\n");
+                                const encodedUri = encodeURI(csvContent);
+                                const link = document.createElement("a");
+                                link.setAttribute("href", encodedUri);
+                                link.setAttribute("download", `payments_ledger_${Date.now()}.csv`);
+                                document.body.appendChild(link);
+                                link.click();
+                                document.body.removeChild(link);
                             }}
-                            style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 6,
-                                padding: '9px 18px',
-                                background: '#059669',
-                                border: 'none',
-                                borderRadius: 10,
-                                color: '#ffffff',
-                                fontSize: 13.5,
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                            }}
+                            className="bgst-btn-secondary"
+                            title="Export payments ledger as CSV"
                         >
-                            <BsPlus size={18} />
-                            Add Payment Gateway
+                            <BsDownload size={13} />
+                            Export CSV
                         </button>
-                    )}
 
-                    {activeTab === 'settlements' && (
-                        <button
-                            type="button"
-                            onClick={() => setShowSettlementModal(true)}
-                            style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 6,
-                                padding: '9px 18px',
-                                background: '#d97706',
-                                border: 'none',
-                                borderRadius: 10,
-                                color: '#ffffff',
-                                fontSize: 13.5,
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                            }}
-                        >
-                            <BsPlus size={18} />
-                            Create Settlement
-                        </button>
-                    )}
+                        {activeTab === 'ledger' && (
+                            <button
+                                type="button"
+                                onClick={() => setShowCreatePaymentModal(true)}
+                                className="bgst-btn-primary"
+                            >
+                                <BsPlus size={18} />
+                                Record Payment
+                            </button>
+                        )}
 
-                    {activeTab === 'webhooks' && (
-                        <button
-                            type="button"
-                            onClick={() => setShowWebhookModal(true)}
-                            style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 6,
-                                padding: '9px 18px',
-                                background: '#7c3aed',
-                                border: 'none',
-                                borderRadius: 10,
-                                color: '#ffffff',
-                                fontSize: 13.5,
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                            }}
-                        >
-                            <BsPlus size={18} />
-                            Log Webhook
-                        </button>
-                    )}
-                </div>
-            </div>
+                        {activeTab === 'splits' && (
+                            <button
+                                type="button"
+                                onClick={() => setShowSplitModal(true)}
+                                className="bgst-btn-primary"
+                                style={{ background: '#4f46e5' }}
+                            >
+                                <BsPlus size={18} />
+                                Create Payment Split
+                            </button>
+                        )}
+
+                        {activeTab === 'gateways' && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setEditingGateway(null);
+                                    setGatewayForm({
+                                        gateway_name: '',
+                                        merchant_id: '',
+                                        api_key: '',
+                                        secret_key: '',
+                                        webhook_secret: '',
+                                        environment: 'TEST',
+                                        status: 'ACTIVE',
+                                    });
+                                    setShowGatewayModal(true);
+                                }}
+                                className="bgst-btn-primary"
+                                style={{ background: '#059669' }}
+                            >
+                                <BsPlus size={18} />
+                                Add Payment Gateway
+                            </button>
+                        )}
+
+                        {activeTab === 'settlements' && (
+                            <button
+                                type="button"
+                                onClick={() => setShowSettlementModal(true)}
+                                className="bgst-btn-primary"
+                                style={{ background: '#d97706' }}
+                            >
+                                <BsPlus size={18} />
+                                Create Settlement
+                            </button>
+                        )}
+
+                        {activeTab === 'webhooks' && (
+                            <button
+                                type="button"
+                                onClick={() => setShowWebhookModal(true)}
+                                className="bgst-btn-primary"
+                                style={{ background: '#7c3aed' }}
+                            >
+                                <BsPlus size={18} />
+                                Log Webhook
+                            </button>
+                        )}
+                    </>
+                }
+            />
 
             {/* ── Banners: Success / Error ── */}
             {successMsg && (
@@ -807,168 +926,300 @@ const Payments = () => {
             {/* ========================================================================= */}
             {activeTab === 'ledger' && (
                 <div>
-                    {/* KPI Counts Bar (Mapped to PaymentCounts schema) */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14, marginBottom: 20 }}>
-                        <div style={{ background: '#ffffff', borderRadius: 12, padding: '16px', border: '1px solid #f1f5f9', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
-                            <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Total Transactions</div>
-                            <div style={{ fontSize: 24, fontWeight: 800, color: '#0f172a', marginTop: 4 }}>{paymentsData.counts.total ?? 0}</div>
-                        </div>
-                        <div style={{ background: '#ffffff', borderRadius: 12, padding: '16px', border: '1px solid #f1f5f9', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
-                            <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Completed</div>
-                            <div style={{ fontSize: 24, fontWeight: 800, color: '#059669', marginTop: 4 }}>{paymentsData.counts.completed ?? 0}</div>
-                        </div>
-                        <div style={{ background: '#ffffff', borderRadius: 12, padding: '16px', border: '1px solid #f1f5f9', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
-                            <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Pending Verification</div>
-                            <div style={{ fontSize: 24, fontWeight: 800, color: '#d97706', marginTop: 4 }}>{paymentsData.counts.pending ?? 0}</div>
-                        </div>
-                        <div style={{ background: '#ffffff', borderRadius: 12, padding: '16px', border: '1px solid #f1f5f9', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
-                            <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Failed</div>
-                            <div style={{ fontSize: 24, fontWeight: 800, color: '#dc2626', marginTop: 4 }}>{paymentsData.counts.failed ?? 0}</div>
-                        </div>
-                        <div style={{ background: '#ffffff', borderRadius: 12, padding: '16px', border: '1px solid #f1f5f9', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
-                            <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Refunded</div>
-                            <div style={{ fontSize: 24, fontWeight: 800, color: '#7c3aed', marginTop: 4 }}>{paymentsData.counts.refunded ?? 0}</div>
-                        </div>
-                    </div>
+                    {/* Standardized KPI Summary Cards (Minimal, No subtitles) */}
+                    <BillingKpiGrid columns={5}>
+                        <BillingKpiCard
+                            title="Total Transactions"
+                            value={paymentsData.counts.total ?? 0}
+                            icon={<BsReceiptCutoff />}
+                            iconBg="#eef2ff"
+                            iconColor="#4f46e5"
+                        />
+                        <BillingKpiCard
+                            title="Completed"
+                            value={paymentsData.counts.completed ?? 0}
+                            valueColor="#059669"
+                            icon={<BsCheckCircleFill />}
+                            iconBg="#ecfdf5"
+                            iconColor="#059669"
+                        />
+                        <BillingKpiCard
+                            title="Pending"
+                            value={paymentsData.counts.pending ?? 0}
+                            valueColor="#d97706"
+                            icon={<BsClockHistory />}
+                            iconBg="#fffbeb"
+                            iconColor="#d97706"
+                        />
+                        <BillingKpiCard
+                            title="Failed"
+                            value={paymentsData.counts.failed ?? 0}
+                            valueColor="#dc2626"
+                            icon={<BsXCircleFill />}
+                            iconBg="#fef2f2"
+                            iconColor="#dc2626"
+                        />
+                        <BillingKpiCard
+                            title="Refunded"
+                            value={paymentsData.counts.refunded ?? 0}
+                            valueColor="#7c3aed"
+                            icon={<BsArrowRepeat />}
+                            iconBg="#f3e8ff"
+                            iconColor="#7c3aed"
+                        />
+                    </BillingKpiGrid>
 
-                    {/* Filter Bar */}
-                    <div style={{ background: '#ffffff', borderRadius: 14, border: '1px solid #f1f5f9', boxShadow: '0 4px 16px -2px rgba(15, 23, 42, 0.05)', overflow: 'hidden' }}>
-                        <div style={{ padding: '14px 18px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                            <div style={{ position: 'relative', flex: '1 1 240px', minWidth: 200 }}>
-                                <BsSearch size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
-                                <input
-                                    type="text"
-                                    placeholder="Search by transaction ID, order ID, or method..."
-                                    value={ledgerSearch}
-                                    onChange={(e) => setLedgerSearch(e.target.value)}
-                                    style={{ width: '100%', padding: '8px 12px 8px 34px', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
-                                />
+                    {/* Main Ledger Card */}
+                    <div style={{ background: '#ffffff', border: '1px solid #e5e7eb', borderRadius: 12, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+                        {/* Search & Filters Toolbar */}
+                        <div style={{ padding: '10px 16px', borderBottom: '1px solid #f3f4f6' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                                {/* Search bar taking flexible remaining space */}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 320 }}>
+                                    <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
+                                        <BsSearch size={14} style={{ position: 'absolute', left: 14, color: '#94a3b8', pointerEvents: 'none' }} />
+                                        <input
+                                            id="payment-search-filter-input"
+                                            placeholder="Search by transaction ID, order ID, or method…"
+                                            value={ledgerSearch}
+                                            onChange={(e) => {
+                                                setLedgerSearch(e.target.value);
+                                                setLedgerPage(1);
+                                            }}
+                                            onKeyDown={async (e) => {
+                                                if (e.key === 'Enter' && ledgerSearch.trim()) {
+                                                    const raw = ledgerSearch.trim();
+                                                    const query = raw.toLowerCase();
+                                                    const found = paymentsData.items.find(item =>
+                                                        String(item.id) === query ||
+                                                        String(item.order_id) === query ||
+                                                        (item.transaction_id && item.transaction_id.toLowerCase().includes(query))
+                                                    );
+                                                    if (found) {
+                                                        handleViewPaymentDetails(found);
+                                                    } else if (/^\d+$/.test(raw)) {
+                                                        try {
+                                                            const direct = await getPaymentById(raw);
+                                                            if (direct) {
+                                                                setSelectedPayment(direct);
+                                                                setShowPaymentDetailModal(true);
+                                                            }
+                                                        } catch (err) {
+                                                            setErrorMsg(err?.message || `Payment #${raw} not found.`);
+                                                        }
+                                                    }
+                                                }
+                                            }}
+                                            style={{
+                                                width: '100%',
+                                                height: 40,
+                                                padding: '0 110px 0 38px',
+                                                borderRadius: 10,
+                                                border: '1px solid #cbd5e1',
+                                                fontSize: 13.5,
+                                                outline: 'none',
+                                                background: '#ffffff',
+                                                color: '#0f172a',
+                                                boxSizing: 'border-box',
+                                            }}
+                                        />
+                                        {ledgerSearch ? (
+                                            <div style={{ position: 'absolute', right: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                <button
+                                                    type="button"
+                                                    id="payment-quick-lookup-btn"
+                                                    onClick={async () => {
+                                                        const raw = ledgerSearch.trim();
+                                                        const query = raw.toLowerCase();
+                                                        const found = paymentsData.items.find(item =>
+                                                            String(item.id) === query ||
+                                                            String(item.order_id) === query ||
+                                                            (item.transaction_id && item.transaction_id.toLowerCase().includes(query))
+                                                        );
+                                                        if (found) {
+                                                            handleViewPaymentDetails(found);
+                                                        } else if (/^\d+$/.test(raw)) {
+                                                            try {
+                                                                const direct = await getPaymentById(raw);
+                                                                if (direct) {
+                                                                    setSelectedPayment(direct);
+                                                                    setShowPaymentDetailModal(true);
+                                                                }
+                                                            } catch (err) {
+                                                                setErrorMsg(err?.message || `Payment #${raw} not found.`);
+                                                            }
+                                                        }
+                                                    }}
+                                                    className="bgst-btn-primary"
+                                                    style={{ height: 28, padding: '0 8px', fontSize: 11 }}
+                                                    title="Direct Payment Lookup (Enter)"
+                                                >
+                                                    <BsBoxArrowUpRight size={10} />
+                                                    Quick View
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => { setLedgerSearch(''); setLedgerPage(1); }}
+                                                    style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '0 4px', display: 'flex', alignItems: 'center' }}
+                                                    title="Clear search"
+                                                >
+                                                    <BsX size={16} />
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <span style={{ position: 'absolute', right: 10, fontSize: 10, color: '#94a3b8', pointerEvents: 'none', fontWeight: 500, background: '#f8fafc', padding: '2px 6px', borderRadius: 4, border: '1px solid #e2e8f0' }}>
+                                                ↵ Enter to view
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* Dropdown Filters & Clear Filters Button (No labels) */}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                                    <select
+                                        value={ledgerMethodFilter}
+                                        onChange={(e) => {
+                                            setLedgerMethodFilter(e.target.value);
+                                            setLedgerPage(1);
+                                        }}
+                                        className="bgst-filter-select"
+                                        style={{ minWidth: 140 }}
+                                    >
+                                        <option value="all">All Methods</option>
+                                        <option value="cash">Cash</option>
+                                        <option value="upi">UPI</option>
+                                        <option value="card">Card</option>
+                                        <option value="wallet">Wallet</option>
+                                        <option value="qr">QR</option>
+                                    </select>
+
+                                    <select
+                                        value={ledgerStatusFilter}
+                                        onChange={(e) => {
+                                            setLedgerStatusFilter(e.target.value);
+                                            setLedgerPage(1);
+                                        }}
+                                        className="bgst-filter-select"
+                                        style={{ minWidth: 140 }}
+                                    >
+                                        <option value="all">All Statuses</option>
+                                        <option value="completed">Completed</option>
+                                        <option value="pending">Pending</option>
+                                        <option value="failed">Failed</option>
+                                        <option value="refunded">Refunded</option>
+                                    </select>
+
+                                    {/* Mode Selector: Live Ledger (GET /payments) vs Payment History (GET /payments/history) */}
+                                    <select
+                                        value={ledgerMode}
+                                        onChange={(e) => {
+                                            setLedgerMode(e.target.value);
+                                            setLedgerPage(1);
+                                        }}
+                                        className="bgst-filter-select"
+                                        style={{ minWidth: 155 }}
+                                        title="Switch between active payments ledger and archived payment history"
+                                    >
+                                        <option value="live">Live Ledger (GET /)</option>
+                                        <option value="history">History (GET /history)</option>
+                                    </select>
+
+                                    {(ledgerSearch || ledgerMethodFilter !== 'all' || ledgerStatusFilter !== 'all' || ledgerMode !== 'live') && (
+                                        <button
+                                            type="button"
+                                            id="reset-payment-filters-btn"
+                                            onClick={() => {
+                                                setLedgerSearch('');
+                                                setLedgerMethodFilter('all');
+                                                setLedgerStatusFilter('all');
+                                                setLedgerMode('live');
+                                                setLedgerPage(1);
+                                            }}
+                                            className="bgst-btn-secondary"
+                                            style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
+                                        >
+                                            <BsX size={14} /> Clear Filters
+                                        </button>
+                                    )}
+                                </div>
                             </div>
-
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <label style={{ fontSize: 12, fontWeight: 600, color: '#64748b' }}>Method:</label>
-                                <select
-                                    value={ledgerMethodFilter}
-                                    onChange={(e) => setLedgerMethodFilter(e.target.value)}
-                                    style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 12.5, outline: 'none' }}
-                                >
-                                    <option value="all">All Methods</option>
-                                    <option value="cash">Cash</option>
-                                    <option value="upi">UPI</option>
-                                    <option value="card">Card</option>
-                                    <option value="wallet">Wallet</option>
-                                    <option value="qr">QR</option>
-                                </select>
-                            </div>
-
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <label style={{ fontSize: 12, fontWeight: 600, color: '#64748b' }}>Status:</label>
-                                <select
-                                    value={ledgerStatusFilter}
-                                    onChange={(e) => setLedgerStatusFilter(e.target.value)}
-                                    style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 12.5, outline: 'none' }}
-                                >
-                                    <option value="all">All Statuses</option>
-                                    <option value="completed">Completed</option>
-                                    <option value="success">Success</option>
-                                    <option value="pending">Pending</option>
-                                    <option value="failed">Failed</option>
-                                    <option value="refunded">Refunded</option>
-                                    <option value="cancelled">Cancelled</option>
-                                </select>
-                            </div>
-
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <label style={{ fontSize: 12, fontWeight: 600, color: '#64748b' }}>Order ID:</label>
-                                <input
-                                    type="text"
-                                    placeholder="Filter by Order..."
-                                    value={ledgerOrderIdFilter}
-                                    onChange={(e) => setLedgerOrderIdFilter(e.target.value.replace(/\D/g, ''))}
-                                    style={{ width: 110, padding: '7px 10px', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 12.5, outline: 'none' }}
-                                />
-                            </div>
-
-                            <button
-                                type="button"
-                                onClick={fetchPayments}
-                                disabled={loading}
-                                style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid #e2e8f0', background: '#ffffff', color: '#475569', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600 }}
-                            >
-                                <BsArrowClockwise className={loading ? 'spin' : ''} />
-                                Refresh
-                            </button>
                         </div>
 
                         {/* Payments Table (Columns strictly matching PaymentResponse) */}
                         <div style={{ overflowX: 'auto' }}>
                             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
                                 <thead>
-                                    <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontWeight: 700, fontSize: 11.5, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                                        <th style={{ padding: '12px 16px' }}>Payment ID</th>
-                                        <th style={{ padding: '12px 14px' }}>Order ID</th>
-                                        <th style={{ padding: '12px 14px' }}>Method</th>
-                                        <th style={{ padding: '12px 16px' }}>Amount</th>
-                                        <th style={{ padding: '12px 14px' }}>Transaction ID</th>
-                                        <th style={{ padding: '12px 14px' }}>Tender / Change</th>
-                                        <th style={{ padding: '12px 14px', textAlign: 'center' }}>Status</th>
-                                        <th style={{ padding: '12px 16px' }}>Date</th>
-                                        <th style={{ padding: '12px 16px', textAlign: 'right' }}>Actions</th>
+                                    <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                        <th style={{ padding: '9px 8px', width: 55, textAlign: 'center' }}>Sr. No.</th>
+                                        <th style={{ padding: '9px 14px' }}>Payment ID</th>
+                                        <th style={{ padding: '9px 14px' }}>Order ID</th>
+                                        <th style={{ padding: '9px 14px' }}>Method</th>
+                                        <th style={{ padding: '9px 14px' }}>Amount</th>
+                                        <th style={{ padding: '9px 14px' }}>Transaction ID</th>
+                                        <th style={{ padding: '9px 14px' }}>Tender / Change</th>
+                                        <th style={{ padding: '9px 14px', textAlign: 'center' }}>Status</th>
+                                        <th style={{ padding: '9px 14px' }}>Date</th>
+                                        <th style={{ padding: '9px 14px', textAlign: 'center' }}>Available Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {loading ? (
                                         <tr>
-                                            <td colSpan={9} style={{ padding: 48, textAlign: 'center', color: '#64748b' }}>
+                                            <td colSpan={10} style={{ padding: 48, textAlign: 'center', color: '#64748b' }}>
                                                 <BsArrowClockwise size={22} className="spin" style={{ color: '#2563eb' }} />
                                                 <div style={{ marginTop: 8 }}>Loading payments...</div>
                                             </td>
                                         </tr>
                                     ) : filteredPayments.length === 0 ? (
                                         <tr>
-                                            <td colSpan={9} style={{ padding: 48, textAlign: 'center', color: '#64748b' }}>
+                                            <td colSpan={10} style={{ padding: 48, textAlign: 'center', color: '#64748b' }}>
                                                 <BsCreditCard2Front size={32} style={{ color: '#cbd5e1' }} />
                                                 <div style={{ fontSize: 15, fontWeight: 700, color: '#334155', marginTop: 8 }}>No Payments Found</div>
                                                 <div style={{ fontSize: 12.5 }}>Try adjusting filters or record a new transaction.</div>
                                             </td>
                                         </tr>
                                     ) : (
-                                        filteredPayments.map(p => {
+                                        paginatedPayments.map((p, idx) => {
                                             const status = (p.status || 'completed').toLowerCase();
                                             const isDone = status === 'completed' || status === 'success';
                                             const isPend = status === 'pending';
                                             const isFail = status === 'failed';
                                             const isRef = status === 'refunded';
+                                            const serialNumber = (ledgerPage - 1) * ledgerPageSize + idx + 1;
 
                                             return (
                                                 <tr
                                                     key={p.id}
-                                                    style={{ borderBottom: '1px solid #f1f5f9' }}
-                                                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#fafafa')}
+                                                    style={{ borderBottom: '1px solid #f3f4f6', transition: 'background-color 0.15s ease' }}
+                                                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f9fafb')}
                                                     onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                                                 >
-                                                    <td style={{ padding: '12px 16px', fontWeight: 700, color: '#0f172a' }}>
+                                                    {/* Sr. No. */}
+                                                    <td style={{ padding: '9px 8px', textAlign: 'center', color: '#6b7280', fontWeight: 600, fontSize: 12, width: 55 }}>
+                                                        {serialNumber}
+                                                    </td>
+                                                    <td style={{ padding: '9px 14px', fontWeight: 700, color: '#4f46e5', fontSize: 13 }}>
                                                         #{p.id}
                                                     </td>
-                                                    <td style={{ padding: '12px 14px', color: '#2563eb', fontWeight: 700 }}>
+                                                    <td style={{ padding: '9px 14px', color: '#2563eb', fontWeight: 700, fontSize: 13 }}>
                                                         Order #{p.order_id}
                                                     </td>
-                                                    <td style={{ padding: '12px 14px' }}>
-                                                        <span style={{ padding: '3px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: '#f1f5f9', color: '#334155', textTransform: 'uppercase' }}>
+                                                    <td style={{ padding: '9px 14px' }}>
+                                                        <span style={{ padding: '2px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: '#f1f5f9', color: '#334155', textTransform: 'uppercase' }}>
                                                             {p.payment_method}
                                                         </span>
                                                     </td>
-                                                    <td style={{ padding: '12px 16px', fontWeight: 800, color: '#0f172a' }}>
+                                                    <td style={{ padding: '9px 14px', fontWeight: 700, color: '#0f172a', fontSize: 13 }}>
                                                         {fmt(p.amount)}
                                                     </td>
-                                                    <td style={{ padding: '12px 14px', fontFamily: 'monospace', color: '#475569', fontSize: 12 }}>
+                                                    <td style={{ padding: '9px 14px', fontFamily: 'monospace', color: '#475569', fontSize: 12 }}>
                                                         {p.transaction_id || <span style={{ color: '#94a3b8' }}>—</span>}
                                                     </td>
-                                                    <td style={{ padding: '12px 14px', fontSize: 11.5, color: '#64748b' }}>
+                                                    <td style={{ padding: '9px 14px', fontSize: 12, color: '#64748b' }}>
                                                         {p.amount_tendered ? fmt(p.amount_tendered) : fmt(p.amount)}
                                                         {p.change_due && parseFloat(p.change_due) > 0 ? ` (Change: ${fmt(p.change_due)})` : ''}
                                                     </td>
-                                                    <td style={{ padding: '12px 14px', textAlign: 'center' }}>
+                                                    <td style={{ padding: '9px 14px', textAlign: 'center' }}>
                                                         <span
                                                             style={{
                                                                 padding: '3px 8px',
@@ -983,41 +1234,185 @@ const Payments = () => {
                                                             {p.status}
                                                         </span>
                                                     </td>
-                                                    <td style={{ padding: '12px 16px', fontSize: 12, color: '#64748b' }}>
+                                                    <td style={{ padding: '9px 14px', fontSize: 12, color: '#64748b', whiteSpace: 'nowrap' }}>
                                                         {p.created_at ? new Date(p.created_at).toLocaleDateString() : '—'}
                                                     </td>
-                                                    <td style={{ padding: '12px 16px', textAlign: 'right' }}>
-                                                        <div style={{ display: 'inline-flex', gap: 6 }}>
+                                                    <td style={{ padding: '9px 14px', textAlign: 'center' }}>
+                                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, justifyContent: 'center' }}>
+                                                            {/* 1. View Payment Details (GET /api/v1/payments/{payment_id}) */}
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleViewPaymentDetails(p)}
+                                                                style={{
+                                                                    width: 28,
+                                                                    height: 28,
+                                                                    borderRadius: 6,
+                                                                    border: '1px solid #e5e7eb',
+                                                                    background: '#ffffff',
+                                                                    color: '#4f46e5',
+                                                                    cursor: 'pointer',
+                                                                    display: 'inline-flex',
+                                                                    alignItems: 'center',
+                                                                    justifyContent: 'center',
+                                                                    transition: 'all 0.15s ease',
+                                                                }}
+                                                                onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                                                onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
+                                                                title="View Payment Details"
+                                                            >
+                                                                <BsEyeFill size={13} />
+                                                            </button>
+
+                                                            {/* 2. Print / Preview Payment Receipt Slip */}
                                                             <button
                                                                 type="button"
                                                                 onClick={() => {
-                                                                    setSelectedPayment(p);
-                                                                    setShowPaymentDetailModal(true);
+                                                                    setReceiptPayment(p);
+                                                                    setShowReceiptModal(true);
                                                                 }}
-                                                                style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #e2e8f0', background: '#ffffff', color: '#475569', cursor: 'pointer', fontSize: 11.5, fontWeight: 600 }}
-                                                                title="View full record (GET /api/v1/payments/{payment_id})"
+                                                                style={{
+                                                                    width: 28,
+                                                                    height: 28,
+                                                                    borderRadius: 6,
+                                                                    border: '1px solid #e5e7eb',
+                                                                    background: '#ffffff',
+                                                                    color: '#2563eb',
+                                                                    cursor: 'pointer',
+                                                                    display: 'inline-flex',
+                                                                    alignItems: 'center',
+                                                                    justifyContent: 'center',
+                                                                    transition: 'all 0.15s ease',
+                                                                }}
+                                                                onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                                                onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
+                                                                title="Print Payment Slip"
                                                             >
-                                                                <BsEye size={12} /> View
+                                                                <BsPrinter size={13} />
                                                             </button>
 
-                                                            {p.status !== 'completed' && p.status !== 'success' && (
+                                                            {/* 3. Send Payment Confirmation via WhatsApp */}
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setWhatsAppPayment(p);
+                                                                    setWhatsAppPhone('');
+                                                                    setShowWhatsAppModal(true);
+                                                                }}
+                                                                style={{
+                                                                    width: 28,
+                                                                    height: 28,
+                                                                    borderRadius: 6,
+                                                                    border: '1px solid #e5e7eb',
+                                                                    background: '#ffffff',
+                                                                    color: '#059669',
+                                                                    cursor: 'pointer',
+                                                                    display: 'inline-flex',
+                                                                    alignItems: 'center',
+                                                                    justifyContent: 'center',
+                                                                    transition: 'all 0.15s ease',
+                                                                }}
+                                                                onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                                                onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
+                                                                title="Send Receipt via WhatsApp"
+                                                            >
+                                                                <BsWhatsapp size={13} />
+                                                            </button>
+
+                                                            {/* 4. More Actions Menu (Three Dots) */}
+                                                            <div style={{ position: 'relative', display: 'inline-block' }}>
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() => {
-                                                                        setVerifyingPayment(p);
-                                                                        setVerifyForm({
-                                                                            transaction_id: p.transaction_id || `TXN-${Date.now().toString().slice(-6)}`,
-                                                                            status: 'completed',
-                                                                            gateway_response: 'Verified successfully from gateway',
-                                                                        });
-                                                                        setShowVerifyModal(true);
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        setOpenActionMenuId(openActionMenuId === p.id ? null : p.id);
                                                                     }}
-                                                                    style={{ padding: '4px 8px', borderRadius: 6, border: 'none', background: '#059669', color: '#ffffff', cursor: 'pointer', fontSize: 11.5, fontWeight: 700 }}
-                                                                    title="Verify Payment (POST /api/v1/payments/{payment_id}/verify)"
+                                                                    style={{
+                                                                        width: 28,
+                                                                        height: 28,
+                                                                        borderRadius: 6,
+                                                                        border: '1px solid #e5e7eb',
+                                                                        background: openActionMenuId === p.id ? '#f1f5f9' : '#ffffff',
+                                                                        color: '#475569',
+                                                                        cursor: 'pointer',
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        justifyContent: 'center',
+                                                                        transition: 'all 0.15s ease',
+                                                                    }}
+                                                                    onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                                                    onMouseLeave={e => { e.currentTarget.style.background = openActionMenuId === p.id ? '#f1f5f9' : '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
+                                                                    title="More Actions"
                                                                 >
-                                                                    <BsShieldCheck size={12} /> Verify
+                                                                    <BsThreeDotsVertical size={13} />
                                                                 </button>
-                                                            )}
+
+                                                                {openActionMenuId === p.id && (
+                                                                    <div
+                                                                        style={{
+                                                                            position: 'absolute',
+                                                                            right: 0,
+                                                                            top: '100%',
+                                                                            marginTop: 4,
+                                                                            width: 175,
+                                                                            background: '#ffffff',
+                                                                            border: '1px solid #e2e8f0',
+                                                                            borderRadius: 8,
+                                                                            boxShadow: '0 10px 25px rgba(0,0,0,0.12)',
+                                                                            zIndex: 50,
+                                                                            padding: '4px 0',
+                                                                            textAlign: 'left',
+                                                                        }}
+                                                                        onClick={e => e.stopPropagation()}
+                                                                    >
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => {
+                                                                                navigator.clipboard.writeText(String(p.id));
+                                                                                setSuccessMsg(`Copied Payment ID #${p.id} to clipboard`);
+                                                                                setOpenActionMenuId(null);
+                                                                            }}
+                                                                            style={{ width: '100%', padding: '7px 12px', border: 'none', background: 'none', fontSize: 12, textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, color: '#334155' }}
+                                                                            onMouseEnter={e => e.currentTarget.style.background = '#f8fafc'}
+                                                                            onMouseLeave={e => e.currentTarget.style.background = 'none'}
+                                                                        >
+                                                                            <BsCopy size={11} /> Copy Payment ID
+                                                                        </button>
+                                                                        {p.transaction_id && (
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => {
+                                                                                    navigator.clipboard.writeText(String(p.transaction_id));
+                                                                                    setSuccessMsg(`Copied Transaction ID ${p.transaction_id}`);
+                                                                                    setOpenActionMenuId(null);
+                                                                                }}
+                                                                                style={{ width: '100%', padding: '7px 12px', border: 'none', background: 'none', fontSize: 12, textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, color: '#334155' }}
+                                                                                onMouseEnter={e => e.currentTarget.style.background = '#f8fafc'}
+                                                                                onMouseLeave={e => e.currentTarget.style.background = 'none'}
+                                                                            >
+                                                                                <BsCopy size={11} /> Copy Txn ID
+                                                                            </button>
+                                                                        )}
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => {
+                                                                                setVerifyingPayment(p);
+                                                                                setVerifyForm({
+                                                                                    transaction_id: p.transaction_id || `TXN-${Date.now().toString().slice(-6)}`,
+                                                                                    status: 'completed',
+                                                                                    gateway_response: 'Verified via action menu',
+                                                                                });
+                                                                                setShowVerifyModal(true);
+                                                                                setOpenActionMenuId(null);
+                                                                            }}
+                                                                            style={{ width: '100%', padding: '7px 12px', border: 'none', background: 'none', fontSize: 12, textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, color: '#059669' }}
+                                                                            onMouseEnter={e => e.currentTarget.style.background = '#f8fafc'}
+                                                                            onMouseLeave={e => e.currentTarget.style.background = 'none'}
+                                                                        >
+                                                                            <BsShieldCheck size={11} /> Verify / Sync Status
+                                                                        </button>
+                                                                    </div>
+                                                                )}
+                                                            </div>
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -1027,6 +1422,19 @@ const Payments = () => {
                                 </tbody>
                             </table>
                         </div>
+
+                        {/* Standardized Pagination Controls */}
+                        <BillingPagination
+                            page={ledgerPage}
+                            pageSize={ledgerPageSize}
+                            totalCount={filteredPayments.length}
+                            onPageChange={setLedgerPage}
+                            onPageSizeChange={(sz) => {
+                                setLedgerPageSize(sz);
+                                setLedgerPage(1);
+                            }}
+                            pageSizeOptions={[10, 25, 50, 100]}
+                        />
                     </div>
                 </div>
             )}
@@ -1063,40 +1471,65 @@ const Payments = () => {
                     <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
                             <thead>
-                                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontWeight: 700, fontSize: 11.5, textTransform: 'uppercase' }}>
-                                    <th style={{ padding: '12px 18px' }}>Split ID</th>
-                                    <th style={{ padding: '12px 16px' }}>Transaction ID</th>
-                                    <th style={{ padding: '12px 16px' }}>Tender Method</th>
-                                    <th style={{ padding: '12px 16px' }}>Amount</th>
-                                    <th style={{ padding: '12px 16px' }}>Status</th>
-                                    <th style={{ padding: '12px 18px' }}>Created At</th>
+                                <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                    <th style={{ padding: '9px 14px' }}>Split ID</th>
+                                    <th style={{ padding: '9px 14px' }}>Transaction ID</th>
+                                    <th style={{ padding: '9px 14px' }}>Tender Method</th>
+                                    <th style={{ padding: '9px 14px' }}>Amount</th>
+                                    <th style={{ padding: '9px 14px' }}>Status</th>
+                                    <th style={{ padding: '9px 14px' }}>Created At</th>
+                                    <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {splits.length === 0 ? (
                                     <tr>
-                                        <td colSpan={6} style={{ padding: 40, textAlign: 'center', color: '#64748b' }}>
+                                        <td colSpan={7} style={{ padding: 40, textAlign: 'center', color: '#64748b' }}>
                                             No payment split records found. Click "+ Create Payment Split" to record a split tender payment.
                                         </td>
                                     </tr>
                                 ) : (
                                     splits.map(s => (
-                                        <tr key={s.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                            <td style={{ padding: '12px 18px', fontWeight: 700 }}>#{s.id}</td>
-                                            <td style={{ padding: '12px 16px', color: '#2563eb', fontWeight: 700 }}>Txn #{s.transaction_id}</td>
-                                            <td style={{ padding: '12px 16px' }}>
-                                                <span style={{ padding: '3px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: '#f1f5f9', color: '#334155', textTransform: 'uppercase' }}>
+                                        <tr key={s.id} style={{ borderBottom: '1px solid #f3f4f6', transition: 'background-color 0.15s ease' }} onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f9fafb')} onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}>
+                                            <td style={{ padding: '9px 14px', fontWeight: 700 }}>#{s.id}</td>
+                                            <td style={{ padding: '9px 14px', color: '#2563eb', fontWeight: 700 }}>Txn #{s.transaction_id}</td>
+                                            <td style={{ padding: '9px 14px' }}>
+                                                <span style={{ padding: '2px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: '#f1f5f9', color: '#334155', textTransform: 'uppercase' }}>
                                                     {s.payment_method}
                                                 </span>
                                             </td>
-                                            <td style={{ padding: '12px 16px', fontWeight: 800, color: '#0f172a' }}>{fmt(s.amount)}</td>
-                                            <td style={{ padding: '12px 16px' }}>
-                                                <span style={{ padding: '3px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: '#ecfdf5', color: '#059669' }}>
+                                            <td style={{ padding: '9px 14px', fontWeight: 700, color: '#0f172a' }}>{fmt(s.amount)}</td>
+                                            <td style={{ padding: '9px 14px' }}>
+                                                <span style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: '#ecfdf5', color: '#059669' }}>
                                                     {s.status || 'completed'}
                                                 </span>
                                             </td>
-                                            <td style={{ padding: '12px 18px', color: '#64748b', fontSize: 12 }}>
+                                            <td style={{ padding: '9px 14px', color: '#64748b', fontSize: 12 }}>
                                                 {s.created_at ? new Date(s.created_at).toLocaleString() : '—'}
+                                            </td>
+                                            <td style={{ padding: '9px 14px', textAlign: 'center' }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleViewSplitDetails(s)}
+                                                    style={{
+                                                        width: 28,
+                                                        height: 28,
+                                                        borderRadius: 6,
+                                                        border: '1px solid #e5e7eb',
+                                                        background: '#ffffff',
+                                                        color: '#4f46e5',
+                                                        cursor: 'pointer',
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                        transition: 'all 0.15s ease',
+                                                    }}
+                                                    onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                                    onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
+                                                    title="View Payment Split (GET /api/v1/payments/payment-splits/{split_id})"
+                                                >
+                                                    <BsEye size={13} />
+                                                </button>
                                             </td>
                                         </tr>
                                     ))
@@ -1204,7 +1637,17 @@ const Payments = () => {
                                 {/* QR Image Render */}
                                 <div style={{ display: 'inline-block', padding: 16, background: '#ffffff', border: '2px solid #e2e8f0', borderRadius: 16, boxShadow: '0 4px 12px rgba(0,0,0,0.06)', marginBottom: 16 }}>
                                     {qrResult.qr_code_base64 ? (
-                                        <img src={`data:image/png;base64,${qrResult.qr_code_base64}`} alt="UPI QR Code" style={{ width: 180, height: 180 }} />
+                                        <img
+                                            src={qrResult.qr_code_base64.startsWith('data:') ? qrResult.qr_code_base64 : `data:image/png;base64,${qrResult.qr_code_base64}`}
+                                            alt="UPI QR Code"
+                                            style={{ width: 180, height: 180, objectFit: 'contain' }}
+                                        />
+                                    ) : qrResult.qr_payload ? (
+                                        <img
+                                            src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(qrResult.qr_payload)}`}
+                                            alt="UPI QR Code"
+                                            style={{ width: 180, height: 180, objectFit: 'contain' }}
+                                        />
                                     ) : (
                                         <div style={{ width: 180, height: 180, background: '#f8fafc', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', borderRadius: 8 }}>
                                             <BsQrCode size={90} style={{ color: '#0f172a' }} />
@@ -1215,8 +1658,21 @@ const Payments = () => {
 
                                 {/* Payload String Copy */}
                                 {qrResult.qr_payload && (
-                                    <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 11, fontFamily: 'monospace', wordBreak: 'break-all', textAlign: 'left', marginBottom: 12 }}>
-                                        {qrResult.qr_payload}
+                                    <div style={{ marginBottom: 12 }}>
+                                        <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 11, fontFamily: 'monospace', wordBreak: 'break-all', textAlign: 'left', marginBottom: 8 }}>
+                                            {qrResult.qr_payload}
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                navigator.clipboard.writeText(qrResult.qr_payload);
+                                                setSuccessMsg('Copied UPI QR payload to clipboard!');
+                                            }}
+                                            className="bgst-btn-secondary"
+                                            style={{ height: 32, padding: '0 12px', fontSize: 11.5 }}
+                                        >
+                                            <BsCopy size={12} /> Copy UPI Intent Link
+                                        </button>
                                     </div>
                                 )}
                             </div>
@@ -1249,13 +1705,13 @@ const Payments = () => {
                     <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
                             <thead>
-                                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontWeight: 700, fontSize: 11.5, textTransform: 'uppercase' }}>
-                                    <th style={{ padding: '12px 18px' }}>Gateway Name</th>
-                                    <th style={{ padding: '12px 16px' }}>Merchant ID</th>
-                                    <th style={{ padding: '12px 16px' }}>Environment</th>
-                                    <th style={{ padding: '12px 16px', textAlign: 'center' }}>Status</th>
-                                    <th style={{ padding: '12px 16px' }}>Created</th>
-                                    <th style={{ padding: '12px 18px', textAlign: 'right' }}>Actions</th>
+                                <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                    <th style={{ padding: '9px 14px' }}>Gateway Name</th>
+                                    <th style={{ padding: '9px 14px' }}>Merchant ID</th>
+                                    <th style={{ padding: '9px 14px' }}>Environment</th>
+                                    <th style={{ padding: '9px 14px', textAlign: 'center' }}>Status</th>
+                                    <th style={{ padding: '9px 14px' }}>Created</th>
+                                    <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -1267,55 +1723,43 @@ const Payments = () => {
                                     </tr>
                                 ) : (
                                     gateways.map(g => (
-                                        <tr key={g.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                            <td style={{ padding: '12px 18px', fontWeight: 700, color: '#0f172a' }}>
+                                        <tr key={g.id} style={{ borderBottom: '1px solid #f3f4f6', transition: 'background-color 0.15s ease' }} onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f9fafb')} onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}>
+                                            <td style={{ padding: '9px 14px', fontWeight: 700, color: '#0f172a' }}>
                                                 {g.gateway_name}
                                             </td>
-                                            <td style={{ padding: '12px 16px', fontFamily: 'monospace', color: '#334155' }}>
+                                            <td style={{ padding: '9px 14px', fontFamily: 'monospace', color: '#334155' }}>
                                                 {g.merchant_id}
                                             </td>
-                                            <td style={{ padding: '12px 16px' }}>
-                                                <span style={{ padding: '3px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: g.environment === 'LIVE' ? '#ecfdf5' : '#fef3c7', color: g.environment === 'LIVE' ? '#059669' : '#d97706' }}>
+                                            <td style={{ padding: '9px 14px' }}>
+                                                <span style={{ padding: '2px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: g.environment === 'LIVE' ? '#ecfdf5' : '#fef3c7', color: g.environment === 'LIVE' ? '#059669' : '#d97706' }}>
                                                     {g.environment || 'TEST'}
                                                 </span>
                                             </td>
-                                            <td style={{ padding: '12px 16px', textAlign: 'center' }}>
-                                                <span style={{ padding: '3px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: g.status === 'ACTIVE' ? '#ecfdf5' : '#fef2f2', color: g.status === 'ACTIVE' ? '#059669' : '#dc2626' }}>
+                                            <td style={{ padding: '9px 14px', textAlign: 'center' }}>
+                                                <span style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: g.status === 'ACTIVE' ? '#ecfdf5' : '#fef2f2', color: g.status === 'ACTIVE' ? '#059669' : '#dc2626' }}>
                                                     {g.status || 'ACTIVE'}
                                                 </span>
                                             </td>
-                                            <td style={{ padding: '12px 16px', color: '#64748b', fontSize: 12 }}>
+                                            <td style={{ padding: '9px 14px', color: '#64748b', fontSize: 12 }}>
                                                 {g.created_at ? new Date(g.created_at).toLocaleDateString() : '—'}
                                             </td>
-                                            <td style={{ padding: '12px 18px', textAlign: 'right' }}>
-                                                <div style={{ display: 'inline-flex', gap: 6 }}>
+                                            <td style={{ padding: '9px 14px', textAlign: 'center' }}>
+                                                <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'center' }}>
                                                     <button
                                                         type="button"
-                                                        onClick={() => {
-                                                            setEditingGateway(g);
-                                                            setGatewayForm({
-                                                                gateway_name: g.gateway_name,
-                                                                merchant_id: g.merchant_id,
-                                                                api_key: '',
-                                                                secret_key: '',
-                                                                webhook_secret: '',
-                                                                environment: g.environment || 'TEST',
-                                                                status: g.status || 'ACTIVE',
-                                                            });
-                                                            setShowGatewayModal(true);
-                                                        }}
-                                                        style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #e2e8f0', background: '#ffffff', color: '#2563eb', cursor: 'pointer' }}
-                                                        title="Update Gateway (PUT /api/v1/payments/payment-gateways/{gateway_id})"
+                                                        onClick={() => handleEditGateway(g)}
+                                                        style={{ width: 28, height: 28, borderRadius: 6, border: '1px solid #e5e7eb', background: '#ffffff', color: '#2563eb', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                                                        title="Update Gateway (GET & PUT /api/v1/payments/payment-gateways/{gateway_id})"
                                                     >
                                                         <BsPencilFill size={11} />
                                                     </button>
                                                     <button
                                                         type="button"
                                                         onClick={() => setDeletingGateway(g)}
-                                                        style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #fee2e2', background: '#fff5f5', color: '#dc2626', cursor: 'pointer' }}
+                                                        style={{ width: 28, height: 28, borderRadius: 6, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                                                         title="Delete Gateway (DELETE /api/v1/payments/payment-gateways/{gateway_id})"
                                                     >
-                                                        <BsTrash size={12} />
+                                                        <BsTrash size={11} />
                                                     </button>
                                                 </div>
                                             </td>
@@ -1359,38 +1803,63 @@ const Payments = () => {
                     <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
                             <thead>
-                                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontWeight: 700, fontSize: 11.5, textTransform: 'uppercase' }}>
-                                    <th style={{ padding: '12px 18px' }}>Settlement ID</th>
-                                    <th style={{ padding: '12px 16px' }}>Gateway ID</th>
-                                    <th style={{ padding: '12px 16px' }}>Date</th>
-                                    <th style={{ padding: '12px 16px' }}>Total Amount</th>
-                                    <th style={{ padding: '12px 16px' }}>Reference No</th>
-                                    <th style={{ padding: '12px 16px', textAlign: 'center' }}>Status</th>
-                                    <th style={{ padding: '12px 18px' }}>Settled At</th>
+                                <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                    <th style={{ padding: '9px 14px' }}>Settlement ID</th>
+                                    <th style={{ padding: '9px 14px' }}>Gateway ID</th>
+                                    <th style={{ padding: '9px 14px' }}>Date</th>
+                                    <th style={{ padding: '9px 14px' }}>Total Amount</th>
+                                    <th style={{ padding: '9px 14px' }}>Reference No</th>
+                                    <th style={{ padding: '9px 14px', textAlign: 'center' }}>Status</th>
+                                    <th style={{ padding: '9px 14px' }}>Settled At</th>
+                                    <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {settlements.length === 0 ? (
                                     <tr>
-                                        <td colSpan={7} style={{ padding: 40, textAlign: 'center', color: '#64748b' }}>
+                                        <td colSpan={8} style={{ padding: 40, textAlign: 'center', color: '#64748b' }}>
                                             No settlement records found. Click "+ Create Settlement" to close a daily cashier batch.
                                         </td>
                                     </tr>
                                 ) : (
                                     settlements.map(s => (
-                                        <tr key={s.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                            <td style={{ padding: '12px 18px', fontWeight: 700 }}>#{s.id}</td>
-                                            <td style={{ padding: '12px 16px', color: '#2563eb', fontWeight: 600 }}>Gateway #{s.gateway_id}</td>
-                                            <td style={{ padding: '12px 16px' }}>{s.settlement_date}</td>
-                                            <td style={{ padding: '12px 16px', fontWeight: 800, color: '#0f172a' }}>{fmt(s.total_amount)}</td>
-                                            <td style={{ padding: '12px 16px', fontFamily: 'monospace', fontSize: 12, color: '#475569' }}>{s.reference_no || '—'}</td>
-                                            <td style={{ padding: '12px 16px', textAlign: 'center' }}>
-                                                <span style={{ padding: '3px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: s.status === 'completed' ? '#ecfdf5' : '#fef3c7', color: s.status === 'completed' ? '#059669' : '#d97706' }}>
+                                        <tr key={s.id} style={{ borderBottom: '1px solid #f3f4f6', transition: 'background-color 0.15s ease' }} onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f9fafb')} onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}>
+                                            <td style={{ padding: '9px 14px', fontWeight: 700 }}>#{s.id}</td>
+                                            <td style={{ padding: '9px 14px', color: '#2563eb', fontWeight: 600 }}>Gateway #{s.gateway_id}</td>
+                                            <td style={{ padding: '9px 14px' }}>{s.settlement_date}</td>
+                                            <td style={{ padding: '9px 14px', fontWeight: 700, color: '#0f172a' }}>{fmt(s.total_amount)}</td>
+                                            <td style={{ padding: '9px 14px', fontFamily: 'monospace', fontSize: 12, color: '#475569' }}>{s.reference_no || '—'}</td>
+                                            <td style={{ padding: '9px 14px', textAlign: 'center' }}>
+                                                <span style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: s.status === 'completed' ? '#ecfdf5' : '#fef3c7', color: s.status === 'completed' ? '#059669' : '#d97706' }}>
                                                     {s.status}
                                                 </span>
                                             </td>
-                                            <td style={{ padding: '12px 18px', fontSize: 12, color: '#64748b' }}>
+                                            <td style={{ padding: '9px 14px', fontSize: 12, color: '#64748b' }}>
                                                 {s.settled_at ? new Date(s.settled_at).toLocaleString() : '—'}
+                                            </td>
+                                            <td style={{ padding: '9px 14px', textAlign: 'center' }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleViewSettlementDetails(s)}
+                                                    style={{
+                                                        width: 28,
+                                                        height: 28,
+                                                        borderRadius: 6,
+                                                        border: '1px solid #e5e7eb',
+                                                        background: '#ffffff',
+                                                        color: '#4f46e5',
+                                                        cursor: 'pointer',
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                        transition: 'all 0.15s ease',
+                                                    }}
+                                                    onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                                    onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
+                                                    title="View Settlement Batch (GET /api/v1/payments/settlements/{settlement_id})"
+                                                >
+                                                    <BsEye size={13} />
+                                                </button>
                                             </td>
                                         </tr>
                                     ))
@@ -1431,40 +1900,65 @@ const Payments = () => {
                     <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
                             <thead>
-                                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontWeight: 700, fontSize: 11.5, textTransform: 'uppercase' }}>
-                                    <th style={{ padding: '12px 18px' }}>Log ID</th>
-                                    <th style={{ padding: '12px 16px' }}>Event Type</th>
-                                    <th style={{ padding: '12px 16px' }}>Transaction ID</th>
-                                    <th style={{ padding: '12px 16px' }}>Payload Preview</th>
-                                    <th style={{ padding: '12px 16px', textAlign: 'center' }}>Status</th>
-                                    <th style={{ padding: '12px 18px' }}>Created</th>
+                                <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                    <th style={{ padding: '9px 14px' }}>Log ID</th>
+                                    <th style={{ padding: '9px 14px' }}>Event Type</th>
+                                    <th style={{ padding: '9px 14px' }}>Transaction ID</th>
+                                    <th style={{ padding: '9px 14px' }}>Payload Preview</th>
+                                    <th style={{ padding: '9px 14px', textAlign: 'center' }}>Status</th>
+                                    <th style={{ padding: '9px 14px' }}>Created</th>
+                                    <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {webhookLogs.length === 0 ? (
                                     <tr>
-                                        <td colSpan={6} style={{ padding: 40, textAlign: 'center', color: '#64748b' }}>
+                                        <td colSpan={7} style={{ padding: 40, textAlign: 'center', color: '#64748b' }}>
                                             No webhook logs recorded yet. Incoming gateway callbacks will be logged here.
                                         </td>
                                     </tr>
                                 ) : (
                                     webhookLogs.map(w => (
-                                        <tr key={w.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                            <td style={{ padding: '12px 18px', fontWeight: 700 }}>#{w.id}</td>
-                                            <td style={{ padding: '12px 16px', fontWeight: 600, color: '#7c3aed' }}>{w.event_type}</td>
-                                            <td style={{ padding: '12px 16px', fontFamily: 'monospace', fontSize: 12 }}>{w.transaction_id}</td>
-                                            <td style={{ padding: '12px 16px', maxWidth: 300 }}>
+                                        <tr key={w.id} style={{ borderBottom: '1px solid #f3f4f6', transition: 'background-color 0.15s ease' }} onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f9fafb')} onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}>
+                                            <td style={{ padding: '9px 14px', fontWeight: 700 }}>#{w.id}</td>
+                                            <td style={{ padding: '9px 14px', fontWeight: 600, color: '#7c3aed' }}>{w.event_type}</td>
+                                            <td style={{ padding: '9px 14px', fontFamily: 'monospace', fontSize: 12 }}>{w.transaction_id}</td>
+                                            <td style={{ padding: '9px 14px', maxWidth: 300 }}>
                                                 <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontFamily: 'monospace', fontSize: 11.5, color: '#64748b' }}>
                                                     {w.payload}
                                                 </div>
                                             </td>
-                                            <td style={{ padding: '12px 16px', textAlign: 'center' }}>
-                                                <span style={{ padding: '3px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: w.status === 'processed' ? '#ecfdf5' : w.status === 'received' ? '#e0f2fe' : '#fef2f2', color: w.status === 'processed' ? '#059669' : w.status === 'received' ? '#0284c7' : '#dc2626' }}>
+                                            <td style={{ padding: '9px 14px', textAlign: 'center' }}>
+                                                <span style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: w.status === 'processed' ? '#ecfdf5' : w.status === 'received' ? '#e0f2fe' : '#fef2f2', color: w.status === 'processed' ? '#059669' : w.status === 'received' ? '#0284c7' : '#dc2626' }}>
                                                     {w.status}
                                                 </span>
                                             </td>
-                                            <td style={{ padding: '12px 18px', fontSize: 12, color: '#64748b' }}>
+                                            <td style={{ padding: '9px 14px', fontSize: 12, color: '#64748b' }}>
                                                 {w.created_at ? new Date(w.created_at).toLocaleString() : '—'}
+                                            </td>
+                                            <td style={{ padding: '9px 14px', textAlign: 'center' }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleViewWebhookDetails(w)}
+                                                    style={{
+                                                        width: 28,
+                                                        height: 28,
+                                                        borderRadius: 6,
+                                                        border: '1px solid #e5e7eb',
+                                                        background: '#ffffff',
+                                                        color: '#4f46e5',
+                                                        cursor: 'pointer',
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                        transition: 'all 0.15s ease',
+                                                    }}
+                                                    onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                                    onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
+                                                    title="View Webhook Log Payload (GET /api/v1/payments/webhooks/{log_id})"
+                                                >
+                                                    <BsEye size={13} />
+                                                </button>
                                             </td>
                                         </tr>
                                     ))
@@ -1729,25 +2223,29 @@ const Payments = () => {
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>API Key *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                                    API Key {editingGateway ? <span style={{ fontWeight: 400, color: '#64748b' }}>(optional when editing)</span> : '*'}
+                                </label>
                                 <input
                                     type="password"
-                                    placeholder="Terminal API Key"
+                                    placeholder={editingGateway ? 'Leave blank to keep existing API Key' : 'Terminal API Key'}
                                     value={gatewayForm.api_key}
                                     onChange={e => setGatewayForm(prev => ({ ...prev, api_key: e.target.value }))}
-                                    required
+                                    required={!editingGateway}
                                     style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
                                 />
                             </div>
 
                             <div style={{ marginBottom: 18 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Secret Key *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                                    Secret Key {editingGateway ? <span style={{ fontWeight: 400, color: '#64748b' }}>(optional when editing)</span> : '*'}
+                                </label>
                                 <input
                                     type="password"
-                                    placeholder="Secret Key"
+                                    placeholder={editingGateway ? 'Leave blank to keep existing Secret Key' : 'Secret Key'}
                                     value={gatewayForm.secret_key}
                                     onChange={e => setGatewayForm(prev => ({ ...prev, secret_key: e.target.value }))}
-                                    required
+                                    required={!editingGateway}
                                     style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
                                 />
                             </div>
@@ -1963,7 +2461,10 @@ const Payments = () => {
 
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
                                 <button type="button" onClick={() => setShowWebhookModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600 }}>Cancel</button>
-                                <button type="submit" disabled={actionLoading} style={{ padding: '8px 20px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#ffffff', fontSize: 12.5, fontWeight: 700 }}>
+                                <button type="button" onClick={handleProcessWebhook} disabled={actionLoading} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #7c3aed', background: '#f5f3ff', color: '#7c3aed', fontSize: 12.5, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }} title="POST /api/v1/payments/webhook">
+                                    {actionLoading ? 'Processing...' : 'Process Webhook'}
+                                </button>
+                                <button type="submit" disabled={actionLoading} style={{ padding: '8px 20px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#ffffff', fontSize: 12.5, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }} title="POST /api/v1/payments/webhooks">
                                     {actionLoading ? 'Submitting...' : 'Log Webhook'}
                                 </button>
                             </div>
@@ -1971,7 +2472,260 @@ const Payments = () => {
                     </div>
                 </div>
             )}
-        </div>
+
+            {/* ========================================================================= */}
+            {/* MODAL: VIEW PAYMENT SPLIT (GET /api/v1/payments/payment-splits/{split_id}) */}
+            {/* ========================================================================= */}
+            {showSplitDetailModal && selectedSplit && (
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: 16 }} onClick={() => setShowSplitDetailModal(false)}>
+                    <div style={{ background: '#ffffff', borderRadius: 18, width: '100%', maxWidth: 460, overflow: 'hidden', boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)' }} onClick={e => e.stopPropagation()}>
+                        <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <div>
+                                <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Payment Split #{selectedSplit.id}</h3>
+                                <p style={{ fontSize: 11.5, color: '#64748b', margin: '2px 0 0 0' }}>GET /api/v1/payments/payment-splits/{selectedSplit.id}</p>
+                            </div>
+                            <button type="button" onClick={() => setShowSplitDetailModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
+                        </div>
+                        <div style={{ padding: '20px 22px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12, marginBottom: 14 }}>
+                                <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                    <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>TRANSACTION ID</div>
+                                    <div style={{ fontSize: 15, fontWeight: 800, color: '#2563eb', marginTop: 2 }}>Txn #{selectedSplit.transaction_id}</div>
+                                </div>
+                                <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                    <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>SPLIT AMOUNT</div>
+                                    <div style={{ fontSize: 15, fontWeight: 800, color: '#0f172a', marginTop: 2 }}>{fmt(selectedSplit.amount)}</div>
+                                </div>
+                                <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                    <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>TENDER METHOD</div>
+                                    <div style={{ fontSize: 13, fontWeight: 700, textTransform: 'uppercase', marginTop: 2 }}>{selectedSplit.payment_method}</div>
+                                </div>
+                                <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                    <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>STATUS</div>
+                                    <div style={{ fontSize: 13, fontWeight: 700, color: '#059669', marginTop: 2 }}>{selectedSplit.status || 'completed'}</div>
+                                </div>
+                            </div>
+                            <div style={{ fontSize: 12, color: '#64748b' }}>
+                                Created: <strong>{selectedSplit.created_at ? new Date(selectedSplit.created_at).toLocaleString() : '—'}</strong>
+                            </div>
+                        </div>
+                        <div style={{ padding: '12px 22px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end' }}>
+                            <button type="button" onClick={() => setShowSplitDetailModal(false)} style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Close</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ========================================================================= */}
+            {/* MODAL: VIEW SETTLEMENT (GET /api/v1/payments/settlements/{settlement_id})  */}
+            {/* ========================================================================= */}
+            {showSettlementDetailModal && selectedSettlement && (
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: 16 }} onClick={() => setShowSettlementDetailModal(false)}>
+                    <div style={{ background: '#ffffff', borderRadius: 18, width: '100%', maxWidth: 480, overflow: 'hidden', boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)' }} onClick={e => e.stopPropagation()}>
+                        <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <div>
+                                <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Settlement Batch #{selectedSettlement.id}</h3>
+                                <p style={{ fontSize: 11.5, color: '#64748b', margin: '2px 0 0 0' }}>GET /api/v1/payments/settlements/{selectedSettlement.id}</p>
+                            </div>
+                            <button type="button" onClick={() => setShowSettlementDetailModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
+                        </div>
+                        <div style={{ padding: '20px 22px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12, marginBottom: 14 }}>
+                                <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                    <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>GATEWAY ID</div>
+                                    <div style={{ fontSize: 15, fontWeight: 800, color: '#2563eb', marginTop: 2 }}>Gateway #{selectedSettlement.gateway_id}</div>
+                                </div>
+                                <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                    <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>TOTAL SETTLED</div>
+                                    <div style={{ fontSize: 15, fontWeight: 800, color: '#0f172a', marginTop: 2 }}>{fmt(selectedSettlement.total_amount)}</div>
+                                </div>
+                                <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                    <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>SETTLEMENT DATE</div>
+                                    <div style={{ fontSize: 13, fontWeight: 700, marginTop: 2 }}>{selectedSettlement.settlement_date}</div>
+                                </div>
+                                <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                    <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>STATUS</div>
+                                    <div style={{ fontSize: 13, fontWeight: 700, color: selectedSettlement.status === 'completed' ? '#059669' : '#d97706', marginTop: 2 }}>{selectedSettlement.status}</div>
+                                </div>
+                            </div>
+                            <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 12 }}>
+                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>REFERENCE NO</div>
+                                <div style={{ fontSize: 13, fontFamily: 'monospace', color: '#0f172a', marginTop: 2 }}>{selectedSettlement.reference_no || '—'}</div>
+                            </div>
+                            <div style={{ fontSize: 12, color: '#64748b' }}>
+                                Settled At: <strong>{selectedSettlement.settled_at ? new Date(selectedSettlement.settled_at).toLocaleString() : '—'}</strong>
+                            </div>
+                        </div>
+                        <div style={{ padding: '12px 22px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end' }}>
+                            <button type="button" onClick={() => setShowSettlementDetailModal(false)} style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Close</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ========================================================================= */}
+            {/* MODAL: VIEW WEBHOOK LOG (GET /api/v1/payments/webhooks/{log_id})           */}
+            {/* ========================================================================= */}
+            {showWebhookDetailModal && selectedWebhook && (
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: 16 }} onClick={() => setShowWebhookDetailModal(false)}>
+                    <div style={{ background: '#ffffff', borderRadius: 18, width: '100%', maxWidth: 520, overflow: 'hidden', boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)' }} onClick={e => e.stopPropagation()}>
+                        <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <div>
+                                <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Webhook Event #{selectedWebhook.id}</h3>
+                                <p style={{ fontSize: 11.5, color: '#64748b', margin: '2px 0 0 0' }}>GET /api/v1/payments/webhooks/{selectedWebhook.id}</p>
+                            </div>
+                            <button type="button" onClick={() => setShowWebhookDetailModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
+                        </div>
+                        <div style={{ padding: '20px 22px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12, marginBottom: 14 }}>
+                                <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                    <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>EVENT TYPE</div>
+                                    <div style={{ fontSize: 14, fontWeight: 800, color: '#7c3aed', marginTop: 2 }}>{selectedWebhook.event_type}</div>
+                                </div>
+                                <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                    <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>STATUS</div>
+                                    <div style={{ fontSize: 13, fontWeight: 700, color: selectedWebhook.status === 'processed' ? '#059669' : '#0284c7', marginTop: 2 }}>{selectedWebhook.status}</div>
+                                </div>
+                            </div>
+                            <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 14 }}>
+                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>TRANSACTION ID</div>
+                                <div style={{ fontSize: 13, fontFamily: 'monospace', color: '#0f172a', marginTop: 2 }}>{selectedWebhook.transaction_id || '—'}</div>
+                            </div>
+                            <div style={{ marginBottom: 12 }}>
+                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, marginBottom: 4 }}>RAW PAYLOAD</div>
+                                <pre style={{ background: '#0f172a', color: '#f8fafc', padding: '12px 14px', borderRadius: 8, fontSize: 11.5, maxHeight: 180, overflowY: 'auto', margin: 0 }}>
+                                    {typeof selectedWebhook.payload === 'object' ? JSON.stringify(selectedWebhook.payload, null, 2) : selectedWebhook.payload}
+                                </pre>
+                            </div>
+                            <div style={{ fontSize: 12, color: '#64748b' }}>
+                                Timestamp: <strong>{selectedWebhook.created_at ? new Date(selectedWebhook.created_at).toLocaleString() : '—'}</strong>
+                            </div>
+                        </div>
+                        <div style={{ padding: '12px 22px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end' }}>
+                            <button type="button" onClick={() => setShowWebhookDetailModal(false)} style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Close</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+            {/* ========================================================================= */}
+            {/* MODAL: PAYMENT RECEIPT / SLIP (MATCHING INVOICES PRINT ACTION)              */}
+            {/* ========================================================================= */}
+            {showReceiptModal && receiptPayment && (
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: 16 }} onClick={() => setShowReceiptModal(false)}>
+                    <div style={{ background: '#ffffff', borderRadius: 16, width: '100%', maxWidth: 440, overflow: 'hidden', boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)' }} onClick={e => e.stopPropagation()}>
+                        <div style={{ padding: '16px 20px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f8fafc' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <BsPrinter style={{ color: '#4f46e5' }} size={16} />
+                                <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#0f172a' }}>Payment Receipt Slip</h3>
+                            </div>
+                            <button type="button" onClick={() => setShowReceiptModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
+                        </div>
+                        <div style={{ padding: '24px 22px' }}>
+                            <div style={{ border: '1px dashed #cbd5e1', borderRadius: 12, padding: 18, background: '#fafafa', fontFamily: 'monospace' }}>
+                                <div style={{ textAlign: 'center', borderBottom: '1px solid #e2e8f0', paddingBottom: 10, marginBottom: 12 }}>
+                                    <div style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', fontFamily: 'inherit' }}>RETAIL OS STORE</div>
+                                    <div style={{ fontSize: 11, color: '#64748b' }}>OFFICIAL PAYMENT RECEIPT</div>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
+                                    <span style={{ color: '#64748b' }}>Receipt #:</span>
+                                    <span style={{ fontWeight: 700, color: '#0f172a' }}>REC-PAY-{receiptPayment.id}</span>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
+                                    <span style={{ color: '#64748b' }}>Order #:</span>
+                                    <span style={{ fontWeight: 700, color: '#2563eb' }}>#{receiptPayment.order_id}</span>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
+                                    <span style={{ color: '#64748b' }}>Date & Time:</span>
+                                    <span style={{ color: '#0f172a' }}>{receiptPayment.created_at ? new Date(receiptPayment.created_at).toLocaleString() : new Date().toLocaleString()}</span>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
+                                    <span style={{ color: '#64748b' }}>Payment Mode:</span>
+                                    <span style={{ fontWeight: 700, textTransform: 'uppercase', color: '#0f172a' }}>{receiptPayment.payment_method}</span>
+                                </div>
+                                {receiptPayment.transaction_id && (
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
+                                        <span style={{ color: '#64748b' }}>Txn Ref:</span>
+                                        <span style={{ color: '#475569', fontSize: 11 }}>{receiptPayment.transaction_id}</span>
+                                    </div>
+                                )}
+                                <div style={{ borderTop: '1px dashed #cbd5e1', paddingTop: 10, marginTop: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <span style={{ fontSize: 13, fontWeight: 800, color: '#0f172a' }}>AMOUNT PAID:</span>
+                                    <span style={{ fontSize: 18, fontWeight: 900, color: '#059669' }}>{fmt(receiptPayment.amount)}</span>
+                                </div>
+                                <div style={{ textAlign: 'center', marginTop: 14, paddingTop: 10, borderTop: '1px solid #e2e8f0', fontSize: 11, color: '#94a3b8' }}>
+                                    Status: <strong style={{ color: '#059669' }}>{receiptPayment.status?.toUpperCase() || 'COMPLETED'}</strong> • Thank you!
+                                </div>
+                            </div>
+                        </div>
+                        <div style={{ padding: '14px 22px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end', gap: 10, background: '#f8fafc' }}>
+                            <button type="button" onClick={() => setShowReceiptModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Close</button>
+                            <button
+                                type="button"
+                                onClick={() => window.print()}
+                                className="bgst-btn-primary"
+                                style={{ height: 36, padding: '0 16px', fontSize: 12.5 }}
+                            >
+                                <BsPrinter size={13} /> Print Slip
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ========================================================================= */}
+            {/* MODAL: WHATSAPP SHARE RECEIPT (MATCHING INVOICES WHATSAPP ACTION)           */}
+            {/* ========================================================================= */}
+            {showWhatsAppModal && whatsAppPayment && (
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: 16 }} onClick={() => setShowWhatsAppModal(false)}>
+                    <div style={{ background: '#ffffff', borderRadius: 16, width: '100%', maxWidth: 440, overflow: 'hidden', boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)' }} onClick={e => e.stopPropagation()}>
+                        <div style={{ padding: '16px 20px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f0fdf4' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <BsWhatsapp style={{ color: '#16a34a' }} size={18} />
+                                <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#166534' }}>Send Receipt via WhatsApp</h3>
+                            </div>
+                            <button type="button" onClick={() => setShowWhatsAppModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#86efac' }}><BsX size={22} /></button>
+                        </div>
+                        <div style={{ padding: '20px 22px' }}>
+                            <div style={{ marginBottom: 14 }}>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 5 }}>Customer WhatsApp Number</label>
+                                <div style={{ display: 'flex', alignItems: 'center' }}>
+                                    <span style={{ padding: '0 12px', height: 38, background: '#f1f5f9', border: '1px solid #cbd5e1', borderRight: 'none', borderRadius: '8px 0 0 8px', fontSize: 12.5, display: 'flex', alignItems: 'center', color: '#64748b', fontWeight: 600 }}>+91</span>
+                                    <input
+                                        type="tel"
+                                        placeholder="10-digit mobile number..."
+                                        value={whatsAppPhone}
+                                        onChange={e => setWhatsAppPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                                        style={{ flex: 1, height: 38, padding: '0 12px', border: '1px solid #cbd5e1', borderRadius: '0 8px 8px 0', fontSize: 13, outline: 'none' }}
+                                    />
+                                </div>
+                            </div>
+                            <div>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 5 }}>Message Preview</label>
+                                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: 12, fontSize: 12, color: '#475569', lineHeight: 1.5 }}>
+                                    Dear Customer, your payment of <strong>{fmt(whatsAppPayment.amount)}</strong> for <strong>Order #{whatsAppPayment.order_id}</strong> via {whatsAppPayment.payment_method?.toUpperCase()} was recorded successfully. Receipt Ref: REC-PAY-{whatsAppPayment.id}. Thank you for shopping with us!
+                                </div>
+                            </div>
+                        </div>
+                        <div style={{ padding: '14px 22px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end', gap: 10, background: '#f8fafc' }}>
+                            <button type="button" onClick={() => setShowWhatsAppModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const msg = encodeURIComponent(`Dear Customer, your payment of ${fmt(whatsAppPayment.amount)} for Order #${whatsAppPayment.order_id} via ${whatsAppPayment.payment_method?.toUpperCase()} was recorded successfully. Receipt Ref: REC-PAY-${whatsAppPayment.id}. Thank you for shopping with us!`);
+                                    const phone = whatsAppPhone.length === 10 ? `91${whatsAppPhone}` : '';
+                                    const url = phone ? `https://wa.me/${phone}?text=${msg}` : `https://wa.me/?text=${msg}`;
+                                    window.open(url, '_blank');
+                                    setShowWhatsAppModal(false);
+                                }}
+                                style={{ height: 36, padding: '0 18px', borderRadius: 8, border: 'none', background: '#16a34a', color: '#ffffff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                            >
+                                <BsWhatsapp size={14} /> Send WhatsApp
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </BillingPageShell>
     );
 };
 

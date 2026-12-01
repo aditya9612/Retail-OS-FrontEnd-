@@ -8,15 +8,59 @@ const productService = {
         );
     },
 
+    getAllPages: async (includeInactive = true) => {
+        const pageSize = 100;
+        const maxPages = 50;
+        const allItems = [];
+        const seenIds = new Set();
+
+        for (let page = 1; page <= maxPages; page++) {
+            const res = await productService.getAll(page, pageSize, includeInactive);
+            const body = res?.data ?? res;
+            const list = Array.isArray(body?.items)
+                ? body.items
+                : Array.isArray(body)
+                    ? body
+                    : Array.isArray(body?.data)
+                        ? body.data
+                        : Array.isArray(body?.products)
+                            ? body.products
+                            : Array.isArray(res?.items)
+                                ? res.items
+                                : [];
+
+            let addedCount = 0;
+            for (const item of list) {
+                if (item?.id != null) {
+                    if (!seenIds.has(item.id)) {
+                        seenIds.add(item.id);
+                        allItems.push(item);
+                        addedCount++;
+                    }
+                } else {
+                    allItems.push(item);
+                    addedCount++;
+                }
+            }
+
+            const total = body?.total ?? res?.total;
+            if (list.length < pageSize || addedCount === 0 || (total != null && allItems.length >= Number(total))) {
+                break;
+            }
+        }
+
+        return { data: allItems };
+    },
+
     search: (query, page = 1, pageSize = 100) => {
         const trimmed = (query || "").trim();
-        if (trimmed.length < 2) {
+        if (trimmed.length < 1) {
             return Promise.resolve({ data: [] });
         }
         const encoded = encodeURIComponent(trimmed);
         const safePageSize = Math.min(Math.max(1, Number(pageSize) || 20), 100);
         return apiClient
-            .get(`/api/v1/products/search?search=${encoded}&page=${page}&page_size=${safePageSize}`)
+            .get(`/api/v1/products/search?q=${encoded}&page=${page}&page_size=${safePageSize}`)
             .catch((err) => {
                 if (err?.response?.status === 404) {
                     return { data: [] };
@@ -159,8 +203,8 @@ const productService = {
     },
 
     getCategories: () => {
-        return apiClient.get("/api/v1/categories").catch(() => {
-            return apiClient.get("/api/v1/products/categories/list");
+        return apiClient.get("/api/v1/products/categories/list").catch(() => {
+            return apiClient.get("/api/v1/categories");
         });
     },
 

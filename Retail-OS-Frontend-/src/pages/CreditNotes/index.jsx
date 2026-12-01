@@ -27,7 +27,15 @@ import {
     BsWhatsapp,
     BsThreeDotsVertical,
     BsSliders,
+    BsFileEarmarkMinus,
 } from 'react-icons/bs';
+import {
+    BillingPageShell,
+    BillingPageHeader,
+    BillingKpiGrid,
+    BillingKpiCard,
+    BillingPagination,
+} from '../../components/BillingGst/BillingGstCommon';
 import {
     getCreditNotes,
     createCreditNote,
@@ -41,6 +49,7 @@ import {
     getCreditNoteThermal,
 } from '../../services/creditNoteService.js';
 import { searchInvoices, getStores } from '../../services/invoiceService.js';
+import { createPayment, createPaymentSplit } from '../../services/paymentService.js';
 
 export const CreditNotesPage = () => {
     const [searchParams] = useSearchParams();
@@ -102,6 +111,18 @@ export const CreditNotesPage = () => {
     const [redeemTargetNote, setRedeemTargetNote] = useState(null);
     const [submittingRedeem, setSubmittingRedeem] = useState(false);
     const [redeemError, setRedeemError] = useState('');
+
+    // ── State: Refund / Cash Payout Modal (POST /api/v1/payments) ───────────
+    const [showPayoutModal, setShowPayoutModal] = useState(false);
+    const [payoutTargetNote, setPayoutTargetNote] = useState(null);
+    const [payoutForm, setPayoutForm] = useState({
+        payout_method: 'cash',
+        amount: '',
+        reference: '',
+        notes: '',
+    });
+    const [submittingPayout, setSubmittingPayout] = useState(false);
+    const [payoutError, setPayoutError] = useState('');
 
     // ── State: Alerts & Toasts ───────────────────────────────────────────────
     const [alertMsg, setAlertMsg] = useState(null);
@@ -584,11 +605,18 @@ export const CreditNotesPage = () => {
 
             let newNote = null;
             let backendSaved = false;
+            const isSampleOrLocalInvoice = [1001, 1002, 1003, 1004].includes(Number(rawInvId)) || isNaN(Number(rawInvId));
             try {
                 newNote = await createCreditNote(payload);
                 backendSaved = true;
             } catch (apiErr) {
-                console.warn('[CreditNotes] Backend API unavailable, saving locally:', apiErr.message);
+                const msg = apiErr?.message || '';
+                const isNetworkDrop = /network error|failed to fetch|timeout|econnrefused/i.test(msg);
+                if (!isSampleOrLocalInvoice && !isNetworkDrop) {
+                    setCreateFormError(msg || 'Server rejected Credit Note creation.');
+                    return;
+                }
+                console.warn('[CreditNotes] Backend API unavailable, saving locally:', msg);
             }
 
             const cnNumber = newNote?.credit_note_no || `CN-${Date.now().toString().slice(-6)}`;
@@ -768,6 +796,19 @@ export const CreditNotesPage = () => {
                 console.warn('[CreditNotes] Backend API notice, proceeding with local update:', apiErr.message);
             }
 
+            // Sync credit note redemption tender into backend payment splits ledger
+            if (redeemForm.invoice_id) {
+                try {
+                    await createPaymentSplit({
+                        transaction_id: Number(redeemForm.invoice_id),
+                        payment_method: 'wallet',
+                        amount: amt,
+                    });
+                } catch (splitErr) {
+                    console.warn('[CreditNotes] Note syncing split tender to payments:', splitErr?.message || splitErr);
+                }
+            }
+
             // Update local state
             setCreditNotes((prevNotes) =>
                 prevNotes.map((item) =>
@@ -804,6 +845,68 @@ export const CreditNotesPage = () => {
             setRedeemError(err.message || 'Failed to redeem credit note.');
         } finally {
             setSubmittingRedeem(false);
+        }
+    };
+
+    // ── Refund / Cash Payout Handlers (POST /api/v1/payments) ────────────────
+    const handleOpenPayoutModal = (cn) => {
+        setPayoutTargetNote(cn || null);
+        const rawAmt = cn?.refund_amount || cn?.amount || '';
+        setPayoutForm({
+            payout_method: 'cash',
+            amount: rawAmt ? String(rawAmt) : '',
+            reference: `REFUND-${cn?.credit_note_no || Date.now()}`,
+            notes: `Cash/bank refund payout for Credit Note #${cn?.credit_note_no}`,
+        });
+        setPayoutError('');
+        setShowPayoutModal(true);
+    };
+
+    const handlePayoutSubmit = async (e) => {
+        e.preventDefault();
+        if (!payoutTargetNote) return;
+        const amt = Number(payoutForm.amount);
+        if (isNaN(amt) || amt <= 0) {
+            setPayoutError('Please enter a positive payout amount.');
+            return;
+        }
+        setSubmittingPayout(true);
+        setPayoutError('');
+        try {
+            const linkedInv = invoicesMap[payoutTargetNote.invoice_id];
+            const orderId = Number(payoutTargetNote.order_id || linkedInv?.order_id || payoutTargetNote.invoice_id || payoutTargetNote.id || 1);
+            // 1. Record refund payout in backend payments ledger
+            await createPayment({
+                order_id: orderId,
+                payment_method: payoutForm.payout_method.toLowerCase(),
+                amount: amt,
+                transaction_id: payoutForm.reference.trim() || undefined,
+            });
+
+            // 2. Mark credit note as redeemed/adjusted
+            const cleanNo = payoutTargetNote.credit_note_no;
+            try {
+                await redeemCreditNote({
+                    credit_note_no: cleanNo,
+                    amount_to_redeem: amt,
+                    invoice_id: payoutTargetNote.invoice_id || undefined,
+                    notes: payoutForm.notes || 'Refund payout disbursed to customer',
+                });
+            } catch (_) {}
+
+            // 3. Update local state
+            setCreditNotes(prev => prev.map(item =>
+                item.credit_note_no === cleanNo || String(item.id) === String(payoutTargetNote.id)
+                    ? { ...item, status: 'adjusted', redeemed_at: new Date().toISOString() }
+                    : item
+            ));
+
+            showAlert(`Refund payout of ₹${amt.toLocaleString('en-IN', { minimumFractionDigits: 2 })} recorded successfully via ${payoutForm.payout_method.toUpperCase()}!`, 'success');
+            setShowPayoutModal(false);
+        } catch (err) {
+            setPayoutError(err?.message || 'Failed to record refund payout on server.');
+        } finally {
+            setSubmittingPayout(false);
         }
     };
 
@@ -863,7 +966,7 @@ export const CreditNotesPage = () => {
     };
 
     return (
-        <div className="dash-page dash-page--full">
+        <BillingPageShell>
             {/* Top Toast Alert Banner */}
             {alertMsg && (
                 <div
@@ -896,106 +999,72 @@ export const CreditNotesPage = () => {
                 </div>
             )}
 
-            {/* ── Page Header (Customer / Invoice Pattern) ── */}
-            <div className="adm-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 14 }}>
-                <div>
-                    <h1 className="adm-page-title" style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a' }}>
-                        Credit Notes
-                    </h1>
-                    <p className="adm-page-sub" style={{ margin: '4px 0 0', fontSize: 13, color: '#64748b' }}>
-                        Credit Note management, refund allocations, and Credit Note PDF exports
-                    </p>
-                </div>
-                <div className="adm-header-actions" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                    <button
-                        type="button"
-                        onClick={() => handleOpenValidateModal()}
-                        className="adm-btn-secondary"
-                        style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            fontWeight: 600,
-                            color: '#4f46e5',
-                            borderColor: '#c7d2fe',
-                            background: '#eef2ff',
-                        }}
-                        title="Validate Credit Note at POS Checkout"
-                    >
-                        <BsShieldCheck size={14} /> Validate at POS
-                    </button>
-                    <button
-                        type="button"
-                        onClick={handleOpenCreateModal}
-                        className="adm-btn-primary"
-                        style={{
-                            background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
-                            boxShadow: '0 4px 14px rgba(99, 102, 241, 0.35)',
-                        }}
-                    >
-                        <BsPlus size={16} /> Generate Credit Note
-                    </button>
-                </div>
-            </div>
+            {/* ── Standardized Page Header ── */}
+            <BillingPageHeader
+                icon={<BsFileEarmarkMinus />}
+                iconBg="linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)"
+                title="Credit Notes"
+                subtitle="Credit Note management, refund allocations, and Credit Note PDF exports"
+                actions={
+                    <>
+                        <button
+                            type="button"
+                            onClick={() => handleOpenValidateModal()}
+                            className="bgst-btn-secondary"
+                            style={{
+                                color: '#4f46e5',
+                                borderColor: '#c7d2fe',
+                                background: '#eef2ff',
+                            }}
+                            title="Validate Credit Note at POS Checkout"
+                        >
+                            <BsShieldCheck size={14} /> Validate at POS
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleOpenCreateModal}
+                            className="bgst-btn-primary"
+                        >
+                            <BsPlus size={16} /> Generate Credit Note
+                        </button>
+                    </>
+                }
+            />
 
-            {/* ── KPI Stat Cards ── */}
-            <div className="adm-kpi-grid">
-                {/* 1. Total Credit Issued */}
-                <div className="adm-kpi-card">
-                    <div className="adm-kpi-top">
-                        <div className="adm-kpi-icon" style={{ background: '#eef2ff', color: '#4f46e5' }}>
-                            <BsReceiptCutoff size={18} />
-                        </div>
-                    </div>
-                    <p className="adm-kpi-label">Total Credit Issued</p>
-                    <p className="adm-kpi-value">{formatCurrency(kpiStats.totalCredited)}</p>
-                    <p className="adm-kpi-sub">
-                        Across {kpiStats.totalNotes} backend record{kpiStats.totalNotes === 1 ? '' : 's'}
-                    </p>
-                </div>
-
-                {/* 2. Total Notes Count */}
-                <div className="adm-kpi-card">
-                    <div className="adm-kpi-top">
-                        <div className="adm-kpi-icon" style={{ background: '#ecfdf5', color: '#10b981' }}>
-                            <BsCheck2Circle size={18} />
-                        </div>
-                    </div>
-                    <p className="adm-kpi-label">Total Notes Count</p>
-                    <p className="adm-kpi-value" style={{ color: '#10b981' }}>{kpiStats.totalNotes}</p>
-                    <p className="adm-kpi-sub">
-                        Live register sync
-                    </p>
-                </div>
-
-                {/* 3. Total GST Adjusted */}
-                <div className="adm-kpi-card">
-                    <div className="adm-kpi-top">
-                        <div className="adm-kpi-icon" style={{ background: '#f0f9ff', color: '#0ea5e9' }}>
-                            <BsPercent size={18} />
-                        </div>
-                    </div>
-                    <p className="adm-kpi-label">Total GST Adjusted</p>
-                    <p className="adm-kpi-value" style={{ color: '#0ea5e9' }}>{formatCurrency(kpiStats.totalGstAdjusted)}</p>
-                    <p className="adm-kpi-sub">
-                        Reconciled tax offset
-                    </p>
-                </div>
-
-                {/* 4. Average Note Value */}
-                <div className="adm-kpi-card">
-                    <div className="adm-kpi-top">
-                        <div className="adm-kpi-icon" style={{ background: '#fdf4ff', color: '#a855f7' }}>
-                            <BsCurrencyRupee size={18} />
-                        </div>
-                    </div>
-                    <p className="adm-kpi-label">Average Note Value</p>
-                    <p className="adm-kpi-value" style={{ color: '#a855f7' }}>{formatCurrency(kpiStats.avgNoteValue)}</p>
-                    <p className="adm-kpi-sub">
-                        Per return transaction
-                    </p>
-                </div>
-            </div>
+            {/* ── Standardized KPI Summary Cards (Minimal, No subtitles) ── */}
+            <BillingKpiGrid columns={4}>
+                <BillingKpiCard
+                    title="Total Credit Issued"
+                    value={formatCurrency(kpiStats.totalCredited)}
+                    icon={<BsReceiptCutoff />}
+                    iconBg="#eef2ff"
+                    iconColor="#4f46e5"
+                />
+                <BillingKpiCard
+                    title="Total Notes Count"
+                    value={kpiStats.totalNotes}
+                    valueColor="#059669"
+                    icon={<BsCheck2Circle />}
+                    iconBg="#ecfdf5"
+                    iconColor="#059669"
+                />
+                <BillingKpiCard
+                    title="Total GST Adjusted"
+                    value={formatCurrency(kpiStats.totalGstAdjusted)}
+                    valueColor="#0ea5e9"
+                    icon={<BsPercent />}
+                    iconBg="#f0f9ff"
+                    iconColor="#0ea5e9"
+                />
+                <BillingKpiCard
+                    title="Average Note Value"
+                    value={formatCurrency(kpiStats.avgNoteValue)}
+                    valueColor="#a855f7"
+                    icon={<BsCurrencyRupee />}
+                    iconBg="#fdf4ff"
+                    iconColor="#a855f7"
+                />
+            </BillingKpiGrid>
 
             {/* =================================================================
                SEARCH & FILTERS + CREDIT NOTES TABLE (Matching Invoice Page)
@@ -1007,12 +1076,11 @@ export const CreditNotesPage = () => {
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
                             {/* Unified Smart Search: table filtering + direct ID lookup */}
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 320 }}>
-                                <div className="adm-search-wrap" style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
-                                    <BsSearch size={13} className="adm-search-icon" />
+                                <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
+                                    <BsSearch size={14} style={{ position: 'absolute', left: 14, color: '#94a3b8', pointerEvents: 'none' }} />
                                     <input
                                         ref={searchInputRef}
                                         id="credit-note-search-input"
-                                        className="adm-search"
                                         placeholder="Search by credit note #, invoice #, refund ref…"
                                         value={searchTerm}
                                         onChange={(e) => {
@@ -1024,7 +1092,18 @@ export const CreditNotesPage = () => {
                                                 handleLookupByNumber(searchTerm.trim());
                                             }
                                         }}
-                                        style={{ paddingRight: searchTerm ? 120 : 100 }}
+                                        style={{
+                                            width: '100%',
+                                            height: 40,
+                                            padding: '0 110px 0 38px',
+                                            borderRadius: 10,
+                                            border: '1px solid #cbd5e1',
+                                            fontSize: 13.5,
+                                            outline: 'none',
+                                            background: '#ffffff',
+                                            color: '#0f172a',
+                                            boxSizing: 'border-box',
+                                        }}
                                     />
                                     {searchTerm ? (
                                         <div style={{ position: 'absolute', right: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1033,19 +1112,8 @@ export const CreditNotesPage = () => {
                                                 id="quick-lookup-btn"
                                                 onClick={() => handleLookupByNumber(searchTerm.trim())}
                                                 disabled={lookupLoading}
-                                                className="adm-btn-primary"
-                                                style={{
-                                                    padding: '4px 9px',
-                                                    fontSize: 11,
-                                                    fontWeight: 600,
-                                                    borderRadius: 6,
-                                                    background: '#4f46e5',
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    gap: 4,
-                                                    cursor: 'pointer',
-                                                    boxShadow: 'none',
-                                                }}
+                                                className="bgst-btn-primary"
+                                                style={{ height: 28, padding: '0 8px', fontSize: 11 }}
                                                 title="Direct Lookup & Open Details (Enter)"
                                             >
                                                 <BsBoxArrowUpRight size={10} />
@@ -1073,7 +1141,7 @@ export const CreditNotesPage = () => {
                                 {/* Invoice Filter Dropdown */}
                                 <select
                                     id="invoice-filter-select"
-                                    className="chart-period-select"
+                                    className="bgst-filter-select"
                                     value={appliedInvoiceFilter}
                                     onChange={(e) => {
                                         const val = e.target.value;
@@ -1095,7 +1163,7 @@ export const CreditNotesPage = () => {
                                 {/* Sort Selector */}
                                 <select
                                     id="sort-select"
-                                    className="chart-period-select"
+                                    className="bgst-filter-select"
                                     value={sortBy}
                                     onChange={(e) => { setSortBy(e.target.value); setPage(1); }}
                                     style={{ minWidth: 140 }}
@@ -1111,13 +1179,14 @@ export const CreditNotesPage = () => {
                                     id="toggle-advanced-filters-btn"
                                     type="button"
                                     onClick={() => setShowAdvancedFilters((prev) => !prev)}
-                                    className="adm-btn-secondary"
+                                    className="bgst-btn-secondary"
                                     style={{
+                                        height: 40,
                                         display: 'flex',
                                         alignItems: 'center',
                                         gap: 6,
-                                        borderColor: showAdvancedFilters ? '#6366f1' : undefined,
-                                        color: showAdvancedFilters ? '#6366f1' : undefined,
+                                        borderColor: showAdvancedFilters ? '#4f46e5' : undefined,
+                                        color: showAdvancedFilters ? '#4f46e5' : undefined,
                                     }}
                                 >
                                     <BsSliders size={13} />
@@ -1140,8 +1209,8 @@ export const CreditNotesPage = () => {
                                             setPage(1);
                                             fetchCreditNotesData('');
                                         }}
-                                        className="adm-btn-secondary"
-                                        style={{ color: '#ef4444', borderColor: '#fca5a5' }}
+                                        className="bgst-btn-secondary"
+                                        style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
                                     >
                                         <BsX size={14} /> Clear Filters
                                     </button>
@@ -1628,6 +1697,34 @@ export const CreditNotesPage = () => {
                                                                     <span>{isAdjusted ? 'Already Adjusted' : 'Redeem towards Bill'}</span>
                                                                 </button>
 
+                                                                {/* Process Refund / Cash Payout (POST /api/v1/payments) */}
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isAdjusted}
+                                                                    onClick={() => {
+                                                                        setOpenActionMenuId(null);
+                                                                        if (!isAdjusted) handleOpenPayoutModal(cn);
+                                                                    }}
+                                                                    style={{
+                                                                        width: '100%',
+                                                                        display: 'flex',
+                                                                        alignItems: 'center',
+                                                                        gap: 10,
+                                                                        padding: '8px 14px',
+                                                                        background: 'none',
+                                                                        border: 'none',
+                                                                        fontSize: 12,
+                                                                        color: isAdjusted ? '#94a3b8' : '#059669',
+                                                                        cursor: isAdjusted ? 'not-allowed' : 'pointer',
+                                                                        textAlign: 'left',
+                                                                    }}
+                                                                    onMouseEnter={(e) => { if (!isAdjusted) e.currentTarget.style.background = '#f0fdf4'; }}
+                                                                    onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
+                                                                >
+                                                                    <BsCashStack size={14} color={isAdjusted ? '#94a3b8' : '#059669'} />
+                                                                    <span>{isAdjusted ? 'Disbursed / Adjusted' : 'Process Refund Payout'}</span>
+                                                                </button>
+
                                                                 <div style={{ height: 1, background: '#f1f5f9', margin: '4px 0' }} />
 
                                                                 {/* Download PDF */}
@@ -1696,88 +1793,15 @@ export const CreditNotesPage = () => {
                     </table>
                 </div>
 
-                {/* Customer-standardized Pagination Controls */}
-                <div style={{ padding: '10px 16px', borderTop: '1px solid #f3f4f6', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f9fafb', flexWrap: 'wrap', gap: 10 }}>
-                    <p style={{ fontSize: 12, color: '#6b7280', margin: 0 }}>
-                        Showing <strong>{filteredCreditNotes.length > 0 ? (page - 1) * pageSize + 1 : 0}</strong> to <strong>{Math.min(page * pageSize, filteredCreditNotes.length)}</strong> of <strong>{filteredCreditNotes.length}</strong> credit notes
-                    </p>
-
-                    <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-                        {/* Entries per Page Dropdown */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 600 }}>Entries per page:</span>
-                            <select
-                                className="ec-input"
-                                value={pageSize}
-                                onChange={e => {
-                                    setPageSize(Number(e.target.value));
-                                    setPage(1);
-                                }}
-                                style={{
-                                    padding: '4px 8px',
-                                    borderRadius: 6,
-                                    border: '1px solid #d1d5db',
-                                    fontSize: 12,
-                                    outline: 'none',
-                                    background: '#fff',
-                                    cursor: 'pointer',
-                                }}
-                            >
-                                <option value={10}>10</option>
-                                <option value={20}>20</option>
-                                <option value={50}>50</option>
-                                <option value={100}>100</option>
-                            </select>
-                        </div>
-
-                        {/* Navigation Controls: Arrows only */}
-                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                            <button
-                                type="button"
-                                className="adm-btn-secondary"
-                                disabled={page === 1}
-                                onClick={() => setPage(prev => Math.max(1, prev - 1))}
-                                title="Previous Page"
-                                aria-label="Previous Page"
-                                style={{
-                                    width: 32,
-                                    height: 32,
-                                    padding: 0,
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    borderRadius: 6,
-                                }}
-                            >
-                                <BsChevronLeft size={14} />
-                            </button>
-
-                            <span style={{ fontSize: 12, fontWeight: 700, color: '#374151', padding: '0 6px' }}>
-                                Page {page} of {totalPages || 1}
-                            </span>
-
-                            <button
-                                type="button"
-                                className="adm-btn-secondary"
-                                disabled={page >= totalPages}
-                                onClick={() => setPage(prev => Math.min(totalPages, prev + 1))}
-                                title="Next Page"
-                                aria-label="Next Page"
-                                style={{
-                                    width: 32,
-                                    height: 32,
-                                    padding: 0,
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    borderRadius: 6,
-                                }}
-                            >
-                                <BsChevronRight size={14} />
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                {/* Standardized Billing Pagination */}
+                <BillingPagination
+                    page={page}
+                    pageSize={pageSize}
+                    totalCount={filteredCreditNotes.length}
+                    onPageChange={setPage}
+                    onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
+                    pageSizeOptions={[10, 20, 50, 100]}
+                />
             </div>
 
             {/* ── CREATE CREDIT NOTE MODAL ─────────────────────────────────────── */}
@@ -2890,6 +2914,29 @@ export const CreditNotesPage = () => {
                                     >
                                         <BsCheck2Circle size={13} /> Redeem Note
                                     </button>
+                                    <button
+                                        type="button"
+                                        disabled={selectedCreditNote.status === 'adjusted'}
+                                        onClick={() => {
+                                            setShowDetailModal(false);
+                                            handleOpenPayoutModal(selectedCreditNote);
+                                        }}
+                                        style={{
+                                            padding: '7px 12px',
+                                            background: selectedCreditNote.status === 'adjusted' ? '#f3f4f6' : '#f0fdf4',
+                                            border: `1px solid ${selectedCreditNote.status === 'adjusted' ? '#e5e7eb' : '#86efac'}`,
+                                            borderRadius: 6,
+                                            fontSize: 12,
+                                            fontWeight: 600,
+                                            color: selectedCreditNote.status === 'adjusted' ? '#9ca3af' : '#166534',
+                                            cursor: selectedCreditNote.status === 'adjusted' ? 'not-allowed' : 'pointer',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 5,
+                                        }}
+                                    >
+                                        <BsCashStack size={13} /> Process Payout
+                                    </button>
                                 </div>
 
                                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -3288,6 +3335,149 @@ export const CreditNotesPage = () => {
                 </div>
             )}
 
+            {/* ========================================================================= */}
+            {/* MODAL: PROCESS REFUND / CASH PAYOUT (POST /api/v1/payments)               */}
+            {/* ========================================================================= */}
+            {showPayoutModal && payoutTargetNote && (
+                <div
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: 'rgba(15, 23, 42, 0.55)',
+                        backdropFilter: 'blur(3px)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        zIndex: 9999,
+                        padding: 16
+                    }}
+                    onClick={() => setShowPayoutModal(false)}
+                >
+                    <div
+                        style={{
+                            background: '#ffffff',
+                            borderRadius: 16,
+                            width: '100%',
+                            maxWidth: 480,
+                            overflow: 'hidden',
+                            boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)'
+                        }}
+                        onClick={e => e.stopPropagation()}
+                    >
+                        <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f8fafc' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <BsCashStack style={{ color: '#059669' }} size={18} />
+                                <div>
+                                    <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>
+                                        Process Refund Payout — #{payoutTargetNote.credit_note_no}
+                                    </h3>
+                                    <p style={{ fontSize: 11, color: '#64748b', margin: '2px 0 0 0' }}>POST /api/v1/payments (Disburse credit refund to customer)</p>
+                                </div>
+                            </div>
+                            <button type="button" onClick={() => setShowPayoutModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}>
+                                <BsX size={22} />
+                            </button>
+                        </div>
+
+                        <form onSubmit={handlePayoutSubmit} style={{ padding: '20px 22px' }}>
+                            {payoutError && (
+                                <div style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: 12, marginBottom: 14 }}>
+                                    {payoutError}
+                                </div>
+                            )}
+
+                            <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: 10, border: '1px solid #e2e8f0', marginBottom: 16, display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, fontSize: 12 }}>
+                                <div>
+                                    <span style={{ color: '#64748b', fontSize: 11 }}>Customer:</span>
+                                    <div style={{ fontWeight: 700, color: '#0f172a', marginTop: 1 }}>{payoutTargetNote.customer_name || payoutTargetNote.customer || 'Walk-in Customer'}</div>
+                                </div>
+                                <div>
+                                    <span style={{ color: '#64748b', fontSize: 11 }}>Linked Invoice:</span>
+                                    <div style={{ fontWeight: 700, color: '#2563eb', marginTop: 1 }}>Invoice #{payoutTargetNote.invoice_id}</div>
+                                </div>
+                                <div>
+                                    <span style={{ color: '#64748b', fontSize: 11 }}>Refund Balance:</span>
+                                    <div style={{ fontWeight: 800, color: '#059669', marginTop: 1, fontSize: 13 }}>{formatCurrency(payoutTargetNote.refund_amount)}</div>
+                                </div>
+                                <div>
+                                    <span style={{ color: '#64748b', fontSize: 11 }}>Current Status:</span>
+                                    <div style={{ fontWeight: 700, color: payoutTargetNote.status === 'adjusted' ? '#6b7280' : '#10b981', marginTop: 1, textTransform: 'capitalize' }}>{payoutTargetNote.status || 'Active'}</div>
+                                </div>
+                            </div>
+
+                            <div style={{ marginBottom: 14 }}>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 6 }}>Disbursement / Payout Mode</label>
+                                <select
+                                    value={payoutForm.payout_method}
+                                    onChange={e => setPayoutForm({ ...payoutForm, payout_method: e.target.value })}
+                                    style={{ width: '100%', height: 38, padding: '0 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, fontWeight: 600, outline: 'none' }}
+                                >
+                                    <option value="cash">Cash Payout (Register Drawer)</option>
+                                    <option value="upi">Instant UPI Refund Transfer</option>
+                                    <option value="wallet">Customer Account / Store Credit Wallet</option>
+                                    <option value="card">Card Reversal / Bank Refund</option>
+                                </select>
+                            </div>
+
+                            <div style={{ marginBottom: 14 }}>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 6 }}>Amount to Disburse (₹)</label>
+                                <input
+                                    type="number"
+                                    step="0.01"
+                                    min="1"
+                                    required
+                                    value={payoutForm.amount}
+                                    onChange={e => setPayoutForm({ ...payoutForm, amount: e.target.value })}
+                                    placeholder="Enter amount..."
+                                    style={{ width: '100%', height: 38, padding: '0 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, fontWeight: 700, outline: 'none' }}
+                                />
+                            </div>
+
+                            <div style={{ marginBottom: 14 }}>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 6 }}>Transaction Ref / Voucher No. (Optional)</label>
+                                <input
+                                    type="text"
+                                    value={payoutForm.reference}
+                                    onChange={e => setPayoutForm({ ...payoutForm, reference: e.target.value })}
+                                    placeholder="e.g. UTR-982410 or Counter Cash Voucher #"
+                                    style={{ width: '100%', height: 38, padding: '0 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12.5, outline: 'none' }}
+                                />
+                            </div>
+
+                            <div style={{ marginBottom: 16 }}>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 6 }}>Notes (Optional)</label>
+                                <input
+                                    type="text"
+                                    value={payoutForm.notes}
+                                    onChange={e => setPayoutForm({ ...payoutForm, notes: e.target.value })}
+                                    placeholder="e.g. Full refund payout paid to customer in cash"
+                                    style={{ width: '100%', height: 38, padding: '0 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12.5, outline: 'none' }}
+                                />
+                            </div>
+
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPayoutModal(false)}
+                                    style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={submittingPayout}
+                                    className="adm-btn-primary"
+                                    style={{ height: 36, padding: '0 18px', fontSize: 12.5, background: '#059669', border: 'none', color: '#ffffff', borderRadius: 8, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                                >
+                                    {submittingPayout ? <BsArrowClockwise size={13} className="spin" /> : <BsCashStack size={13} />}
+                                    {submittingPayout ? 'Disbursing…' : 'Record Payout'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
             <style>{`
                 @keyframes spin {
                     from { transform: rotate(0deg); }
@@ -3301,7 +3491,7 @@ export const CreditNotesPage = () => {
                     to { opacity: 1; transform: translateY(0); }
                 }
             `}</style>
-        </div>
+        </BillingPageShell>
     );
 };
 

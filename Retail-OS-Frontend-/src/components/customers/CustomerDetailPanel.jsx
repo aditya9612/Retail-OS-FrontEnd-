@@ -25,11 +25,12 @@ import {
     exportCustomerLedgerPdf,
     sendCustomerLedgerPdf,
 } from '../../services/customer';
+import { createPayment, getQrPayload } from '../../services/paymentService';
 import { fmt, normalizeApiList, getApiErrorMessage, setStoredCustomerStatus } from './customerHelpers';
 import {
     BsGift, BsWallet2, BsChatText, BsJournalText, BsEnvelope,
     BsCheckCircleFill, BsXCircleFill, BsPerson, BsPlus,
-    BsReceiptCutoff, BsDownload, BsSend
+    BsReceiptCutoff, BsDownload, BsSend, BsQrCode, BsArrowRepeat
 } from 'react-icons/bs';
 
 const statusCfg = {
@@ -143,6 +144,9 @@ const CustomerDetailPanel = ({
     const [paymentMode, setPaymentMode] = useState('Cash');
     const [paymentRef, setPaymentRef] = useState('');
     const [newCreditLimit, setNewCreditLimit] = useState('');
+    const [qrData, setQrData] = useState(null);
+    const [qrLoading, setQrLoading] = useState(false);
+    const [showLedgerQrModal, setShowLedgerQrModal] = useState(false);
 
     const [walletAmount, setWalletAmount] = useState('');
     const [walletNote, setWalletNote] = useState('');
@@ -314,11 +318,26 @@ const CustomerDetailPanel = ({
             return;
         }
         runAction(
-            () => recordCustomerLedgerPayment(customer.backendId, {
-                amount: Number(paymentAmount),
-                payment_mode: paymentMode || 'Cash',
-                reference: paymentRef?.trim() || 'Manual Ledger Payment',
-            }),
+            async () => {
+                const res = await recordCustomerLedgerPayment(customer.backendId, {
+                    amount: Number(paymentAmount),
+                    payment_mode: paymentMode || 'Cash',
+                    reference: paymentRef?.trim() || 'Manual Ledger Payment',
+                });
+                try {
+                    const rawMode = String(paymentMode || 'cash').toLowerCase();
+                    const validMode = rawMode.includes('upi') ? 'upi' : rawMode.includes('card') ? 'card' : rawMode.includes('wallet') ? 'wallet' : 'cash';
+                    await createPayment({
+                        order_id: Number(customer.backendId) || 1,
+                        payment_method: validMode,
+                        amount: Number(paymentAmount),
+                        transaction_id: paymentRef?.trim() || `KHATA-${customer.backendId}-${Date.now().toString().slice(-6)}`,
+                    });
+                } catch (payErr) {
+                    console.warn('[Customers] Note syncing ledger payment to payments module:', payErr?.message || payErr);
+                }
+                return res;
+            },
             'Customer ledger payment recorded successfully!',
             async () => {
                 setPaymentAmount('');
@@ -326,6 +345,27 @@ const CustomerDetailPanel = ({
                 await fetchTabData('Ledger', true);
             }
         );
+    };
+
+    const handleGenerateLedgerQr = async () => {
+        const amt = Number(paymentAmount) || Number(tabData.ledger?.balance ?? tabData.ledger?.current_balance ?? 0);
+        if (!amt || amt <= 0) {
+            showPanelNotice('Please enter an amount or have an outstanding balance to generate QR.', 'error');
+            return;
+        }
+        setQrLoading(true);
+        setShowLedgerQrModal(true);
+        try {
+            const data = await getQrPayload(Number(customer.backendId) || 1, {
+                amount: amt,
+                mode: 'json'
+            });
+            setQrData(data);
+        } catch (err) {
+            showPanelNotice(err?.message || 'Failed to generate dynamic UPI QR code.', 'error');
+        } finally {
+            setQrLoading(false);
+        }
     };
 
     const handleUpdateCreditLimit = () => {
@@ -659,14 +699,101 @@ const CustomerDetailPanel = ({
                                                 onChange={e => setPaymentRef(e.target.value)}
                                                 style={{ width: '100%', marginBottom: 8 }}
                                             />
-                                            <button
-                                                type="button"
-                                                className="adm-btn-primary"
-                                                disabled={actionLoading || !paymentAmount}
-                                                onClick={handleRecordLedgerPayment}
-                                            >
-                                                Record Payment
-                                            </button>
+                                            <div style={{ display: 'flex', gap: 8 }}>
+                                                <button
+                                                    type="button"
+                                                    className="adm-btn-primary"
+                                                    disabled={actionLoading || !paymentAmount}
+                                                    onClick={handleRecordLedgerPayment}
+                                                    style={{ flex: 1 }}
+                                                >
+                                                    Record Payment
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="adm-btn-secondary"
+                                                    onClick={handleGenerateLedgerQr}
+                                                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, background: '#eef2ff', color: '#4f46e5', borderColor: '#c7d2fe' }}
+                                                    title="Generate dynamic UPI QR to collect payment"
+                                                >
+                                                    <BsQrCode size={13} /> Collect via UPI QR
+                                                </button>
+                                            </div>
+
+                                            {/* Dynamic UPI QR Modal for Customer Ledger */}
+                                            {showLedgerQrModal && (
+                                                <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: 16 }} onClick={() => setShowLedgerQrModal(false)}>
+                                                    <div style={{ background: '#ffffff', borderRadius: 16, width: '100%', maxWidth: 400, overflow: 'hidden', boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)' }} onClick={e => e.stopPropagation()}>
+                                                        <div style={{ padding: '16px 20px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f8fafc' }}>
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                                                <BsQrCode style={{ color: '#4f46e5' }} size={18} />
+                                                                <div>
+                                                                    <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#0f172a' }}>Ledger UPI QR — {customer.name}</h3>
+                                                                    <p style={{ fontSize: 11, color: '#64748b', margin: '2px 0 0 0' }}>GET /api/v1/payments/qr/{customer.backendId}</p>
+                                                                </div>
+                                                            </div>
+                                                            <button type="button" onClick={() => setShowLedgerQrModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', fontSize: 16 }}>✕</button>
+                                                        </div>
+                                                        <div style={{ padding: '24px 22px', textAlign: 'center' }}>
+                                                            {qrLoading ? (
+                                                                <div style={{ padding: '36px 0', color: '#64748b' }}>
+                                                                    <BsArrowRepeat size={28} className="spin" color="#4f46e5" style={{ marginBottom: 10 }} />
+                                                                    <div style={{ fontSize: 13, fontWeight: 600 }}>Generating dynamic UPI QR code…</div>
+                                                                </div>
+                                                            ) : qrData ? (
+                                                                <div>
+                                                                    <div style={{ background: '#ffffff', padding: 14, borderRadius: 12, border: '2px solid #e0e7ff', display: 'inline-block', boxShadow: '0 4px 12px rgba(99, 102, 241, 0.08)' }}>
+                                                                        {qrData.qr_code_base64 ? (
+                                                                            <img
+                                                                                src={qrData.qr_code_base64.startsWith('data:') ? qrData.qr_code_base64 : `data:image/png;base64,${qrData.qr_code_base64}`}
+                                                                                alt="UPI Payment QR"
+                                                                                style={{ width: 180, height: 180, display: 'block', margin: '0 auto', objectFit: 'contain' }}
+                                                                            />
+                                                                        ) : (qrData.qr_image || qrData.qr_code) ? (
+                                                                            <img
+                                                                                src={qrData.qr_image || qrData.qr_code}
+                                                                                alt="UPI Payment QR"
+                                                                                style={{ width: 180, height: 180, display: 'block', margin: '0 auto', objectFit: 'contain' }}
+                                                                            />
+                                                                        ) : qrData.qr_payload ? (
+                                                                            <img
+                                                                                src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(qrData.qr_payload)}`}
+                                                                                alt="UPI Payment QR"
+                                                                                style={{ width: 180, height: 180, display: 'block', margin: '0 auto', objectFit: 'contain' }}
+                                                                            />
+                                                                        ) : (
+                                                                            <div style={{ width: 180, height: 180, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#f8fafc', borderRadius: 8 }}>
+                                                                                <BsQrCode size={44} color="#4f46e5" />
+                                                                                <span style={{ fontSize: 11, color: '#64748b', marginTop: 8 }}>UPI QR Ready</span>
+                                                                            </div>
+                                                                        )}
+                                                                    </div>
+                                                                    <div style={{ marginTop: 12 }}>
+                                                                        <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>
+                                                                            {fmt(qrData.amount || paymentAmount || tabData.ledger?.balance || 0)}
+                                                                        </div>
+                                                                        <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+                                                                            Payee UPI: <strong style={{ color: '#4f46e5' }}>{qrData.upi_id || 'merchant@retailos.in'}</strong>
+                                                                        </div>
+                                                                        <p style={{ margin: '8px 0 0', fontSize: 10.5, color: '#94a3b8' }}>
+                                                                            Scan with GPay, PhonePe, Paytm, BHIM, Cred
+                                                                        </p>
+                                                                    </div>
+                                                                </div>
+                                                            ) : null}
+                                                        </div>
+                                                        <div style={{ padding: '12px 20px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end', background: '#f8fafc' }}>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setShowLedgerQrModal(false)}
+                                                                style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                                                            >
+                                                                Close
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            )}
                                         </div>
                                     </>
                                 )}

@@ -396,9 +396,21 @@ export const sendInvoiceWhatsapp = sendInvoiceWhatsApp;
  * Metadata Helpers for Form Selectors (Stores, Customers, Products)
  */
 export const getStores = async () => {
+    const unwrapStores = (data) => {
+        if (Array.isArray(data)) return data;
+        if (Array.isArray(data?.items)) return data.items;
+        if (Array.isArray(data?.stores)) return data.stores;
+        if (Array.isArray(data?.data)) return data.data;
+        return [];
+    };
+    try {
+        const res = await apiClient.get('/stores/', { params: { include_inactive: true } });
+        const list = unwrapStores(res.data);
+        if (list.length > 0) return list;
+    } catch (_) {}
     try {
         const res = await apiClient.get('/stores');
-        return Array.isArray(res.data) ? res.data : (res.data?.data || []);
+        return unwrapStores(res.data);
     } catch (_) {
         return [];
     }
@@ -415,8 +427,31 @@ export const getCustomers = async () => {
 
 export const getProducts = async () => {
     try {
-        const res = await apiClient.get('/products?page=1&page_size=100');
-        return Array.isArray(res.data) ? res.data : (res.data?.data || res.data?.items || []);
+        const pageSize = 100;
+        const all = [];
+        const seen = new Set();
+        for (let page = 1; page <= 50; page++) {
+            const res = await apiClient.get(`/products?page=${page}&page_size=${pageSize}&include_inactive=true`);
+            const list = Array.isArray(res.data) ? res.data : (res.data?.data || res.data?.items || []);
+            let added = 0;
+            for (const item of list) {
+                if (item?.id != null) {
+                    if (!seen.has(item.id)) {
+                        seen.add(item.id);
+                        all.push(item);
+                        added++;
+                    }
+                } else {
+                    all.push(item);
+                    added++;
+                }
+            }
+            const total = res.data?.total;
+            if (list.length < pageSize || added === 0 || (total != null && all.length >= Number(total))) {
+                break;
+            }
+        }
+        return all;
     } catch (_) {
         return [];
     }
