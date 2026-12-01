@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink, Link, useLocation } from 'react-router-dom';
+import { resolveUserInfo } from '../../utils/userHelpers';
 import {
     BsGrid1X2Fill,
     BsCartCheck,
@@ -188,6 +189,39 @@ const Sidebar = ({ collapsed, onToggle }) => {
     const [searchQuery, setSearchQuery] = useState('');
     const [collapsedGroups, setCollapsedGroups] = useState({});
     const [hoveredItem, setHoveredItem] = useState(null);
+
+    // ── Logged-in Admin / User Info ──
+    const [user, setUser] = useState(() => {
+        try {
+            return JSON.parse(localStorage.getItem('user')) || {};
+        } catch {
+            return {};
+        }
+    });
+
+    useEffect(() => {
+        const handleUserUpdate = (e) => {
+            try {
+                const updated = e?.detail || JSON.parse(localStorage.getItem('user')) || {};
+                setUser(updated);
+            } catch {
+                setUser({});
+            }
+        };
+
+        window.addEventListener('storage', handleUserUpdate);
+        window.addEventListener('userProfileUpdated', handleUserUpdate);
+        window.addEventListener('retail-os:auth-change', handleUserUpdate);
+        return () => {
+            window.removeEventListener('storage', handleUserUpdate);
+            window.removeEventListener('userProfileUpdated', handleUserUpdate);
+            window.removeEventListener('retail-os:auth-change', handleUserUpdate);
+        };
+    }, []);
+
+    const userInfo = useMemo(() => {
+        return resolveUserInfo(user);
+    }, [user]);
 
     // Compute the single active item based on current route
     const activeItemPath = useMemo(() => {
@@ -492,13 +526,71 @@ const Sidebar = ({ collapsed, onToggle }) => {
             {/* Sidebar Footer Info */}
             {!isEffectiveCollapsed ? (
                 <div className="sidebar-footer">
-                    <div className="sidebar-footer-store">
-                        <span className="sidebar-footer-store-name">Store: Main Outlet</span>
-                        <span className="sidebar-footer-store-status">
-                            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
-                            Register Online
-                        </span>
-                    </div>
+                    <Link
+                        to="/profile"
+                        className="sidebar-footer-admin"
+                        title="View Admin Profile"
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 9,
+                            textDecoration: 'none',
+                            overflow: 'hidden',
+                            minWidth: 0,
+                            flex: 1,
+                        }}
+                    >
+                        <div
+                            className="sidebar-footer-avatar"
+                            style={{
+                                width: 32,
+                                height: 32,
+                                borderRadius: '50%',
+                                background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
+                                color: '#ffffff',
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                                boxShadow: '0 2px 4px rgba(79, 70, 229, 0.25)',
+                            }}
+                        >
+                            {userInfo.initials}
+                        </div>
+                        <div className="sidebar-footer-admin-details" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
+                            <span
+                                className="sidebar-footer-admin-name"
+                                style={{
+                                    fontSize: 12,
+                                    fontWeight: 700,
+                                    color: '#0f172a',
+                                    whiteSpace: 'nowrap',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    lineHeight: 1.3,
+                                }}
+                            >
+                                {userInfo.name}
+                            </span>
+                            <span
+                                className="sidebar-footer-admin-role"
+                                style={{
+                                    fontSize: 10.5,
+                                    color: '#059669',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    fontWeight: 600,
+                                    lineHeight: 1.2,
+                                }}
+                            >
+                                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
+                                {userInfo.role || 'Admin'}
+                            </span>
+                        </div>
+                    </Link>
                     {!isNoCollapseModule && (
                         <button
                             type="button"
@@ -512,6 +604,7 @@ const Sidebar = ({ collapsed, onToggle }) => {
                                 cursor: 'pointer',
                                 display: 'flex',
                                 alignItems: 'center',
+                                flexShrink: 0,
                             }}
                             title="Collapse sidebar rail"
                         >
@@ -520,7 +613,27 @@ const Sidebar = ({ collapsed, onToggle }) => {
                     )}
                 </div>
             ) : (
-                <div style={{ padding: '12px 0', display: 'flex', justifyContent: 'center', borderTop: '1px solid var(--color-border)', background: '#fafafa' }}>
+                <div style={{ padding: '12px 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, borderTop: '1px solid var(--color-border)', background: '#fafafa' }}>
+                    <Link
+                        to="/profile"
+                        style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: '50%',
+                            background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
+                            color: '#ffffff',
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            textDecoration: 'none',
+                            boxShadow: '0 2px 4px rgba(79, 70, 229, 0.25)',
+                        }}
+                        title={`${userInfo.name} (${userInfo.role || 'Admin'})`}
+                    >
+                        {userInfo.initials}
+                    </Link>
                     {!isNoCollapseModule && (
                         <button
                             type="button"
