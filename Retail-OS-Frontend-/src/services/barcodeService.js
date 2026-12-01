@@ -82,6 +82,12 @@ export const getBarcodeLabel = async (productId, mode = "download", storeId = nu
     });
 };
 
+export const downloadBarcodePng = async (productId) => {
+    return apiClient.get(`/api/v1/products/${productId}/barcode/download`, {
+        responseType: "blob",
+    });
+};
+
 export const generateProductBarcode = generateBarcode;
 export const getProductBarcodeLabel = getBarcodeLabel;
 
@@ -106,6 +112,7 @@ export default {
     getVariantBySku,
     getBarcodeLabel,
     getProductBarcodeLabel,
+    downloadBarcodePng,
     getProductById,
     getProducts,
 };

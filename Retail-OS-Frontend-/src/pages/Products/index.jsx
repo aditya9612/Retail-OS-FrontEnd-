@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
     BsSearch, BsPlus, BsDownload, BsPencilFill, BsTrashFill,
     BsChevronLeft, BsChevronRight, BsToggleOn, BsToggleOff, BsImage,
@@ -118,41 +118,85 @@ const normalizeImageUrl = (url) => {
 };
 
 // Safe date parser supporting ISO strings, YYYY-MM-DD, DD-MM-YYYY, DD/MM/YYYY, timestamps
-const parseDateSafe = (val) => {
+export const parseDateSafe = (val) => {
     if (!val) return null;
-    if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
+    if (val instanceof Date) {
+        return isNaN(val.getTime()) ? null : new Date(val.getFullYear(), val.getMonth(), val.getDate(), 0, 0, 0, 0);
+    }
     if (typeof val === 'number') {
         const d = new Date(val);
-        return isNaN(d.getTime()) ? null : d;
+        return isNaN(d.getTime()) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
     }
     if (typeof val !== 'string') return null;
     const s = val.trim();
     if (!s) return null;
 
+    // ISO strings with time or UTC timezone indicators (T or Z)
+    if (s.includes('T') || s.includes('Z')) {
+        const d = new Date(s);
+        if (!isNaN(d.getTime())) {
+            return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
+        }
+    }
+
     // YYYY-MM-DD or YYYY/MM/DD
-    const ymd = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    const ymd = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
     if (ymd) {
         const year = parseInt(ymd[1], 10);
         const month = parseInt(ymd[2], 10) - 1;
         const day = parseInt(ymd[3], 10);
-        const d = new Date(year, month, day);
-        if (!isNaN(d.getTime())) return d;
+        return new Date(year, month, day, 0, 0, 0, 0);
     }
 
     // DD-MM-YYYY or DD/MM/YYYY
-    const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+    const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
     if (dmy) {
         const day = parseInt(dmy[1], 10);
         const month = parseInt(dmy[2], 10) - 1;
         const year = parseInt(dmy[3], 10);
-        const d = new Date(year, month, day);
-        if (!isNaN(d.getTime())) return d;
+        return new Date(year, month, day, 0, 0, 0, 0);
     }
 
     const standard = new Date(s);
-    if (!isNaN(standard.getTime())) return standard;
+    if (!isNaN(standard.getTime())) {
+        return new Date(standard.getFullYear(), standard.getMonth(), standard.getDate(), 0, 0, 0, 0);
+    }
 
     return null;
+};
+
+// Formats a date or date-string into local YYYY-MM-DD without UTC timezone offset shift
+export const formatLocalDate = (dOrVal) => {
+    if (!dOrVal) return '—';
+    const d = parseDateSafe(dOrVal);
+    if (!d || isNaN(d.getTime())) return '—';
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+};
+
+// Formats input value for HTML <input type="date"> (YYYY-MM-DD)
+export const formatDateForInput = (val) => {
+    if (!val) return '';
+    if (typeof val === 'string') {
+        const trimmed = val.trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+        const d = parseDateSafe(trimmed);
+        if (d && !isNaN(d.getTime())) {
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            return `${y}-${m}-${day}`;
+        }
+    }
+    if (val instanceof Date && !isNaN(val.getTime())) {
+        const y = val.getFullYear();
+        const m = String(val.getMonth() + 1).padStart(2, '0');
+        const day = String(val.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    }
+    return '';
 };
 
 // Brand validation: accepts letters and numbers, allows spaces between words, forbids only special chars
@@ -226,8 +270,13 @@ const validateDates = (mfgDateStr, expDateStr) => {
     return { mfgError, expError };
 };
 
-export const isProductExpired = (pOrDate) => {
-    if (!pOrDate) return false;
+// Calculates day difference between product expiry and today using calendar date-only comparison.
+// Returns:
+//   > 0  : Product expiry is in future (no expiry status displayed)
+//   === 0: Product expiry is today ("Expiring Today")
+//   < 0  : Product expiry is earlier than today ("Expired")
+export const getExpiryDiffDays = (pOrDate) => {
+    if (!pOrDate) return null;
     let expDateVal = pOrDate;
     if (typeof pOrDate === 'object' && !(pOrDate instanceof Date)) {
         expDateVal = (
@@ -243,11 +292,22 @@ export const isProductExpired = (pOrDate) => {
         );
     }
     const exp = parseDateSafe(expDateVal);
-    if (!exp) return false;
+    if (!exp) return null;
     const today = new Date();
     const todayZero = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0, 0);
-    const expZero = new Date(exp.getFullYear(), exp.getMonth(), exp.getDate(), 0, 0, 0, 0);
-    return expZero < todayZero;
+    return Math.round((exp.getTime() - todayZero.getTime()) / (1000 * 60 * 60 * 24));
+};
+
+export const isProductExpired = (pOrDate) => {
+    const diff = getExpiryDiffDays(pOrDate);
+    if (diff === null) return false;
+    return diff < 0;
+};
+
+export const isExpiringToday = (pOrDate) => {
+    const diff = getExpiryDiffDays(pOrDate);
+    if (diff === null) return false;
+    return diff === 0;
 };
 
 export const generateSuggestedSKU = (existingProducts = [], currentSku = '') => {
@@ -299,22 +359,56 @@ export const generateEAN13 = () => {
     return code + checkDigit;
 };
 
+export const validateEAN13 = (barcode) => {
+    if (!barcode || !String(barcode).trim()) {
+        return 'Barcode Number is required';
+    }
+    const b = String(barcode).trim();
+    if (!/^\d+$/.test(b)) {
+        return 'Barcode must contain numeric digits only';
+    }
+    if (b.length !== 13) {
+        return `Barcode must contain exactly 13 numeric digits (got ${b.length})`;
+    }
+    if (!b.startsWith('890')) {
+        return 'Barcode must start with 890 (India country code)';
+    }
+    let sum = 0;
+    for (let i = 0; i < 12; i++) {
+        sum += parseInt(b[i], 10) * (i % 2 === 0 ? 1 : 3);
+    }
+    const expectedCheck = (10 - (sum % 10)) % 10;
+    if (parseInt(b[12], 10) !== expectedCheck) {
+        return `Invalid EAN-13 check digit: expected ${expectedCheck}, got ${b[12]}`;
+    }
+    if (new Set(b).size === 1) {
+        return 'Barcode cannot consist of a single repeated digit';
+    }
+    return null;
+};
+
 const EMPTY_FORM = {
     name: '',
     sku: '',
     category: '',
     category_id: null,
+    subcategory: '',
+    subcategory_id: null,
     brand: '',
     barcode: '',
-    unit: 'Pcs',
+    unit: '',
     mrp: '',
     sellingPrice: '',
-    gst: '18%',
+    gst: '',
     hsnCode: '',
     status: true,
     featured: false,
     description: '',
     imageUrl: '',
+    imagePreview: '',
+    selectedFile: null,
+    hasNewFile: false,
+    imageRemoved: false,
     manufacturingDate: '',
     expiryDate: '',
 };
@@ -449,8 +543,8 @@ export const toCreatePayload = (form, categories = []) => {
     const sellingPriceNum = Number(form.sellingPrice) || 0;
     const mrpNum = Number(form.mrp) || sellingPriceNum;
     const gstNum = Number(String(form.gst || '0').replace('%', '')) || 0;
-    const expDateStr = form.expiryDate?.trim() || null;
-    const mfgDateStr = form.manufacturingDate?.trim() || null;
+    const expDateStr = formatDateForInput(form.expiryDate) || null;
+    const mfgDateStr = formatDateForInput(form.manufacturingDate) || null;
 
     const metaVariants = {
         ...((typeof form.variants === 'object' && form.variants !== null) ? form.variants : {}),
@@ -515,8 +609,8 @@ export const toUpdatePayload = (form, categories = [], existingProduct = null) =
     const sellingPriceNum = Number(form.sellingPrice) || 0;
     const mrpNum = Number(form.mrp) || sellingPriceNum;
     const gstNum = Number(String(form.gst || '0').replace('%', '')) || 0;
-    const expDateStr = form.expiryDate?.trim() || null;
-    const mfgDateStr = form.manufacturingDate?.trim() || null;
+    const expDateStr = formatDateForInput(form.expiryDate) || null;
+    const mfgDateStr = formatDateForInput(form.manufacturingDate) || null;
 
     const metaVariants = {
         ...((typeof form.variants === 'object' && form.variants !== null) ? form.variants : {}),
@@ -620,7 +714,7 @@ export const toUpdatePayload = (form, categories = [], existingProduct = null) =
         payload.unit = newUnit;
     }
 
-    const oldExp = existingProduct.expiry_date || existingProduct.expiryDate || null;
+    const oldExp = formatDateForInput(existingProduct.expiry_date || existingProduct.expiryDate || null) || null;
     if (expDateStr !== oldExp) {
         payload.expiry_date = expDateStr;
         payload.track_expiry = Boolean(expDateStr);
@@ -798,9 +892,13 @@ export const mapProductRecord = (p, activeCatMap = {}, inventoryExpiryMap = {}) 
         ...p,
         sku: p.sku || variants.sku || localMeta.sku || '',
         category: catName,
+        category_name: catName,
         barcode: barcodeVal,
         hsn_code: hsnVal,
         hsnCode: hsnVal,
+        gst_rate: p.gst_rate ?? p.tax_rate ?? null,
+        tax_rate: p.tax_rate ?? p.gst_rate ?? null,
+        gst: p.gst_rate != null ? `${Number(p.gst_rate)}%` : (p.tax_rate != null ? `${Number(p.tax_rate)}%` : (p.gst || '—')),
         is_active: effectiveStatus,
         status: effectiveStatus,
         is_expired: isExpired,
@@ -849,77 +947,69 @@ export const validateSKUFormat = (sku) => {
     return '';
 };
 
-export const ProductFormModal = ({ product, onClose, onSave, existingProducts = [], categories = [] }) => {
-    const isNew = !product;
+export const createAddProductInitialState = () => ({
+    ...EMPTY_FORM,
+    name: '',
+    sku: '',
+    barcode: '',
+    category: '',
+    category_id: null,
+    subcategory: '',
+    subcategory_id: null,
+    brand: '',
+    unit: '',
+    hsnCode: '',
+    mrp: '',
+    sellingPrice: '',
+    gst: '',
+    manufacturingDate: '',
+    expiryDate: '',
+    description: '',
+    status: true,
+    featured: false,
+    imageUrl: '',
+    imagePreview: '',
+    selectedFile: null,
+    hasNewFile: false,
+    imageRemoved: false,
+});
 
-    // Build edit-form state — mapped from actual API response fields
-    const localMeta = product ? getLocalProductMeta(product.id, product.sku) : {};
-    const variants = (typeof product?.variants === 'object' && product?.variants !== null && !Array.isArray(product?.variants)) ? product.variants : {};
+const buildEditProductInitialState = (product, availableCategories = []) => {
+    if (!product) {
+        return createAddProductInitialState();
+    }
 
-    const availableCategories = useMemo(() => {
-        const list = Array.isArray(categories) ? [...categories] : [];
-        const existingIds = new Set(list.map(c => c.id).filter(Boolean));
-        const existingNames = new Set(list.map(c => (c.name || '').trim().toLowerCase()).filter(Boolean));
+    const localMeta = getLocalProductMeta(product.id, product.sku);
+    const variants = (typeof product.variants === 'object' && product.variants !== null && !Array.isArray(product.variants))
+        ? product.variants
+        : {};
 
-        let fallbackId = 1000;
-        if (Array.isArray(existingProducts)) {
-            existingProducts.forEach(p => {
-                const catName = (p.category_name || (typeof p.category === 'object' ? p.category?.name : p.category) || '').trim();
-                if (catName && catName !== '—' && !existingNames.has(catName.toLowerCase())) {
-                    const catId = p.category_id || (p.category && typeof p.category === 'object' ? p.category.id : null) || fallbackId++;
-                    existingIds.add(catId);
-                    existingNames.add(catName.toLowerCase());
-                    list.push({ id: catId, name: catName });
-                }
-            });
-        }
+    const prodCatName = (product.category_name || (typeof product.category === 'object' ? product.category?.name : product.category) || '').trim();
+    const prodCatId = product.category_id || (product.category && typeof product.category === 'object' ? product.category.id : null);
 
-        if (product) {
-            const pCatName = (product.category_name || (typeof product.category === 'object' ? product.category?.name : product.category) || '').trim();
-            const pCatId = product.category_id || (product.category && typeof product.category === 'object' ? product.category.id : null);
-            if (pCatName && pCatName !== '—' && pCatId && Number.isInteger(Number(pCatId)) && Number(pCatId) > 0) {
-                if (!existingIds.has(Number(pCatId))) {
-                    existingIds.add(Number(pCatId));
-                    list.push({ id: Number(pCatId), name: pCatName });
-                }
-            }
-        }
-        return list;
-    }, [categories, existingProducts, product]);
+    const initialCatObj = availableCategories.find(c => String(c.id) === String(prodCatId)) ||
+        (prodCatName ? availableCategories.find(c => (c.name || '').trim().toLowerCase() === prodCatName.toLowerCase()) : null);
 
-    const prodCatName = (product?.category_name || (typeof product?.category === 'object' ? product?.category?.name : product?.category) || '').trim();
-    const prodCatId = product?.category_id || (product?.category && typeof product?.category === 'object' ? product?.category?.id : null);
-
-    const initialCatObj = product
-        ? (availableCategories.find(c => String(c.id) === String(prodCatId)) ||
-            availableCategories.find(c => (c.name || '').trim().toLowerCase() === prodCatName.toLowerCase()))
-        : (availableCategories[0] || null);
-
-    const initialCategoryId = product
-        ? (prodCatId ?? initialCatObj?.id ?? null)
-        : (initialCatObj?.id ?? null);
-
-    const initialCategoryName = product
-        ? (initialCatObj?.name || prodCatName || '')
-        : (initialCatObj?.name || '');
+    const initialCategoryId = prodCatId ?? initialCatObj?.id ?? null;
+    const initialCategoryName = initialCatObj?.name || prodCatName || '';
 
     const existingServerImage = getValidRemoteImageUrl(
-        product?.image_url ||
-        product?.imageUrl ||
-        (Array.isArray(product?.images) && product.images[0]?.image_url) ||
+        product.image_url ||
+        product.imageUrl ||
+        (Array.isArray(product.images) && product.images[0]?.image_url) ||
         variants.image_url ||
         localMeta.imageUrl
     );
     const initialPreview = normalizeImageUrl(
-        product?.imageUrl ??
-        product?.image_url ??
-        (Array.isArray(product?.images) && product.images[0]?.image_url) ??
+        product.imageUrl ??
+        product.image_url ??
+        (Array.isArray(product.images) && product.images[0]?.image_url) ??
         variants.image_url ??
         localMeta.imageUrl ??
         ''
     ) || '';
 
-    const editInit = product ? {
+    return {
         ...EMPTY_FORM,
         name: String(product.name ?? ''),
         sku: String(product.sku ?? ''),
@@ -950,38 +1040,59 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
         selectedFile: null,
         hasNewFile: false,
         imageRemoved: false,
-        manufacturingDate: product.manufacturing_date ?? product.manufacturingDate ?? variants.manufacturing_date ?? localMeta.manufacturingDate ?? '',
-        expiryDate: product.expiry_date ?? product.expiryDate ?? product.expiration_date ?? product.expirationDate ?? variants.expiry_date ?? localMeta.expiryDate ?? '',
+        manufacturingDate: formatDateForInput(product.manufacturing_date ?? product.manufacturingDate ?? variants.manufacturing_date ?? localMeta.manufacturingDate ?? ''),
+        expiryDate: formatDateForInput(product.expiry_date ?? product.expiryDate ?? product.expiration_date ?? product.expirationDate ?? variants.expiry_date ?? localMeta.expiryDate ?? ''),
         variants: variants,
-    } : {
-        ...EMPTY_FORM,
-        sku: generateSuggestedSKU(existingProducts),
-        barcode: generateEAN13(),
-        category: initialCategoryName,
-        category_id: initialCategoryId,
-        imageUrl: '',
-        imagePreview: '',
-        selectedFile: null,
-        hasNewFile: false,
-        imageRemoved: false,
     };
+};
 
-    const [form, setForm] = useState(editInit);
+export const ProductFormModal = ({ mode, product, onClose, onSave, existingProducts = [], categories = [] }) => {
+    const isNew = mode ? mode === 'add' : !product;
+    const effectiveProduct = isNew ? null : product;
 
-    // Synchronize form when product prop updates (e.g. background fetch enriches product details)
-    useEffect(() => {
-        if (product) {
-            setForm(prev => ({
-                ...prev,
-                description: prev.description || String(product.description ?? ''),
-                hsnCode: prev.hsnCode || String(product.hsn_code ?? product.hsnCode ?? ''),
-                brand: prev.brand || String(product.brand ?? product.brand_name ?? ''),
-            }));
+    const availableCategories = useMemo(() => {
+        const list = Array.isArray(categories) ? [...categories] : [];
+        const existingIds = new Set(list.map(c => c.id).filter(Boolean));
+        const existingNames = new Set(list.map(c => (c.name || '').trim().toLowerCase()).filter(Boolean));
+
+        let fallbackId = 1000;
+        if (Array.isArray(existingProducts)) {
+            existingProducts.forEach(p => {
+                const catName = (p.category_name || (typeof p.category === 'object' ? p.category?.name : p.category) || '').trim();
+                if (catName && catName !== '—' && !existingNames.has(catName.toLowerCase())) {
+                    const catId = p.category_id || (p.category && typeof p.category === 'object' ? p.category.id : null) || fallbackId++;
+                    existingIds.add(catId);
+                    existingNames.add(catName.toLowerCase());
+                    list.push({ id: catId, name: catName });
+                }
+            });
         }
-    }, [product]);
+
+        if (effectiveProduct) {
+            const pCatName = (effectiveProduct.category_name || (typeof effectiveProduct.category === 'object' ? effectiveProduct.category?.name : effectiveProduct.category) || '').trim();
+            const pCatId = effectiveProduct.category_id || (effectiveProduct.category && typeof effectiveProduct.category === 'object' ? effectiveProduct.category.id : null);
+            if (pCatName && pCatName !== '—' && pCatId && Number.isInteger(Number(pCatId)) && Number(pCatId) > 0) {
+                if (!existingIds.has(Number(pCatId))) {
+                    existingIds.add(Number(pCatId));
+                    list.push({ id: Number(pCatId), name: pCatName });
+                }
+            }
+        }
+        return list;
+    }, [categories, existingProducts, effectiveProduct]);
+
+    const [form, setForm] = useState(() => (
+        isNew
+            ? createAddProductInitialState()
+            : buildEditProductInitialState(effectiveProduct, availableCategories)
+    ));
     const [errors, setErrors] = useState({});
     const [saving, setSaving] = useState(false);
-    const [generatingBarcode, setGeneratingBarcode] = useState(false);
+    const [featuredConfirm, setFeaturedConfirm] = useState(false);
+
+    // Dynamic Subcategories fetched from backend based on selected category
+    const [subcategories, setSubcategories] = useState([]);
+    const [loadingSubcategories, setLoadingSubcategories] = useState(false);
 
     // Multiple Images Management State
     const [existingImages, setExistingImages] = useState([]);
@@ -989,73 +1100,179 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
     const [deletedImageIds, setDeletedImageIds] = useState([]);
     const [loadingImages, setLoadingImages] = useState(false);
     const [imageValidationMsg, setImageValidationMsg] = useState('');
+    const [generatingBarcode, setGeneratingBarcode] = useState(false);
+
+    const resetModalState = useCallback(() => {
+        setForm(createAddProductInitialState());
+        setErrors({});
+        setFeaturedConfirm(false);
+        setSaving(false);
+        setGeneratingBarcode(false);
+        setSubcategories([]);
+        setExistingImages([]);
+        setSelectedNewFiles(prev => {
+            prev.forEach(item => {
+                if (item?.preview && item.preview.startsWith('blob:')) {
+                    URL.revokeObjectURL(item.preview);
+                }
+            });
+            return [];
+        });
+        setDeletedImageIds([]);
+        setImageValidationMsg('');
+    }, []);
+
+    const handleClose = useCallback(() => {
+        resetModalState();
+        onClose();
+    }, [resetModalState, onClose]);
+
+    // Synchronize form cleanly when mode or effectiveProduct changes
+    useEffect(() => {
+        if (isNew || !effectiveProduct) {
+            resetModalState();
+        } else {
+            setForm(prev => ({
+                ...buildEditProductInitialState(effectiveProduct, availableCategories),
+                description: prev.description || String(effectiveProduct.description ?? ''),
+                hsnCode: prev.hsnCode || String(effectiveProduct.hsn_code ?? effectiveProduct.hsnCode ?? ''),
+                brand: prev.brand || String(effectiveProduct.brand ?? effectiveProduct.brand_name ?? ''),
+            }));
+        }
+    }, [isNew, effectiveProduct, resetModalState]);
 
     useEffect(() => {
-        if (product?.id) {
+        let active = true;
+        const fetchSubcats = async () => {
+            if (!form.category_id) {
+                setSubcategories([]);
+                return;
+            }
+            setLoadingSubcategories(true);
+            try {
+                const res = await categoryService.getSubcategories(form.category_id);
+                const body = res?.data ?? res;
+                const list = Array.isArray(body?.data) ? body.data : (Array.isArray(body) ? body : (Array.isArray(body?.items) ? body.items : []));
+                if (active) {
+                    setSubcategories(list);
+                }
+            } catch {
+                if (active) setSubcategories([]);
+            } finally {
+                if (active) setLoadingSubcategories(false);
+            }
+        };
+        fetchSubcats();
+        return () => { active = false; };
+    }, [form.category_id]);
+
+    useEffect(() => {
+        let active = true;
+        if (!isNew && effectiveProduct?.id) {
             setLoadingImages(true);
-            productService.getImages(product.id)
+            productService.getImages(effectiveProduct.id)
                 .then(res => {
+                    if (!active) return;
                     const imgs = res?.data ?? res;
                     if (Array.isArray(imgs) && imgs.length > 0) {
                         setExistingImages(imgs);
-                    } else if (Array.isArray(product?.images) && product.images.length > 0) {
-                        setExistingImages(product.images);
-                    } else if (product.image_url || product.imageUrl) {
+                    } else if (Array.isArray(effectiveProduct?.images) && effectiveProduct.images.length > 0) {
+                        setExistingImages(effectiveProduct.images);
+                    } else if (effectiveProduct.image_url || effectiveProduct.imageUrl) {
                         setExistingImages([{
                             id: null,
-                            image_url: product.image_url || product.imageUrl,
+                            image_url: effectiveProduct.image_url || effectiveProduct.imageUrl,
                             is_primary: true
                         }]);
                     }
                 })
                 .catch(() => {
-                    if (Array.isArray(product?.images) && product.images.length > 0) {
-                        setExistingImages(product.images);
-                    } else if (product.image_url || product.imageUrl) {
+                    if (!active) return;
+                    if (Array.isArray(effectiveProduct?.images) && effectiveProduct.images.length > 0) {
+                        setExistingImages(effectiveProduct.images);
+                    } else if (effectiveProduct.image_url || effectiveProduct.imageUrl) {
                         setExistingImages([{
                             id: null,
-                            image_url: product.image_url || product.imageUrl,
+                            image_url: effectiveProduct.image_url || effectiveProduct.imageUrl,
                             is_primary: true
                         }]);
                     }
                 })
                 .finally(() => {
-                    setLoadingImages(false);
+                    if (active) setLoadingImages(false);
                 });
         } else {
             setExistingImages([]);
             setSelectedNewFiles([]);
             setDeletedImageIds([]);
+            setLoadingImages(false);
         }
-    }, [product]);
+        return () => { active = false; };
+    }, [isNew, effectiveProduct]);
 
-    const handleFileSelect = (e) => {
+    const handleFileSelect = async (e) => {
         const files = Array.from(e.target.files || []);
         if (files.length === 0) return;
         setImageValidationMsg('');
 
-        const allowedExts = ['jpg', 'jpeg', 'png', 'webp'];
+        const allowedExts = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
+        const allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
         const newValidEntries = [];
         const errs = [];
 
-        files.forEach(file => {
+        // Track existing hashes in this session to prevent duplicate uploads
+        const existingHashes = new Set(selectedNewFiles.map(f => f.hash).filter(Boolean));
+
+        for (const file of files) {
             const ext = (file.name.split('.').pop() || '').toLowerCase();
-            if (!file.type.startsWith('image/') && !allowedExts.includes(ext)) {
-                errs.push(`"${file.name}" is not a supported image file (JPG, PNG, WEBP allowed).`);
-                return;
+
+            // 1. Strict MIME type and extension validation
+            if (!file.type.startsWith('image/') || !allowedExts.includes(ext) || (file.type && !allowedMimes.includes(file.type.toLowerCase()))) {
+                errs.push(`"${file.name}" is not a supported image file (JPG, PNG, WEBP, GIF allowed).`);
+                continue;
             }
+
+            // 2. Reject empty or corrupted files
+            if (file.size <= 0) {
+                errs.push(`"${file.name}" is empty or corrupted (0 bytes).`);
+                continue;
+            }
+
+            // 3. File size limit (10MB)
             if (file.size > 10 * 1024 * 1024) {
-                errs.push(`"${file.name}" exceeds the 10MB size limit.`);
-                return;
+                errs.push(`"${file.name}" exceeds the 10MB size limit (${(file.size / (1024 * 1024)).toFixed(1)}MB).`);
+                continue;
             }
+
+            // 4. SHA-256 hash deduplication via Web Crypto API
+            let hash = null;
+            try {
+                const arrayBuffer = await file.arrayBuffer();
+                const hashBuffer = await window.crypto.subtle.digest('SHA-256', arrayBuffer);
+                const hashArray = Array.from(new Uint8Array(hashBuffer));
+                hash = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+            } catch (hashErr) {
+                console.warn('Could not compute file hash:', hashErr);
+            }
+
+            if (hash && existingHashes.has(hash)) {
+                errs.push(`"${file.name}" is a duplicate of an image already selected.`);
+                continue;
+            }
+
+            if (hash) {
+                existingHashes.add(hash);
+            }
+
             newValidEntries.push({
                 id: `new_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
                 file,
+                hash,
                 preview: URL.createObjectURL(file),
                 name: file.name,
                 size: file.size
             });
-        });
+        }
 
         if (errs.length > 0) {
             setImageValidationMsg(errs.join(' '));
@@ -1088,29 +1305,6 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
             return prev.filter((_, idx) => idx !== index);
         });
     };
-
-    useEffect(() => {
-        if (!product) {
-            setForm(f => {
-                const next = { ...f };
-                let changed = false;
-                if (!next.category_id && availableCategories.length > 0) {
-                    next.category_id = availableCategories[0].id;
-                    next.category = availableCategories[0].name;
-                    changed = true;
-                }
-                if (!next.sku) {
-                    next.sku = generateSuggestedSKU(existingProducts);
-                    changed = true;
-                }
-                if (!next.barcode) {
-                    next.barcode = generateEAN13();
-                    changed = true;
-                }
-                return changed ? next : f;
-            });
-        }
-    }, [availableCategories, product, existingProducts]);
 
     const set = (k, v) => {
         setForm(f => {
@@ -1177,7 +1371,7 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
 
                 return (
                     existingSKU === normalizedSKU &&
-                    String(p.id) !== String(product?.id)
+                    String(p.id) !== String(effectiveProduct?.id)
                 );
             });
 
@@ -1186,7 +1380,7 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
             }
         }
 
-        if (!form.category && form.category_id == null && categories.length > 0) {
+        if (!form.category && form.category_id == null) {
             newErrors.category = 'Category is required';
         }
 
@@ -1199,16 +1393,25 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
             newErrors.unit = 'Unit is required';
         }
 
-        if (!form.barcode || !form.barcode.trim()) {
-            form.barcode = generateEAN13();
-        } else if (!/^\d{8,14}$/.test(form.barcode.trim())) {
-            newErrors.barcode = 'Barcode must be between 8 and 14 digits';
+        if (form.barcode && form.barcode.trim()) {
+            const bcErr = validateEAN13(form.barcode);
+            if (bcErr) {
+                newErrors.barcode = bcErr;
+            } else {
+                const trimmedBc = form.barcode.trim();
+                const dupProduct = existingProducts.find(p =>
+                    p && String(p.id) !== String(effectiveProduct?.id) && String(p.barcode || '').trim() === trimmedBc
+                );
+                if (dupProduct) {
+                    newErrors.barcode = `Barcode '${trimmedBc}' is already assigned to "${dupProduct.name || dupProduct.sku}".`;
+                }
+            }
         }
 
-        if (form.hsnCode && form.hsnCode.trim()) {
-            if (!/^\d{4,8}$/.test(form.hsnCode.trim())) {
-                newErrors.hsnCode = 'HSN Code must be between 4 and 8 digits';
-            }
+        if (!form.hsnCode || !String(form.hsnCode).trim()) {
+            newErrors.hsnCode = 'HSN Code is required (4 to 8 numeric digits)';
+        } else if (!/^\d{4,8}$/.test(String(form.hsnCode).trim())) {
+            newErrors.hsnCode = 'HSN Code must be between 4 and 8 numeric digits';
         }
 
         const mrpRaw = form.mrp !== null && form.mrp !== undefined ? String(form.mrp).trim() : '';
@@ -1247,8 +1450,15 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
             }
         }
 
-        if (!form.gst) {
+        const gstStr = form.gst !== null && form.gst !== undefined ? String(form.gst).trim() : '';
+        if (!gstStr) {
             newErrors.gst = 'GST rate is required';
+        } else {
+            const cleanGst = gstStr.replace('%', '').trim();
+            const gstNum = Number(cleanGst);
+            if (isNaN(gstNum) || gstNum < 0 || gstNum > 100) {
+                newErrors.gst = 'GST rate must be a valid percentage between 0% and 100%';
+            }
         }
 
         // Food / Grocery expiry validation
@@ -1272,42 +1482,28 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
         return Object.keys(newErrors).length === 0;
     };
 
-    const [featuredConfirm, setFeaturedConfirm] = useState(false);
-
-    const handleSubmit = async (e) => {
-        e.preventDefault();
-
-        if (!validateForm()) {
-            return;
-        }
-
-        // If featured is being turned ON, show confirmation dialog first
-        const existingFeatured = product ? Boolean(product.featured) : false;
-        if (form.featured && !existingFeatured) {
-            setFeaturedConfirm(true);
-            return;
-        }
-
-        await doSave();
-    };
-
     const doSave = async () => {
         setSaving(true);
         try {
-            const payload = isNew
-                ? toCreatePayload(form, categories)
-                : toUpdatePayload(form, categories, product);
-            const enrichedForm = {
+            const effectiveBarcode = form.barcode?.trim() || generateEAN13();
+            const formForPayload = {
                 ...form,
+                barcode: effectiveBarcode,
+            };
+            const payload = isNew
+                ? toCreatePayload(formForPayload, categories)
+                : toUpdatePayload(formForPayload, categories, effectiveProduct);
+            const enrichedForm = {
+                ...formForPayload,
                 selectedFiles: selectedNewFiles.map(x => x.file),
                 deletedImageIds
             };
-            await onSave(payload, product?.id, enrichedForm, product);
-            onClose();
+            await onSave(payload, effectiveProduct?.id, enrichedForm, effectiveProduct);
+            handleClose();
         } catch (err) {
             console.error('Save product error:', err);
             const detail = err?.response?.data?.detail;
-            let errMsg = '';
+            let errMsg;
             if (typeof detail === 'string') {
                 errMsg = detail;
             } else if (Array.isArray(detail)) {
@@ -1324,6 +1520,23 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
         } finally {
             setSaving(false);
         }
+    };
+
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+
+        if (!validateForm()) {
+            return;
+        }
+
+        // If featured is being turned ON, show confirmation dialog first
+        const existingFeatured = effectiveProduct ? Boolean(effectiveProduct.featured) : false;
+        if (form.featured && !existingFeatured) {
+            setFeaturedConfirm(true);
+            return;
+        }
+
+        await doSave();
     };
 
     return (
@@ -1357,7 +1570,7 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                     </div>
                 </div>
             )}
-            <div className="ec-modal-overlay" onClick={onClose}>
+            <div className="ec-modal-overlay" onClick={handleClose}>
                 <div
                     className="ec-modal"
                     style={{ maxWidth: 720, width: '90%' }}
@@ -1366,16 +1579,16 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                     <div className="ec-modal-header">
                         <div>
                             <h3 style={{ fontWeight: 700, fontSize: 16, color: '#111827' }}>
-                                {isNew ? 'Add New Product' : `Edit: ${product.name}`}
+                                {isNew ? 'Add New Product' : `Edit: ${effectiveProduct?.name || ''}`}
                             </h3>
                             <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>
                                 Fill in all required product details
                             </p>
                         </div>
-                        <button className="ec-modal-close" onClick={onClose}>✕</button>
+                        <button type="button" className="ec-modal-close" onClick={handleClose}>✕</button>
                     </div>
 
-                    <form onSubmit={handleSubmit} style={{ padding: 20, display: 'grid', gap: 14 }}>
+                    <form onSubmit={handleSubmit} autoComplete="off" style={{ padding: 20, display: 'grid', gap: 14 }}>
                         {/* Product + SKU */}
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                             <div>
@@ -1384,6 +1597,8 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                                 </label>
                                 <input
                                     className="adm-search"
+                                    name="product_name"
+                                    autoComplete="off"
                                     value={form.name}
                                     onChange={e => set('name', e.target.value)}
                                     placeholder="e.g. Wireless Earbuds Pro"
@@ -1432,6 +1647,8 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                                 </div>
                                 <input
                                     className="adm-search"
+                                    name="product_sku"
+                                    autoComplete="off"
                                     value={form.sku}
                                     onChange={e => {
                                         const upper = e.target.value.toUpperCase();
@@ -1481,13 +1698,13 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                                 </div>
                                 <select
                                     id="product-category-select"
-                                    value={form.category_id != null ? String(form.category_id) : (availableCategories.find(c => (c.name || '').trim().toLowerCase() === (form.category || '').trim().toLowerCase())?.id != null ? String(availableCategories.find(c => (c.name || '').trim().toLowerCase() === (form.category || '').trim().toLowerCase()).id) : '')}
+                                    value={form.category_id != null ? String(form.category_id) : (form.category && availableCategories.find(c => (c.name || '').trim().toLowerCase() === (form.category || '').trim().toLowerCase())?.id != null ? String(availableCategories.find(c => (c.name || '').trim().toLowerCase() === (form.category || '').trim().toLowerCase()).id) : '')}
                                     onChange={e => {
                                         const val = e.target.value;
                                         const selId = val ? Number(val) : null;
                                         const selCat = availableCategories.find(c => String(c.id) === String(val));
                                         const catName = selCat ? selCat.name : val;
-                                        setForm(f => ({ ...f, category: catName, category_id: selId }));
+                                        setForm(f => ({ ...f, category: catName, category_id: selId, subcategory: '', subcategory_id: null }));
                                         set('category', catName);
                                     }}
                                     style={{
@@ -1503,17 +1720,58 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                                         fontSize: 13
                                     }}
                                 >
-                                    {availableCategories.length === 0 ? (
-                                        <option value="" disabled>No categories available</option>
-                                    ) : (
-                                        availableCategories.map(c => (
-                                            <option key={c.id} value={c.id}>{c.name}</option>
-                                        ))
-                                    )}
+                                    <option value="">Select Category</option>
+                                    {availableCategories.map(c => (
+                                        <option key={c.id} value={c.id}>{c.name}</option>
+                                    ))}
                                 </select>
                                 {errors.category && (
                                     <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
                                         {errors.category}
+                                    </div>
+                                )}
+
+                                {/* Dynamic Subcategory dropdown when subcategories exist in backend */}
+                                {subcategories.length > 0 && (
+                                    <div style={{ marginTop: 10 }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                            <label htmlFor="product-subcategory-select" style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
+                                                Subcategory (Optional)
+                                            </label>
+                                            {form.subcategory && (
+                                                <span style={{ fontSize: 11, color: '#4f46e5', fontWeight: 600 }}>
+                                                    Selected: {form.subcategory}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <select
+                                            id="product-subcategory-select"
+                                            value={form.subcategory_id != null ? String(form.subcategory_id) : (form.subcategory || '')}
+                                            onChange={e => {
+                                                const val = e.target.value;
+                                                const selSubId = val ? Number(val) : null;
+                                                const selSub = subcategories.find(s => String(s.id) === String(val));
+                                                const subName = selSub ? selSub.name : val;
+                                                setForm(f => ({ ...f, subcategory: subName, subcategory_id: selSubId }));
+                                            }}
+                                            style={{
+                                                width: '100%',
+                                                marginTop: 4,
+                                                padding: '9px 12px',
+                                                borderRadius: 6,
+                                                border: form.subcategory ? '1.5px solid #6366f1' : '1px solid #e5e7eb',
+                                                background: form.subcategory ? '#f8faff' : '#ffffff',
+                                                fontWeight: form.subcategory ? 600 : 400,
+                                                color: '#111827',
+                                                boxSizing: 'border-box',
+                                                fontSize: 13
+                                            }}
+                                        >
+                                            <option value="">-- Select Subcategory (Optional) --</option>
+                                            {subcategories.map(sub => (
+                                                <option key={sub.id} value={sub.id}>{sub.name}</option>
+                                            ))}
+                                        </select>
                                     </div>
                                 )}
                             </div>
@@ -1525,6 +1783,7 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                                 <input
                                     id="product-brand-input"
                                     name="brand"
+                                    autoComplete="off"
                                     className="adm-search"
                                     value={form.brand}
                                     onChange={e => set('brand', e.target.value)}
@@ -1564,10 +1823,10 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                                         disabled={generatingBarcode}
                                         onClick={async () => {
                                             if (generatingBarcode) return;
-                                            if (product?.id) {
+                                            if (!isNew && effectiveProduct?.id) {
                                                 setGeneratingBarcode(true);
                                                 try {
-                                                    const res = await productService.generateBarcode(product.id, true);
+                                                    const res = await productService.generateBarcode(effectiveProduct.id, true);
                                                     const candidateBarcode = (
                                                         res?.data?.barcode ||
                                                         res?.data?.data?.barcode ||
@@ -1589,7 +1848,16 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                                                     setGeneratingBarcode(false);
                                                 }
                                             } else {
-                                                set('barcode', generateEAN13());
+                                                const existingBarcodes = new Set(
+                                                    (existingProducts || []).map(p => String(p?.barcode || '').trim()).filter(Boolean)
+                                                );
+                                                let nextBarcode = generateEAN13();
+                                                let attempts = 0;
+                                                while (existingBarcodes.has(nextBarcode) && attempts < 20) {
+                                                    nextBarcode = generateEAN13();
+                                                    attempts++;
+                                                }
+                                                set('barcode', nextBarcode);
                                                 if (errors.barcode) setErrors(prev => ({ ...prev, barcode: null }));
                                             }
                                         }}
@@ -1609,6 +1877,8 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                                 </div>
                                 <input
                                     className="adm-search"
+                                    name="product_barcode"
+                                    autoComplete="off"
                                     value={form.barcode}
                                     onChange={e => set('barcode', e.target.value)}
                                     placeholder="EAN/UPC Barcode"
@@ -1646,6 +1916,7 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                                         boxSizing: 'border-box'
                                     }}
                                 >
+                                    <option value="">Select Unit</option>
                                     {UNITS.map(u => (
                                         <option key={u} value={u}>{u}</option>
                                     ))}
@@ -1662,10 +1933,12 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                             <div>
                                 <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                    HSN Code
+                                    HSN Code <span style={{ color: 'red' }}>*</span>
                                 </label>
                                 <input
                                     className="adm-search"
+                                    name="product_hsn"
+                                    autoComplete="off"
                                     value={form.hsnCode}
                                     onChange={e => set('hsnCode', e.target.value)}
                                     placeholder="HSN/SAC Code"
@@ -1694,6 +1967,8 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                                 </label>
                                 <input
                                     type="number"
+                                    name="product_mrp"
+                                    autoComplete="off"
                                     min="0"
                                     step="any"
                                     value={form.mrp}
@@ -1731,6 +2006,8 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                                 </label>
                                 <input
                                     className="ec-input"
+                                    name="product_selling_price"
+                                    autoComplete="off"
                                     type="number"
                                     step="any"
                                     value={form.sellingPrice}
@@ -1760,7 +2037,7 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
 
                             <div>
                                 <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                    GST Rate
+                                    GST Rate <span style={{ color: 'red' }}>*</span>
                                 </label>
                                 <select
                                     value={form.gst}
@@ -1774,6 +2051,7 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                                         boxSizing: 'border-box'
                                     }}
                                 >
+                                    <option value="">Select GST Rate</option>
                                     {GST_RATES.map(g => (
                                         <option key={g} value={g}>{g}</option>
                                     ))}
@@ -1866,6 +2144,8 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                             <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
                                 <input
                                     className="adm-search"
+                                    name="product_image_url"
+                                    autoComplete="off"
                                     value={form.imageUrl || ''}
                                     onChange={e => {
                                         const val = e.target.value;
@@ -2106,6 +2386,8 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                                 Description
                             </label>
                             <textarea
+                                name="product_description"
+                                autoComplete="off"
                                 value={form.description}
                                 onChange={e => set('description', e.target.value)}
                                 rows={3}
@@ -2179,7 +2461,7 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
                             <button
                                 type="button"
                                 className="adm-btn-secondary"
-                                onClick={onClose}
+                                onClick={handleClose}
                                 style={{ padding: '8px 16px' }}
                             >
                                 Cancel
@@ -2203,7 +2485,31 @@ export const ProductFormModal = ({ product, onClose, onSave, existingProducts = 
 };
 
 export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] }) => {
+    const [downloadingBarcode, setDownloadingBarcode] = useState(false);
     if (!product) return null;
+
+    const handleDownloadModalBarcode = async () => {
+        if (!product || !product.id || !product.barcode) return;
+        setDownloadingBarcode(true);
+        try {
+            const res = await productService.getBarcodeImage(product.id, 'download');
+            const blob = res.data;
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `barcode-${product.barcode}.png`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            notificationService.success(`Barcode for "${product.name}" downloaded successfully.`);
+        } catch (err) {
+            console.warn('Barcode download failed', err);
+            notificationService.error('Failed to download barcode image.');
+        } finally {
+            setDownloadingBarcode(false);
+        }
+    };
 
     const variants = (typeof product?.variants === 'object' && product?.variants !== null && !Array.isArray(product?.variants)) ? product.variants : {};
     const localMeta = getLocalProductMeta(product.id, product.sku);
@@ -2219,10 +2525,11 @@ export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] 
     const gstRateVal = product.gst_rate != null ? `${product.gst_rate}%` : (product.gst || '—');
     const hsnVal = product.hsn_code ?? product.hsnCode ?? '—';
     const unitVal = product.unit || 'Pcs';
-    const mfgDateVal = product.manufacturing_date ?? product.manufacturingDate ?? variants.manufacturing_date ?? localMeta.manufacturingDate ?? '—';
-    const expDateVal = product.expiry_date ?? product.expiryDate ?? product.expiration_date ?? product.expirationDate ?? variants.expiry_date ?? localMeta.expiryDate ?? '—';
+    const mfgDateVal = formatLocalDate(product.manufacturing_date ?? product.manufacturingDate ?? variants.manufacturing_date ?? localMeta.manufacturingDate ?? null);
+    const expDateVal = formatLocalDate(product.expiry_date ?? product.expiryDate ?? product.expiration_date ?? product.expirationDate ?? variants.expiry_date ?? localMeta.expiryDate ?? null);
     const descVal = product.description || 'No description provided.';
     const isExpired = isProductExpired(product);
+    const isExpiring = isExpiringToday(product);
     const isActive = isExpired ? false : Boolean(product.is_active ?? product.status ?? true);
     const isFeatured = Boolean(
         product.featured === true || product.featured === 1 || product.featured === 'true' ||
@@ -2263,6 +2570,13 @@ export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] 
                                     border: '1px solid #fecaca', padding: '2px 8px', borderRadius: 12, fontWeight: 700
                                 }}>
                                     EXPIRED
+                                </span>
+                            ) : isExpiring ? (
+                                <span style={{
+                                    fontSize: 10, background: '#fffbeb', color: '#d97706',
+                                    border: '1px solid #fde68a', padding: '2px 8px', borderRadius: 12, fontWeight: 700
+                                }}>
+                                    ⏳ EXPIRING TODAY
                                 </span>
                             ) : isActive ? (
                                 <span style={{
@@ -2390,11 +2704,11 @@ export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] 
                                 {mfgDateVal}
                             </div>
                         </div>
-                        <div style={{ background: isExpired ? '#fef2f2' : '#fff', padding: 12, borderRadius: 8, border: isExpired ? '1px solid #fecaca' : '1px solid #e5e7eb' }}>
-                            <span style={{ fontSize: 11, color: isExpired ? '#dc2626' : '#6b7280', fontWeight: 600, textTransform: 'uppercase' }}>
-                                Expiry Date {isExpired && '(Expired)'}
+                        <div style={{ background: isExpired ? '#fef2f2' : (isExpiring ? '#fffbeb' : '#fff'), padding: 12, borderRadius: 8, border: isExpired ? '1px solid #fecaca' : (isExpiring ? '1px solid #fde68a' : '1px solid #e5e7eb') }}>
+                            <span style={{ fontSize: 11, color: isExpired ? '#dc2626' : (isExpiring ? '#d97706' : '#6b7280'), fontWeight: 600, textTransform: 'uppercase' }}>
+                                Expiry Date {isExpired ? '(Expired)' : (isExpiring ? '(Expiring Today)' : '')}
                             </span>
-                            <div style={{ fontSize: 13, fontWeight: 600, color: isExpired ? '#dc2626' : '#111827', marginTop: 4 }}>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: isExpired ? '#dc2626' : (isExpiring ? '#d97706' : '#111827'), marginTop: 4 }}>
                                 {expDateVal}
                             </div>
                         </div>
@@ -2414,28 +2728,57 @@ export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] 
                     padding: '14px 24px',
                     borderTop: '1px solid #e5e7eb',
                     display: 'flex',
-                    justifyContent: 'flex-end',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
                     gap: 10,
                     background: '#f9fafb'
                 }}>
-                    <button
-                        type="button"
-                        className="adm-btn-secondary"
-                        onClick={onClose}
-                        style={{ padding: '8px 18px', borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: '#374151' }}
-                    >
-                        Close
-                    </button>
-                    {onEdit && (
+                    <div>
+                        {product.barcode && (
+                            <button
+                                type="button"
+                                disabled={downloadingBarcode}
+                                onClick={handleDownloadModalBarcode}
+                                style={{
+                                    padding: '8px 16px',
+                                    borderRadius: 8,
+                                    border: '1px solid #c7d2fe',
+                                    background: '#eef2ff',
+                                    fontSize: 13,
+                                    fontWeight: 600,
+                                    cursor: downloadingBarcode ? 'wait' : 'pointer',
+                                    color: '#4f46e5',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 6
+                                }}
+                                title="Download Barcode Image"
+                            >
+                                <BsDownload size={13} />
+                                {downloadingBarcode ? 'Downloading...' : 'Download Barcode'}
+                            </button>
+                        )}
+                    </div>
+                    <div style={{ display: 'flex', gap: 10 }}>
                         <button
                             type="button"
-                            className="adm-btn-primary"
-                            onClick={() => { onClose(); onEdit(product); }}
-                            style={{ padding: '8px 18px', borderRadius: 8, background: '#4f46e5', border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: '#fff', display: 'flex', alignItems: 'center', gap: 6 }}
+                            className="adm-btn-secondary"
+                            onClick={onClose}
+                            style={{ padding: '8px 18px', borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: '#374151' }}
                         >
-                            <BsPencilFill size={12} /> Edit Product
+                            Close
                         </button>
-                    )}
+                        {onEdit && (
+                            <button
+                                type="button"
+                                className="adm-btn-primary"
+                                onClick={() => { onClose(); onEdit(product); }}
+                                style={{ padding: '8px 18px', borderRadius: 8, background: '#4f46e5', border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: '#fff', display: 'flex', alignItems: 'center', gap: 6 }}
+                            >
+                                <BsPencilFill size={12} /> Edit Product
+                            </button>
+                        )}
+                    </div>
                 </div>
             </div>
         </div>
@@ -2445,36 +2788,21 @@ export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] 
 
 const NEARLY_EXPIRY_DAYS = 30;
 
-const isNearlyExpiry = (p) => {
-    const expDateStr = p.expiry_date || p.expiry || p.expire_date || p.variants?.expiry_date;
-    const exp = parseDateSafe(expDateStr);
-    if (!exp) return false;
-
-    const today = new Date();
-    const todayZero = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0, 0);
-    const expZero = new Date(exp.getFullYear(), exp.getMonth(), exp.getDate(), 0, 0, 0, 0);
-
-    const threshold = new Date(todayZero);
-    threshold.setDate(threshold.getDate() + NEARLY_EXPIRY_DAYS);
-    threshold.setHours(23, 59, 59, 999);
-
-    // Must be >= today (exclude already expired products) AND <= threshold (within 30 days)
-    return expZero >= todayZero && expZero <= threshold;
+export const isNearlyExpiry = (p) => {
+    const diff = getExpiryDiffDays(p);
+    if (diff === null) return false;
+    // Must be >= 0 (exclude already expired products) AND <= 30 (within 30 days, including expiring today)
+    return diff >= 0 && diff <= NEARLY_EXPIRY_DAYS;
 };
 
-const getExpiryBadge = (p) => {
-    const expDateStr = p.expiry_date || p.expiry || p.expire_date || p.variants?.expiry_date;
-    const exp = parseDateSafe(expDateStr);
-    if (!exp) {
-        return { text: '—', badge: null, color: '#9ca3af', bg: 'transparent', border: 'transparent', isExpired: false, isSoon: false };
+export const getExpiryBadge = (p) => {
+    const diffDays = getExpiryDiffDays(p);
+    if (diffDays === null) {
+        return { text: '—', badge: null, color: '#9ca3af', bg: 'transparent', border: 'transparent', isExpired: false, isSoon: false, isExpiringToday: false };
     }
 
-    const today = new Date();
-    const todayZero = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0, 0);
-    const expZero = new Date(exp.getFullYear(), exp.getMonth(), exp.getDate(), 0, 0, 0, 0);
-
-    const diffDays = Math.round((expZero.getTime() - todayZero.getTime()) / (1000 * 60 * 60 * 24));
-    const formattedDate = expZero.toISOString().split('T')[0];
+    const expDateStr = p.expiry_date || p.expiry || p.expire_date || p.variants?.expiry_date;
+    const formattedDate = formatLocalDate(expDateStr);
 
     if (diffDays < 0) {
         return {
@@ -2485,19 +2813,22 @@ const getExpiryBadge = (p) => {
             border: '#fecaca',
             isExpired: true,
             isSoon: false,
+            isExpiringToday: false,
         };
-    } else if (diffDays <= NEARLY_EXPIRY_DAYS) {
+    } else if (diffDays === 0) {
         return {
             text: formattedDate,
-            badge: diffDays === 0 ? 'Expires today' : `${diffDays}d left`,
+            badge: 'Expiring Today',
             color: '#d97706',
             bg: '#fffbeb',
             border: '#fde68a',
             isExpired: false,
             isSoon: true,
+            isExpiringToday: true,
         };
     }
 
+    // If expiry date is greater than today's date, do not display any expiry status
     return {
         text: formattedDate,
         badge: null,
@@ -2506,6 +2837,7 @@ const getExpiryBadge = (p) => {
         border: 'transparent',
         isExpired: false,
         isSoon: false,
+        isExpiringToday: false,
     };
 };
 
@@ -2517,11 +2849,17 @@ const Products = () => {
     const [search, setSearch] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [selectedCategory, setSelectedCategory] = useState('All');
+    const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'active' | 'inactive'
+    const [downloadingBarcodeId, setDownloadingBarcodeId] = useState(null);
     const [kpiFilter, setKpiFilter] = useState('all'); // 'all' | 'featured' | 'categories' | 'expirySoon'
     const [showSoftDeleted, setShowSoftDeleted] = useState(false);
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(20);
-    const [modal, setModal] = useState(null);
+    const [modalMode, setModalMode] = useState(null); // null | 'add' | 'edit'
+    const [selectedProduct, setSelectedProduct] = useState(null);
+    const [selectedProductId, setSelectedProductId] = useState(null);
+    const [addModalKey, setAddModalKey] = useState(0);
+    const editFetchSeqRef = React.useRef(0);
     const [viewProduct, setViewProduct] = useState(null);
     const [showVariantModal, setShowVariantModal] = useState(false);
     const [editLoadingId, setEditLoadingId] = useState(null);
@@ -2532,26 +2870,103 @@ const Products = () => {
     const [previewError, setPreviewError] = useState(false);
     const [brokenImages, setBrokenImages] = useState(new Set());
     const [backendExpiringIds, setBackendExpiringIds] = useState(new Set());
+    const [isExporting, setIsExporting] = useState(false);
     const isInitialMount = React.useRef(true);
+    const fetchSeqRef = React.useRef(0);
+    const searchAbortRef = React.useRef(null);
 
-    const openImagePreview = async (imgData, productId = null) => {
-        if (!imgData) return;
-        setPreviewError(false);
-        setPreviewImage(imgData);
+    // Product Image Gallery Modal State
+    const [galleryModalOpen, setGalleryModalOpen] = useState(false);
+    const [galleryProduct, setGalleryProduct] = useState(null);
+    const [galleryImages, setGalleryImages] = useState([]);
+    const [galleryActiveIndex, setGalleryActiveIndex] = useState(0);
+    const [galleryLoading, setGalleryLoading] = useState(false);
 
-        if (productId) {
-            try {
-                const res = await productService.getImages(productId);
-                const imgs = res?.data ?? res;
-                if (Array.isArray(imgs) && imgs.length > 0) {
-                    const first = imgs[0]?.image_url || imgs[0]?.url;
-                    if (first && !imgData.url) {
-                        setPreviewImage(prev => ({ ...prev, url: normalizeImageUrl(first) }));
-                    }
-                }
-            } catch {
-                // Silently fallback to current preview
+    const openProductGallery = async (product) => {
+        if (!product) return;
+        setGalleryProduct(product);
+        setGalleryModalOpen(true);
+        setGalleryActiveIndex(0);
+        setGalleryLoading(true);
+        setGalleryImages([]);
+
+        try {
+            const res = await productService.getImages(product.id);
+            const data = res?.data ?? res;
+            let list = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : (Array.isArray(data?.data) ? data.data : []));
+
+            let imgs = list.map(item => ({
+                id: item.id,
+                url: normalizeImageUrl(item.image_url || item.url),
+                isPrimary: Boolean(item.is_primary),
+                displayOrder: item.display_order ?? 0
+            })).filter(x => Boolean(x.url));
+
+            // Also check if product has a direct image_url not yet in the gallery list
+            const directUrl = normalizeImageUrl(product.image_url || product.imageUrl);
+            if (directUrl && !imgs.some(x => x.url === directUrl)) {
+                imgs.unshift({
+                    id: 'direct_primary',
+                    url: directUrl,
+                    isPrimary: true,
+                    displayOrder: -1
+                });
             }
+
+            setGalleryImages(imgs);
+        } catch (err) {
+            console.warn('Failed to load gallery images for product', product.id, err);
+            const directUrl = normalizeImageUrl(product.image_url || product.imageUrl);
+            if (directUrl) {
+                setGalleryImages([{ id: 'fallback', url: directUrl, isPrimary: true }]);
+            } else {
+                setGalleryImages([]);
+            }
+        } finally {
+            setGalleryLoading(false);
+        }
+    };
+
+    const closeProductGallery = () => {
+        setGalleryModalOpen(false);
+        setGalleryProduct(null);
+        setGalleryImages([]);
+        setGalleryActiveIndex(0);
+    };
+
+    const handleGalleryPrev = () => {
+        if (galleryImages.length <= 1) return;
+        setGalleryActiveIndex(prev => (prev > 0 ? prev - 1 : galleryImages.length - 1));
+    };
+
+    const handleGalleryNext = () => {
+        if (galleryImages.length <= 1) return;
+        setGalleryActiveIndex(prev => (prev < galleryImages.length - 1 ? prev + 1 : 0));
+    };
+
+    // Keyboard navigation for gallery modal
+    useEffect(() => {
+        if (!galleryModalOpen) return;
+        const handleKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                closeProductGallery();
+            } else if (e.key === 'ArrowLeft') {
+                handleGalleryPrev();
+            } else if (e.key === 'ArrowRight') {
+                handleGalleryNext();
+            }
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [galleryModalOpen, galleryImages.length]);
+
+    const openImagePreview = (imgData, productId = null) => {
+        const prod = products.find(p => p.id === productId);
+        if (prod) {
+            openProductGallery(prod);
+        } else {
+            setPreviewError(false);
+            setPreviewImage(imgData);
         }
     };
 
@@ -2571,31 +2986,60 @@ const Products = () => {
     }, [categories]);
 
     const fetchProducts = async (currentCatMap = null, searchQuery = '') => {
+        if (searchAbortRef.current) {
+            searchAbortRef.current.abort();
+        }
+        const controller = new AbortController();
+        searchAbortRef.current = controller;
+        const reqId = ++fetchSeqRef.current;
+
         setLoading(true);
         setError(null);
 
         try {
-            let res;
             const trimmedQuery = (searchQuery || '').trim();
-            if (trimmedQuery && trimmedQuery.length >= 2) {
-                res = await productService.search(trimmedQuery);
-            } else {
-                res = await productService.getAll(1, 100, true);
-            }
+            const pageSizeLimit = 100;
+            let pageNum = 1;
+            let totalPages = 1;
+            let list = [];
 
-            const body = res?.data ?? res;
-            const list = Array.isArray(body)
-                ? body
-                : Array.isArray(body?.items)
-                    ? body.items
-                    : Array.isArray(body?.data)
-                        ? body.data
-                        : [];
+            do {
+                const res = trimmedQuery.length >= 1
+                    ? await productService.search(trimmedQuery, pageNum, pageSizeLimit, true, { signal: controller.signal })
+                    : await productService.getAll(pageNum, pageSizeLimit, true, '', { signal: controller.signal });
+
+                if (reqId !== fetchSeqRef.current) return;
+
+                const body = res?.data ?? res;
+                const pageItems = Array.isArray(body)
+                    ? body
+                    : Array.isArray(body?.items)
+                        ? body.items
+                        : Array.isArray(body?.data)
+                            ? body.data
+                            : [];
+
+                list = list.concat(pageItems);
+
+                if (typeof body?.total_pages === 'number' && body.total_pages > 0) {
+                    totalPages = body.total_pages;
+                } else if (typeof body?.total === 'number') {
+                    totalPages = Math.max(1, Math.ceil(body.total / pageSizeLimit));
+                } else if (pageItems.length === pageSizeLimit) {
+                    totalPages = pageNum + 1;
+                } else {
+                    totalPages = pageNum;
+                }
+
+                pageNum += 1;
+            } while (pageNum <= totalPages && pageNum <= 50);
+
+            if (reqId !== fetchSeqRef.current) return;
 
             // Attempt to retrieve inventory/batch expiry information if available
             let inventoryExpiryMap = {};
             try {
-                const invRes = await apiClient.get('/api/v1/inventory/expiry');
+                const invRes = await apiClient.get('/api/v1/inventory/expiry', { signal: controller.signal });
                 const invList = Array.isArray(invRes?.data)
                     ? invRes.data
                     : Array.isArray(invRes?.data?.items)
@@ -2617,17 +3061,24 @@ const Products = () => {
                 // Silently fallback if endpoint is not enabled or requires store_id
             }
 
+            if (reqId !== fetchSeqRef.current) return;
+
             const activeCatMap = currentCatMap || categoryMap;
 
             setProducts(
                 list.map(p => mapProductRecord(p, activeCatMap, inventoryExpiryMap)).filter(Boolean)
             );
         } catch (err) {
+            if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' || reqId !== fetchSeqRef.current) {
+                return;
+            }
             console.error('Failed to load products', err);
             const detail = err?.response?.data?.detail;
             setError(typeof detail === 'string' ? detail : (err?.message || 'Failed to load products from server.'));
         } finally {
-            setLoading(false);
+            if (reqId === fetchSeqRef.current) {
+                setLoading(false);
+            }
         }
     };
 
@@ -2645,8 +3096,9 @@ const Products = () => {
     }, []);
 
     useEffect(() => {
+        const trimmed = search.trim();
         const timer = setTimeout(() => {
-            setDebouncedSearch(search);
+            setDebouncedSearch(prev => (prev === trimmed ? prev : trimmed));
         }, 300);
         return () => clearTimeout(timer);
     }, [search]);
@@ -2741,6 +3193,13 @@ const Products = () => {
             }
         }
 
+        // 1b. Status Filter
+        if (statusFilter === 'active') {
+            list = list.filter(p => Boolean(p.status && !p.is_expired && p.is_active !== false));
+        } else if (statusFilter === 'inactive') {
+            list = list.filter(p => !p.status || p.is_expired || p.is_active === false);
+        }
+
         // 2. Category Pill Filter (when not already filtering category mode)
         if (kpiFilter !== 'categories' && selectedCategory && selectedCategory !== 'All') {
             list = list.filter(p => {
@@ -2758,6 +3217,25 @@ const Products = () => {
                     (q === 'inactive' && (!p.status || p.is_expired)) ||
                     (q === 'active' && p.status && !p.is_expired);
 
+                const variantList = Array.isArray(p.variant_list)
+                    ? p.variant_list
+                    : (Array.isArray(p.variants) ? p.variants : []);
+
+                const matchVariants = variantList.some(v =>
+                    (v?.barcode || '').toLowerCase().includes(q) ||
+                    (v?.sku || '').toLowerCase().includes(q) ||
+                    (v?.variant_name || '').toLowerCase().includes(q)
+                ) || (
+                    !Array.isArray(p.variants) &&
+                    typeof p.variants === 'object' &&
+                    p.variants !== null &&
+                    (
+                        (p.variants.barcode || '').toLowerCase().includes(q) ||
+                        (p.variants.brand || '').toLowerCase().includes(q) ||
+                        (p.variants.sku || '').toLowerCase().includes(q)
+                    )
+                );
+
                 return (
                     (p.name || '').toLowerCase().includes(q) ||
                     (p.sku || '').toLowerCase().includes(q) ||
@@ -2765,13 +3243,14 @@ const Products = () => {
                     (p.hsn_code || p.hsnCode || '').toLowerCase().includes(q) ||
                     (p.brand || '').toLowerCase().includes(q) ||
                     (p.category || '').toLowerCase().includes(q) ||
+                    matchVariants ||
                     isMatchStatus
                 );
             });
         }
 
         return list;
-    }, [products, search, selectedCategory, kpiFilter, showSoftDeleted]);
+    }, [products, search, selectedCategory, statusFilter, kpiFilter, showSoftDeleted]);
 
     const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
     const start = filtered.length === 0 ? 0 : (page - 1) * pageSize + 1;
@@ -2779,7 +3258,7 @@ const Products = () => {
     const paginated = filtered.slice(Math.max(0, start - 1), end);
 
     const handleSave = async (payload, id, originalForm, originalProduct) => {
-        let savedProduct = null;
+        let savedProduct;
         if (id) {
             const res = await productService.update(id, payload);
             savedProduct = (res?.data?.data || res?.data?.product || res?.data) ?? res;
@@ -2889,21 +3368,41 @@ const Products = () => {
         }
     };
 
+    const handleCloseModal = () => {
+        editFetchSeqRef.current += 1;
+        setModalMode(null);
+        setSelectedProduct(null);
+        setSelectedProductId(null);
+    };
+
     const handleOpenEditModal = async (p) => {
         if (!p) return;
+        const reqSeq = ++editFetchSeqRef.current;
+        setViewProduct(null);
         // Open edit modal immediately with full product details from table record
-        setModal(p);
+        setSelectedProduct(p);
+        setSelectedProductId(p.id ?? null);
+        setModalMode('edit');
 
         // Fetch fresh detailed product in background to enrich if necessary
         try {
             const res = await productService.getById(p.id);
             const detailed = res?.data ?? res;
-            if (detailed) {
-                setModal(prev => (prev && String(prev.id) === String(p.id) ? { ...p, ...detailed } : prev));
+            if (detailed && editFetchSeqRef.current === reqSeq) {
+                setSelectedProduct(prev => (prev && String(prev.id) === String(p.id) ? { ...p, ...detailed } : prev));
             }
         } catch (err) {
             console.warn('Could not fetch detailed product in background, continuing with row data:', err);
         }
+    };
+
+    const handleOpenAddModal = () => {
+        editFetchSeqRef.current += 1;
+        setViewProduct(null);
+        setSelectedProduct(null);
+        setSelectedProductId(null);
+        setAddModalKey((k) => k + 1);
+        setModalMode('add');
     };
 
     const handleSoftDelete = async (product) => {
@@ -2913,11 +3412,21 @@ const Products = () => {
 
         setDeletingId(product.id);
         try {
-            if (product.id && product.is_active !== false) {
+            if (product.id) {
                 try {
-                    await productService.update(product.id, { is_active: false });
-                } catch (e) {
-                    console.warn('Backend update failed, persisting soft delete locally:', e);
+                    await productService.delete(product.id);
+                } catch (delErr) {
+                    const status = delErr?.response?.status;
+                    if (status === 401 || status === 403 || status === 404) {
+                        throw delErr;
+                    }
+                    if (product.is_active !== false) {
+                        try {
+                            await productService.update(product.id, { is_active: false });
+                        } catch (putErr) {
+                            await productService.toggleStatus(product.id);
+                        }
+                    }
                 }
             }
             saveLocalProductMeta(product.id, product.sku, {
@@ -2925,15 +3434,45 @@ const Products = () => {
                 soft_deleted_at: new Date().toISOString()
             });
 
-            setProducts(prev => prev.map(p =>
-                p.id === product.id ? { ...p, is_soft_deleted: true, status: false, is_active: false } : p
-            ));
+            setProducts(prev => prev.filter(p => p.id !== product.id));
             notificationService.success(`Expired product "${product.name}" soft-deleted.`);
+            await fetchProducts(categoryMap, debouncedSearch);
         } catch (err) {
             console.error('Error soft-deleting product:', err);
-            notificationService.error('Could not soft-delete product: ' + (err?.message || err));
+            const detail = err?.response?.data?.detail || err?.response?.data?.message;
+            const errMsg = typeof detail === 'string' ? detail : (err?.message || 'Permission denied or server error.');
+            notificationService.error('Could not soft-delete product: ' + errMsg);
         } finally {
             setDeletingId(null);
+        }
+    };
+
+    const handleDownloadBarcode = async (prod) => {
+        if (!prod || !prod.id) return;
+        if (!prod.barcode) {
+            notificationService.warning('Product does not have a barcode assigned.');
+            return;
+        }
+        if (downloadingBarcodeId === prod.id) return;
+
+        setDownloadingBarcodeId(prod.id);
+        try {
+            const res = await productService.getBarcodeImage(prod.id, 'download');
+            const blob = res.data;
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `barcode-${prod.barcode}.png`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            notificationService.success(`Barcode for "${prod.name}" downloaded successfully.`);
+        } catch (err) {
+            console.warn('Barcode download failed', err);
+            notificationService.error('Failed to download barcode image.');
+        } finally {
+            setDownloadingBarcodeId(null);
         }
     };
 
@@ -2964,29 +3503,74 @@ const Products = () => {
     const handleDelete = async (id) => {
         if (deletingId === id) return;
         const prod = products.find(p => p.id === id);
-        if (prod && (prod.is_expired || isProductExpired(prod))) {
-            await handleSoftDelete(prod);
-            return;
-        }
+        const prodName = prod?.name || `Product #${id}`;
 
-        if (!window.confirm('Are you sure you want to delete this product?')) {
+        if (!window.confirm(`Are you sure you want to delete "${prodName}"?`)) {
             return;
         }
 
         setDeletingId(id);
         try {
             await productService.delete(id);
-            removeLocalProductMeta(id, prod?.sku);
-            notificationService.success(`Product "${prod?.name || 'Item'}" deleted successfully.`);
+            saveLocalProductMeta(id, prod?.sku, {
+                soft_deleted: true,
+                soft_deleted_at: new Date().toISOString()
+            });
+            // Immediately remove from active displayed list
+            setProducts(prev => prev.filter(p => p.id !== id));
+            notificationService.success(`Product "${prodName}" deleted successfully.`);
             await fetchProducts(categoryMap, debouncedSearch);
         } catch (err) {
-            const detail = err?.response?.data?.detail;
-            notificationService.error(
-                'Could not delete product: ' +
-                (typeof detail === 'string'
-                    ? detail
-                    : JSON.stringify(detail || err?.message || err))
-            );
+            const status = err?.response?.status;
+            const detail = err?.response?.data?.detail || err?.response?.data?.message;
+            const errMsg = typeof detail === 'string'
+                ? detail
+                : (err?.message || 'Could not delete product.');
+            const errLower = errMsg.toLowerCase();
+
+            // If backend rejects hard deletion due to FK references / dependent records / transaction history,
+            // seamlessly perform soft-delete (deactivate) while preserving all related records and history.
+            const isReferenceConstraint =
+                status !== 401 &&
+                status !== 403 &&
+                status !== 404 &&
+                (
+                    errLower.includes('invalid reference mismatch') ||
+                    errLower.includes('referenced') ||
+                    errLower.includes('dependent') ||
+                    errLower.includes('foreign key') ||
+                    errLower.includes('constraint') ||
+                    errLower.includes('cannot delete') ||
+                    errLower.includes('deactivate')
+                );
+
+            if (isReferenceConstraint) {
+                try {
+                    try {
+                        await productService.update(id, { is_active: false });
+                    } catch (putErr) {
+                        if (prod?.is_active !== false) {
+                            await productService.toggleStatus(id);
+                        } else {
+                            throw putErr;
+                        }
+                    }
+                    saveLocalProductMeta(id, prod?.sku, {
+                        soft_deleted: true,
+                        soft_deleted_at: new Date().toISOString()
+                    });
+                    setProducts(prev => prev.filter(p => p.id !== id));
+                    notificationService.success(`Product "${prodName}" soft-deleted successfully.`);
+                    await fetchProducts(categoryMap, debouncedSearch);
+                    return;
+                } catch (softErr) {
+                    const softDetail = softErr?.response?.data?.detail || softErr?.response?.data?.message;
+                    const softMsg = typeof softDetail === 'string' ? softDetail : (softErr?.message || errMsg);
+                    notificationService.error('Could not delete product: ' + softMsg);
+                    return;
+                }
+            }
+            notificationService.error('Could not delete product: ' + errMsg);
         } finally {
             setDeletingId(null);
         }
@@ -3017,51 +3601,86 @@ const Products = () => {
         }
     };
 
-    const exportCSV = () => {
-        const headers = [
-            'Product Name',
-            'SKU',
-            'Category Name',
-            'HSN Code',
-            'Barcode Number',
-            'MRP',
-            'Selling Price',
-            'GST',
-            'Expiry Date',
-            'Status'
-        ];
+    const exportCSV = async (format = 'csv') => {
+        if (isExporting) return;
+        setIsExporting(true);
+        try {
+            const params = {
+                format: format || 'csv',
+            };
+            if (debouncedSearch && debouncedSearch.trim()) {
+                params.search = debouncedSearch.trim();
+            }
+            if (selectedCategory && selectedCategory !== 'All') {
+                const matchedCat = categories.find(c => c.name === selectedCategory || String(c.id) === String(selectedCategory));
+                if (matchedCat) {
+                    params.category_id = matchedCat.id;
+                }
+            }
+            if (statusFilter && statusFilter !== 'all') {
+                params.is_active = statusFilter; // 'active' or 'inactive'
+            }
 
-        const rows = filtered.map(p => [
-            p.name,
-            p.sku,
-            p.category,
-            p.hsn_code || p.hsnCode || '',
-            p.barcode,
-            p.mrp ?? p.cost_price ?? '',
-            p.sellingPrice ?? p.price ?? p.selling_price ?? '',
-            p.gst_rate || p.gst,
-            p.expiry_date || '',
-            p.is_expired ? 'Expired' : (p.status ? 'Active' : 'Inactive')
-        ]);
+            const response = await productService.exportProducts(params);
 
-        const csv = [headers, ...rows]
-            .map(row =>
-                row
-                    .map(x => `"${String(x).replace(/"/g, '""')}"`)
-                    .join(',')
-            )
-            .join('\n');
+            // Extract filename from Content-Disposition header if available
+            let filename = '';
+            const disposition = response?.headers?.['content-disposition'];
+            if (disposition && disposition.includes('filename=')) {
+                const match = disposition.match(/filename=(?:["']?)([^"';]+)(?:["']?)/);
+                if (match && match[1]) {
+                    filename = match[1];
+                }
+            }
+            if (!filename) {
+                const now = new Date();
+                const yyyy = now.getFullYear();
+                const mm = String(now.getMonth() + 1).padStart(2, '0');
+                const dd = String(now.getDate()).padStart(2, '0');
+                const hh = String(now.getHours()).padStart(2, '0');
+                const min = String(now.getMinutes()).padStart(2, '0');
+                const ss = String(now.getSeconds()).padStart(2, '0');
+                const ext = format === 'excel' ? 'xlsx' : 'csv';
+                filename = `products_${yyyy}${mm}${dd}_${hh}${min}${ss}.${ext}`;
+            }
 
-        const blob = new Blob([csv], { type: 'text/csv' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
+            const blob = response?.data instanceof Blob
+                ? response.data
+                : new Blob([response.data], {
+                    type: format === 'excel'
+                        ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                        : 'text/csv;charset=utf-8;'
+                });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            window.URL.revokeObjectURL(url);
 
-        a.href = url;
-        a.download = `products-${new Date().toISOString().slice(0, 10)}.csv`;
-        a.click();
-
-        URL.revokeObjectURL(url);
-        notificationService.success('Products exported to CSV successfully!');
+            notificationService.success(`Products exported to ${format === 'excel' ? 'Excel' : 'CSV'} successfully!`);
+        } catch (err) {
+            console.error('Export error:', err);
+            let errorMessage = err?.message || 'Server error';
+            if (err?.response?.data instanceof Blob) {
+                try {
+                    const text = await err.response.data.text();
+                    const parsed = JSON.parse(text);
+                    errorMessage = parsed?.detail || parsed?.message || text;
+                } catch (_) {
+                    // Blob was not JSON
+                }
+            } else if (err?.response?.data?.detail) {
+                errorMessage = err.response.data.detail;
+            } else if (err?.response?.data?.message) {
+                errorMessage = err.response.data.message;
+            }
+            notificationService.error('Failed to export products: ' + errorMessage);
+        } finally {
+            setIsExporting(false);
+        }
     };
 
     return (
@@ -3191,11 +3810,13 @@ const Products = () => {
                         <button
                             type="button"
                             className="adm-btn-secondary"
-                            onClick={exportCSV}
+                            onClick={() => exportCSV('csv')}
+                            disabled={isExporting}
                             title="Export products to CSV"
+                            style={isExporting ? { opacity: 0.7, cursor: 'not-allowed' } : {}}
                         >
                             <BsDownload size={14} />
-                            Export
+                            {isExporting ? 'Exporting...' : 'Export'}
                         </button>
 
                         <button
@@ -3211,7 +3832,7 @@ const Products = () => {
                         <button
                             type="button"
                             className="adm-btn-primary"
-                            onClick={() => setModal('new')}
+                            onClick={handleOpenAddModal}
                             title="Create a new product"
                         >
                             <BsPlus size={18} />
@@ -3261,29 +3882,32 @@ const Products = () => {
                 />
             </KpiGrid>
 
-            {/* 3. SEARCH BAR, CATEGORY FILTER & SOFT DELETED PRODUCTS IN SINGLE HORIZONTAL ROW */}
+            {/* 3. SEARCH BAR, STATUS FILTER, CATEGORY FILTER & SOFT DELETED PRODUCTS IN SINGLE HORIZONTAL ROW */}
             <div style={{
                 display: 'flex',
                 gap: 12,
                 alignItems: 'center',
                 marginBottom: 16,
-                flexWrap: 'wrap'
+                flexWrap: 'wrap',
+                width: '100%',
+                boxSizing: 'border-box'
             }}>
-                {/* Search Bar */}
+                {/* Search Bar (compact width aligned cleanly with filter controls) */}
                 <div style={{
-                    flex: '1 1 320px',
-                    minWidth: 240,
+                    flex: '1.5 1 250px',
+                    maxWidth: 380,
+                    minWidth: 200,
                     display: 'flex',
                     alignItems: 'center',
                     background: '#ffffff',
                     border: '1px solid #e5e7eb',
                     borderRadius: 10,
-                    padding: '0 16px',
+                    padding: '0 14px',
                     height: 42,
                     boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
                     boxSizing: 'border-box'
                 }}>
-                    <BsSearch style={{ color: '#9ca3af', marginRight: 12, flexShrink: 0 }} size={16} />
+                    <BsSearch style={{ color: '#9ca3af', marginRight: 10, flexShrink: 0 }} size={15} />
                     <input
                         value={search}
                         onChange={e => {
@@ -3303,7 +3927,11 @@ const Products = () => {
                     {search && (
                         <button
                             type="button"
-                            onClick={() => setSearch('')}
+                            onClick={() => {
+                                setSearch('');
+                                setDebouncedSearch('');
+                                setPage(1);
+                            }}
                             style={{
                                 background: 'none',
                                 border: 'none',
@@ -3319,6 +3947,43 @@ const Products = () => {
                             ✕
                         </button>
                     )}
+                </div>
+
+                {/* Status Filter Dropdown (immediately to the RIGHT of Search Bar) */}
+                <div style={{
+                    flex: '1 1 160px',
+                    minWidth: 140,
+                    display: 'flex',
+                    alignItems: 'center',
+                    background: '#ffffff',
+                    border: '1px solid #e5e7eb',
+                    borderRadius: 10,
+                    padding: '0 12px',
+                    height: 42,
+                    boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
+                    boxSizing: 'border-box'
+                }}>
+                    <select
+                        value={statusFilter}
+                        onChange={e => {
+                            setStatusFilter(e.target.value);
+                            setPage(1);
+                        }}
+                        style={{
+                            border: 'none',
+                            outline: 'none',
+                            width: '100%',
+                            fontSize: 13,
+                            color: statusFilter === 'all' ? '#4b5563' : '#111827',
+                            background: 'transparent',
+                            cursor: 'pointer',
+                            fontWeight: 500
+                        }}
+                    >
+                        <option value="all">All Statuses</option>
+                        <option value="active">Active Only</option>
+                        <option value="inactive">Inactive Only</option>
+                    </select>
                 </div>
 
                 {/* Category Filter Dropdown */}
@@ -3605,7 +4270,7 @@ const Products = () => {
                                                             }
                                                         }}
                                                         className="prod-thumb-clickable"
-                                                        title="Click to view full image"
+                                                        title="Click to open product image gallery"
                                                         style={{
                                                             width: 50,
                                                             height: 50,
@@ -3664,23 +4329,6 @@ const Products = () => {
                                             <div>
                                                 <div style={{ fontWeight: 600, color: '#111827', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                                     <span>{p.name}</span>
-                                                    {p.is_expired && (
-                                                        <span style={{
-                                                            fontSize: 10,
-                                                            background: '#fef2f2',
-                                                            color: '#dc2626',
-                                                            border: '1px solid #fecaca',
-                                                            padding: '1px 6px',
-                                                            borderRadius: 12,
-                                                            fontWeight: 700,
-                                                            letterSpacing: '0.03em',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            gap: 2
-                                                        }}>
-                                                            ⚠️ EXPIRED
-                                                        </span>
-                                                    )}
                                                     {p.featured && (
                                                         <span style={{
                                                             fontSize: 10,
@@ -3774,28 +4422,8 @@ const Products = () => {
                                         whiteSpace: 'nowrap'
                                     }}>
                                         {p.barcode ? (
-                                            <span
-                                                onClick={async (e) => {
-                                                    e.stopPropagation();
-                                                    try {
-                                                        const res = await productService.getBarcodeImage(p.id, 'download');
-                                                        const blob = res.data;
-                                                        const url = URL.createObjectURL(blob);
-                                                        const a = document.createElement('a');
-                                                        a.href = url;
-                                                        a.download = `barcode-${p.barcode}.png`;
-                                                        a.click();
-                                                        URL.revokeObjectURL(url);
-                                                    } catch (err) {
-                                                        console.warn('Barcode download failed', err);
-                                                        notificationService.info(`Barcode: ${p.barcode}`);
-                                                    }
-                                                }}
-                                                title="Click to download barcode image"
-                                                style={{ cursor: 'pointer', color: '#4f46e5', textDecoration: 'underline dotted', display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                                            >
-                                                <span>{p.barcode}</span>
-                                                <BsDownload size={12} color="#6366f1" title="Download Barcode" />
+                                            <span style={{ fontFamily: 'monospace', fontWeight: 600, color: '#111827' }}>
+                                                {p.barcode}
                                             </span>
                                         ) : (
                                             <button
@@ -3869,7 +4497,11 @@ const Products = () => {
                                         fontWeight: 500,
                                         whiteSpace: 'nowrap'
                                     }}>
-                                        {p.gst_rate ? `${p.gst_rate}%` : p.gst || '—'}
+                                        {p.gst_rate !== null && p.gst_rate !== undefined
+                                            ? `${Number(p.gst_rate)}%`
+                                            : (p.tax_rate !== null && p.tax_rate !== undefined
+                                                ? `${Number(p.tax_rate)}%`
+                                                : (p.gst ? (String(p.gst).includes('%') ? p.gst : `${p.gst}%`) : '—'))}
                                     </td>
 
                                     <td style={{
@@ -3938,6 +4570,32 @@ const Products = () => {
                                                     >
                                                         <BsEye size={14} color="#4f46e5" />
                                                     </button>
+
+                                                    {p.barcode && (
+                                                        <button
+                                                            className="adm-btn-secondary"
+                                                            style={{
+                                                                width: 28,
+                                                                height: 28,
+                                                                padding: 0,
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center',
+                                                                borderRadius: 6,
+                                                                border: '1px solid #e5e7eb',
+                                                                background: '#fff',
+                                                                cursor: downloadingBarcodeId === p.id ? 'wait' : 'pointer'
+                                                            }}
+                                                            disabled={downloadingBarcodeId === p.id}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                handleDownloadBarcode(p);
+                                                            }}
+                                                            title="Download Barcode"
+                                                        >
+                                                            <BsDownload size={13} color="#4f46e5" />
+                                                        </button>
+                                                    )}
                                                     <button
                                                         className="adm-btn-secondary"
                                                         style={{
@@ -4074,7 +4732,11 @@ const Products = () => {
                                             fontSize: 14
                                         }}
                                     >
-                                        {showSoftDeleted ? 'No soft-deleted expired products found' : 'No products found'}
+                                        {showSoftDeleted
+                                            ? 'No soft-deleted expired products found'
+                                            : search.trim()
+                                                ? `No products found matching "${search.trim()}"`
+                                                : 'No products found'}
                                     </td>
                                 </tr>
                             )}
@@ -4199,13 +4861,14 @@ const Products = () => {
                     </div>
                 )}
             </div>
-            {modal && (
+            {modalMode && (
                 <ProductFormModal
-                    key={modal === 'new' ? 'new' : `edit-${modal?.id || ''}`}
-                    product={modal === 'new' ? null : modal}
+                    key={modalMode === 'add' ? `add-product-${addModalKey}` : `edit-product-${selectedProductId ?? selectedProduct?.id ?? ''}`}
+                    mode={modalMode}
+                    product={modalMode === 'edit' ? selectedProduct : null}
                     existingProducts={products}
                     categories={categories}
-                    onClose={() => setModal(null)}
+                    onClose={handleCloseModal}
                     onSave={handleSave}
                 />
             )}
@@ -4231,117 +4894,259 @@ const Products = () => {
                 />
             )}
 
-            {previewImage && (
+            {/* 6. PROFESSIONAL PRODUCT IMAGE GALLERY MODAL */}
+            {galleryModalOpen && galleryProduct && (
                 <div
                     className="ec-modal-overlay"
                     style={{
-                        zIndex: 3000,
-                        background: 'rgba(0, 0, 0, 0.75)',
-                        backdropFilter: 'blur(4px)',
+                        zIndex: 3500,
+                        background: 'rgba(15, 23, 42, 0.82)',
+                        backdropFilter: 'blur(6px)',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
                         padding: 20
                     }}
-                    onClick={closeImagePreview}
+                    onClick={closeProductGallery}
                 >
                     <div
                         style={{
                             position: 'relative',
-                            maxWidth: '90vw',
-                            maxHeight: '90vh',
+                            maxWidth: 840,
+                            width: '100%',
+                            maxHeight: '92vh',
                             background: '#ffffff',
-                            borderRadius: 12,
-                            padding: 20,
-                            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+                            borderRadius: 16,
+                            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.4)',
                             display: 'flex',
                             flexDirection: 'column',
-                            gap: 12,
-                            minWidth: 320
+                            overflow: 'hidden'
                         }}
                         onClick={e => e.stopPropagation()}
                     >
+                        {/* Gallery Header */}
                         <div style={{
                             display: 'flex',
                             justifyContent: 'space-between',
                             alignItems: 'center',
-                            borderBottom: '1px solid #f3f4f6',
-                            paddingBottom: 10
+                            padding: '16px 20px',
+                            borderBottom: '1px solid #e2e8f0',
+                            background: '#f8fafc'
                         }}>
                             <div>
-                                <h4 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
-                                    {previewImage.name}
-                                </h4>
-                                {previewImage.sku && (
-                                    <span style={{ fontSize: 12, color: '#6b7280', fontWeight: 500 }}>
-                                        SKU: {previewImage.sku}
-                                    </span>
-                                )}
+                                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                                    {galleryProduct.name}
+                                </h3>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 3, fontSize: 12, color: '#64748b' }}>
+                                    {galleryProduct.sku && (
+                                        <span style={{ fontFamily: 'monospace', fontWeight: 600, color: '#334155' }}>
+                                            SKU: {galleryProduct.sku}
+                                        </span>
+                                    )}
+                                    {galleryProduct.category_name && (
+                                        <span>• {galleryProduct.category_name}</span>
+                                    )}
+                                </div>
                             </div>
-                            <button
-                                onClick={closeImagePreview}
-                                style={{
-                                    background: '#f3f4f6',
-                                    border: 'none',
-                                    borderRadius: '50%',
-                                    width: 32,
-                                    height: 32,
-                                    display: 'grid',
-                                    placeItems: 'center',
-                                    cursor: 'pointer',
-                                    color: '#6b7280',
-                                    fontSize: 14,
-                                    fontWeight: 700
-                                }}
-                                title="Close"
-                            >
-                                ✕
-                            </button>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                                {galleryImages.length > 0 && (
+                                    <div style={{
+                                        fontSize: 12,
+                                        fontWeight: 600,
+                                        color: '#334155',
+                                        background: '#e2e8f0',
+                                        padding: '4px 10px',
+                                        borderRadius: 12
+                                    }}>
+                                        Image {galleryActiveIndex + 1} of {galleryImages.length}
+                                    </div>
+                                )}
+                                <button
+                                    onClick={closeProductGallery}
+                                    style={{
+                                        background: '#e2e8f0',
+                                        border: 'none',
+                                        borderRadius: '50%',
+                                        width: 32,
+                                        height: 32,
+                                        display: 'grid',
+                                        placeItems: 'center',
+                                        cursor: 'pointer',
+                                        color: '#334155',
+                                        fontSize: 14,
+                                        fontWeight: 700
+                                    }}
+                                    title="Close Gallery (Esc)"
+                                >
+                                    ✕
+                                </button>
+                            </div>
                         </div>
+
+                        {/* Large Preview Display Area */}
                         <div style={{
+                            position: 'relative',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            minHeight: 200,
-                            maxHeight: '75vh',
-                            overflow: 'hidden',
-                            borderRadius: 8,
-                            background: '#f9fafb'
+                            minHeight: 380,
+                            maxHeight: '62vh',
+                            background: '#0f172a',
+                            overflow: 'hidden'
                         }}>
-                            {previewError || !previewImage.url ? (
-                                <div style={{ padding: '36px 20px', textAlign: 'center', color: '#6b7280' }}>
-                                    <BsImage size={40} color="#9ca3af" style={{ marginBottom: 10 }} />
-                                    <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: '#374151' }}>
-                                        {previewError ? 'Image unavailable' : 'No image uploaded'}
-                                    </p>
-                                    <p style={{ margin: '4px 0 0', fontSize: 12, color: '#9ca3af' }}>
-                                        {previewError
-                                            ? 'The image could not be loaded or the link is broken.'
-                                            : 'No image link or file was provided for this product.'}
+                            {galleryLoading ? (
+                                <div style={{ textAlign: 'center', color: '#94a3b8' }}>
+                                    <div style={{ fontSize: 13, fontWeight: 500 }}>Loading product gallery...</div>
+                                </div>
+                            ) : galleryImages.length === 0 ? (
+                                <div style={{ textAlign: 'center', color: '#94a3b8', padding: 40 }}>
+                                    <BsImage size={56} color="#64748b" style={{ marginBottom: 14 }} />
+                                    <h4 style={{ margin: 0, fontSize: 16, color: '#f1f5f9', fontWeight: 600 }}>
+                                        No Images Available
+                                    </h4>
+                                    <p style={{ margin: '6px 0 0', fontSize: 13, color: '#94a3b8', maxWidth: 320 }}>
+                                        No images have been uploaded for this product yet.
                                     </p>
                                 </div>
                             ) : (
-                                <img
-                                    src={previewImage.url}
-                                    alt={previewImage.name}
-                                    onError={() => {
-                                        setPreviewError(true);
-                                        setBrokenImages(prev => {
-                                            const next = new Set(prev);
-                                            if (previewImage.url) next.add(previewImage.url);
-                                            return next;
-                                        });
-                                    }}
-                                    style={{
-                                        maxWidth: '100%',
-                                        maxHeight: '75vh',
-                                        objectFit: 'contain',
-                                        borderRadius: 8,
-                                        display: 'block'
-                                    }}
-                                />
+                                <>
+                                    {/* Primary Badge */}
+                                    {galleryImages[galleryActiveIndex]?.isPrimary && (
+                                        <div style={{
+                                            position: 'absolute',
+                                            top: 16,
+                                            left: 16,
+                                            background: '#6366f1',
+                                            color: '#ffffff',
+                                            fontSize: 11,
+                                            fontWeight: 700,
+                                            padding: '4px 10px',
+                                            borderRadius: 6,
+                                            zIndex: 10,
+                                            boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+                                            letterSpacing: '0.04em',
+                                            textTransform: 'uppercase'
+                                        }}>
+                                            Primary Image
+                                        </div>
+                                    )}
+
+                                    {/* Large Image Preview */}
+                                    <img
+                                        src={galleryImages[galleryActiveIndex]?.url}
+                                        alt={`${galleryProduct.name} - ${galleryActiveIndex + 1}`}
+                                        style={{
+                                            maxWidth: '100%',
+                                            maxHeight: '62vh',
+                                            objectFit: 'contain',
+                                            display: 'block'
+                                        }}
+                                    />
+
+                                    {/* Prev / Next Navigation Controls */}
+                                    {galleryImages.length > 1 && (
+                                        <>
+                                            <button
+                                                type="button"
+                                                onClick={handleGalleryPrev}
+                                                style={{
+                                                    position: 'absolute',
+                                                    left: 14,
+                                                    top: '50%',
+                                                    transform: 'translateY(-50%)',
+                                                    background: 'rgba(15, 23, 42, 0.7)',
+                                                    border: '1px solid rgba(255, 255, 255, 0.25)',
+                                                    color: '#ffffff',
+                                                    width: 42,
+                                                    height: 42,
+                                                    borderRadius: '50%',
+                                                    display: 'grid',
+                                                    placeItems: 'center',
+                                                    cursor: 'pointer',
+                                                    zIndex: 10,
+                                                    transition: 'all 0.15s ease'
+                                                }}
+                                                title="Previous Image (Left Arrow)"
+                                            >
+                                                <BsChevronLeft size={18} />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={handleGalleryNext}
+                                                style={{
+                                                    position: 'absolute',
+                                                    right: 14,
+                                                    top: '50%',
+                                                    transform: 'translateY(-50%)',
+                                                    background: 'rgba(15, 23, 42, 0.7)',
+                                                    border: '1px solid rgba(255, 255, 255, 0.25)',
+                                                    color: '#ffffff',
+                                                    width: 42,
+                                                    height: 42,
+                                                    borderRadius: '50%',
+                                                    display: 'grid',
+                                                    placeItems: 'center',
+                                                    cursor: 'pointer',
+                                                    zIndex: 10,
+                                                    transition: 'all 0.15s ease'
+                                                }}
+                                                title="Next Image (Right Arrow)"
+                                            >
+                                                <BsChevronRight size={18} />
+                                            </button>
+                                        </>
+                                    )}
+                                </>
                             )}
                         </div>
+
+                        {/* Bottom Thumbnail Strip */}
+                        {galleryImages.length > 1 && (
+                            <div style={{
+                                padding: '12px 16px',
+                                background: '#f8fafc',
+                                borderTop: '1px solid #e2e8f0',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 10,
+                                overflowX: 'auto',
+                                WebkitOverflowScrolling: 'touch'
+                            }}>
+                                {galleryImages.map((img, idx) => (
+                                    <div
+                                        key={img.id || idx}
+                                        onClick={() => setGalleryActiveIndex(idx)}
+                                        style={{
+                                            width: 56,
+                                            height: 56,
+                                            borderRadius: 8,
+                                            overflow: 'hidden',
+                                            cursor: 'pointer',
+                                            flexShrink: 0,
+                                            border: galleryActiveIndex === idx ? '2.5px solid #6366f1' : '1px solid #cbd5e1',
+                                            opacity: galleryActiveIndex === idx ? 1 : 0.65,
+                                            transform: galleryActiveIndex === idx ? 'scale(1.05)' : 'scale(1)',
+                                            transition: 'all 0.15s ease',
+                                            background: '#ffffff',
+                                            display: 'grid',
+                                            placeItems: 'center'
+                                        }}
+                                        title={`View image ${idx + 1}`}
+                                    >
+                                        <img
+                                            src={img.url}
+                                            alt={`Thumbnail ${idx + 1}`}
+                                            style={{
+                                                width: '100%',
+                                                height: '100%',
+                                                objectFit: 'cover'
+                                            }}
+                                        />
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 </div>
             )}

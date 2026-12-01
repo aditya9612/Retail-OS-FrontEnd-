@@ -483,24 +483,25 @@ const Employees = () => {
         setModalError(null);
         setShowPassword(false);
         setShowConfirmPassword(false);
-        const defaultRole = roles.find(r => r.name === 'cashier') || roles[0];
-        setAddForm({
-            ...initialAddForm,
-            role_id: defaultRole ? defaultRole.id : '',
-            store_id: stores[0]?.id || ''
-        });
+        setAddForm(initialAddForm);
         setIsAddModalOpen(true);
     };
 
     const handleResetAddForm = () => {
-        const defaultRole = roles.find(r => r.name === 'cashier') || roles[0];
-        setAddForm({
-            ...initialAddForm,
-            role_id: defaultRole ? defaultRole.id : '',
-            store_id: stores[0]?.id || ''
-        });
+        setAddForm(initialAddForm);
         setFieldErrors({});
         setModalError(null);
+        setShowPassword(false);
+        setShowConfirmPassword(false);
+    };
+
+    const handleCloseAddModal = () => {
+        setIsAddModalOpen(false);
+        setAddForm(initialAddForm);
+        setFieldErrors({});
+        setModalError(null);
+        setShowPassword(false);
+        setShowConfirmPassword(false);
     };
 
     const handleCreateEmployee = async (e) => {
@@ -1196,7 +1197,7 @@ const Employees = () => {
                             </div>
                             <button
                                 type="button"
-                                onClick={() => setIsAddModalOpen(false)}
+                                onClick={handleCloseAddModal}
                                 style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
                             >
                                 <BsX size={22} />
@@ -1479,7 +1480,7 @@ const Employees = () => {
 
                                 <button
                                     type="button"
-                                    onClick={() => setIsAddModalOpen(false)}
+                                    onClick={handleCloseAddModal}
                                     disabled={actionLoading}
                                     style={{
                                         padding: '9px 16px',

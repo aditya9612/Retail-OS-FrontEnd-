@@ -1,6 +1,7 @@
 import React from "react";
 import "./InventoryTable.css";
 import { StatusBadge } from "./Common";
+import { calculateStockStatus } from "../utils/stockStatus";
 
 import {
   PackagePlus,
@@ -165,18 +166,19 @@ const InventoryTable = ({
       diffMs / (1000 * 60 * 60 * 24)
     );
 
-    if (diffDays <= 30) {
+    if (diffDays === 0) {
       return {
-        label: "Expiring Soon",
+        label: "Expiring Today",
         color: "#d97706",
         bg: "#fffbeb",
       };
     }
 
+    // If expiry date is greater than today's date, do not display any expiry status
     return {
-      label: "Valid",
-      color: "#059669",
-      bg: "#ecfdf5",
+      label: null,
+      color: "#111827",
+      bg: "transparent",
     };
   };
 
@@ -249,8 +251,7 @@ const InventoryTable = ({
               item.name ||
               item.product_name ||
               item.productName ||
-              `Product #${
-                item.product_id || item.id
+              `Product #${item.product_id || item.id
               }`;
 
             /* =====================================================
@@ -262,8 +263,7 @@ const InventoryTable = ({
               item.SKU ||
               item.product_sku ||
               item.productSku ||
-              `SKU-00${
-                item.product_id || item.id
+              `SKU-00${item.product_id || item.id
               }`;
 
             /* =====================================================
@@ -313,7 +313,7 @@ const InventoryTable = ({
 
             const storeId =
               item.store_id !== undefined &&
-              item.store_id !== null
+                item.store_id !== null
                 ? item.store_id
                 : "—";
 
@@ -381,17 +381,17 @@ const InventoryTable = ({
 
             const costPrice =
               item.costPrice !== undefined &&
-              item.costPrice !== null
+                item.costPrice !== null
                 ? Number(item.costPrice)
                 : item.cost_price !==
-                      undefined &&
+                  undefined &&
                   item.cost_price !== null
-                ? Number(item.cost_price)
-                : item.unit_cost !==
-                      undefined &&
-                  item.unit_cost !== null
-                ? Number(item.unit_cost)
-                : 0;
+                  ? Number(item.cost_price)
+                  : item.unit_cost !==
+                    undefined &&
+                    item.unit_cost !== null
+                    ? Number(item.unit_cost)
+                    : 0;
 
             /* =====================================================
                MRP PRICE
@@ -464,32 +464,32 @@ const InventoryTable = ({
               item.expirationDate ||
               null;
 
-const normalizedCategory = String(
-    category || ""
-)
-    .trim()
-    .toLowerCase();
+            const normalizedCategory = String(
+              category || ""
+            )
+              .trim()
+              .toLowerCase();
 
-const FOOD_CATEGORIES = [
-    "food",
-    "grocery",
-    "dairy",
-    "snack",
-    "beverage",
-    "bakery",
-    "fruit",
-    "vegetable",
-    "frozen",
-    "meat",
-];
+            const FOOD_CATEGORIES = [
+              "food",
+              "grocery",
+              "dairy",
+              "snack",
+              "beverage",
+              "bakery",
+              "fruit",
+              "vegetable",
+              "frozen",
+              "meat",
+            ];
 
-const isFoodProduct = FOOD_CATEGORIES.some(
-    (foodCategory) =>
-        normalizedCategory.includes(foodCategory)
-);
+            const isFoodProduct = FOOD_CATEGORIES.some(
+              (foodCategory) =>
+                normalizedCategory.includes(foodCategory)
+            );
 
-const isMissingRequiredExpiry =
-    isFoodProduct && !expiryDate;
+            const isMissingRequiredExpiry =
+              isFoodProduct && !expiryDate;
 
 
             /* =====================================================
@@ -529,9 +529,9 @@ const isMissingRequiredExpiry =
             const margin =
               sellingPrice > 0
                 ? ((sellingPrice -
-                    costPrice) /
-                    sellingPrice) *
-                  100
+                  costPrice) /
+                  sellingPrice) *
+                100
                 : 0;
 
             /* =====================================================
@@ -689,25 +689,25 @@ const isMissingRequiredExpiry =
                 ================================================= */}
 
                 <td>
-  <span
-    style={{
-      fontWeight: 600,
-      color: isMissingRequiredExpiry
-        ? "#dc2626"
-        : expiryDate
-        ? expiryStatus.color
-        : "#6b7280",
-      whiteSpace: "nowrap",
-    }}
-  >
-    {isMissingRequiredExpiry
-      ? "Expiry Required"
-      : expiryDate
-      ? formatExpiryDate(expiryDate)
-      : "No Expiry"}
-  </span>
-</td>
-             
+                  <span
+                    style={{
+                      fontWeight: 600,
+                      color: isMissingRequiredExpiry
+                        ? "#dc2626"
+                        : expiryDate
+                          ? expiryStatus.color
+                          : "#6b7280",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {isMissingRequiredExpiry
+                      ? "Expiry Required"
+                      : expiryDate
+                        ? formatExpiryDate(expiryDate)
+                        : "No Expiry"}
+                  </span>
+                </td>
+
 
                 {/* =================================================
                    MRP PRICE
@@ -746,8 +746,8 @@ const isMissingRequiredExpiry =
                         margin > 40
                           ? "#10b981"
                           : margin > 20
-                          ? "#f59e0b"
-                          : "#ef4444",
+                            ? "#f59e0b"
+                            : "#ef4444",
                       fontWeight: 700,
                     }}
                   >
@@ -876,7 +876,6 @@ const isMissingRequiredExpiry =
                     </button>
                   </div>
                 </td>
-               
 
               </tr>
             );

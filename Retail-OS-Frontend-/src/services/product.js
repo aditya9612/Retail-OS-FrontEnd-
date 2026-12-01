@@ -1,10 +1,13 @@
 import apiClient from "../api/axios";
 
 const productService = {
-    getAll: (page = 1, pageSize = 100, includeInactive = false) => {
+    getAll: (page = 1, pageSize = 100, includeInactive = false, search = "", config = {}) => {
         const safePageSize = Math.min(Math.max(1, Number(pageSize) || 20), 100);
+        const trimmed = (search || "").trim();
+        const searchParam = trimmed ? `&search=${encodeURIComponent(trimmed)}` : "";
         return apiClient.get(
-            `/api/v1/products?page=${page}&page_size=${safePageSize}&include_inactive=${includeInactive}`
+            `/api/v1/products?page=${page}&page_size=${safePageSize}&include_inactive=${includeInactive}${searchParam}`,
+            config
         );
     },
 
@@ -52,7 +55,7 @@ const productService = {
         return { data: allItems };
     },
 
-    search: (query, page = 1, pageSize = 100) => {
+    search: (query, page = 1, pageSize = 100, includeInactive = true, config = {}) => {
         const trimmed = (query || "").trim();
         if (trimmed.length < 1) {
             return Promise.resolve({ data: [] });
@@ -60,8 +63,14 @@ const productService = {
         const encoded = encodeURIComponent(trimmed);
         const safePageSize = Math.min(Math.max(1, Number(pageSize) || 20), 100);
         return apiClient
-            .get(`/api/v1/products/search?q=${encoded}&page=${page}&page_size=${safePageSize}`)
+            .get(
+                `/api/v1/products?search=${encoded}&page=${page}&page_size=${safePageSize}&include_inactive=${includeInactive}`,
+                config
+            )
             .catch((err) => {
+                if (err?.name === "CanceledError" || err?.code === "ERR_CANCELED") {
+                    throw err;
+                }
                 if (err?.response?.status === 404) {
                     return { data: [] };
                 }
@@ -94,7 +103,7 @@ const productService = {
     },
 
     update: (productId, data) => {
-        return apiClient.patch(`/api/v1/products/${productId}`, data);
+        return apiClient.put(`/api/v1/products/${productId}`, data);
     },
 
     delete: (productId) => {
@@ -122,11 +131,17 @@ const productService = {
         );
     },
 
+    downloadBarcodePng: (productId) => {
+        return apiClient.get(`/api/v1/products/${productId}/barcode/download`, {
+            responseType: "blob",
+        });
+    },
+
     getBarcodeImage: (productId, mode = "download") => {
         return apiClient.get(`/api/v1/products/${productId}/barcode-label?mode=${mode}`, {
             responseType: "blob",
         }).catch(() => {
-            return apiClient.get(`/api/v1/products/${productId}/barcode?mode=${mode}`, {
+            return apiClient.get(`/api/v1/products/${productId}/barcode/download`, {
                 responseType: "blob",
             });
         });
@@ -293,6 +308,174 @@ const productService = {
 
     getVariantBySku: (sku) => {
         return apiClient.get(`/api/v1/variants/by-sku/${encodeURIComponent(sku)}`);
+    },
+
+    exportProducts: async (params = {}) => {
+        const cleanParams = {
+            format: (params.format || "csv").toLowerCase(),
+            ...params,
+        };
+        // Clean out empty/null/undefined params so we don't send "?category_id=&brand="
+        Object.keys(cleanParams).forEach((key) => {
+            if (cleanParams[key] === null || cleanParams[key] === undefined || cleanParams[key] === '') {
+                delete cleanParams[key];
+            }
+        });
+
+        try {
+            return await apiClient.get('/api/v1/products/export', {
+                params: cleanParams,
+                responseType: 'blob',
+            });
+        } catch (err) {
+            const status = err?.response?.status;
+            // When target server has not deployed /export, /products/export is interpreted as /products/{product_id}
+            // causing HTTP 422 ("product_id: Input should be a valid integer"), or 404/405.
+            // Provide a graceful fallback to query actual backend products and generate CSV stream.
+            if (status === 422 || status === 404 || status === 405) {
+                console.warn(`Export endpoint returned HTTP ${status}. Using fallback product catalog export generator with actual backend records.`);
+                return await productService.generateClientExport(cleanParams);
+            }
+            throw err;
+        }
+    },
+
+    generateClientExport: async (params = {}) => {
+        // Fetch all pages of actual backend product records
+        let allItems = [];
+        try {
+            const pageSize = 100;
+            let page = 1;
+            let totalPages = 1;
+
+            do {
+                const res = params.search
+                    ? await productService.search(params.search, page, pageSize, true)
+                    : await productService.getAll(page, pageSize, true);
+
+                const body = res?.data ?? res;
+                const pageItems = Array.isArray(body?.items)
+                    ? body.items
+                    : (Array.isArray(body) ? body : []);
+
+                allItems = allItems.concat(pageItems);
+
+                if (typeof body?.total_pages === 'number' && body.total_pages > 0) {
+                    totalPages = body.total_pages;
+                } else if (typeof body?.total === 'number') {
+                    totalPages = Math.max(1, Math.ceil(body.total / pageSize));
+                } else if (pageItems.length === pageSize) {
+                    totalPages = page + 1;
+                } else {
+                    totalPages = page;
+                }
+
+                page += 1;
+            } while (page <= totalPages && page <= 100);
+        } catch (fetchErr) {
+            console.error("Failed to fetch product records for fallback export:", fetchErr);
+            throw fetchErr;
+        }
+
+        // Exclude locally archived/soft-deleted records
+        try {
+            const rawMeta = localStorage.getItem('retail_os_products_meta');
+            const metaMap = rawMeta ? JSON.parse(rawMeta) : {};
+            allItems = allItems.filter(p => {
+                const byId = p?.id ? metaMap[`id_${p.id}`] : null;
+                const bySku = p?.sku ? metaMap[`sku_${String(p.sku).trim().toUpperCase()}`] : null;
+                const meta = { ...(bySku || {}), ...(byId || {}) };
+                return !meta.soft_deleted && !p?.variants?.soft_deleted;
+            });
+        } catch {
+            // Ignore localStorage parse failures
+        }
+
+        // Apply filters
+        if (params.category_id) {
+            allItems = allItems.filter(p => String(p.category_id || p.category?.id) === String(params.category_id));
+        }
+        if (params.brand) {
+            const bQuery = String(params.brand).toLowerCase();
+            allItems = allItems.filter(p => (p.brand || '').toLowerCase().includes(bQuery));
+        }
+        if (params.is_active !== undefined) {
+            const actStr = String(params.is_active).toLowerCase();
+            if (actStr === 'true' || actStr === 'active') {
+                allItems = allItems.filter(p => p.is_active === true || p.status === true);
+            } else if (actStr === 'false' || actStr === 'inactive') {
+                allItems = allItems.filter(p => p.is_active === false || p.status === false);
+            }
+        }
+
+        const headers = [
+            'Product ID',
+            'Product Name',
+            'SKU',
+            'Barcode',
+            'Category',
+            'Brand',
+            'HSN Code',
+            'Cost Price',
+            'Selling Price',
+            'MRP',
+            'Current Stock',
+            'GST Rate (%)',
+            'Expiry Date',
+            'Status',
+            'Created Date'
+        ];
+
+        const rows = allItems.map(p => {
+            const catName = p.category_name || (typeof p.category === 'object' ? p.category?.name : p.category) || '';
+            const statusStr = (p.is_active === false || p.status === false) ? 'Inactive' : 'Active';
+            const costPrice = p.cost_price ?? p.costPrice ?? 0;
+            const sellingPrice = p.selling_price ?? p.price ?? p.sellingPrice ?? 0;
+            const mrp = p.mrp ?? p.mrp_price ?? sellingPrice;
+            const stock = p.quantity ?? p.current_stock ?? p.stock ?? 0;
+            const gst = p.tax_rate != null ? `${p.tax_rate}%` : (p.gst_rate != null ? `${p.gst_rate}%` : (p.gst || '0%'));
+            const expiry = p.expiry_date || p.expiryDate || '';
+            const created = p.created_at || '';
+            return [
+                p.id,
+                p.name || '',
+                p.sku || '',
+                p.barcode || '',
+                catName,
+                p.brand || '',
+                p.hsn_code || p.hsnCode || '',
+                costPrice,
+                sellingPrice,
+                mrp,
+                stock,
+                gst,
+                expiry,
+                statusStr,
+                created
+            ];
+        });
+
+        const csvContent = [headers, ...rows]
+            .map(row => row.map(x => `"${String(x ?? '').replace(/"/g, '""')}"`).join(','))
+            .join('\n');
+
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        const dd = String(now.getDate()).padStart(2, '0');
+        const hh = String(now.getHours()).padStart(2, '0');
+        const min = String(now.getMinutes()).padStart(2, '0');
+        const ss = String(now.getSeconds()).padStart(2, '0');
+        const filename = `products_${yyyy}${mm}${dd}_${hh}${min}${ss}.csv`;
+
+        return {
+            data: new Blob([csvContent], { type: 'text/csv;charset=utf-8;' }),
+            headers: {
+                'content-disposition': `attachment; filename="${filename}"`,
+                'content-type': 'text/csv',
+            },
+            status: 200,
+        };
     },
 
     // Aliases for Barcode, Product & Variant operations
