@@ -283,7 +283,7 @@ const GSTManagement = () => {
 
     // ── 4. Seed Standard Defaults (POST /api/v1/gst-rates/seed-defaults) ──
     const handleSeedDefaults = async () => {
-        if (!window.confirm('Populate standard statutory retail GST slabs (0%, 5%, 12%, 18%, 28%) via POST /api/v1/gst-rates/seed-defaults?')) {
+        if (!window.confirm('Populate standard statutory retail GST slabs (0%, 5%, 12%, 18%, 28%)?')) {
             return;
         }
         setActionLoading(true);
@@ -435,7 +435,7 @@ const GSTManagement = () => {
                 icon={<BsPercent />}
                 iconBg="linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)"
                 title="GST Rates & Slabs"
-                subtitle="GST tax slab definitions and HSN/SAC rate configurations (/api/v1/gst-rates)"
+                subtitle="GST tax slab definitions and HSN/SAC rate configurations"
                 actions={
                     <>
                         <button
@@ -935,7 +935,7 @@ const GSTManagement = () => {
                                                         fontWeight: 700,
                                                         cursor: 'pointer',
                                                     }}
-                                                    title="Click to toggle active status via PATCH /api/v1/gst-rates/{rate_id}"
+                                                    title="Click to toggle active status"
                                                 >
                                                     <span style={{ width: 6, height: 6, borderRadius: '50%', background: rate.status !== false ? '#10b981' : '#ef4444' }} />
                                                     {rate.status !== false ? 'Active' : 'Inactive'}
@@ -964,7 +964,7 @@ const GSTManagement = () => {
                                                         }}
                                                         onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
                                                         onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                        title="View full details (GET /api/v1/gst-rates/{rate_id})"
+                                                        title="View full details"
                                                     >
                                                         <BsEye size={13} />
                                                     </button>
@@ -988,7 +988,7 @@ const GSTManagement = () => {
                                                         }}
                                                         onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
                                                         onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                        title="Edit rate (PUT / PATCH /api/v1/gst-rates/{rate_id})"
+                                                        title="Edit GST rate"
                                                     >
                                                         <BsPencilFill size={11} />
                                                     </button>
@@ -1012,7 +1012,7 @@ const GSTManagement = () => {
                                                         }}
                                                         onMouseEnter={e => { e.currentTarget.style.background = '#fee2e2'; e.currentTarget.style.borderColor = '#fca5a5'; }}
                                                         onMouseLeave={e => { e.currentTarget.style.background = '#fff5f5'; e.currentTarget.style.borderColor = '#fee2e2'; }}
-                                                        title="Delete rate (DELETE /api/v1/gst-rates/{rate_id})"
+                                                        title="Delete GST rate"
                                                     >
                                                         <BsTrash size={12} />
                                                     </button>
@@ -1087,9 +1087,6 @@ const GSTManagement = () => {
                                     <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>
                                         {editingRate ? 'Edit GST Rate' : 'Create New GST Rate'}
                                     </h3>
-                                    <p style={{ fontSize: 11.5, color: '#64748b', margin: '2px 0 0 0' }}>
-                                        {editingRate ? 'PUT /api/v1/gst-rates/{rate_id}' : 'POST /api/v1/gst-rates'}
-                                    </p>
                                 </div>
                             </div>
                             <button
@@ -1352,7 +1349,7 @@ const GSTManagement = () => {
                                         Bulk Import HSN/SAC Rates
                                     </h3>
                                     <p style={{ fontSize: 11.5, color: '#64748b', margin: '2px 0 0 0' }}>
-                                        POST /api/v1/gst-rates/bulk-import (Import up to 500 items at once)
+                                        Import up to 500 items at once
                                     </p>
                                 </div>
                             </div>
@@ -1546,9 +1543,6 @@ const GSTManagement = () => {
                                     <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>
                                         HSN / SAC Code Lookup
                                     </h3>
-                                    <p style={{ fontSize: 11.5, color: '#64748b', margin: '2px 0 0 0' }}>
-                                        GET /api/v1/gst-rates/hsn/{'{hsn_code}'}
-                                    </p>
                                 </div>
                             </div>
                             <button type="button" onClick={() => setShowLookupModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}>
@@ -1694,9 +1688,6 @@ const GSTManagement = () => {
                                     <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>
                                         GST Rate Record
                                     </h3>
-                                    <p style={{ fontSize: 11.5, color: '#64748b', margin: '2px 0 0 0' }}>
-                                        GET /api/v1/gst-rates/{detailRate.id}
-                                    </p>
                                 </div>
                             </div>
                             <button type="button" onClick={() => setShowDetailModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}>
@@ -1849,9 +1840,6 @@ const GSTManagement = () => {
                                 <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>
                                     Delete GST Rate?
                                 </h3>
-                                <p style={{ fontSize: 11.5, color: '#64748b', margin: '2px 0 0 0' }}>
-                                    DELETE /api/v1/gst-rates/{deletingRate.id}
-                                </p>
                             </div>
                         </div>
 

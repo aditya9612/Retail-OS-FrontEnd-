@@ -77,8 +77,9 @@ export const CreditNotesPage = () => {
     const [minAmountFilter, setMinAmountFilter] = useState('');
     const [maxAmountFilter, setMaxAmountFilter] = useState('');
 
-    // ── State: Row Action Dropdown Menu ──────────────────────────────────────
+    // ── State: Row Action & Invoice Filter Dropdown Menus ────────────────────
     const [openActionMenuId, setOpenActionMenuId] = useState(null);
+    const [invoiceDropdownOpen, setInvoiceDropdownOpen] = useState(false);
 
     // ── State: WhatsApp Share Modal ──────────────────────────────────────────
     const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
@@ -319,16 +320,20 @@ export const CreditNotesPage = () => {
         setAppliedInvoiceFilter('');
     };
 
-    // ── Outside Click & Keydown to close action menu ─────────────────────────
+    // ── Outside Click & Keydown to close dropdown menus ──────────────────────
     useEffect(() => {
         const handleOutsideClick = (e) => {
             if (!e.target.closest('.action-dropdown-wrap')) {
                 setOpenActionMenuId(null);
             }
+            if (!e.target.closest('.invoice-filter-dropdown-wrap')) {
+                setInvoiceDropdownOpen(false);
+            }
         };
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
                 setOpenActionMenuId(null);
+                setInvoiceDropdownOpen(false);
             }
         };
         document.addEventListener('click', handleOutsideClick);
@@ -949,6 +954,21 @@ export const CreditNotesPage = () => {
         return `₹${num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     };
 
+    const formatDateOnly = (isoString) => {
+        if (!isoString) return '—';
+        try {
+            const date = new Date(isoString);
+            if (isNaN(date.getTime())) return String(isoString);
+            return date.toLocaleDateString('en-IN', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+            });
+        } catch (_) {
+            return isoString;
+        }
+    };
+
     const formatDate = (isoString) => {
         if (!isoString) return '—';
         try {
@@ -1069,7 +1089,7 @@ export const CreditNotesPage = () => {
             {/* =================================================================
                SEARCH & FILTERS + CREDIT NOTES TABLE (Matching Invoice Page)
                ================================================================= */}
-            <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+            <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, overflow: 'visible', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
                 {/* Search & Filters Toolbar */}
                 <div style={{ padding: '10px 16px', borderBottom: '1px solid #f3f4f6' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1138,27 +1158,137 @@ export const CreditNotesPage = () => {
 
                             {/* Dropdown Filters & Controls */}
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                                {/* Invoice Filter Dropdown */}
-                                <select
-                                    id="invoice-filter-select"
-                                    className="bgst-filter-select"
-                                    value={appliedInvoiceFilter}
-                                    onChange={(e) => {
-                                        const val = e.target.value;
-                                        setInvoiceFilter(val);
-                                        setAppliedInvoiceFilter(val);
-                                        setPage(1);
-                                        fetchCreditNotesData(val);
-                                    }}
-                                    style={{ minWidth: 150 }}
-                                >
-                                    <option value="">All Invoices</option>
-                                    {availableInvoices.map((inv) => (
-                                        <option key={inv.id} value={inv.id}>
-                                            {inv.invoice_number || `Invoice #${inv.id}`}
-                                        </option>
-                                    ))}
-                                </select>
+                                {/* Invoice Filter Dropdown (bounded downward menu) */}
+                                <div className="invoice-filter-dropdown-wrap" style={{ position: 'relative' }}>
+                                    <button
+                                        id="invoice-filter-select"
+                                        type="button"
+                                        className="bgst-filter-select"
+                                        aria-haspopup="listbox"
+                                        aria-expanded={invoiceDropdownOpen}
+                                        onClick={() => setInvoiceDropdownOpen((prev) => !prev)}
+                                        style={{
+                                            minWidth: 165,
+                                            maxWidth: 220,
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: 8,
+                                            textAlign: 'left',
+                                            borderColor: invoiceDropdownOpen ? '#4f46e5' : undefined,
+                                        }}
+                                    >
+                                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            {appliedInvoiceFilter
+                                                ? (invoicesMap[appliedInvoiceFilter]?.invoice_number ||
+                                                    availableInvoices.find((i) => String(i.id) === String(appliedInvoiceFilter))?.invoice_number ||
+                                                    `Invoice #${appliedInvoiceFilter}`)
+                                                : 'All Invoices'}
+                                        </span>
+                                        <svg
+                                            width="12"
+                                            height="12"
+                                            viewBox="0 0 12 12"
+                                            fill="none"
+                                            style={{
+                                                flexShrink: 0,
+                                                transform: invoiceDropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                                                transition: 'transform 0.15s ease',
+                                                color: '#64748b',
+                                            }}
+                                        >
+                                            <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                                        </svg>
+                                    </button>
+                                    {invoiceDropdownOpen && (
+                                        <div
+                                            role="listbox"
+                                            className="custom-scrollbar"
+                                            style={{
+                                                position: 'absolute',
+                                                top: 'calc(100% + 6px)',
+                                                left: 0,
+                                                minWidth: 210,
+                                                maxWidth: 260,
+                                                maxHeight: 240,
+                                                overflowY: 'auto',
+                                                background: '#ffffff',
+                                                border: '1px solid #cbd5e1',
+                                                borderRadius: 10,
+                                                boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.14), 0 4px 10px -2px rgba(15, 23, 42, 0.06)',
+                                                padding: 4,
+                                                zIndex: 60,
+                                            }}
+                                        >
+                                            <button
+                                                type="button"
+                                                role="option"
+                                                aria-selected={!appliedInvoiceFilter}
+                                                onClick={() => {
+                                                    setInvoiceFilter('');
+                                                    setAppliedInvoiceFilter('');
+                                                    setPage(1);
+                                                    setInvoiceDropdownOpen(false);
+                                                    fetchCreditNotesData('');
+                                                }}
+                                                style={{
+                                                    width: '100%',
+                                                    textAlign: 'left',
+                                                    padding: '7px 10px',
+                                                    borderRadius: 7,
+                                                    border: 'none',
+                                                    background: !appliedInvoiceFilter ? '#eef2ff' : 'transparent',
+                                                    color: !appliedInvoiceFilter ? '#4338ca' : '#334155',
+                                                    fontSize: 13,
+                                                    fontWeight: !appliedInvoiceFilter ? 700 : 500,
+                                                    cursor: 'pointer',
+                                                }}
+                                            >
+                                                All Invoices
+                                            </button>
+                                            {availableInvoices.map((inv) => {
+                                                const label = inv.invoice_number || `Invoice #${inv.id}`;
+                                                const isSelected = String(appliedInvoiceFilter) === String(inv.id);
+                                                return (
+                                                    <button
+                                                        key={inv.id}
+                                                        type="button"
+                                                        role="option"
+                                                        aria-selected={isSelected}
+                                                        title={label}
+                                                        onClick={() => {
+                                                            const val = String(inv.id);
+                                                            setInvoiceFilter(val);
+                                                            setAppliedInvoiceFilter(val);
+                                                            setPage(1);
+                                                            setInvoiceDropdownOpen(false);
+                                                            fetchCreditNotesData(val);
+                                                        }}
+                                                        style={{
+                                                            width: '100%',
+                                                            textAlign: 'left',
+                                                            padding: '7px 10px',
+                                                            borderRadius: 7,
+                                                            border: 'none',
+                                                            background: isSelected ? '#eef2ff' : 'transparent',
+                                                            color: isSelected ? '#4338ca' : '#334155',
+                                                            fontSize: 13,
+                                                            fontWeight: isSelected ? 700 : 500,
+                                                            cursor: 'pointer',
+                                                            overflow: 'hidden',
+                                                            textOverflow: 'ellipsis',
+                                                            whiteSpace: 'nowrap',
+                                                        }}
+                                                        onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
+                                                        onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
+                                                    >
+                                                        {label}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
 
                                 {/* Sort Selector */}
                                 <select
@@ -1341,7 +1471,7 @@ export const CreditNotesPage = () => {
                                 <th style={{ padding: '9px 14px' }}>Original Invoice</th>
                                 <th style={{ padding: '9px 14px' }}>Refund Ref</th>
                                 <th style={{ padding: '9px 14px' }}>Refund Amount</th>
-                                <th style={{ padding: '9px 14px' }}>Tax Breakdown</th>
+                                <th style={{ padding: '9px 14px' }}>GST</th>
                                 <th style={{ padding: '9px 14px' }}>Date Issued</th>
                                 <th style={{ padding: '9px 14px', textAlign: 'center' }}>Available Actions</th>
                             </tr>
@@ -1429,6 +1559,7 @@ export const CreditNotesPage = () => {
                                     const cgstNum = parseFloat(cn.cgst_amount) || 0;
                                     const sgstNum = parseFloat(cn.sgst_amount) || 0;
                                     const igstNum = parseFloat(cn.igst_amount) || 0;
+                                    const totalGst = Number(cn.gst_amount ?? cn.tax_amount ?? (cgstNum + sgstNum + igstNum));
                                     const isAdjusted = cn.status === 'adjusted';
 
                                     return (
@@ -1448,28 +1579,16 @@ export const CreditNotesPage = () => {
 
                                             {/* Credit Note Number */}
                                             <td style={{ padding: '9px 14px' }}>
-                                                <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                                    <span style={{ fontWeight: 700, color: '#4f46e5', letterSpacing: '-0.01em', fontSize: 13 }}>
-                                                        {cn.credit_note_no}
-                                                    </span>
-                                                    <span style={{ fontSize: 10, color: '#94a3b8' }}>
-                                                        ID: #{cn.id}
-                                                    </span>
-                                                </div>
+                                                <span style={{ fontWeight: 700, color: '#4f46e5', letterSpacing: '-0.01em', fontSize: 13 }}>
+                                                    {cn.credit_note_no}
+                                                </span>
                                             </td>
 
                                             {/* Original Invoice */}
                                             <td style={{ padding: '9px 14px' }}>
-                                                <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                                    <span style={{ fontWeight: 600, color: '#1e293b', fontSize: 13 }}>
-                                                        {linkedInvoice?.invoice_number ? linkedInvoice.invoice_number : `Invoice #${cn.invoice_id}`}
-                                                    </span>
-                                                    {linkedInvoice?.total_amount && (
-                                                        <span style={{ fontSize: 10, color: '#64748b' }}>
-                                                            Total: {formatCurrency(linkedInvoice.total_amount)}
-                                                        </span>
-                                                    )}
-                                                </div>
+                                                <span style={{ fontWeight: 600, color: '#1e293b', fontSize: 13 }}>
+                                                    {linkedInvoice?.invoice_number ? linkedInvoice.invoice_number : `Invoice #${cn.invoice_id}`}
+                                                </span>
                                             </td>
 
                                             {/* Refund Ref */}
@@ -1495,23 +1614,16 @@ export const CreditNotesPage = () => {
                                                 </span>
                                             </td>
 
-                                            {/* Tax Breakdown */}
+                                            {/* GST */}
                                             <td style={{ padding: '9px 14px' }}>
-                                                <div style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11, color: '#4b5563' }}>
-                                                    {igstNum > 0 ? (
-                                                        <span>IGST: <strong style={{ color: '#f59e0b' }}>{formatCurrency(igstNum)}</strong></span>
-                                                    ) : (
-                                                        <>
-                                                            <span>CGST: <strong style={{ color: '#0ea5e9' }}>{formatCurrency(cgstNum)}</strong></span>
-                                                            <span>SGST: <strong style={{ color: '#0ea5e9' }}>{formatCurrency(sgstNum)}</strong></span>
-                                                        </>
-                                                    )}
-                                                </div>
+                                                <span style={{ fontWeight: 600, color: '#0ea5e9', fontSize: 12 }}>
+                                                    {formatCurrency(totalGst)}
+                                                </span>
                                             </td>
 
                                             {/* Date Issued */}
                                             <td style={{ padding: '9px 14px', color: '#475569', fontSize: 12, whiteSpace: 'nowrap' }}>
-                                                {formatDate(cn.created_at)}
+                                                {formatDateOnly(cn.created_at)}
                                             </td>
 
                                             {/* Available Actions (Matching Invoice Page) */}

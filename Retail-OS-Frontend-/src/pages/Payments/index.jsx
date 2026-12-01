@@ -145,7 +145,6 @@ const Payments = () => {
     const [detailLoading, setDetailLoading] = useState(false);
 
     // Standard Actions & Quick Modals (Matching Invoices Page)
-    const [openActionMenuId, setOpenActionMenuId] = useState(null);
     const [showReceiptModal, setShowReceiptModal] = useState(false);
     const [receiptPayment, setReceiptPayment] = useState(null);
     const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
@@ -295,13 +294,6 @@ const Payments = () => {
             return () => clearTimeout(t);
         }
     }, [errorMsg]);
-
-    // Close action dropdown menu on outside click
-    useEffect(() => {
-        const handleOutsideClick = () => setOpenActionMenuId(null);
-        window.addEventListener('click', handleOutsideClick);
-        return () => window.removeEventListener('click', handleOutsideClick);
-    }, []);
 
     // ── Filtered Ledger Items ──
     const filteredPayments = useMemo(() => {
@@ -565,7 +557,7 @@ const Payments = () => {
                 payload: parsedPayload,
                 status: webhookForm.status,
             });
-            setSuccessMsg('Webhook processed successfully via POST /api/v1/payments/webhook!');
+            setSuccessMsg('Webhook processed successfully!');
             setShowWebhookModal(false);
             fetchWebhooks();
         } catch (err) {
@@ -665,7 +657,7 @@ const Payments = () => {
                 icon={<BsCreditCard2Front />}
                 iconBg="linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)"
                 title="Payment Processing & Records"
-                subtitle="Customer payment processing, split tenders, UPI QR and gateway records (/api/v1/payments)"
+                subtitle="Customer payment processing, split tenders, UPI QR and gateway records"
                 actions={
                     <>
                         <button
@@ -1120,8 +1112,8 @@ const Payments = () => {
                                         style={{ minWidth: 155 }}
                                         title="Switch between active payments ledger and archived payment history"
                                     >
-                                        <option value="live">Live Ledger (GET /)</option>
-                                        <option value="history">History (GET /history)</option>
+                                        <option value="live">Live Ledger</option>
+                                        <option value="history">History</option>
                                     </select>
 
                                     {(ledgerSearch || ledgerMethodFilter !== 'all' || ledgerStatusFilter !== 'all' || ledgerMode !== 'live') && (
@@ -1317,102 +1309,6 @@ const Payments = () => {
                                                             >
                                                                 <BsWhatsapp size={13} />
                                                             </button>
-
-                                                            {/* 4. More Actions Menu (Three Dots) */}
-                                                            <div style={{ position: 'relative', display: 'inline-block' }}>
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        setOpenActionMenuId(openActionMenuId === p.id ? null : p.id);
-                                                                    }}
-                                                                    style={{
-                                                                        width: 28,
-                                                                        height: 28,
-                                                                        borderRadius: 6,
-                                                                        border: '1px solid #e5e7eb',
-                                                                        background: openActionMenuId === p.id ? '#f1f5f9' : '#ffffff',
-                                                                        color: '#475569',
-                                                                        cursor: 'pointer',
-                                                                        display: 'inline-flex',
-                                                                        alignItems: 'center',
-                                                                        justifyContent: 'center',
-                                                                        transition: 'all 0.15s ease',
-                                                                    }}
-                                                                    onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                                    onMouseLeave={e => { e.currentTarget.style.background = openActionMenuId === p.id ? '#f1f5f9' : '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                                    title="More Actions"
-                                                                >
-                                                                    <BsThreeDotsVertical size={13} />
-                                                                </button>
-
-                                                                {openActionMenuId === p.id && (
-                                                                    <div
-                                                                        style={{
-                                                                            position: 'absolute',
-                                                                            right: 0,
-                                                                            top: '100%',
-                                                                            marginTop: 4,
-                                                                            width: 175,
-                                                                            background: '#ffffff',
-                                                                            border: '1px solid #e2e8f0',
-                                                                            borderRadius: 8,
-                                                                            boxShadow: '0 10px 25px rgba(0,0,0,0.12)',
-                                                                            zIndex: 50,
-                                                                            padding: '4px 0',
-                                                                            textAlign: 'left',
-                                                                        }}
-                                                                        onClick={e => e.stopPropagation()}
-                                                                    >
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => {
-                                                                                navigator.clipboard.writeText(String(p.id));
-                                                                                setSuccessMsg(`Copied Payment ID #${p.id} to clipboard`);
-                                                                                setOpenActionMenuId(null);
-                                                                            }}
-                                                                            style={{ width: '100%', padding: '7px 12px', border: 'none', background: 'none', fontSize: 12, textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, color: '#334155' }}
-                                                                            onMouseEnter={e => e.currentTarget.style.background = '#f8fafc'}
-                                                                            onMouseLeave={e => e.currentTarget.style.background = 'none'}
-                                                                        >
-                                                                            <BsCopy size={11} /> Copy Payment ID
-                                                                        </button>
-                                                                        {p.transaction_id && (
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => {
-                                                                                    navigator.clipboard.writeText(String(p.transaction_id));
-                                                                                    setSuccessMsg(`Copied Transaction ID ${p.transaction_id}`);
-                                                                                    setOpenActionMenuId(null);
-                                                                                }}
-                                                                                style={{ width: '100%', padding: '7px 12px', border: 'none', background: 'none', fontSize: 12, textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, color: '#334155' }}
-                                                                                onMouseEnter={e => e.currentTarget.style.background = '#f8fafc'}
-                                                                                onMouseLeave={e => e.currentTarget.style.background = 'none'}
-                                                                            >
-                                                                                <BsCopy size={11} /> Copy Txn ID
-                                                                            </button>
-                                                                        )}
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => {
-                                                                                setVerifyingPayment(p);
-                                                                                setVerifyForm({
-                                                                                    transaction_id: p.transaction_id || `TXN-${Date.now().toString().slice(-6)}`,
-                                                                                    status: 'completed',
-                                                                                    gateway_response: 'Verified via action menu',
-                                                                                });
-                                                                                setShowVerifyModal(true);
-                                                                                setOpenActionMenuId(null);
-                                                                            }}
-                                                                            style={{ width: '100%', padding: '7px 12px', border: 'none', background: 'none', fontSize: 12, textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, color: '#059669' }}
-                                                                            onMouseEnter={e => e.currentTarget.style.background = '#f8fafc'}
-                                                                            onMouseLeave={e => e.currentTarget.style.background = 'none'}
-                                                                        >
-                                                                            <BsShieldCheck size={11} /> Verify / Sync Status
-                                                                        </button>
-                                                                    </div>
-                                                                )}
-                                                            </div>
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -1447,7 +1343,7 @@ const Payments = () => {
                     <div style={{ padding: '14px 18px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
                         <div>
                             <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#0f172a' }}>Split Tender Transactions</h3>
-                            <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0 0' }}>Multiple payment methods across a single transaction (POST & GET /api/v1/payments/payment-splits)</p>
+                            <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0 0' }}>Multiple payment methods across a single transaction</p>
                         </div>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1526,7 +1422,7 @@ const Payments = () => {
                                                     }}
                                                     onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
                                                     onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    title="View Payment Split (GET /api/v1/payments/payment-splits/{split_id})"
+                                                    title="View Payment Split"
                                                 >
                                                     <BsEye size={13} />
                                                 </button>
@@ -1553,7 +1449,6 @@ const Payments = () => {
                             </div>
                             <div>
                                 <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>Generate Dynamic UPI QR Code</h3>
-                                <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0 0' }}>GET /api/v1/payments/qr/{'{order_id}'}</p>
                             </div>
                         </div>
 
@@ -1695,7 +1590,7 @@ const Payments = () => {
                     <div style={{ padding: '14px 18px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                         <div>
                             <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#0f172a' }}>Integrated EDC Terminals & Gateways</h3>
-                            <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0 0' }}>Manage merchant keys, EDC devices, and live endpoints (/api/v1/payments/payment-gateways)</p>
+                            <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0 0' }}>Manage merchant keys, EDC devices, and payment gateways</p>
                         </div>
                         <button type="button" onClick={fetchGateways} style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid #e2e8f0', background: '#ffffff', color: '#475569', cursor: 'pointer', fontSize: 12.5 }}>
                             <BsArrowClockwise />
@@ -1749,7 +1644,7 @@ const Payments = () => {
                                                         type="button"
                                                         onClick={() => handleEditGateway(g)}
                                                         style={{ width: 28, height: 28, borderRadius: 6, border: '1px solid #e5e7eb', background: '#ffffff', color: '#2563eb', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-                                                        title="Update Gateway (GET & PUT /api/v1/payments/payment-gateways/{gateway_id})"
+                                                        title="Update Gateway"
                                                     >
                                                         <BsPencilFill size={11} />
                                                     </button>
@@ -1757,7 +1652,7 @@ const Payments = () => {
                                                         type="button"
                                                         onClick={() => setDeletingGateway(g)}
                                                         style={{ width: 28, height: 28, borderRadius: 6, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-                                                        title="Delete Gateway (DELETE /api/v1/payments/payment-gateways/{gateway_id})"
+                                                        title="Delete Gateway"
                                                     >
                                                         <BsTrash size={11} />
                                                     </button>
@@ -1780,7 +1675,7 @@ const Payments = () => {
                     <div style={{ padding: '14px 18px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
                         <div>
                             <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#0f172a' }}>End-of-Day Drawer & Gateway Settlements</h3>
-                            <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0 0' }}>Daily batch closing, cash floats, and gateway reconciliation logs (/api/v1/payments/settlements)</p>
+                            <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0 0' }}>Daily batch closing, cash floats, and gateway reconciliation logs</p>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                             <select
@@ -1856,7 +1751,7 @@ const Payments = () => {
                                                     }}
                                                     onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
                                                     onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    title="View Settlement Batch (GET /api/v1/payments/settlements/{settlement_id})"
+                                                    title="View Settlement Batch"
                                                 >
                                                     <BsEye size={13} />
                                                 </button>
@@ -1878,7 +1773,7 @@ const Payments = () => {
                     <div style={{ padding: '14px 18px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
                         <div>
                             <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#0f172a' }}>Payment Gateway Webhook Logs</h3>
-                            <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0 0' }}>Audit callbacks and server-to-server notifications (/api/v1/payments/webhooks)</p>
+                            <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0 0' }}>Audit callbacks and server-to-server notifications</p>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                             <select
@@ -1955,7 +1850,7 @@ const Payments = () => {
                                                     }}
                                                     onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
                                                     onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    title="View Webhook Log Payload (GET /api/v1/payments/webhooks/{log_id})"
+                                                    title="View Webhook Log Payload"
                                                 >
                                                     <BsEye size={13} />
                                                 </button>
@@ -2053,7 +1948,6 @@ const Payments = () => {
                         <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                             <div>
                                 <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Payment Record #{selectedPayment.id}</h3>
-                                <p style={{ fontSize: 11.5, color: '#64748b', margin: '2px 0 0 0' }}>GET /api/v1/payments/{selectedPayment.id}</p>
                             </div>
                             <button type="button" onClick={() => setShowPaymentDetailModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
@@ -2107,7 +2001,6 @@ const Payments = () => {
                         <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                             <div>
                                 <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Verify Payment #{verifyingPayment.id}</h3>
-                                <p style={{ fontSize: 11.5, color: '#64748b', margin: '2px 0 0 0' }}>POST /api/v1/payments/{verifyingPayment.id}/verify</p>
                             </div>
                             <button type="button" onClick={() => setShowVerifyModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
@@ -2461,10 +2354,10 @@ const Payments = () => {
 
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
                                 <button type="button" onClick={() => setShowWebhookModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600 }}>Cancel</button>
-                                <button type="button" onClick={handleProcessWebhook} disabled={actionLoading} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #7c3aed', background: '#f5f3ff', color: '#7c3aed', fontSize: 12.5, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }} title="POST /api/v1/payments/webhook">
+                                <button type="button" onClick={handleProcessWebhook} disabled={actionLoading} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #7c3aed', background: '#f5f3ff', color: '#7c3aed', fontSize: 12.5, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }}>
                                     {actionLoading ? 'Processing...' : 'Process Webhook'}
                                 </button>
-                                <button type="submit" disabled={actionLoading} style={{ padding: '8px 20px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#ffffff', fontSize: 12.5, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }} title="POST /api/v1/payments/webhooks">
+                                <button type="submit" disabled={actionLoading} style={{ padding: '8px 20px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#ffffff', fontSize: 12.5, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }}>
                                     {actionLoading ? 'Submitting...' : 'Log Webhook'}
                                 </button>
                             </div>
@@ -2482,7 +2375,6 @@ const Payments = () => {
                         <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                             <div>
                                 <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Payment Split #{selectedSplit.id}</h3>
-                                <p style={{ fontSize: 11.5, color: '#64748b', margin: '2px 0 0 0' }}>GET /api/v1/payments/payment-splits/{selectedSplit.id}</p>
                             </div>
                             <button type="button" onClick={() => setShowSplitDetailModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
@@ -2525,7 +2417,6 @@ const Payments = () => {
                         <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                             <div>
                                 <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Settlement Batch #{selectedSettlement.id}</h3>
-                                <p style={{ fontSize: 11.5, color: '#64748b', margin: '2px 0 0 0' }}>GET /api/v1/payments/settlements/{selectedSettlement.id}</p>
                             </div>
                             <button type="button" onClick={() => setShowSettlementDetailModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
@@ -2572,7 +2463,6 @@ const Payments = () => {
                         <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                             <div>
                                 <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Webhook Event #{selectedWebhook.id}</h3>
-                                <p style={{ fontSize: 11.5, color: '#64748b', margin: '2px 0 0 0' }}>GET /api/v1/payments/webhooks/{selectedWebhook.id}</p>
                             </div>
                             <button type="button" onClick={() => setShowWebhookDetailModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>

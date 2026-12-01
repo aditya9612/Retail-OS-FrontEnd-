@@ -203,6 +203,7 @@ const BillingManagement = () => {
     // ── Table Row Action Dropdown & Store Filter Dropdown State ───────────
     const [openActionMenuId, setOpenActionMenuId] = useState(null);
     const [storeDropdownOpen, setStoreDropdownOpen] = useState(false);
+    const [activeModalDropdown, setActiveModalDropdown] = useState(null);
 
     // Close dropdown menus on outside click or escape
     useEffect(() => {
@@ -213,11 +214,15 @@ const BillingManagement = () => {
             if (!e.target.closest('.store-filter-dropdown-wrap')) {
                 setStoreDropdownOpen(false);
             }
+            if (!e.target.closest('.modal-custom-dropdown-wrap')) {
+                setActiveModalDropdown(null);
+            }
         };
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
                 setOpenActionMenuId(null);
                 setStoreDropdownOpen(false);
+                setActiveModalDropdown(null);
             }
         };
         document.addEventListener('click', handleOutsideClick);
@@ -2419,7 +2424,12 @@ const BillingManagement = () => {
                     }}
                 >
                     <div
-                        onClick={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            if (!e.target.closest('.modal-custom-dropdown-wrap')) {
+                                setActiveModalDropdown(null);
+                            }
+                        }}
                         style={{
                             background: '#fff',
                             borderRadius: 16,
@@ -2474,25 +2484,104 @@ const BillingManagement = () => {
                             )}
 
                             {/* Section 1: Store & Customer Details */}
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
-                                {/* Store Selector */}
-                                <div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 14 }}>
+                                {/* Store Selector (Custom bounded dropdown) */}
+                                <div className="modal-custom-dropdown-wrap" style={{ position: 'relative' }}>
                                     <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4 }}>
-                                        Store ID *
+                                        Store *
                                     </label>
                                     {availableStores.length > 0 ? (
-                                        <select
-                                            id="modal-store-select"
-                                            value={newInvoiceData.store_id}
-                                            onChange={(e) => setNewInvoiceData({ ...newInvoiceData, store_id: Number(e.target.value) })}
-                                            style={{ width: '100%', padding: '8px 12px', fontSize: 13, borderRadius: 8, border: '1px solid #cbd5e1' }}
-                                        >
-                                            {availableStores.map(st => (
-                                                <option key={st.id} value={st.id}>
-                                                    Store #{st.id} - {st.name || st.store_name || 'Retail Outlet'}
-                                                </option>
-                                            ))}
-                                        </select>
+                                        <>
+                                            <button
+                                                id="modal-store-select"
+                                                type="button"
+                                                aria-haspopup="listbox"
+                                                aria-expanded={activeModalDropdown === 'store'}
+                                                onClick={() => setActiveModalDropdown(prev => prev === 'store' ? null : 'store')}
+                                                style={{
+                                                    width: '100%',
+                                                    padding: '8px 12px',
+                                                    fontSize: 13,
+                                                    borderRadius: 8,
+                                                    border: `1px solid ${activeModalDropdown === 'store' ? '#4f46e5' : '#cbd5e1'}`,
+                                                    background: '#ffffff',
+                                                    color: '#0f172a',
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'space-between',
+                                                    gap: 8,
+                                                    cursor: 'pointer',
+                                                    textAlign: 'left',
+                                                    boxSizing: 'border-box',
+                                                }}
+                                            >
+                                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                    {(() => {
+                                                        const sel = availableStores.find(st => Number(st.id) === Number(newInvoiceData.store_id));
+                                                        return sel ? (sel.name || sel.store_name || sel.title || `Store #${sel.id}`) : `Store #${newInvoiceData.store_id}`;
+                                                    })()}
+                                                </span>
+                                                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0, color: '#64748b', transform: activeModalDropdown === 'store' ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }}>
+                                                    <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                                                </svg>
+                                            </button>
+                                            {activeModalDropdown === 'store' && (
+                                                <div
+                                                    role="listbox"
+                                                    className="custom-scrollbar"
+                                                    style={{
+                                                        position: 'absolute',
+                                                        top: 'calc(100% + 4px)',
+                                                        left: 0,
+                                                        right: 0,
+                                                        maxHeight: 200,
+                                                        overflowY: 'auto',
+                                                        background: '#ffffff',
+                                                        border: '1px solid #cbd5e1',
+                                                        borderRadius: 8,
+                                                        boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.16)',
+                                                        padding: 4,
+                                                        zIndex: 80,
+                                                    }}
+                                                >
+                                                    {availableStores.map(st => {
+                                                        const label = st.name || st.store_name || st.title || `Store #${st.id}`;
+                                                        const isSelected = Number(newInvoiceData.store_id) === Number(st.id);
+                                                        return (
+                                                            <button
+                                                                key={st.id}
+                                                                type="button"
+                                                                role="option"
+                                                                aria-selected={isSelected}
+                                                                onClick={() => {
+                                                                    setNewInvoiceData({ ...newInvoiceData, store_id: Number(st.id) });
+                                                                    setActiveModalDropdown(null);
+                                                                }}
+                                                                style={{
+                                                                    width: '100%',
+                                                                    textAlign: 'left',
+                                                                    padding: '7px 10px',
+                                                                    borderRadius: 6,
+                                                                    border: 'none',
+                                                                    background: isSelected ? '#eef2ff' : 'transparent',
+                                                                    color: isSelected ? '#4338ca' : '#334155',
+                                                                    fontSize: 13,
+                                                                    fontWeight: isSelected ? 700 : 500,
+                                                                    cursor: 'pointer',
+                                                                    overflow: 'hidden',
+                                                                    textOverflow: 'ellipsis',
+                                                                    whiteSpace: 'nowrap',
+                                                                }}
+                                                                onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
+                                                                onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
+                                                            >
+                                                                {label}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
+                                        </>
                                     ) : (
                                         <input
                                             id="modal-store-input"
@@ -2507,25 +2596,129 @@ const BillingManagement = () => {
                                     )}
                                 </div>
 
-                                {/* Customer Selector */}
-                                <div>
+                                {/* Customer Selector (Custom bounded dropdown) */}
+                                <div className="modal-custom-dropdown-wrap" style={{ position: 'relative' }}>
                                     <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4 }}>
                                         Customer (Optional)
                                     </label>
                                     {availableCustomers.length > 0 ? (
-                                        <select
-                                            id="modal-customer-select"
-                                            value={newInvoiceData.customer_id ?? ''}
-                                            onChange={(e) => setNewInvoiceData({ ...newInvoiceData, customer_id: e.target.value ? Number(e.target.value) : null })}
-                                            style={{ width: '100%', padding: '8px 12px', fontSize: 13, borderRadius: 8, border: '1px solid #cbd5e1' }}
-                                        >
-                                            <option value="">Walk-in Customer (None)</option>
-                                            {availableCustomers.map(c => (
-                                                <option key={c.id} value={c.id}>
-                                                    {c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || `Customer #${c.id}`} {c.phone ? `(${c.phone})` : ''}
-                                                </option>
-                                            ))}
-                                        </select>
+                                        <>
+                                            <button
+                                                id="modal-customer-select"
+                                                type="button"
+                                                aria-haspopup="listbox"
+                                                aria-expanded={activeModalDropdown === 'customer'}
+                                                onClick={() => setActiveModalDropdown(prev => prev === 'customer' ? null : 'customer')}
+                                                style={{
+                                                    width: '100%',
+                                                    padding: '8px 12px',
+                                                    fontSize: 13,
+                                                    borderRadius: 8,
+                                                    border: `1px solid ${activeModalDropdown === 'customer' ? '#4f46e5' : '#cbd5e1'}`,
+                                                    background: '#ffffff',
+                                                    color: '#0f172a',
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'space-between',
+                                                    gap: 8,
+                                                    cursor: 'pointer',
+                                                    textAlign: 'left',
+                                                    boxSizing: 'border-box',
+                                                }}
+                                            >
+                                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                    {(() => {
+                                                        if (!newInvoiceData.customer_id) return 'Walk-in Customer (None)';
+                                                        const c = availableCustomers.find(x => Number(x.id) === Number(newInvoiceData.customer_id));
+                                                        if (!c) return `Customer #${newInvoiceData.customer_id}`;
+                                                        const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || `Customer #${c.id}`;
+                                                        return `${nm}${c.phone ? ` (${c.phone})` : ''}`;
+                                                    })()}
+                                                </span>
+                                                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0, color: '#64748b', transform: activeModalDropdown === 'customer' ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }}>
+                                                    <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                                                </svg>
+                                            </button>
+                                            {activeModalDropdown === 'customer' && (
+                                                <div
+                                                    role="listbox"
+                                                    className="custom-scrollbar"
+                                                    style={{
+                                                        position: 'absolute',
+                                                        top: 'calc(100% + 4px)',
+                                                        left: 0,
+                                                        right: 0,
+                                                        maxHeight: 200,
+                                                        overflowY: 'auto',
+                                                        background: '#ffffff',
+                                                        border: '1px solid #cbd5e1',
+                                                        borderRadius: 8,
+                                                        boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.16)',
+                                                        padding: 4,
+                                                        zIndex: 80,
+                                                    }}
+                                                >
+                                                    <button
+                                                        type="button"
+                                                        role="option"
+                                                        aria-selected={!newInvoiceData.customer_id}
+                                                        onClick={() => {
+                                                            setNewInvoiceData({ ...newInvoiceData, customer_id: null });
+                                                            setActiveModalDropdown(null);
+                                                        }}
+                                                        style={{
+                                                            width: '100%',
+                                                            textAlign: 'left',
+                                                            padding: '7px 10px',
+                                                            borderRadius: 6,
+                                                            border: 'none',
+                                                            background: !newInvoiceData.customer_id ? '#eef2ff' : 'transparent',
+                                                            color: !newInvoiceData.customer_id ? '#4338ca' : '#334155',
+                                                            fontSize: 13,
+                                                            fontWeight: !newInvoiceData.customer_id ? 700 : 500,
+                                                            cursor: 'pointer',
+                                                        }}
+                                                    >
+                                                        Walk-in Customer (None)
+                                                    </button>
+                                                    {availableCustomers.map(c => {
+                                                        const label = `${c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || `Customer #${c.id}`}${c.phone ? ` (${c.phone})` : ''}`;
+                                                        const isSelected = Number(newInvoiceData.customer_id) === Number(c.id);
+                                                        return (
+                                                            <button
+                                                                key={c.id}
+                                                                type="button"
+                                                                role="option"
+                                                                aria-selected={isSelected}
+                                                                onClick={() => {
+                                                                    setNewInvoiceData({ ...newInvoiceData, customer_id: Number(c.id) });
+                                                                    setActiveModalDropdown(null);
+                                                                }}
+                                                                style={{
+                                                                    width: '100%',
+                                                                    textAlign: 'left',
+                                                                    padding: '7px 10px',
+                                                                    borderRadius: 6,
+                                                                    border: 'none',
+                                                                    background: isSelected ? '#eef2ff' : 'transparent',
+                                                                    color: isSelected ? '#4338ca' : '#334155',
+                                                                    fontSize: 13,
+                                                                    fontWeight: isSelected ? 700 : 500,
+                                                                    cursor: 'pointer',
+                                                                    overflow: 'hidden',
+                                                                    textOverflow: 'ellipsis',
+                                                                    whiteSpace: 'nowrap',
+                                                                }}
+                                                                onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
+                                                                onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
+                                                            >
+                                                                {label}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
+                                        </>
                                     ) : (
                                         <input
                                             id="modal-customer-input"
@@ -2537,22 +2730,6 @@ const BillingManagement = () => {
                                             style={{ width: '100%', padding: '8px 12px', fontSize: 13, borderRadius: 8, border: '1px solid #cbd5e1' }}
                                         />
                                     )}
-                                </div>
-
-                                {/* Same State Toggle (Intra-state vs Inter-state) */}
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4 }}>
-                                        Tax Jurisdiction
-                                    </label>
-                                    <select
-                                        id="modal-same-state-select"
-                                        value={newInvoiceData.same_state ? 'true' : 'false'}
-                                        onChange={(e) => setNewInvoiceData({ ...newInvoiceData, same_state: e.target.value === 'true' })}
-                                        style={{ width: '100%', padding: '8px 12px', fontSize: 13, borderRadius: 8, border: '1px solid #cbd5e1' }}
-                                    >
-                                        <option value="true">Intra-State (CGST + SGST)</option>
-                                        <option value="false">Inter-State (IGST)</option>
-                                    </select>
                                 </div>
                             </div>
 
@@ -2617,9 +2794,9 @@ const BillingManagement = () => {
                                 </div>
 
                                 <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 80px 100px 90px 110px 32px', gap: 8, padding: '4px 8px', fontSize: 11, fontWeight: 600, color: '#64748b' }}>
-                                    <span>Product (ID) *</span>
+                                    <span>Product *</span>
                                     <span>Quantity *</span>
-                                    <span>Unit Price (₹) *</span>
+                                    <span>Unit Price (₹)</span>
                                     <span>Discount (₹)</span>
                                     <span>Line Total (₹)</span>
                                     <span></span>
@@ -2631,6 +2808,8 @@ const BillingManagement = () => {
                                         const taxable = Math.max(0, (Number(item.quantity || 1) * Number(item.unit_price || 0)) - Number(item.discount || 0));
                                         const lineGst = (taxable * rate) / 100;
                                         const lineTotal = taxable + lineGst;
+                                        const productDropdownKey = `product-${itIdx}`;
+                                        const selectedProd = availableProducts.find(x => Number(x.id) === Number(item.product_id));
                                         return (
                                             <div
                                                 key={itIdx}
@@ -2645,31 +2824,104 @@ const BillingManagement = () => {
                                                     border: '1px solid #e2e8f0',
                                                 }}
                                             >
-                                                {/* Product ID / Selector */}
+                                                {/* Product Selector (Custom bounded dropdown) */}
                                                 {availableProducts.length > 0 ? (
-                                                    <select
-                                                        value={item.product_id}
-                                                        onChange={(e) => {
-                                                            const pId = Number(e.target.value);
-                                                            const p = availableProducts.find(x => x.id === pId);
-                                                            const updated = [...newInvoiceData.items];
-                                                            updated[itIdx].product_id = pId;
-                                                            if (p && (p.price != null || p.selling_price != null)) {
-                                                                updated[itIdx].unit_price = Number(p.price || p.selling_price || 0);
-                                                            }
-                                                            updateItemsAndAutoSyncPayments(updated);
-                                                        }}
-                                                        style={{ fontSize: 12, padding: '6px 8px', borderRadius: 4, border: '1px solid #cbd5e1' }}
-                                                    >
-                                                        {!availableProducts.some(p => p.id === item.product_id) && (
-                                                            <option value={item.product_id}>Product #{item.product_id}</option>
+                                                    <div className="modal-custom-dropdown-wrap" style={{ position: 'relative', minWidth: 0 }}>
+                                                        <button
+                                                            type="button"
+                                                            aria-haspopup="listbox"
+                                                            aria-expanded={activeModalDropdown === productDropdownKey}
+                                                            onClick={() => setActiveModalDropdown(prev => prev === productDropdownKey ? null : productDropdownKey)}
+                                                            style={{
+                                                                width: '100%',
+                                                                fontSize: 12,
+                                                                padding: '6px 8px',
+                                                                borderRadius: 6,
+                                                                border: `1px solid ${activeModalDropdown === productDropdownKey ? '#4f46e5' : '#cbd5e1'}`,
+                                                                background: '#ffffff',
+                                                                color: '#0f172a',
+                                                                display: 'flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'space-between',
+                                                                gap: 6,
+                                                                cursor: 'pointer',
+                                                                textAlign: 'left',
+                                                                boxSizing: 'border-box',
+                                                            }}
+                                                        >
+                                                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                                {selectedProd
+                                                                    ? `${selectedProd.name} (₹${selectedProd.price || selectedProd.selling_price || 0})`
+                                                                    : `Product #${item.product_id}`}
+                                                            </span>
+                                                            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0, color: '#64748b', transform: activeModalDropdown === productDropdownKey ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }}>
+                                                                <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                                                            </svg>
+                                                        </button>
+                                                        {activeModalDropdown === productDropdownKey && (
+                                                            <div
+                                                                role="listbox"
+                                                                className="custom-scrollbar"
+                                                                style={{
+                                                                    position: 'absolute',
+                                                                    top: 'calc(100% + 4px)',
+                                                                    left: 0,
+                                                                    minWidth: 260,
+                                                                    maxWidth: 340,
+                                                                    maxHeight: 200,
+                                                                    overflowY: 'auto',
+                                                                    background: '#ffffff',
+                                                                    border: '1px solid #cbd5e1',
+                                                                    borderRadius: 8,
+                                                                    boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.16)',
+                                                                    padding: 4,
+                                                                    zIndex: 80,
+                                                                }}
+                                                            >
+                                                                {availableProducts.map(p => {
+                                                                    const isSelected = Number(item.product_id) === Number(p.id);
+                                                                    const pLabel = `${p.name} (₹${p.price || p.selling_price || 0})`;
+                                                                    return (
+                                                                        <button
+                                                                            key={p.id}
+                                                                            type="button"
+                                                                            role="option"
+                                                                            aria-selected={isSelected}
+                                                                            title={pLabel}
+                                                                            onClick={() => {
+                                                                                const updated = [...newInvoiceData.items];
+                                                                                updated[itIdx].product_id = Number(p.id);
+                                                                                if (p.price != null || p.selling_price != null) {
+                                                                                    updated[itIdx].unit_price = Number(p.price || p.selling_price || 0);
+                                                                                }
+                                                                                updateItemsAndAutoSyncPayments(updated);
+                                                                                setActiveModalDropdown(null);
+                                                                            }}
+                                                                            style={{
+                                                                                width: '100%',
+                                                                                textAlign: 'left',
+                                                                                padding: '6px 9px',
+                                                                                borderRadius: 6,
+                                                                                border: 'none',
+                                                                                background: isSelected ? '#eef2ff' : 'transparent',
+                                                                                color: isSelected ? '#4338ca' : '#334155',
+                                                                                fontSize: 12,
+                                                                                fontWeight: isSelected ? 700 : 500,
+                                                                                cursor: 'pointer',
+                                                                                overflow: 'hidden',
+                                                                                textOverflow: 'ellipsis',
+                                                                                whiteSpace: 'nowrap',
+                                                                            }}
+                                                                            onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
+                                                                            onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
+                                                                        >
+                                                                            {pLabel}
+                                                                        </button>
+                                                                    );
+                                                                })}
+                                                            </div>
                                                         )}
-                                                        {availableProducts.map(p => (
-                                                            <option key={p.id} value={p.id}>
-                                                                #{p.id} - {p.name} (₹{p.price || p.selling_price || 0})
-                                                            </option>
-                                                        ))}
-                                                    </select>
+                                                    </div>
                                                 ) : (
                                                     <input
                                                         type="number"
@@ -2698,23 +2950,27 @@ const BillingManagement = () => {
                                                         updateItemsAndAutoSyncPayments(updated);
                                                     }}
                                                     placeholder="Qty"
-                                                    style={{ fontSize: 12, padding: '6px 8px', borderRadius: 4, border: '1px solid #cbd5e1' }}
+                                                    style={{ fontSize: 12, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }}
                                                 />
 
-                                                {/* Unit Price */}
+                                                {/* Fixed Unit Price (Read-only, no up/down spinners) */}
                                                 <input
-                                                    type="number"
-                                                    min="0"
-                                                    step="0.01"
-                                                    required
-                                                    value={item.unit_price}
-                                                    onChange={(e) => {
-                                                        const updated = [...newInvoiceData.items];
-                                                        updated[itIdx].unit_price = Math.max(0, Number(e.target.value));
-                                                        updateItemsAndAutoSyncPayments(updated);
+                                                    type="text"
+                                                    readOnly
+                                                    tabIndex={-1}
+                                                    aria-label="Unit Price"
+                                                    value={`₹${Number(item.unit_price || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                                    style={{
+                                                        fontSize: 12,
+                                                        fontWeight: 600,
+                                                        padding: '6px 8px',
+                                                        borderRadius: 6,
+                                                        border: '1px solid #e2e8f0',
+                                                        background: '#f8fafc',
+                                                        color: '#334155',
+                                                        cursor: 'default',
+                                                        outline: 'none',
                                                     }}
-                                                    placeholder="Unit Price"
-                                                    style={{ fontSize: 12, padding: '6px 8px', borderRadius: 4, border: '1px solid #cbd5e1' }}
                                                 />
 
                                                 {/* Discount */}
@@ -2851,23 +3107,106 @@ const BillingManagement = () => {
                                                 border: '1px solid #e2e8f0',
                                             }}
                                         >
-                                            <select
-                                                value={pay.payment_mode}
-                                                onChange={(e) => {
-                                                    const updated = [...newInvoiceData.payments];
-                                                    updated[pIdx].payment_mode = e.target.value;
-                                                    setNewInvoiceData({ ...newInvoiceData, payments: updated });
-                                                }}
-                                                style={{ fontSize: 12, padding: '7px 10px', borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                            >
-                                                <option value="cash">Cash</option>
-                                                <option value="upi">UPI</option>
-                                                <option value="card">Card</option>
-                                                <option value="credit_card">Credit Card</option>
-                                                <option value="debit_card">Debit Card</option>
-                                                <option value="wallet">Wallet</option>
-                                                <option value="qr">QR Code</option>
-                                            </select>
+                                            {(() => {
+                                                const paymentModes = [
+                                                    { value: 'cash', label: 'Cash' },
+                                                    { value: 'upi', label: 'UPI' },
+                                                    { value: 'card', label: 'Card' },
+                                                    { value: 'credit_card', label: 'Credit Card' },
+                                                    { value: 'debit_card', label: 'Debit Card' },
+                                                    { value: 'wallet', label: 'Wallet' },
+                                                    { value: 'qr', label: 'QR Code' },
+                                                ];
+                                                const paymentDropdownKey = `payment-${pIdx}`;
+                                                const currentModeLabel = paymentModes.find(m => m.value === pay.payment_mode)?.label || pay.payment_mode;
+                                                return (
+                                                    <div className="modal-custom-dropdown-wrap" style={{ position: 'relative' }}>
+                                                        <button
+                                                            type="button"
+                                                            aria-haspopup="listbox"
+                                                            aria-expanded={activeModalDropdown === paymentDropdownKey}
+                                                            onClick={() => setActiveModalDropdown(prev => prev === paymentDropdownKey ? null : paymentDropdownKey)}
+                                                            style={{
+                                                                width: '100%',
+                                                                fontSize: 12,
+                                                                padding: '7px 10px',
+                                                                borderRadius: 6,
+                                                                border: `1px solid ${activeModalDropdown === paymentDropdownKey ? '#4f46e5' : '#cbd5e1'}`,
+                                                                background: '#ffffff',
+                                                                color: '#0f172a',
+                                                                display: 'flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'space-between',
+                                                                gap: 6,
+                                                                cursor: 'pointer',
+                                                                textAlign: 'left',
+                                                                boxSizing: 'border-box',
+                                                            }}
+                                                        >
+                                                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                                {currentModeLabel}
+                                                            </span>
+                                                            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0, color: '#64748b', transform: activeModalDropdown === paymentDropdownKey ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }}>
+                                                                <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                                                            </svg>
+                                                        </button>
+                                                        {activeModalDropdown === paymentDropdownKey && (
+                                                            <div
+                                                                role="listbox"
+                                                                className="custom-scrollbar"
+                                                                style={{
+                                                                    position: 'absolute',
+                                                                    bottom: 'calc(100% + 4px)',
+                                                                    left: 0,
+                                                                    right: 0,
+                                                                    maxHeight: 190,
+                                                                    overflowY: 'auto',
+                                                                    background: '#ffffff',
+                                                                    border: '1px solid #cbd5e1',
+                                                                    borderRadius: 8,
+                                                                    boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.16)',
+                                                                    padding: 4,
+                                                                    zIndex: 80,
+                                                                }}
+                                                            >
+                                                                {paymentModes.map(m => {
+                                                                    const isSelected = pay.payment_mode === m.value;
+                                                                    return (
+                                                                        <button
+                                                                            key={m.value}
+                                                                            type="button"
+                                                                            role="option"
+                                                                            aria-selected={isSelected}
+                                                                            onClick={() => {
+                                                                                const updated = [...newInvoiceData.payments];
+                                                                                updated[pIdx].payment_mode = m.value;
+                                                                                setNewInvoiceData({ ...newInvoiceData, payments: updated });
+                                                                                setActiveModalDropdown(null);
+                                                                            }}
+                                                                            style={{
+                                                                                width: '100%',
+                                                                                textAlign: 'left',
+                                                                                padding: '6px 9px',
+                                                                                borderRadius: 6,
+                                                                                border: 'none',
+                                                                                background: isSelected ? '#eef2ff' : 'transparent',
+                                                                                color: isSelected ? '#4338ca' : '#334155',
+                                                                                fontSize: 12,
+                                                                                fontWeight: isSelected ? 700 : 500,
+                                                                                cursor: 'pointer',
+                                                                            }}
+                                                                            onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
+                                                                            onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
+                                                                        >
+                                                                            {m.label}
+                                                                        </button>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })()}
 
                                             <input
                                                 type="number"
@@ -2940,9 +3279,7 @@ const BillingManagement = () => {
                                     <p style={{ margin: '2px 0 0', fontWeight: 700, fontSize: 13, color: '#0ea5e9' }}>₹{createTotals.taxableAmount.toFixed(2)}</p>
                                 </div>
                                 <div>
-                                    <span style={{ fontSize: 11, color: '#64748b' }}>
-                                        {newInvoiceData.same_state ? 'CGST + SGST (GST)' : 'IGST (GST)'}
-                                    </span>
+                                    <span style={{ fontSize: 11, color: '#64748b' }}>GST</span>
                                     <p style={{ margin: '2px 0 0', fontWeight: 700, fontSize: 13, color: '#8b5cf6' }}>₹{createTotals.totalTax.toFixed(2)}</p>
                                 </div>
                                 <div>
