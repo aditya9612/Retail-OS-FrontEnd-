@@ -590,11 +590,11 @@ const StoreManagement = () => {
                 }));
             }
 
-            setSeoSaveSuccessMsg('✓ SEO & Domain settings saved successfully via PUT /api/v1/ecommerce/storefront/seo-domain');
+            setSeoSaveSuccessMsg('✓ SEO & Domain settings saved successfully!');
             setTimeout(() => setSeoSaveSuccessMsg(null), 3500);
         } catch (err) {
             console.error('Failed to save SEO & domain settings:', err);
-            const errText = err?.response?.data?.message || err?.message || 'Failed to save SEO & Domain settings via PUT';
+            const errText = err?.response?.data?.message || err?.message || 'Failed to save SEO & Domain settings';
             setSeoSaveErrorMsg(errText);
             setTimeout(() => setSeoSaveErrorMsg(null), 5000);
         } finally {
@@ -638,11 +638,11 @@ const StoreManagement = () => {
                 }));
             }
 
-            setPagesSaveSuccessMsg('✓ Store Pages saved successfully via PUT /api/v1/ecommerce/storefront/pages');
+            setPagesSaveSuccessMsg('✓ Store Pages saved successfully!');
             setTimeout(() => setPagesSaveSuccessMsg(null), 3500);
         } catch (err) {
             console.error('Failed to save Store Pages:', err);
-            const errText = err?.response?.data?.message || err?.message || 'Failed to save Store Pages via PUT';
+            const errText = err?.response?.data?.message || err?.message || 'Failed to save Store Pages';
             setPagesSaveErrorMsg(errText);
             setTimeout(() => setPagesSaveErrorMsg(null), 5000);
         } finally {
@@ -725,11 +725,11 @@ const StoreManagement = () => {
                 }));
             }
 
-            setContactSaveSuccessMsg('✓ Contact & Social Media Links saved successfully via PUT /api/v1/ecommerce/storefront/contact-social');
+            setContactSaveSuccessMsg('✓ Contact & Social Media Links saved successfully!');
             setTimeout(() => setContactSaveSuccessMsg(null), 3500);
         } catch (err) {
             console.error('Failed to save Contact & Social:', err);
-            const errText = err?.response?.data?.message || err?.message || 'Failed to save Contact & Social settings via PUT /api/v1/ecommerce/storefront/contact-social';
+            const errText = err?.response?.data?.message || err?.message || 'Failed to save Contact & Social settings';
             setContactSaveErrorMsg(errText);
             setTimeout(() => setContactSaveErrorMsg(null), 5000);
         } finally {
@@ -817,11 +817,11 @@ const StoreManagement = () => {
                 }
             }
 
-            setAdvancedSaveSuccessMsg('✓ Advanced Feature Switches saved successfully via PUT /api/v1/ecommerce/storefront/advanced');
+            setAdvancedSaveSuccessMsg('✓ Advanced Feature Switches saved successfully!');
             setTimeout(() => setAdvancedSaveSuccessMsg(null), 3500);
         } catch (err) {
             console.error('Failed to save Advanced settings:', err);
-            const errText = err?.response?.data?.message || err?.message || 'Failed to save Advanced settings via PUT /api/v1/ecommerce/storefront/advanced';
+            const errText = err?.response?.data?.message || err?.message || 'Failed to save Advanced settings';
             setAdvancedSaveErrorMsg(errText);
             setTimeout(() => setAdvancedSaveErrorMsg(null), 5000);
         } finally {
@@ -1009,12 +1009,12 @@ const StoreManagement = () => {
                 }
             }
 
-            const successMsg = resData?.message || `✓ ${assetType.charAt(0).toUpperCase() + assetType.slice(1)} uploaded and updated successfully via POST /api/v1/ecommerce/storefront/upload-asset`;
+            const successMsg = resData?.message || `✓ ${assetType.charAt(0).toUpperCase() + assetType.slice(1)} uploaded and updated successfully!`;
             setUploadFeedback({ type: 'success', message: successMsg });
             setTimeout(() => setUploadFeedback(null), 4000);
         } catch (err) {
             console.error(`Failed to upload ${assetType}:`, err);
-            const errMsg = err?.response?.data?.message || err?.message || `Failed to upload ${assetType} via POST /api/v1/ecommerce/storefront/upload-asset`;
+            const errMsg = err?.response?.data?.message || err?.message || `Failed to upload ${assetType}`;
             setUploadFeedback({ type: 'error', message: errMsg });
             setTimeout(() => setUploadFeedback(null), 5000);
         } finally {
@@ -1051,15 +1051,15 @@ const StoreManagement = () => {
             }
 
             const successText = nextStatus
-                ? '✓ Storefront is now ONLINE via PATCH /api/v1/ecommerce/storefront/toggle-status'
-                : '✓ Storefront is now OFFLINE via PATCH /api/v1/ecommerce/storefront/toggle-status';
+                ? '✓ Storefront is now ONLINE'
+                : '✓ Storefront is now OFFLINE';
             setToggleStatusMsg(successText);
             setTimeout(() => setToggleStatusMsg(null), 3500);
         } catch (err) {
             console.error('Failed to toggle store online switch:', err);
             // Revert state on error
             setStoreActive(!nextStatus);
-            const errText = err?.response?.data?.message || err?.message || 'Failed to toggle store status via PATCH';
+            const errText = err?.response?.data?.message || err?.message || 'Failed to toggle store status';
             setToggleStatusError(errText);
             setTimeout(() => setToggleStatusError(null), 4500);
         } finally {
@@ -1213,14 +1213,14 @@ const StoreManagement = () => {
             }
 
             setSaved(true);
-            setSaveSuccessMsg('✓ Settings saved successfully to PUT /api/v1/ecommerce/storefront/settings');
+            setSaveSuccessMsg('✓ Settings saved successfully!');
             setTimeout(() => {
                 setSaved(false);
                 setSaveSuccessMsg(null);
             }, 3500);
         } catch (err) {
             console.error('Storefront save error:', err);
-            const errText = err?.response?.data?.message || err?.message || 'Error saving storefront settings via PUT';
+            const errText = err?.response?.data?.message || err?.message || 'Error saving storefront settings';
             setSaveErrorMsg(errText);
             setTimeout(() => setSaveErrorMsg(null), 5000);
         } finally {
@@ -1262,9 +1262,9 @@ const StoreManagement = () => {
                                 background: apiSynced ? '#10b981' : (apiError ? '#f59e0b' : '#0ea5e9')
                             }} />
                             {loading
-                                ? 'Fetching GET /api/v1/ecommerce/storefront/settings...'
+                                ? 'Loading store settings...'
                                 : (apiSynced
-                                    ? 'API Synced (/api/v1/ecommerce/storefront/settings)'
+                                    ? 'Synced'
                                     : 'Default Store Settings')}
                         </span>
                     </div>
@@ -1273,11 +1273,10 @@ const StoreManagement = () => {
                     </p>
                 </div>
                 <div className="adm-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                    {/* Toggle Store Online Switch (Store Online) -> PATCH /api/v1/ecommerce/storefront/toggle-status */}
                     <div
                         className="ec-toggle-wrap"
                         onClick={handleToggleStoreStatus}
-                        title="Toggle Store Online Switch (PATCH /api/v1/ecommerce/storefront/toggle-status)"
+                        title="Toggle Store Online Switch"
                         style={{
                             cursor: togglingStatus ? 'wait' : 'pointer',
                             opacity: togglingStatus ? 0.7 : 1,
@@ -1289,7 +1288,7 @@ const StoreManagement = () => {
                     >
                         {storeActive ? <BsToggleOn size={26} color="#10b981" /> : <BsToggleOff size={26} color="#d1d5db" />}
                         <span style={{ fontSize: 13, fontWeight: 600, color: storeActive ? '#10b981' : '#9ca3af' }}>
-                            {togglingStatus ? 'Updating (PATCH)...' : `Store ${storeActive ? 'Online' : 'Offline'}`}
+                            {togglingStatus ? 'Updating...' : `Store ${storeActive ? 'Online' : 'Offline'}`}
                         </span>
                     </div>
                     <button
@@ -1300,14 +1299,14 @@ const StoreManagement = () => {
                             fetchPublicProfile();
                         }}
                         style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, padding: '7px 14px' }}
-                        title="View Public Storefront Profile (GET /api/v1/ecommerce/storefront/public)"
+                        title="View Public Storefront Profile"
                     >
                         <BsEye size={14} />
                         Public Profile
                     </button>
                     <button className="adm-btn-primary" onClick={handleSave} disabled={saving} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                         <BsSave size={14} />
-                        {saving ? 'Saving (PUT)...' : (saved ? '✓ Saved!' : 'Save Changes')}
+                        {saving ? 'Saving...' : (saved ? '✓ Saved!' : 'Save Changes')}
                     </button>
                 </div>
             </div>
@@ -1462,7 +1461,7 @@ const StoreManagement = () => {
                                 <div>
                                     <h3 style={{ margin: 0 }}>Media Assets</h3>
                                     <span style={{ fontSize: 11, color: '#6b7280' }}>
-                                        POST /api/v1/ecommerce/storefront/upload-asset
+                                        Upload store logo, banner, and favicon
                                     </span>
                                 </div>
                             </div>
@@ -1680,9 +1679,9 @@ const StoreManagement = () => {
                                         background: seoApiSynced ? '#10b981' : (seoApiError ? '#f59e0b' : '#0ea5e9')
                                     }} />
                                     {seoLoading
-                                        ? 'Fetching GET /api/v1/ecommerce/storefront/seo-domain...'
+                                        ? 'Loading SEO settings...'
                                         : (seoApiSynced
-                                            ? 'API Synced (/api/v1/ecommerce/storefront/seo-domain)'
+                                            ? 'Synced'
                                             : 'Default Domain Settings')}
                                 </span>
                             </div>
@@ -1709,9 +1708,6 @@ const StoreManagement = () => {
                                     <h3 style={{ margin: 0 }}>SEO Metadata & Analytics Tracking</h3>
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                    <span style={{ fontSize: 11, color: '#6b7280' }}>
-                                        PUT /api/v1/ecommerce/storefront/seo-domain
-                                    </span>
                                     <button
                                         type="button"
                                         className="adm-btn-primary"
@@ -1720,7 +1716,7 @@ const StoreManagement = () => {
                                         style={{ fontSize: 12, padding: '6px 14px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
                                     >
                                         <BsSave size={12} />
-                                        {savingSeo ? 'Saving (PUT)...' : 'Save SEO & Domain'}
+                                        {savingSeo ? 'Saving...' : 'Save SEO & Domain'}
                                     </button>
                                 </div>
                             </div>
@@ -1828,7 +1824,7 @@ const StoreManagement = () => {
                                     style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
                                 >
                                     <BsSave size={14} />
-                                    {savingSeo ? 'Saving (PUT /seo-domain)...' : 'Save SEO & Domain Settings'}
+                                    {savingSeo ? 'Saving...' : 'Save SEO & Domain Settings'}
                                 </button>
                             </div>
                         </div>
@@ -1907,9 +1903,9 @@ const StoreManagement = () => {
                                             background: pagesApiSynced ? '#10b981' : (pagesApiError ? '#f59e0b' : '#0ea5e9')
                                         }} />
                                         {pagesLoading
-                                            ? 'Fetching GET /api/v1/ecommerce/storefront/pages...'
+                                            ? 'Loading store pages...'
                                             : (pagesApiSynced
-                                                ? 'API Synced (/api/v1/ecommerce/storefront/pages)'
+                                                ? 'Synced'
                                                 : 'Default Store Pages')}
                                     </span>
                                     <button
@@ -1920,7 +1916,7 @@ const StoreManagement = () => {
                                         style={{ fontSize: 12, padding: '6px 14px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
                                     >
                                         <BsSave size={12} />
-                                        {savingPages ? 'Saving (PUT)...' : 'Save Pages'}
+                                        {savingPages ? 'Saving...' : 'Save Pages'}
                                     </button>
                                 </div>
                             </div>
@@ -1955,7 +1951,7 @@ const StoreManagement = () => {
                                 style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
                             >
                                 <BsSave size={14} />
-                                {savingPages ? 'Saving (PUT /pages)...' : 'Save Store Pages Tab Data'}
+                                {savingPages ? 'Saving...' : 'Save Store Pages Tab Data'}
                             </button>
                         </div>
                     </>
@@ -2033,9 +2029,9 @@ const StoreManagement = () => {
                                             background: contactApiSynced ? '#10b981' : (contactApiError ? '#f59e0b' : '#0ea5e9')
                                         }} />
                                         {contactLoading
-                                            ? 'Fetching GET /api/v1/ecommerce/storefront/contact-social...'
+                                            ? 'Loading contact details...'
                                             : (contactApiSynced
-                                                ? 'API Synced (/api/v1/ecommerce/storefront/contact-social)'
+                                                ? 'Synced'
                                                 : 'Default Contact & Social')}
                                     </span>
                                     <button
@@ -2046,7 +2042,7 @@ const StoreManagement = () => {
                                         style={{ fontSize: 12, padding: '6px 14px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
                                     >
                                         <BsSave size={12} />
-                                        {savingContact ? 'Saving (PUT)...' : 'Save Contact & Social'}
+                                        {savingContact ? 'Saving...' : 'Save Contact & Social'}
                                     </button>
                                 </div>
                             </div>
@@ -2094,7 +2090,7 @@ const StoreManagement = () => {
                                 style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
                             >
                                 <BsSave size={14} />
-                                {savingContact ? 'Saving (PUT /contact-social)...' : 'Save Contact & Social Tab Data'}
+                                {savingContact ? 'Saving...' : 'Save Contact & Social Tab Data'}
                             </button>
                         </div>
                     </>
@@ -2172,9 +2168,9 @@ const StoreManagement = () => {
                                             background: advancedApiSynced ? '#10b981' : (advancedApiError ? '#f59e0b' : '#0ea5e9')
                                         }} />
                                         {advancedLoading
-                                            ? 'Fetching GET /api/v1/ecommerce/storefront/advanced...'
+                                            ? 'Loading feature switches...'
                                             : (advancedApiSynced
-                                                ? 'API Synced (/api/v1/ecommerce/storefront/advanced)'
+                                                ? 'Synced'
                                                 : 'Default Feature Switches')}
                                     </span>
                                     <button
@@ -2185,7 +2181,7 @@ const StoreManagement = () => {
                                         style={{ fontSize: 12, padding: '6px 14px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
                                     >
                                         <BsSave size={12} />
-                                        {savingAdvanced ? 'Saving (PUT)...' : 'Save Switches'}
+                                        {savingAdvanced ? 'Saving...' : 'Save Switches'}
                                     </button>
                                 </div>
                             </div>
@@ -2269,7 +2265,7 @@ const StoreManagement = () => {
                                 style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
                             >
                                 <BsSave size={14} />
-                                {savingAdvanced ? 'Saving (PUT /advanced)...' : 'Save Advanced Feature Switches'}
+                                {savingAdvanced ? 'Saving...' : 'Save Advanced Feature Switches'}
                             </button>
                         </div>
                     </>
@@ -2304,9 +2300,9 @@ const StoreManagement = () => {
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                     <BsEye size={16} color="#6366f1" />
                                     <div>
-                                        <h3 style={{ margin: 0 }}>Public Storefront Profile (Customer-Facing, No Auth)</h3>
+                                        <h3 style={{ margin: 0 }}>Public Storefront Profile</h3>
                                         <p style={{ margin: '2px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                            GET /api/v1/ecommerce/storefront/public — Query customer-facing profile by store subdomain or store ID
+                                            Query customer-facing profile by store subdomain or store ID
                                         </p>
                                     </div>
                                 </div>
@@ -2329,9 +2325,9 @@ const StoreManagement = () => {
                                         background: publicApiSynced ? '#10b981' : (publicApiError ? '#f59e0b' : '#0ea5e9')
                                     }} />
                                     {publicLoading
-                                        ? 'Fetching GET /api/v1/ecommerce/storefront/public...'
+                                        ? 'Loading public profile...'
                                         : (publicApiSynced
-                                            ? 'API Synced (/api/v1/ecommerce/storefront/public)'
+                                            ? 'Synced'
                                             : 'Public Profile Defaults')}
                                 </span>
                             </div>
@@ -2629,17 +2625,10 @@ const StoreManagement = () => {
                     <BsShopWindow size={16} color="#6366f1" />
                     <span style={{ fontSize: 13, fontWeight: 600, color: '#374151' }}>
                         {activeTab === 'SEO & Domain'
-                            ? 'SEO & Domain Settings — Ready to sync'
+                            ? 'SEO & Domain Settings — Ready to save'
                             : (activeTab === 'Store Pages'
-                                ? 'Store Pages Content — Ready to sync'
-                                : 'Storefront Settings — Ready to sync')}
-                    </span>
-                    <span style={{ fontSize: 12, color: '#9ca3af' }}>
-                        {activeTab === 'SEO & Domain'
-                            ? '(PUT /api/v1/ecommerce/storefront/seo-domain)'
-                            : (activeTab === 'Store Pages'
-                                ? '(PUT /api/v1/ecommerce/storefront/pages)'
-                                : '(PUT /api/v1/ecommerce/storefront/settings)')}
+                                ? 'Store Pages Content — Ready to save'
+                                : 'Storefront Settings — Ready to save')}
                     </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
@@ -2647,7 +2636,7 @@ const StoreManagement = () => {
                     <div
                         className="ec-toggle-wrap"
                         onClick={handleToggleStoreStatus}
-                        title="Toggle Store Online Switch (PATCH /api/v1/ecommerce/storefront/toggle-status)"
+                        title="Toggle Store Online Switch"
                         style={{
                             cursor: togglingStatus ? 'wait' : 'pointer',
                             opacity: togglingStatus ? 0.7 : 1,
@@ -2659,7 +2648,7 @@ const StoreManagement = () => {
                     >
                         {storeActive ? <BsToggleOn size={26} color="#10b981" /> : <BsToggleOff size={26} color="#d1d5db" />}
                         <span style={{ fontSize: 13, fontWeight: 600, color: storeActive ? '#10b981' : '#9ca3af' }}>
-                            {togglingStatus ? 'Updating (PATCH)...' : `Store ${storeActive ? 'Online' : 'Offline'}`}
+                            {togglingStatus ? 'Updating...' : `Store ${storeActive ? 'Online' : 'Offline'}`}
                         </span>
                     </div>
 
@@ -2730,7 +2719,7 @@ const StoreManagement = () => {
 
                     <button className="adm-btn-primary" onClick={handleSave} disabled={saving} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                         <BsSave size={14} />
-                        {saving ? 'Saving (PUT)...' : (saved ? '✓ Saved!' : 'Save Changes')}
+                        {saving ? 'Saving...' : (saved ? '✓ Saved!' : 'Save Changes')}
                     </button>
                 </div>
             </div>
