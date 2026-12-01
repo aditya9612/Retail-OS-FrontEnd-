@@ -1187,6 +1187,14 @@ const Login = () => {
                     box-shadow: 0 1px 3px rgba(37, 99, 235, 0.12);
                 }
 
+                .auth-tab-text-full {
+                    display: inline;
+                }
+
+                .auth-tab-text-short {
+                    display: none;
+                }
+
                 /* Alerts */
                 .alert-message-box {
                     padding: 9px 13px;
@@ -1567,12 +1575,12 @@ const Login = () => {
                 /* Responsive Design */
                 @media (max-width: 1150px) {
                     .left-section-wrapper {
-                        flex: 0 0 54%;
-                        width: 54%;
+                        flex: 0 0 52%;
+                        width: 52%;
                     }
                     .right-login-section {
-                        flex: 0 0 44%;
-                        width: 44%;
+                        flex: 0 0 46%;
+                        width: 46%;
                     }
                     .left-main-heading {
                         font-size: 32px;
@@ -1586,10 +1594,12 @@ const Login = () => {
                     }
                 }
 
-                @media (max-width: 920px) {
+                /* Mobile & Tablet Portrait: ONLY the login form, clean & professional */
+                @media (max-width: 991px) {
                     .login-page-container {
-                        padding: clamp(12px, 3vh, 24px) clamp(12px, 3vw, 20px);
-                        height: 100vh;
+                        padding: 24px 16px;
+                        height: auto;
+                        min-height: 100vh;
                         min-height: 100dvh;
                         max-height: none;
                         overflow-y: auto;
@@ -1597,51 +1607,202 @@ const Login = () => {
                         display: flex;
                         align-items: center;
                         justify-content: center;
+                        background: radial-gradient(circle at 50% 0%, #EEF2FF 0%, #F8FAFC 55%, #F1F5F9 100%);
+                        -webkit-overflow-scrolling: touch;
                     }
+
+                    /* Strictly hide all promotional graphics and background shapes */
+                    .left-section-wrapper,
+                    .bg-circle-left,
+                    .bg-circle-right,
+                    .bg-bottom-right-wave,
+                    .bg-dots-pattern,
+                    .connectors-svg-overlay {
+                        display: none !important;
+                    }
+
                     .split-screen-layout {
                         flex-direction: column;
                         align-items: center;
                         justify-content: center;
                         max-height: none;
                         width: 100%;
+                        max-width: 450px;
                         gap: 0;
+                        margin: 0 auto;
                     }
-                    .left-section-wrapper {
-                        display: none !important;
-                    }
+
                     .right-login-section {
                         width: 100%;
+                        max-width: 100%;
                         flex: 1 1 100%;
                         height: auto;
-                        margin: 0;
+                        margin: 0 auto;
+                        padding: 0;
                         display: flex;
                         align-items: center;
                         justify-content: center;
                     }
+
                     .login-card {
                         width: 100%;
                         max-width: 440px;
-                        padding: 24px 20px;
-                        border-radius: 20px;
+                        padding: 32px 24px;
+                        border-radius: 24px;
+                        box-shadow: 0 16px 36px -8px rgba(15, 23, 42, 0.09), 0 0 1px rgba(15, 23, 42, 0.12);
+                        border: 1px solid rgba(226, 232, 240, 0.8);
+                        background: #FFFFFF;
                         margin: 0 auto;
                     }
-                    .connectors-svg-overlay {
-                        display: none;
+
+                    .card-logo-box {
+                        margin-bottom: 12px;
+                    }
+                    .card-logo-img {
+                        height: 52px;
+                    }
+                    .welcome-headline {
+                        font-size: 26px;
+                    }
+                    .welcome-subtext {
+                        font-size: 13px;
+                    }
+
+                    .auth-tabs-container {
+                        padding: 4px;
+                        gap: 4px;
+                        margin-bottom: 18px;
+                    }
+                    .auth-tab-btn {
+                        padding: 8px 4px;
+                        font-size: 12px;
+                        min-width: 0;
+                        flex: 1 1 0;
+                    }
+
+                    /* 16px font-size prevents iOS Safari auto-zoom on input focus */
+                    .form-control-input,
+                    .phone-control-input {
+                        font-size: 16px !important;
+                        height: 46px;
+                    }
+                    .phone-input-wrapper {
+                        height: 46px;
+                    }
+                    .phone-prefix-badge {
+                        height: 46px;
+                        font-size: 14px;
+                    }
+                    .btn-submit-primary {
+                        height: 46px;
+                        font-size: 15px;
+                    }
+
+                    /* Fluid OTP Boxes */
+                    .otp-inputs-row {
+                        gap: 6px;
+                        margin: 12px 0 16px 0;
+                    }
+                    .otp-digit-box {
+                        flex: 1 1 0;
+                        min-width: 0;
+                        max-width: 50px;
+                        height: 48px;
+                        font-size: 20px;
+                    }
+
+                    .shekru-credit-box {
+                        margin-top: 18px;
+                        font-size: 11.5px;
                     }
                 }
 
-                @media (max-width: 480px) {
+                /* Mobile Phones (<= 540px) */
+                @media (max-width: 540px) {
                     .login-page-container {
-                        padding: 12px 10px;
+                        padding: 16px 12px;
                     }
                     .login-card {
-                        padding: 20px 14px;
-                        border-radius: 18px;
+                        padding: 24px 18px;
+                        border-radius: 20px;
+                    }
+                    .card-logo-img {
+                        height: 46px;
+                    }
+                    .welcome-headline {
+                        font-size: 23px;
+                    }
+                    .welcome-subtext {
+                        font-size: 12.5px;
                     }
                     .auth-tab-btn {
                         font-size: 11px;
-                        padding: 6px 4px;
+                        padding: 7px 2px;
+                        gap: 3px;
+                    }
+                    .auth-tab-btn svg {
+                        font-size: 12px;
+                        flex-shrink: 0;
+                    }
+                    .auth-tab-text-full {
+                        display: none;
+                    }
+                    .auth-tab-text-short {
+                        display: inline;
+                    }
+                    .form-sub-row {
+                        flex-wrap: wrap;
+                        gap: 6px;
+                    }
+                    .otp-inputs-row {
+                        gap: 5px;
+                    }
+                    .otp-digit-box {
+                        height: 44px;
+                        font-size: 18px;
+                    }
+                }
+
+                /* Ultra-compact screens (<= 380px) */
+                @media (max-width: 380px) {
+                    .login-page-container {
+                        padding: 12px 8px;
+                    }
+                    .login-card {
+                        padding: 20px 14px;
+                        border-radius: 16px;
+                    }
+                    .card-logo-img {
+                        height: 40px;
+                    }
+                    .welcome-headline {
+                        font-size: 21px;
+                    }
+                    .welcome-subtext {
+                        font-size: 12px;
+                    }
+                    .auth-tabs-container {
+                        padding: 3px;
+                        gap: 2px;
+                    }
+                    .auth-tab-btn {
+                        font-size: 10px;
+                        padding: 6px 1px;
+                        gap: 2px;
+                    }
+                    .form-field-group {
+                        margin-bottom: 12px;
+                    }
+                    .form-field-label {
+                        font-size: 12px;
+                    }
+                    .otp-inputs-row {
                         gap: 4px;
+                    }
+                    .otp-digit-box {
+                        height: 42px;
+                        font-size: 16px;
+                        border-radius: 8px;
                     }
                 }
             `}</style>
@@ -1873,21 +2034,27 @@ const Login = () => {
                                         className={`auth-tab-btn ${activeTab === "email" ? "active" : ""}`}
                                         onClick={() => switchTab("email")}
                                     >
-                                        <BsEnvelope size={14} /> Email & Password
+                                        <BsEnvelope size={14} />
+                                        <span className="auth-tab-text-full">Email & Password</span>
+                                        <span className="auth-tab-text-short">Password</span>
                                     </button>
                                     <button
                                         type="button"
                                         className={`auth-tab-btn ${activeTab === "mobile-pin" ? "active" : ""}`}
                                         onClick={() => switchTab("mobile-pin")}
                                     >
-                                        <BsPhone size={14} /> Mobile + PIN
+                                        <BsPhone size={14} />
+                                        <span className="auth-tab-text-full">Mobile + PIN</span>
+                                        <span className="auth-tab-text-short">Phone PIN</span>
                                     </button>
                                     <button
                                         type="button"
                                         className={`auth-tab-btn ${activeTab === "mobile-otp" ? "active" : ""}`}
                                         onClick={() => switchTab("mobile-otp")}
                                     >
-                                        <BsChatDots size={14} /> Mobile + OTP
+                                        <BsChatDots size={14} />
+                                        <span className="auth-tab-text-full">Mobile + OTP</span>
+                                        <span className="auth-tab-text-short">Phone OTP</span>
                                     </button>
                                 </div>
 

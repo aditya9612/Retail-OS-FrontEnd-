@@ -420,6 +420,82 @@ export const INDIAN_DISTRICTS = {
 // In-memory cache for fast O(1) synchronous district lookups
 const districtCache = new Map();
 
+const COMMON_DISTRICT_ALIASES = {
+    'Maharashtra': {
+        'mumbai': 'Mumbai City',
+        'bombay': 'Mumbai City',
+        'navi mumbai': 'Thane',
+        'aurangabad': 'Chhatrapati Sambhajinagar (Aurangabad)',
+        'chhatrapati sambhajinagar': 'Chhatrapati Sambhajinagar (Aurangabad)',
+        'osmanabad': 'Dharashiv (Osmanabad)',
+        'dharashiv': 'Dharashiv (Osmanabad)',
+        'ahmednagar': 'Ahmednagar (Ahilyanagar)',
+        'ahilyanagar': 'Ahmednagar (Ahilyanagar)'
+    },
+    'Karnataka': {
+        'bangalore': 'Bengaluru Urban',
+        'bangalore urban': 'Bengaluru Urban',
+        'bangalore rural': 'Bengaluru Rural',
+        'bengaluru': 'Bengaluru Urban',
+        'mysore': 'Mysuru',
+        'belgaum': 'Belagavi',
+        'bellary': 'Ballari',
+        'gulbarga': 'Kalaburagi',
+        'shimoga': 'Shivamogga',
+        'tumkur': 'Tumakuru',
+        'bijapur': 'Vijayapura',
+        'hubli': 'Dharwad',
+        'mangalore': 'Dakshina Kannada'
+    },
+    'Punjab': {
+        'mohali': 'Sahibzada Ajit Singh Nagar (Mohali)',
+        'sas nagar': 'Sahibzada Ajit Singh Nagar (Mohali)',
+        'sahibzada ajit singh nagar': 'Sahibzada Ajit Singh Nagar (Mohali)',
+        'nawanshahr': 'Shahid Bhagat Singh Nagar (Nawanshahr)',
+        'shahid bhagat singh nagar': 'Shahid Bhagat Singh Nagar (Nawanshahr)'
+    },
+    'Uttar Pradesh': {
+        'allahabad': 'Prayagraj',
+        'faizabad': 'Ayodhya',
+        'banaras': 'Varanasi',
+        'kashi': 'Varanasi',
+        'noida': 'Gautam Buddha Nagar',
+        'greater noida': 'Gautam Buddha Nagar',
+        'kanpur': 'Kanpur Nagar'
+    },
+    'Haryana': {
+        'gurgaon': 'Gurugram'
+    },
+    'Gujarat': {
+        'baroda': 'Vadodara'
+    },
+    'Tamil Nadu': {
+        'trichy': 'Tiruchirappalli',
+        'ooty': 'Nilgiris',
+        'madras': 'Chennai'
+    },
+    'Kerala': {
+        'trivandrum': 'Thiruvananthapuram',
+        'calicut': 'Kozhikode',
+        'cochin': 'Ernakulam',
+        'kochi': 'Ernakulam',
+        'alleppey': 'Alappuzha',
+        'trichur': 'Thrissur',
+        'palghat': 'Palakkad',
+        'quilon': 'Kollam'
+    },
+    'Madhya Pradesh': {
+        'hoshangabad': 'Hoshangabad (Narmadapuram)',
+        'narmadapuram': 'Hoshangabad (Narmadapuram)'
+    },
+    'Puducherry': {
+        'pondicherry': 'Puducherry'
+    },
+    'Delhi': {
+        'delhi': 'New Delhi'
+    }
+};
+
 /**
  * Get complete, sorted list of districts for a given Indian State or Union Territory.
  * Covers all 28 states and 8 Union Territories based on official LGD administrative records.
@@ -452,17 +528,55 @@ export function getDistrictsForState(stateName) {
 }
 
 /**
+ * Find canonical casing and official name for a district in the given state,
+ * handling parenthetical names and standard retail aliases.
+ *
+ * @param {string} stateName - State name
+ * @param {string} districtName - District name to match
+ * @returns {string|null} The canonical district name or null
+ */
+export function findCanonicalDistrictName(stateName, districtName) {
+    if (!stateName || !districtName || typeof districtName !== 'string') return null;
+    const districts = getDistrictsForState(stateName);
+    const normalizedDistrict = districtName.trim().toLowerCase();
+
+    // Direct match
+    const direct = districts.find(d => d.toLowerCase() === normalizedDistrict);
+    if (direct) return direct;
+
+    // Check parenthetical parts (e.g. "Ahmednagar (Ahilyanagar)")
+    for (const d of districts) {
+        const parenMatch = d.match(/^(.+?)\s*\((.+?)\)$/);
+        if (parenMatch) {
+            const mainPart = parenMatch[1].trim().toLowerCase();
+            const altPart = parenMatch[2].trim().toLowerCase();
+            if (mainPart === normalizedDistrict || altPart === normalizedDistrict) {
+                return d;
+            }
+        }
+    }
+
+    // Check aliases
+    const matchedStateKey = Object.keys(INDIAN_DISTRICTS).find(
+        k => k.toLowerCase() === stateName.trim().toLowerCase()
+    );
+    if (matchedStateKey && COMMON_DISTRICT_ALIASES[matchedStateKey]) {
+        const aliasTarget = COMMON_DISTRICT_ALIASES[matchedStateKey][normalizedDistrict];
+        if (aliasTarget) return aliasTarget;
+    }
+
+    return null;
+}
+
+/**
  * Check if a district belongs to the verified list for the given state (case-insensitive).
  *
  * @param {string} stateName - State name
  * @param {string} districtName - District name to check
- * @returns {boolean} True if district is in the predefined list
+ * @returns {boolean} True if district is in the predefined list or recognized aliases
  */
 export function isKnownDistrict(stateName, districtName) {
-    if (!stateName || !districtName) return false;
-    const districts = getDistrictsForState(stateName);
-    const normalizedDistrict = districtName.trim().toLowerCase();
-    return districts.some(d => d.toLowerCase() === normalizedDistrict);
+    return Boolean(findCanonicalDistrictName(stateName, districtName));
 }
 
 /**

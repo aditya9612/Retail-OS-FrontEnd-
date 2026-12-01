@@ -2,6 +2,19 @@ import apiClient from "../api/axios";
 
 const PURCHASE_ORDER_RETURNS_API = "/purchase-order-returns";
 
+const inFlightListRequests = new Map();
+
+const deduplicateListGet = (key, fetcher) => {
+    if (inFlightListRequests.has(key)) {
+        return inFlightListRequests.get(key);
+    }
+    const promise = fetcher().finally(() => {
+        inFlightListRequests.delete(key);
+    });
+    inFlightListRequests.set(key, promise);
+    return promise;
+};
+
 // =====================================================
 // API #1 - Get Purchase Order Returns List
 // GET /api/v1/purchase-order-returns
@@ -62,9 +75,19 @@ export const getPurchaseOrderReturns = async (
         }
     });
 
-    const response = await apiClient.get(PURCHASE_ORDER_RETURNS_API, {
-        params: cleanParams,
-    });
+    const sortedParams = Object.keys(cleanParams)
+        .sort()
+        .reduce((acc, k) => {
+            acc[k] = cleanParams[k];
+            return acc;
+        }, {});
+    const cacheKey = `${PURCHASE_ORDER_RETURNS_API}?${JSON.stringify(sortedParams)}`;
+
+    const response = await deduplicateListGet(cacheKey, () =>
+        apiClient.get(PURCHASE_ORDER_RETURNS_API, {
+            params: cleanParams,
+        })
+    );
 
     const data = response.data;
     const headers = response.headers || {};
@@ -175,9 +198,19 @@ export const getPurchaseOrderReturnsWithMeta = async (
         }
     });
 
-    const response = await apiClient.get(PURCHASE_ORDER_RETURNS_API, {
-        params: cleanParams,
-    });
+    const sortedParams = Object.keys(cleanParams)
+        .sort()
+        .reduce((acc, k) => {
+            acc[k] = cleanParams[k];
+            return acc;
+        }, {});
+    const cacheKey = `${PURCHASE_ORDER_RETURNS_API}?${JSON.stringify(sortedParams)}`;
+
+    const response = await deduplicateListGet(cacheKey, () =>
+        apiClient.get(PURCHASE_ORDER_RETURNS_API, {
+            params: cleanParams,
+        })
+    );
 
     const data = response.data;
     const headers = response.headers || {};
@@ -272,11 +305,14 @@ export const getPurchaseOrderReturnsStats = async (storeIdOrParams) => {
         }
     }
 
-    const response = await apiClient.get(
-        `${PURCHASE_ORDER_RETURNS_API}/stats`,
-        {
-            params: Object.keys(params).length > 0 ? params : undefined,
-        }
+    const cacheKey = `${PURCHASE_ORDER_RETURNS_API}/stats?${JSON.stringify(params)}`;
+    const response = await deduplicateListGet(cacheKey, () =>
+        apiClient.get(
+            `${PURCHASE_ORDER_RETURNS_API}/stats`,
+            {
+                params: Object.keys(params).length > 0 ? params : undefined,
+            }
+        )
     );
 
     return response.data;

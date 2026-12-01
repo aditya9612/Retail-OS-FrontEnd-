@@ -8,24 +8,21 @@
   width: 100%;
   max-width: 100%;
   min-width: 0;
+  max-height: 520px;
 
   overflow-x: auto;
-  overflow-y: visible;
+  overflow-y: auto;
 
   -webkit-overflow-scrolling: touch;
 
   box-sizing: border-box;
   position: relative;
-
-  /* IMPORTANT:
-     prevents first column content touching/cutting
-     against the left edge */
-  padding-left: 12px;
-  padding-right: 12px;
-  padding-bottom: 8px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
 
   scrollbar-width: thin;
-  scrollbar-color: #9ca3af #f3f4f6;
+  scrollbar-color: #cbd5e1 #f8fafc;
 }
 
 
@@ -61,7 +58,7 @@
 
 .inventory-table {
   width: max-content;
-  min-width: 1800px;
+  min-width: 1560px;
   margin: 0;
   border-collapse: collapse;
   table-layout: auto;
@@ -83,12 +80,12 @@
 .inventory-table thead th {
   position: sticky;
   top: 0;
-  background: #f8fafc;
-  z-index: 2;
+  background: #fafafa;
+  z-index: 3;
   box-shadow: 0 1px 0 #e2e8f0;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
-  color: #475569;
+  color: #64748b;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding: 12px 14px;
@@ -185,16 +182,37 @@
 
 
 /* =========================================================
-   4. STORE NAME (Col 4)
+   4. SUPPLIER (Col 4)
 ========================================================= */
 
 .inventory-table th:nth-child(4),
 .inventory-table td:nth-child(4) {
+  min-width: 160px;
+  width: 160px;
+}
+
+.inventory-table td:nth-child(4) {
+  max-width: 200px;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  line-height: 1.4;
+}
+
+
+/* =========================================================
+   5. STORE NAME (Col 5)
+========================================================= */
+
+.inventory-table th:nth-child(5),
+.inventory-table td:nth-child(5) {
   min-width: 190px;
   width: 190px;
 }
 
-.inventory-table td:nth-child(4) {
+.inventory-table td:nth-child(5) {
   max-width: 220px;
   white-space: normal;
   overflow: visible;
@@ -206,11 +224,11 @@
 
 
 /* =========================================================
-   5. STORE ID (Col 5)
+   6. STORE ID (Col 6)
 ========================================================= */
 
-.inventory-table th:nth-child(5),
-.inventory-table td:nth-child(5) {
+.inventory-table th:nth-child(6),
+.inventory-table td:nth-child(6) {
   min-width: 85px;
   width: 85px;
   text-align: center;
@@ -220,88 +238,88 @@
 
 
 /* =========================================================
-   6. AVAILABLE QTY (Col 6)
+   7. AVAILABLE QTY (Col 7)
 ========================================================= */
 
-.inventory-table th:nth-child(6),
-.inventory-table td:nth-child(6) {
+.inventory-table th:nth-child(7),
+.inventory-table td:nth-child(7) {
   min-width: 130px;
   width: 130px;
 }
 
 
 /* =========================================================
-   7. REORDER LEVEL (Col 7)
+   8. REORDER LEVEL (Col 8)
 ========================================================= */
 
-.inventory-table th:nth-child(7),
-.inventory-table td:nth-child(7) {
+.inventory-table th:nth-child(8),
+.inventory-table td:nth-child(8) {
   min-width: 125px;
   width: 125px;
 }
 
 
 /* =========================================================
-   8. EXPIRY DATE (Col 8)
+   9. EXPIRY DATE (Col 9)
 ========================================================= */
 
-.inventory-table th:nth-child(8),
-.inventory-table td:nth-child(8) {
+.inventory-table th:nth-child(9),
+.inventory-table td:nth-child(9) {
   min-width: 135px;
   width: 135px;
 }
 
 
 /* =========================================================
-   9. MRP PRICE (Col 9)
+   10. MRP PRICE (Col 10)
 ========================================================= */
 
-.inventory-table th:nth-child(9),
-.inventory-table td:nth-child(9) {
+.inventory-table th:nth-child(10),
+.inventory-table td:nth-child(10) {
   min-width: 115px;
   width: 115px;
 }
 
 
 /* =========================================================
-   10. SELLING PRICE (Col 10)
+   11. SELLING PRICE (Col 11)
 ========================================================= */
 
-.inventory-table th:nth-child(10),
-.inventory-table td:nth-child(10) {
+.inventory-table th:nth-child(11),
+.inventory-table td:nth-child(11) {
   min-width: 120px;
   width: 120px;
 }
 
 
 /* =========================================================
-   11. MARGIN (Col 11)
+   12. MARGIN (Col 12)
 ========================================================= */
 
-.inventory-table th:nth-child(11),
-.inventory-table td:nth-child(11) {
+.inventory-table th:nth-child(12),
+.inventory-table td:nth-child(12) {
   min-width: 100px;
   width: 100px;
 }
 
 
 /* =========================================================
-   12. STATUS (Col 12)
+   13. STATUS (Col 13)
 ========================================================= */
 
-.inventory-table th:nth-child(12),
-.inventory-table td:nth-child(12) {
+.inventory-table th:nth-child(13),
+.inventory-table td:nth-child(13) {
   min-width: 125px;
   width: 125px;
 }
 
 
 /* =========================================================
-   13. ACTIONS (Col 13)
+   14. ACTIONS (Col 14)
 ========================================================= */
 
-.inventory-table th:nth-child(13),
-.inventory-table td:nth-child(13) {
+.inventory-table th:nth-child(14),
+.inventory-table td:nth-child(14) {
   min-width: 175px;
   width: 175px;
   text-align: center;
@@ -643,8 +661,8 @@
     padding-left: 14px !important;
   }
 
-  .inventory-table th:nth-child(4),
-  .inventory-table td:nth-child(4) {
+  .inventory-table th:nth-child(5),
+  .inventory-table td:nth-child(5) {
     min-width: 180px;
     width: 180px;
   }
@@ -675,7 +693,7 @@
 
   .inventory-table {
     width: max-content;
-    min-width: 1500px;
+    min-width: 1660px;
 
     margin: 0;
   }
@@ -722,13 +740,13 @@
 
   /* Store name */
 
-  .inventory-table th:nth-child(4),
-  .inventory-table td:nth-child(4) {
+  .inventory-table th:nth-child(5),
+  .inventory-table td:nth-child(5) {
     min-width: 175px;
     width: 175px;
   }
 
-  .inventory-table td:nth-child(4) {
+  .inventory-table td:nth-child(5) {
     max-width: 200px;
     white-space: normal;
     overflow: visible;
@@ -752,7 +770,7 @@
 
   .inventory-table {
     width: max-content;
-    min-width: 1700px;
+    min-width: 1860px;
   }
 
 
@@ -772,8 +790,8 @@
 
   /* Store */
 
-  .inventory-table th:nth-child(4),
-  .inventory-table td:nth-child(4) {
+  .inventory-table th:nth-child(5),
+  .inventory-table td:nth-child(5) {
     min-width: 170px;
     width: 170px;
   }
