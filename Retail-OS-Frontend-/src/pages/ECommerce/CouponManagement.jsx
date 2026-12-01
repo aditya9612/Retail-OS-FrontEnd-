@@ -374,9 +374,6 @@ const BulkGenerateModal = ({ onClose, onGenerated }) => {
                             <h3 style={{ fontSize: 16, fontWeight: 700, color: '#111827', margin: 0 }}>
                                 Bulk Generate Coupons
                             </h3>
-                            <span style={{ fontSize: 10, fontWeight: 700, background: '#f5f3ff', color: '#6d28d9', padding: '2px 8px', borderRadius: 10 }}>
-                                POST /coupons/bulk-generate
-                            </span>
                         </div>
                         <p style={{ fontSize: 11, color: '#64748b', margin: '4px 0 0' }}>
                             Generate batches of unique, single-use voucher codes in seconds
@@ -570,9 +567,6 @@ const CouponRedemptionsModal = ({ coupon, onClose }) => {
                             <h3 style={{ fontSize: 16, fontWeight: 700, color: '#111827', margin: 0 }}>
                                 Customer Redemptions · {coupon?.code}
                             </h3>
-                            <span style={{ fontSize: 10, fontWeight: 700, background: '#e0e7ff', color: '#4338ca', padding: '2px 8px', borderRadius: 10 }}>
-                                GET /redemptions
-                            </span>
                         </div>
                         <p style={{ fontSize: 11, color: '#64748b', margin: '4px 0 0' }}>
                             Customer transactions where coupon <strong>{coupon?.code}</strong> was successfully redeemed
@@ -689,9 +683,6 @@ const ExportCouponsModal = ({ onClose, onExportSuccess }) => {
                             <h3 style={{ fontSize: 16, fontWeight: 700, color: '#111827', margin: 0 }}>
                                 Export Coupons Report
                             </h3>
-                            <span style={{ fontSize: 10, fontWeight: 700, background: '#ecfdf5', color: '#047857', padding: '2px 8px', borderRadius: 10 }}>
-                                GET /export
-                            </span>
                         </div>
                         <p style={{ fontSize: 11, color: '#64748b', margin: '4px 0 0' }}>
                             Download complete coupons audit report in Excel, CSV, or PDF
@@ -806,9 +797,6 @@ const ApplicableCouponsModal = ({ onClose, onApplyToTest }) => {
                             <h3 style={{ fontSize: 16, fontWeight: 700, color: '#111827', margin: 0 }}>
                                 Applicable & Locked Coupons
                             </h3>
-                            <span style={{ fontSize: 10, fontWeight: 700, background: '#dcfce7', color: '#166534', padding: '2px 8px', borderRadius: 10 }}>
-                                GET /applicable
-                            </span>
                         </div>
                         <p style={{ fontSize: 11, color: '#64748b', margin: '4px 0 0' }}>
                             Smart recommendations for current cart value, including unlockable offers
@@ -1051,9 +1039,6 @@ const ApplicableRecommendationsView = ({ onApplyToTest, coupons = [] }) => {
                             <h3 style={{ fontSize: 18, fontWeight: 800, color: '#1e1b4b', margin: 0 }}>
                                 Smart Cart Recommendations & Locked Coupon Unlocker
                             </h3>
-                            <span style={{ fontSize: 11, fontWeight: 700, background: '#4338ca', color: '#fff', padding: '2px 8px', borderRadius: 12 }}>
-                                GET /api/v1/coupons/applicable
-                            </span>
                         </div>
                         <p style={{ fontSize: 13, color: '#4338ca', margin: '4px 0 0' }}>
                             Simulate customer cart totals to see which discounts apply instantly and how much more cart value is needed to unlock high-tier savings.
@@ -1830,16 +1815,16 @@ const CouponManagement = () => {
                     <p className="adm-page-sub">Create and manage discount coupons for your online store</p>
                 </div>
                 <div className="adm-header-actions" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                    <button className="adm-btn-secondary" onClick={() => setShowApplicableModal(true)} title="Get applicable and locked coupon recommendations for cart amount (GET /api/v1/coupons/applicable)">
+                    <button className="adm-btn-secondary" onClick={() => setShowApplicableModal(true)} title="Get applicable and locked coupon recommendations for cart amount">
                         🎯 Applicable Finder
                     </button>
-                    <button className="adm-btn-secondary" onClick={() => setShowExportModal(true)} title="Export coupons report to Excel, CSV or PDF (GET /api/v1/coupons/export)">
+                    <button className="adm-btn-secondary" onClick={() => setShowExportModal(true)} title="Export coupons report to Excel, CSV or PDF">
                         <BsDownload size={13} /> Export Report
                     </button>
-                    <button className="adm-btn-secondary" style={{ background: '#f5f3ff', color: '#6d28d9', borderColor: '#ddd6fe' }} onClick={() => setShowBulkModal(true)} title="Bulk generate unique single-use coupon codes (POST /api/v1/coupons/bulk-generate)">
+                    <button className="adm-btn-secondary" style={{ background: '#f5f3ff', color: '#6d28d9', borderColor: '#ddd6fe' }} onClick={() => setShowBulkModal(true)} title="Bulk generate unique single-use coupon codes">
                         <BsLightningFill size={13} color="#7c3aed" /> ⚡ Bulk Generate
                     </button>
-                    <button className="adm-btn-secondary" onClick={() => { setShowTestModal(true); setTestResult(null); setTestForm({ code: '', amount: '' }); }} title="Validate & Apply coupon (POST /coupons/validate & /apply)">
+                    <button className="adm-btn-secondary" onClick={() => { setShowTestModal(true); setTestResult(null); setTestForm({ code: '', amount: '' }); }} title="Validate & Apply coupon">
                         🧪 Test / Validate
                     </button>
                     <button className="adm-btn-primary" onClick={openAdd}>
@@ -1870,12 +1855,10 @@ const CouponManagement = () => {
                     <span style={{ fontSize: 24, flexShrink: 0 }}>🔌</span>
                     <div>
                         <p style={{ fontWeight: 700, color: '#c2410c', fontSize: 14, marginBottom: 4 }}>
-                            Coupon API Not Available (404)
+                            Coupon Service Temporarily Unavailable
                         </p>
                         <p style={{ fontSize: 13, color: '#9a3412', lineHeight: 1.5 }}>
-                            The <code style={{ background: '#fed7aa', padding: '1px 5px', borderRadius: 4, fontSize: 12 }}>/api/v1/coupons</code> endpoint is returning <strong>404 Not Found</strong>.
-                            This means the Coupon module has not been deployed on the backend server yet.
-                            Please ask your backend team to deploy the coupon API routes.
+                            Unable to connect to the coupon service right now. Please try again shortly or contact your administrator.
                         </p>
                         <button
                             onClick={fetchCoupons}
@@ -1968,7 +1951,7 @@ const CouponManagement = () => {
                                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                                 <button
                                                     onClick={() => setRedemptionCoupon(c)}
-                                                    title="View Customer Redemptions (GET /api/v1/coupons/{coupon_id}/redemptions)"
+                                                    title="View Customer Redemptions"
                                                     style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '4px 7px', borderRadius: 6, cursor: 'pointer', color: '#1d4ed8', display: 'flex', alignItems: 'center' }}
                                                 >
                                                     <BsTicketPerforated size={12} />
@@ -2022,7 +2005,7 @@ const CouponManagement = () => {
                                                     cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
                                                     transition: 'all 0.2s',
                                                 }}
-                                                title="View Customer Redemptions (GET /api/v1/coupons/{coupon_id}/redemptions)"
+                                                title="View Customer Redemptions"
                                             >
                                                 <BsTicketPerforated size={13} /> Redemptions
                                             </button>
@@ -2093,7 +2076,7 @@ const CouponManagement = () => {
                                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                                 <button
                                                     onClick={() => setRedemptionCoupon(c)}
-                                                    title="View Customer Redemptions (GET /api/v1/coupons/{coupon_id}/redemptions)"
+                                                    title="View Customer Redemptions"
                                                     style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '4px 7px', borderRadius: 6, cursor: 'pointer', color: '#1d4ed8', display: 'flex', alignItems: 'center' }}
                                                 >
                                                     <BsTicketPerforated size={12} />
@@ -2147,7 +2130,7 @@ const CouponManagement = () => {
                                                     cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
                                                     transition: 'all 0.2s',
                                                 }}
-                                                title="View Customer Redemptions (GET /api/v1/coupons/{coupon_id}/redemptions)"
+                                                title="View Customer Redemptions"
                                             >
                                                 <BsTicketPerforated size={13} /> Redemptions
                                             </button>
@@ -2241,7 +2224,7 @@ const CouponManagement = () => {
                                         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                                             <button
                                                 onClick={() => setRedemptionCoupon(c)}
-                                                title="View Customer Redemptions (GET /api/v1/coupons/{coupon_id}/redemptions)"
+                                                title="View Customer Redemptions"
                                                 style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '5px 8px', borderRadius: 6, cursor: 'pointer', color: '#1d4ed8', display: 'flex', alignItems: 'center' }}
                                             >
                                                 <BsTicketPerforated size={11} />
@@ -2301,7 +2284,7 @@ const CouponManagement = () => {
                                                 cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
                                                 transition: 'all 0.2s',
                                             }}
-                                            title="View Customer Redemptions (GET /api/v1/coupons/{coupon_id}/redemptions)"
+                                            title="View Customer Redemptions"
                                         >
                                             <BsTicketPerforated size={12} /> Redemptions
                                         </button>
