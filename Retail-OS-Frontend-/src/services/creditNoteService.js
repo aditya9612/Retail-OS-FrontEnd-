@@ -64,7 +64,9 @@ export const getCreditNotes = async (params = {}) => {
             params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
         });
 
-        return Array.isArray(response.data) ? response.data : (response.data?.data || []);
+        return Array.isArray(response.data)
+            ? response.data
+            : (response.data?.data || response.data?.items || response.data?.credit_notes || []);
     } catch (e) {
         return await handleApiError(e);
     }
@@ -72,14 +74,14 @@ export const getCreditNotes = async (params = {}) => {
 
 /**
  * 2. POST /api/v1/credit-notes - Create Credit Note
+ * Matches backend CreditNoteCreate OpenAPI schema (additionalProperties: false).
  * @param {Object} payload
- * @param {number|string} payload.invoice_id - Required positive Invoice ID
- * @param {number|string} payload.refund_amount - Required positive refund amount
- * @param {string} [payload.reason] - Optional cancellation/refund reason (min 3, max 500 chars)
- * @param {number|string} [payload.customer_id] - Optional linked customer ID
- * @param {number|string} [payload.store_id] - Optional store ID
- * @param {Array} [payload.items] - Optional item line details
- * @param {string} [payload.notes] - Optional additional notes
+ * @param {number|string} payload.invoice_id - Required positive integer Invoice ID
+ * @param {number|string} payload.refund_amount - Required positive refund amount (<= 999999.99)
+ * @param {string} [payload.reason] - Optional cancellation/refund reason (3–500 chars)
+ * @param {string} [payload.refund_method] - Optional refund method: store_credit, cash, upi
+ * @param {number|string} [payload.valid_days=90] - Optional validity period in days (1–365)
+ * @param {string} [payload.notes] - Optional internal notes (3–500 chars)
  * @returns {Promise<Object>} CreditNoteResponse
  */
 export const createCreditNote = async (payload = {}) => {
@@ -87,34 +89,33 @@ export const createCreditNote = async (payload = {}) => {
         const invoiceId = !isNaN(Number(payload.invoice_id)) ? Number(payload.invoice_id) : payload.invoice_id;
         const refundAmount = Number(payload.refund_amount != null ? payload.refund_amount : payload.amount);
 
-        if (!invoiceId) {
+        if (!invoiceId || Number(invoiceId) <= 0) {
             throw new Error('A valid Invoice ID is required to generate a credit note.');
         }
 
-        if (isNaN(refundAmount) || refundAmount <= 0) {
-            throw new Error('Refund amount must be greater than 0.');
+        if (isNaN(refundAmount) || refundAmount <= 0 || refundAmount > 999999.99) {
+            throw new Error('Refund amount must be greater than 0 and up to ₹9,99,999.99.');
         }
 
         const sanitizedPayload = {
-            invoice_id: invoiceId,
+            invoice_id: Number(invoiceId),
             refund_amount: refundAmount,
-            amount: refundAmount,
         };
 
         if (payload.reason && String(payload.reason).trim().length >= 3) {
             sanitizedPayload.reason = String(payload.reason).trim().slice(0, 500);
         }
-        if (payload.customer_id) {
-            sanitizedPayload.customer_id = Number(payload.customer_id) || payload.customer_id;
+        if (payload.refund_method && String(payload.refund_method).trim()) {
+            sanitizedPayload.refund_method = String(payload.refund_method).trim();
         }
-        if (payload.store_id) {
-            sanitizedPayload.store_id = Number(payload.store_id) || payload.store_id;
+        if (payload.valid_days !== undefined && payload.valid_days !== '' && payload.valid_days !== null) {
+            const days = parseInt(payload.valid_days, 10);
+            if (!isNaN(days) && days >= 1 && days <= 365) {
+                sanitizedPayload.valid_days = days;
+            }
         }
-        if (payload.notes) {
-            sanitizedPayload.notes = String(payload.notes).trim();
-        }
-        if (Array.isArray(payload.items) && payload.items.length > 0) {
-            sanitizedPayload.items = payload.items;
+        if (payload.notes && String(payload.notes).trim().length >= 3) {
+            sanitizedPayload.notes = String(payload.notes).trim().slice(0, 500);
         }
 
         const response = await apiClient.post('/credit-notes', sanitizedPayload);
@@ -172,12 +173,16 @@ export const getCreditNotePdf = async (creditNoteId, { mode = 'download' } = {})
             // Might be JSON error returned as Blob
             if (response.data instanceof Blob) {
                 const text = await response.data.text();
+                let parsed = null;
                 try {
-                    const parsed = JSON.parse(text);
-                    throw new Error(parsed.message || parsed.detail || 'Received non-PDF response from server.');
+                    parsed = JSON.parse(text);
                 } catch (_) {
-                    throw new Error('Invalid PDF response received.');
+                    parsed = null;
                 }
+                if (parsed) {
+                    throw new Error(parsed.message || parsed.detail || 'Received non-PDF response from server.');
+                }
+                throw new Error('Invalid PDF response received.');
             }
         }
 
@@ -235,9 +240,7 @@ export const validateCreditNote = async (creditNoteNo, billAmount) => {
         const cleanAmt = Number(billAmount) || 0;
         const response = await apiClient.post('/credit-notes/validate', {
             credit_note_no: cleanNo,
-            credit_note_number: cleanNo,
             bill_amount: cleanAmt,
-            amount: cleanAmt,
         });
         return response.data;
     } catch (e) {
@@ -272,14 +275,13 @@ export const redeemCreditNote = async (payload) => {
 
         const body = {
             credit_note_no: creditNoteNo,
-            credit_note_number: creditNoteNo,
             amount_to_redeem: redeemAmt,
-            redeem_amount: redeemAmt,
-            amount: redeemAmt,
         };
         if (payload.invoice_id) body.invoice_id = Number(payload.invoice_id) || payload.invoice_id;
         if (payload.order_id) body.order_id = Number(payload.order_id) || payload.order_id;
-        if (payload.notes) body.notes = String(payload.notes).trim();
+        if (payload.notes && String(payload.notes).trim().length >= 3) {
+            body.notes = String(payload.notes).trim().slice(0, 255);
+        }
 
         const response = await apiClient.post('/credit-notes/redeem', body);
         return response.data;
@@ -311,15 +313,33 @@ export const getCreditNoteByNumber = async (creditNoteNo) => {
 export const getCreditNoteThermal = async (creditNoteId, { mode = 'preview' } = {}) => {
     try {
         if (!creditNoteId) throw new Error('Credit Note ID is required.');
+        const isBinaryMode = mode === 'preview' || mode === 'pdf' || mode === 'download';
         const response = await apiClient.get(`/credit-notes/${encodeURIComponent(creditNoteId)}/thermal`, {
             params: { mode },
-            responseType: mode === 'preview' ? 'blob' : 'json',
+            responseType: isBinaryMode ? 'blob' : 'json',
         });
 
-        if (mode === 'preview') {
-            const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: 'image/png' });
+        if (isBinaryMode) {
+            const contentType = (response.headers?.['content-type'] || '').toLowerCase();
+            if (contentType.includes('application/json') && response.data instanceof Blob) {
+                const text = await response.data.text();
+                let parsed = null;
+                try {
+                    parsed = JSON.parse(text);
+                } catch (_) {
+                    parsed = null;
+                }
+                if (parsed && (parsed.detail || parsed.message)) {
+                    throw new Error(parsed.message || (typeof parsed.detail === 'string' ? parsed.detail : JSON.stringify(parsed.detail)));
+                }
+                return parsed ?? text;
+            }
+            const resolvedType = contentType || (mode === 'pdf' ? 'application/pdf' : 'image/png');
+            const blob = response.data instanceof Blob
+                ? response.data
+                : new Blob([response.data], { type: resolvedType });
             const url = window.URL.createObjectURL(blob);
-            return { success: true, url, blob };
+            return { success: true, url, blob, contentType: resolvedType };
         }
 
         return response.data;

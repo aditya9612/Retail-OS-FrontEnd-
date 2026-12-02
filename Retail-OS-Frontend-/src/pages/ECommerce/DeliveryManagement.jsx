@@ -6,6 +6,7 @@ import {
     BsArrowClockwise, BsCopy, BsPerson, BsPhone, BsEnvelope,
     BsExclamationTriangle, BsPrinter, BsFileEarmarkArrowUp,
     BsPinMapFill, BsCheckLg, BsXLg, BsInfoCircle,
+    BsChevronLeft, BsChevronRight,
 } from 'react-icons/bs';
 import {
     getDeliveries,
@@ -38,6 +39,9 @@ import {
 } from '../../services/deliveryService';
 
 import { getOrders } from '../../services/orderService';
+import { extractApiError } from '../../services/api';
+import './ECommerce.css';
+const PAGE_SIZE = 10;
 // Standardized status color mapping for backend delivery status enum
 const statusConfig = {
     pending: { label: 'Pending', color: '#6366f1', bg: '#eef2ff', icon: <BsClockFill size={11} /> },
@@ -256,10 +260,12 @@ const CreateDeliveryModal = ({ onClose, onSuccess, existingDeliveries = [] }) =>
     const [error, setError] = useState('');
 
     useEffect(() => {
+        let active = true;
         const fetchExistingOrders = async () => {
             setLoadingOrders(true);
             try {
                 const res = await getOrders({ page_size: 50 });
+                if (!active) return;
                 const list = Array.isArray(res?.data) ? res.data : (res?.data?.items || res?.items || (Array.isArray(res) ? res : []));
                 const sanitized = list.map(ord => {
                     const rawTotal = parseFloat(ord.total_amount || ord.total || 0);
@@ -273,10 +279,11 @@ const CreateDeliveryModal = ({ onClose, onSuccess, existingDeliveries = [] }) =>
             } catch {
                 // Ignore order list fetch error
             } finally {
-                setLoadingOrders(false);
+                if (active) setLoadingOrders(false);
             }
         };
         fetchExistingOrders();
+        return () => { active = false; };
     }, []);
 
     const handleSubmit = async (e) => {
@@ -308,7 +315,7 @@ const CreateDeliveryModal = ({ onClose, onSuccess, existingDeliveries = [] }) =>
             onSuccess(res?.message || 'Delivery shipment created successfully!');
             onClose();
         } catch (err) {
-            setError(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to create delivery.');
+            setError(extractApiError(err, 'Failed to create delivery.'));
         } finally {
             setLoading(false);
         }
@@ -452,7 +459,7 @@ const AssignPartnerModal = ({ delivery, onClose, onSuccess }) => {
             onSuccess(res?.message || `Assigned partner to shipment #${delivery.id}`);
             onClose();
         } catch (err) {
-            setError(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to assign partner.');
+            setError(extractApiError(err, 'Failed to assign partner.'));
         } finally {
             setLoading(false);
         }
@@ -541,7 +548,7 @@ const UpdateAddressModal = ({ delivery, onClose, onSuccess }) => {
             onSuccess(res?.message || `Updated destination address for shipment #${delivery.id}`);
             onClose();
         } catch (err) {
-            setError(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to update address.');
+            setError(extractApiError(err, 'Failed to update address.'));
         } finally {
             setLoading(false);
         }
@@ -621,7 +628,7 @@ const CancelDeliveryModal = ({ delivery, onClose, onSuccess }) => {
             onSuccess(res?.message || `Shipment #${delivery.id} cancelled successfully.`);
             onClose();
         } catch (err) {
-            setError(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to cancel delivery.');
+            setError(extractApiError(err, 'Failed to cancel delivery.'));
         } finally {
             setLoading(false);
         }
@@ -687,7 +694,7 @@ const ShippingLabelModal = ({ deliveryId, onClose }) => {
                 const res = await getDeliveryLabel(deliveryId);
                 setLabelData(res?.data || null);
             } catch (err) {
-                setError(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to fetch shipping label.');
+                setError(extractApiError(err, 'Failed to fetch shipping label.'));
             } finally {
                 setLoading(false);
             }
@@ -862,12 +869,7 @@ const DeliveryDetailDrawer = ({ deliveryId, onClose, onStatusChanged, onOpenAssi
                 setHistory([]);
             }
         } catch (err) {
-            setError(
-                err.response?.data?.detail
-                || err.response?.data?.message
-                || err.message
-                || 'Failed to load full delivery details.'
-            );
+            setError(extractApiError(err, 'Failed to load full delivery details.'));
         } finally {
             setLoading(false);
         }
@@ -891,7 +893,7 @@ const DeliveryDetailDrawer = ({ deliveryId, onClose, onStatusChanged, onOpenAssi
             await fetchDrawerDetails();
             onStatusChanged();
         } catch (err) {
-            alert(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to update status');
+            alert(extractApiError(err, 'Failed to update status'));
         } finally {
             setUpdatingStatus(false);
         }
@@ -1177,7 +1179,7 @@ const ExportDeliveryModal = ({ onClose }) => {
 
             onClose();
         } catch (err) {
-            setError(err.response?.data?.detail || err.response?.data?.message || err.message || 'Export failed.');
+            setError(extractApiError(err, 'Export failed.'));
         } finally {
             setLoading(false);
         }
@@ -1225,7 +1227,7 @@ const ExportDeliveryModal = ({ onClose }) => {
                             Cancel
                         </button>
                         <button className="adm-btn-primary" style={{ flex: 1, justifyContent: 'center', gap: 6 }} onClick={handleExport} disabled={loading}>
-                            <BsDownload size={14} /> {loading ? 'Exporting...' : 'Download File'}
+                            <BsDownload size={14} /> {loading ? 'Exporting...' : 'Download'}
                         </button>
                     </div>
                 </div>
@@ -1276,7 +1278,7 @@ const DeliveryMethodModal = ({ method, onClose, onSuccess }) => {
             onSuccess(res?.message || `Delivery method ${isEdit ? 'updated' : 'created'} successfully!`);
             onClose();
         } catch (err) {
-            setError(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to save delivery method.');
+            setError(extractApiError(err, 'Failed to save delivery method.'));
         } finally {
             setLoading(false);
         }
@@ -1389,7 +1391,7 @@ const DeliveryZoneModal = ({ zone, onClose, onSuccess }) => {
             onSuccess(res?.message || `Delivery zone ${isEdit ? 'updated' : 'created'} successfully!`);
             onClose();
         } catch (err) {
-            setError(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to save delivery zone.');
+            setError(extractApiError(err, 'Failed to save delivery zone.'));
         } finally {
             setLoading(false);
         }
@@ -1512,7 +1514,7 @@ const DeliveryPartnerModal = ({ partner, onClose, onSuccess }) => {
             onSuccess(res?.message || `Partner ${isEdit ? 'updated' : 'connected'} successfully!`);
             onClose();
         } catch (err) {
-            setError(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to save delivery partner.');
+            setError(extractApiError(err, 'Failed to save delivery partner.'));
         } finally {
             setLoading(false);
         }
@@ -1607,9 +1609,12 @@ const DeliveryManagement = () => {
     const [statusFilter, setStatusFilter] = useState('All');
     const [sortBy, setSortBy] = useState('created_desc');
     const [selectedIds, setSelectedIds] = useState([]);
+    const [page, setPage] = useState(1);
 
     const searchRef = useRef(search);
     const statusFilterRef = useRef(statusFilter);
+    const allDeliveriesRef = useRef(allDeliveries);
+    const loadedTabsRef = useRef({ methods: false, zones: false, partners: false });
 
     useEffect(() => {
         searchRef.current = search;
@@ -1618,6 +1623,10 @@ const DeliveryManagement = () => {
     useEffect(() => {
         statusFilterRef.current = statusFilter;
     }, [statusFilter]);
+
+    useEffect(() => {
+        allDeliveriesRef.current = allDeliveries;
+    }, [allDeliveries]);
 
     // Methods State
     const [methods, setMethods] = useState([]);
@@ -1688,14 +1697,14 @@ const DeliveryManagement = () => {
             // Maintain complete master list so DELIVERED card and all metrics are NEVER hidden or wiped out by status filters
             if (!st || st === 'All') {
                 setAllDeliveries(uniqueDeliveries);
-            } else {
+            } else if (allDeliveriesRef.current.length === 0) {
                 getDeliveries({}).then(allRes => {
                     const allItems = Array.isArray(allRes?.data) ? allRes.data : (allRes?.data?.items || allRes?.items || (Array.isArray(allRes) ? allRes : []));
                     setAllDeliveries(enforceOneOrderOneDelivery(allItems));
                 }).catch(() => {});
             }
         } catch (err) {
-            showNotification(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to fetch deliveries', true);
+            showNotification(extractApiError(err, 'Failed to fetch deliveries'), true);
         } finally {
             setLoadingDeliveries(false);
         }
@@ -1704,16 +1713,27 @@ const DeliveryManagement = () => {
     // Unified Search, Filter & Refresh Handlers
     const handleSearchSubmit = (e) => {
         if (e) e.preventDefault();
+        setPage(1);
         loadDeliveries(search, statusFilter);
     };
 
     const handleClearSearch = () => {
         setSearch('');
+        setPage(1);
+        if (allDeliveries.length > 0) {
+            setDeliveries(allDeliveries);
+            return;
+        }
         loadDeliveries('', statusFilter);
     };
 
     const handleStatusFilterChange = (newStatus) => {
         setStatusFilter(newStatus);
+        setPage(1);
+        if (allDeliveries.length > 0 && !search.trim()) {
+            setDeliveries(allDeliveries);
+            return;
+        }
         loadDeliveries(search, newStatus);
     };
 
@@ -1721,6 +1741,7 @@ const DeliveryManagement = () => {
         setSearch('');
         setStatusFilter('All');
         setSortBy('created_desc');
+        setPage(1);
         loadDeliveries('', 'All');
     };
 
@@ -1751,12 +1772,14 @@ const DeliveryManagement = () => {
     // Load Methods
     const loadMethods = useCallback(async () => {
         setLoadingMethods(true);
+        loadedTabsRef.current.methods = true;
         try {
             const res = await getDeliveryMethods();
             const items = Array.isArray(res?.data) ? res.data : (res?.data?.items || res?.items || (Array.isArray(res) ? res : []));
             setMethods(items);
         } catch (err) {
-            showNotification(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to fetch delivery methods', true);
+            loadedTabsRef.current.methods = false;
+            showNotification(extractApiError(err, 'Failed to fetch delivery methods'), true);
         } finally {
             setLoadingMethods(false);
         }
@@ -1765,12 +1788,14 @@ const DeliveryManagement = () => {
     // Load Zones
     const loadZones = useCallback(async () => {
         setLoadingZones(true);
+        loadedTabsRef.current.zones = true;
         try {
             const res = await getDeliveryZones();
             const items = Array.isArray(res?.data) ? res.data : (res?.data?.items || res?.items || (Array.isArray(res) ? res : []));
             setZones(items);
         } catch (err) {
-            showNotification(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to fetch delivery zones', true);
+            loadedTabsRef.current.zones = false;
+            showNotification(extractApiError(err, 'Failed to fetch delivery zones'), true);
         } finally {
             setLoadingZones(false);
         }
@@ -1779,12 +1804,14 @@ const DeliveryManagement = () => {
     // Load Partners
     const loadPartners = useCallback(async () => {
         setLoadingPartners(true);
+        loadedTabsRef.current.partners = true;
         try {
             const res = await getDeliveryPartners();
             const items = Array.isArray(res?.data) ? res.data : (res?.data?.items || res?.items || (Array.isArray(res) ? res : []));
             setPartners(items);
         } catch (err) {
-            showNotification(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to fetch delivery partners', true);
+            loadedTabsRef.current.partners = false;
+            showNotification(extractApiError(err, 'Failed to fetch delivery partners'), true);
         } finally {
             setLoadingPartners(false);
         }
@@ -1797,9 +1824,9 @@ const DeliveryManagement = () => {
     }, [loadDeliveries, loadStats]);
 
     useEffect(() => {
-        if (activeTab === 'Delivery Methods') loadMethods();
-        if (activeTab === 'Delivery Zones') loadZones();
-        if (activeTab === 'Delivery Partners') loadPartners();
+        if (activeTab === 'Delivery Methods' && !loadedTabsRef.current.methods) loadMethods();
+        if (activeTab === 'Delivery Zones' && !loadedTabsRef.current.zones) loadZones();
+        if (activeTab === 'Delivery Partners' && !loadedTabsRef.current.partners) loadPartners();
     }, [activeTab, loadMethods, loadZones, loadPartners]);
 
     // Handle Quick Status Update from Table
@@ -1816,7 +1843,7 @@ const DeliveryManagement = () => {
             loadDeliveries();
             loadStats();
         } catch (err) {
-            showNotification(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to update status', true);
+            showNotification(extractApiError(err, 'Failed to update status'), true);
         }
     };
 
@@ -1827,7 +1854,7 @@ const DeliveryManagement = () => {
             showNotification(`Toggled delivery method status`);
             loadMethods();
         } catch (err) {
-            showNotification(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to toggle method', true);
+            showNotification(extractApiError(err, 'Failed to toggle method'), true);
         }
     };
 
@@ -1839,7 +1866,7 @@ const DeliveryManagement = () => {
             showNotification(`Deleted delivery method #${methodId}`);
             loadMethods();
         } catch (err) {
-            showNotification(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to delete method', true);
+            showNotification(extractApiError(err, 'Failed to delete method'), true);
         }
     };
 
@@ -1851,7 +1878,7 @@ const DeliveryManagement = () => {
             showNotification(`Deleted delivery zone #${zoneId}`);
             loadZones();
         } catch (err) {
-            showNotification(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to delete zone', true);
+            showNotification(extractApiError(err, 'Failed to delete zone'), true);
         }
     };
 
@@ -1863,7 +1890,7 @@ const DeliveryManagement = () => {
             showNotification(`Deleted delivery partner #${partnerId}`);
             loadPartners();
         } catch (err) {
-            showNotification(err.response?.data?.detail || err.response?.data?.message || err.message || 'Failed to delete partner', true);
+            showNotification(extractApiError(err, 'Failed to delete partner'), true);
         }
     };
 
@@ -1882,7 +1909,7 @@ const DeliveryManagement = () => {
             const res = await checkPincodeServiceability(checkPincode.trim());
             setPincodeResult(res?.data || res);
         } catch (err) {
-            setPincodeError(err.response?.data?.detail || err.response?.data?.message || err.message || 'Pincode serviceability check failed.');
+            setPincodeError(extractApiError(err, 'Pincode serviceability check failed.'));
         } finally {
             setCheckingPincode(false);
         }
@@ -1905,7 +1932,7 @@ const DeliveryManagement = () => {
             showNotification(res?.message || 'Serviceability file processed successfully!');
             setUploadFile(null);
         } catch (err) {
-            setUploadError(err.response?.data?.detail || err.response?.data?.message || err.message || 'File upload failed.');
+            setUploadError(extractApiError(err, 'File upload failed.'));
         } finally {
             setUploadingFile(false);
         }
@@ -1978,10 +2005,14 @@ const DeliveryManagement = () => {
         });
     }, [deliveries, search, statusFilter, sortBy]);
 
+    const totalDeliveryPages = Math.max(1, Math.ceil(filteredDeliveries.length / PAGE_SIZE));
+    const currentDeliveryPage = Math.min(page, totalDeliveryPages);
+    const paginatedDeliveries = filteredDeliveries.slice((currentDeliveryPage - 1) * PAGE_SIZE, currentDeliveryPage * PAGE_SIZE);
+
     const tabs = ['Deliveries', 'Delivery Methods', 'Delivery Zones', 'Delivery Partners', 'Pincode Serviceability'];
 
     return (
-        <div className="dash-page" style={{ paddingBottom: 40 }}>
+        <div className="dash-page ec-page">
             {/* Feedback Banner */}
             {feedback && (
                 <div style={{
@@ -1996,18 +2027,13 @@ const DeliveryManagement = () => {
             )}
 
             {/* Page Header */}
-            <div className="adm-page-header" style={{ marginBottom: 20 }}>
+            <div className="adm-page-header">
                 <div>
-                    <h1 className="adm-page-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <span style={{ background: '#eef2ff', color: '#6366f1', padding: '8px 12px', borderRadius: 10, fontSize: 20 }}>
-                            <BsTruck />
-                        </span>
-                        Delivery Management & Operations
-                    </h1>
+                    <h1 className="adm-page-title">🚚 Delivery Management</h1>
                     <p className="adm-page-sub">Manage order shipments, status pipelines, delivery methods, zones, courier partners, and pincode coverage.</p>
                 </div>
 
-                <div className="adm-header-actions" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                <div className="adm-header-actions">
                     <button
                         type="button"
                         className="adm-btn-secondary"
@@ -2018,7 +2044,7 @@ const DeliveryManagement = () => {
                             else if (activeTab === 'Delivery Partners') loadPartners();
                         }}
                         disabled={loadingDeliveries || loadingStats || loadingMethods || loadingZones || loadingPartners}
-                        title="Refresh active view without full page reload"
+                        title="Refresh active view"
                     >
                         <BsArrowClockwise size={14} className={loadingDeliveries || loadingStats || loadingMethods || loadingZones || loadingPartners ? 'spin' : ''} />
                         Refresh
@@ -2026,137 +2052,112 @@ const DeliveryManagement = () => {
 
                     {activeTab === 'Deliveries' && (
                         <>
-                            <button className="adm-btn-secondary" onClick={() => setShowExportModal(true)}>
-                                <BsDownload size={14} /> Export Directory
+                            <button className="adm-btn-secondary" onClick={() => setShowExportModal(true)} title="Export deliveries">
+                                <BsDownload size={14} /> Export
                             </button>
-                            <button className="adm-btn-primary" onClick={() => setShowCreateDeliveryModal(true)}>
-                                <BsPlus size={18} /> + Create Shipment
+                            <button className="adm-btn-primary" onClick={() => setShowCreateDeliveryModal(true)} title="Add shipment">
+                                <BsPlus size={16} /> Add
                             </button>
                         </>
                     )}
 
                     {activeTab === 'Delivery Methods' && (
-                        <button className="adm-btn-primary" onClick={() => setShowAddMethodModal(true)}>
-                            <BsPlus size={18} /> + Add Method
+                        <button className="adm-btn-primary" onClick={() => setShowAddMethodModal(true)} title="Add delivery method">
+                            <BsPlus size={16} /> Add
                         </button>
                     )}
 
                     {activeTab === 'Delivery Zones' && (
-                        <button className="adm-btn-primary" onClick={() => setShowAddZoneModal(true)}>
-                            <BsPlus size={18} /> + Add Zone
+                        <button className="adm-btn-primary" onClick={() => setShowAddZoneModal(true)} title="Add delivery zone">
+                            <BsPlus size={16} /> Add
                         </button>
                     )}
 
                     {activeTab === 'Delivery Partners' && (
-                        <button className="adm-btn-primary" onClick={() => setShowConnectPartnerModal(true)}>
-                            <BsPlus size={18} /> + Connect Partner
+                        <button className="adm-btn-primary" onClick={() => setShowConnectPartnerModal(true)} title="Add delivery partner">
+                            <BsPlus size={16} /> Add
                         </button>
                     )}
                 </div>
             </div>
 
-            {/* 6 KPI Cards Grid (Clickable Filters) */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, marginBottom: 20 }}>
+            {/* KPI Cards Grid (Clickable Filters) */}
+            <div className="ec-kpi-row--compact">
                 <div
                     onClick={() => handleStatusFilterChange('All')}
+                    className={`ec-kpi-card ${statusFilter === 'All' ? 'ec-kpi-card--active' : ''}`}
                     style={{
-                        background: '#fff',
-                        border: statusFilter === 'All' ? '2px solid #6366f1' : '1px solid #e5e7eb',
-                        borderRadius: 14, padding: '14px 16px',
-                        boxShadow: statusFilter === 'All' ? '0 2px 8px rgba(99,102,241,0.18)' : '0 1px 3px rgba(0,0,0,0.04)',
-                        cursor: 'pointer', transition: 'all 0.15s',
-                        filter: 'none', WebkitFilter: 'none', opacity: 1
+                        borderColor: statusFilter === 'All' ? '#6366f1' : '#e5e7eb',
+                        cursor: 'pointer',
                     }}
                     title="Click to view all shipments"
                 >
-                    <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', margin: 0 }}>Total Deliveries</p>
-                    <p style={{ fontSize: 22, fontWeight: 800, color: '#6366f1', marginTop: 4, margin: 0, filter: 'none', letterSpacing: 'normal' }}>
-                        {kpiSource.length}
-                    </p>
-                    <span style={{ fontSize: 10, color: '#6366f1', fontWeight: 600 }}>All registered shipments</span>
+                    <p className="ec-kpi-label">Total Deliveries</p>
+                    <p className="ec-kpi-value" style={{ color: '#6366f1' }}>{kpiSource.length}</p>
+                    <span className="ec-kpi-sub" style={{ color: '#6366f1' }}>All registered shipments</span>
                 </div>
 
                 <div
                     onClick={() => handleStatusFilterChange('pending')}
+                    className={`ec-kpi-card ${normalizeStatus(statusFilter) === 'pending' ? 'ec-kpi-card--active' : ''}`}
                     style={{
-                        background: '#fff',
-                        border: normalizeStatus(statusFilter) === 'pending' ? '2px solid #f59e0b' : '1px solid #e5e7eb',
-                        borderRadius: 14, padding: '14px 16px',
-                        boxShadow: normalizeStatus(statusFilter) === 'pending' ? '0 2px 8px rgba(245,158,11,0.18)' : '0 1px 3px rgba(0,0,0,0.04)',
-                        cursor: 'pointer', transition: 'all 0.15s',
-                        filter: 'none', WebkitFilter: 'none', opacity: 1
+                        borderColor: normalizeStatus(statusFilter) === 'pending' ? '#f59e0b' : '#e5e7eb',
+                        cursor: 'pointer',
                     }}
                     title="Click to filter Pending shipments"
                 >
-                    <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', margin: 0 }}>Pending</p>
-                    <p style={{ fontSize: 22, fontWeight: 800, color: '#f59e0b', marginTop: 4, margin: 0, filter: 'none', letterSpacing: 'normal' }}>
+                    <p className="ec-kpi-label">Pending</p>
+                    <p className="ec-kpi-value" style={{ color: '#f59e0b' }}>
                         {kpiSource.filter(d => getDeliveryEffectiveStatus(d) === 'pending').length}
                     </p>
-                    <span style={{ fontSize: 10, color: '#f59e0b', fontWeight: 600 }}>Awaiting dispatch</span>
+                    <span className="ec-kpi-sub" style={{ color: '#f59e0b' }}>Awaiting dispatch</span>
                 </div>
 
                 <div
                     onClick={() => handleStatusFilterChange('assigned')}
+                    className={`ec-kpi-card ${normalizeStatus(statusFilter) === 'assigned' ? 'ec-kpi-card--active' : ''}`}
                     style={{
-                        background: '#fff',
-                        border: normalizeStatus(statusFilter) === 'assigned' ? '2px solid #0ea5e9' : '1px solid #e5e7eb',
-                        borderRadius: 14, padding: '14px 16px',
-                        boxShadow: normalizeStatus(statusFilter) === 'assigned' ? '0 2px 8px rgba(14,165,233,0.18)' : '0 1px 3px rgba(0,0,0,0.04)',
-                        cursor: 'pointer', transition: 'all 0.15s',
-                        filter: 'none', WebkitFilter: 'none', opacity: 1
+                        borderColor: normalizeStatus(statusFilter) === 'assigned' ? '#0ea5e9' : '#e5e7eb',
+                        cursor: 'pointer',
                     }}
                     title="Click to filter Assigned shipments"
                 >
-                    <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', margin: 0 }}>Assigned</p>
-                    <p style={{ fontSize: 22, fontWeight: 800, color: '#0ea5e9', marginTop: 4, margin: 0, filter: 'none', letterSpacing: 'normal' }}>
+                    <p className="ec-kpi-label">Assigned</p>
+                    <p className="ec-kpi-value" style={{ color: '#0ea5e9' }}>
                         {kpiSource.filter(d => getDeliveryEffectiveStatus(d) === 'assigned').length}
                     </p>
-                    <span style={{ fontSize: 10, color: '#0ea5e9', fontWeight: 600 }}>Partner/Rider assigned</span>
+                    <span className="ec-kpi-sub" style={{ color: '#0ea5e9' }}>Partner assigned</span>
                 </div>
 
                 <div
                     onClick={() => handleStatusFilterChange('out_for_delivery')}
+                    className={`ec-kpi-card ${normalizeStatus(statusFilter) === 'out_for_delivery' ? 'ec-kpi-card--active' : ''}`}
                     style={{
-                        background: '#fff',
-                        border: normalizeStatus(statusFilter) === 'out_for_delivery' ? '2px solid #f97316' : '1px solid #e5e7eb',
-                        borderRadius: 14, padding: '14px 16px',
-                        boxShadow: normalizeStatus(statusFilter) === 'out_for_delivery' ? '0 2px 8px rgba(249,115,22,0.18)' : '0 1px 3px rgba(0,0,0,0.04)',
-                        cursor: 'pointer', transition: 'all 0.15s',
-                        filter: 'none', WebkitFilter: 'none', opacity: 1
+                        borderColor: normalizeStatus(statusFilter) === 'out_for_delivery' ? '#f97316' : '#e5e7eb',
+                        cursor: 'pointer',
                     }}
                     title="Click to filter Out for Delivery shipments"
                 >
-                    <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', margin: 0 }}>Out for Delivery</p>
-                    <p style={{ fontSize: 22, fontWeight: 800, color: '#f97316', marginTop: 4, margin: 0, filter: 'none', letterSpacing: 'normal' }}>
+                    <p className="ec-kpi-label">Out for Delivery</p>
+                    <p className="ec-kpi-value" style={{ color: '#f97316' }}>
                         {kpiSource.filter(d => getDeliveryEffectiveStatus(d) === 'out_for_delivery').length}
                     </p>
-                    <span style={{ fontSize: 10, color: '#f97316', fontWeight: 600 }}>In active transit</span>
+                    <span className="ec-kpi-sub" style={{ color: '#f97316' }}>In active transit</span>
                 </div>
 
                 <div
                     onClick={() => handleStatusFilterChange('delivered')}
+                    className={`ec-kpi-card ${normalizeStatus(statusFilter) === 'delivered' ? 'ec-kpi-card--active' : ''}`}
                     style={{
-                        background: '#fff',
-                        border: normalizeStatus(statusFilter) === 'delivered' ? '2px solid #10b981' : '1px solid #e5e7eb',
-                        borderRadius: 14, padding: '14px 16px',
-                        boxShadow: normalizeStatus(statusFilter) === 'delivered' ? '0 2px 8px rgba(16,185,129,0.18)' : '0 1px 3px rgba(0,0,0,0.04)',
-                        cursor: 'pointer', transition: 'all 0.15s',
-                        filter: 'none',
-                        WebkitFilter: 'none',
-                        backdropFilter: 'none',
-                        WebkitBackdropFilter: 'none',
-                        opacity: 1,
-                        visibility: 'visible',
-                        textRendering: 'geometricPrecision',
-                        WebkitFontSmoothing: 'antialiased',
-                        userSelect: 'auto'
+                        borderColor: normalizeStatus(statusFilter) === 'delivered' ? '#10b981' : '#e5e7eb',
+                        cursor: 'pointer',
                     }}
                     title="Click to filter Delivered shipments"
                     id="delivered-kpi-card"
                     data-testid="delivered-kpi-card"
                 >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: 0 }}>
-                        <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', margin: 0, letterSpacing: '0.04em' }}>Delivered</p>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <p className="ec-kpi-label">Delivered</p>
                         <span style={{
                             display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                             width: 18, height: 18, borderRadius: '50%', background: '#ecfdf5', color: '#10b981'
@@ -2164,37 +2165,29 @@ const DeliveryManagement = () => {
                             <BsCheckCircleFill size={10} />
                         </span>
                     </div>
-                    <p style={{
-                        fontSize: 22, fontWeight: 800, color: '#10b981', marginTop: 4, margin: 0,
-                        filter: 'none', WebkitFilter: 'none', opacity: 1, letterSpacing: 'normal'
-                    }}>
-                        {deliveredCount}
-                    </p>
-                    <span style={{ fontSize: 10, color: '#10b981', fontWeight: 600 }}>Fulfilled successfully</span>
+                    <p className="ec-kpi-value" style={{ color: '#10b981' }}>{deliveredCount}</p>
+                    <span className="ec-kpi-sub" style={{ color: '#10b981' }}>Fulfilled successfully</span>
                 </div>
 
                 <div
                     onClick={() => handleStatusFilterChange('cancelled')}
+                    className={`ec-kpi-card ${normalizeStatus(statusFilter) === 'cancelled' ? 'ec-kpi-card--active' : ''}`}
                     style={{
-                        background: '#fff',
-                        border: normalizeStatus(statusFilter) === 'cancelled' ? '2px solid #ef4444' : '1px solid #e5e7eb',
-                        borderRadius: 14, padding: '14px 16px',
-                        boxShadow: normalizeStatus(statusFilter) === 'cancelled' ? '0 2px 8px rgba(239,68,68,0.18)' : '0 1px 3px rgba(0,0,0,0.04)',
-                        cursor: 'pointer', transition: 'all 0.15s',
-                        filter: 'none', WebkitFilter: 'none', opacity: 1
+                        borderColor: normalizeStatus(statusFilter) === 'cancelled' ? '#ef4444' : '#e5e7eb',
+                        cursor: 'pointer',
                     }}
                     title="Click to filter Cancelled shipments"
                 >
-                    <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', margin: 0 }}>Cancelled</p>
-                    <p style={{ fontSize: 22, fontWeight: 800, color: '#ef4444', marginTop: 4, margin: 0, filter: 'none', letterSpacing: 'normal' }}>
+                    <p className="ec-kpi-label">Cancelled</p>
+                    <p className="ec-kpi-value" style={{ color: '#ef4444' }}>
                         {kpiSource.filter(d => getDeliveryEffectiveStatus(d) === 'cancelled').length}
                     </p>
-                    <span style={{ fontSize: 10, color: '#ef4444', fontWeight: 600 }}>Cancelled</span>
+                    <span className="ec-kpi-sub" style={{ color: '#ef4444' }}>Cancelled</span>
                 </div>
             </div>
 
             {/* Navigation Tabs */}
-            <div className="ec-tabs" style={{ marginBottom: 20 }}>
+            <div className="ec-tabs ec-tabs-scroll">
                 {tabs.map(tab => (
                     <button
                         key={tab}
@@ -2215,9 +2208,9 @@ const DeliveryManagement = () => {
             {/* TAB 1: DELIVERIES DIRECTORY                              */}
             {/* ======================================================== */}
             {activeTab === 'Deliveries' && (
-                <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 16, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+                <div className="ec-table-card">
                     {/* Filter & Search Bar */}
-                    <div style={{ padding: '16px 20px', borderBottom: '1px solid #f3f4f6' }}>
+                    <div style={{ padding: '12px 14px', borderBottom: '1px solid #f3f4f6' }}>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
                             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, flex: '1 1 auto' }}>
                                 <form
@@ -2369,10 +2362,10 @@ const DeliveryManagement = () => {
                     </div>
 
                     {/* Table */}
-                    <div style={{ overflowX: 'auto' }}>
-                        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13, minWidth: 1040 }}>
+                    <div className="ec-table-scroll">
+                        <table className="ec-table" style={{ minWidth: 920 }}>
                             <thead>
-                                <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                <tr>
                                     <th style={{ padding: '12px 14px', width: 38 }}>
                                         <input
                                             type="checkbox"
@@ -2479,16 +2472,16 @@ const DeliveryManagement = () => {
                                                         type="button"
                                                         className="adm-btn-primary"
                                                         onClick={() => setShowCreateDeliveryModal(true)}
-                                                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, padding: '8px 14px', borderRadius: 8, fontWeight: 700 }}
+                                                        title="Add shipment"
                                                     >
-                                                        <BsPlus size={16} /> + Create Shipment
+                                                        <BsPlus size={16} /> Add
                                                     </button>
                                                 </div>
                                             </div>
                                         </td>
                                     </tr>
                                 ) : (
-                                    filteredDeliveries.map(d => {
+                                    paginatedDeliveries.map(d => {
                                         const effStatus = getDeliveryEffectiveStatus(d);
                                         const sc = statusConfig[effStatus] || statusConfig[normalizeStatus(d.status)] || { label: d.status || 'Pending', color: '#6b7280', bg: '#f9fafb' };
                                         const isSelected = selectedIds.includes(d.id);
@@ -2708,6 +2701,30 @@ const DeliveryManagement = () => {
                             </tbody>
                         </table>
                     </div>
+
+                    {/* Consistent Pagination Footer */}
+                    <div className="ec-pagination">
+                        <span className="ec-pagination-info">
+                            {filteredDeliveries.length === 0
+                                ? 'No deliveries'
+                                : `Showing ${(currentDeliveryPage - 1) * PAGE_SIZE + 1}–${Math.min(currentDeliveryPage * PAGE_SIZE, filteredDeliveries.length)} of ${filteredDeliveries.length} deliveries`}
+                        </span>
+                        {totalDeliveryPages > 1 && (
+                            <div className="ec-pagination-controls">
+                                <button className="ec-pg-btn" disabled={currentDeliveryPage === 1} onClick={() => setPage(p => Math.max(1, p - 1))}>
+                                    <BsChevronLeft size={11} /> Prev
+                                </button>
+                                {Array.from({ length: totalDeliveryPages }, (_, i) => i + 1).map(p => (
+                                    <button key={p} onClick={() => setPage(p)} className={`ec-pg-btn ${p === currentDeliveryPage ? 'ec-pg-btn--active' : ''}`}>
+                                        {p}
+                                    </button>
+                                ))}
+                                <button className="ec-pg-btn" disabled={currentDeliveryPage === totalDeliveryPages} onClick={() => setPage(p => Math.min(totalDeliveryPages, p + 1))}>
+                                    Next <BsChevronRight size={11} />
+                                </button>
+                            </div>
+                        )}
+                    </div>
                 </div>
             )}
 
@@ -2727,7 +2744,7 @@ const DeliveryManagement = () => {
                             <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 4 }}>Click "+ Add Method" to define standard, express, or same-day delivery options.</p>
                         </div>
                     ) : (
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 16 }}>
+                        <div className="ec-cards-grid">
                             {methods.map(m => (
                                 <div key={m.id} className="ec-delivery-card" style={{ opacity: m.is_active ? 1 : 0.6 }}>
                                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12 }}>
@@ -2765,7 +2782,7 @@ const DeliveryManagement = () => {
                                         <button
                                             onClick={() => handleDeleteMethod(m.id)}
                                             style={{ width: 34, height: 34, borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', color: '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-                                            title="Delete Method"
+                                            title="Delete"
                                         >
                                             <BsTrash size={13} />
                                         </button>
@@ -2793,7 +2810,7 @@ const DeliveryManagement = () => {
                             <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 4 }}>Click "+ Add Zone" to create geographic service clusters and assigned pincodes.</p>
                         </div>
                     ) : (
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 16 }}>
+                        <div className="ec-cards-grid">
                             {zones.map(z => (
                                 <div key={z.id} className="ec-delivery-card" style={{ opacity: z.is_active ? 1 : 0.6 }}>
                                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 10 }}>
@@ -2834,12 +2851,12 @@ const DeliveryManagement = () => {
 
                                     <div style={{ display: 'flex', gap: 8 }}>
                                         <button className="adm-btn-secondary" style={{ flex: 1, justifyContent: 'center', fontSize: 12 }} onClick={() => setZoneModalTarget(z)}>
-                                            <BsPencilSquare size={12} /> Edit Zone
+                                            <BsPencilSquare size={12} /> Edit
                                         </button>
                                         <button
                                             onClick={() => handleDeleteZone(z.id)}
                                             style={{ width: 34, height: 34, borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', color: '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-                                            title="Delete Zone"
+                                            title="Delete"
                                         >
                                             <BsTrash size={13} />
                                         </button>
@@ -2867,7 +2884,7 @@ const DeliveryManagement = () => {
                             <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 4 }}>Click "+ Connect Partner" to integrate couriers like Delhivery, Dunzo, Bluedart, or Swiggy Genie.</p>
                         </div>
                     ) : (
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 16 }}>
+                        <div className="ec-cards-grid">
                             {partners.map(p => (
                                 <div key={p.id} className="ec-delivery-card" style={{ opacity: p.is_active ? 1 : 0.6 }}>
                                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 10 }}>
@@ -2897,12 +2914,12 @@ const DeliveryManagement = () => {
 
                                     <div style={{ display: 'flex', gap: 8 }}>
                                         <button className="adm-btn-secondary" style={{ flex: 1, justifyContent: 'center', fontSize: 12 }} onClick={() => setPartnerModalTarget(p)}>
-                                            <BsPencilSquare size={12} /> Edit Integration
+                                            <BsPencilSquare size={12} /> Edit
                                         </button>
                                         <button
                                             onClick={() => handleDeletePartner(p.id)}
                                             style={{ width: 34, height: 34, borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', color: '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-                                            title="Delete Partner"
+                                            title="Delete"
                                         >
                                             <BsTrash size={13} />
                                         </button>
@@ -2918,7 +2935,7 @@ const DeliveryManagement = () => {
             {/* TAB 5: PINCODE SERVICEABILITY & BULK UPLOAD              */}
             {/* ======================================================== */}
             {activeTab === 'Pincode Serviceability' && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 20 }}>
+                <div className="ec-grid-2">
                     {/* Section 1: Interactive Pincode Checker */}
                     <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 16, padding: 22, boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
                         <h3 style={{ fontSize: 15, fontWeight: 700, color: '#111827', marginBottom: 4, display: 'flex', alignItems: 'center', gap: 8 }}>

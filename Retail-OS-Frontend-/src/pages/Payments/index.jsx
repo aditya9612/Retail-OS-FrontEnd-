@@ -1015,7 +1015,7 @@ const Payments = () => {
                                                 boxSizing: 'border-box',
                                             }}
                                         />
-                                        {ledgerSearch ? (
+                                        {Boolean(ledgerSearch) && (
                                             <div style={{ position: 'absolute', right: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
                                                 <button
                                                     type="button"
@@ -1058,10 +1058,6 @@ const Payments = () => {
                                                     <BsX size={16} />
                                                 </button>
                                             </div>
-                                        ) : (
-                                            <span style={{ position: 'absolute', right: 10, fontSize: 10, color: '#94a3b8', pointerEvents: 'none', fontWeight: 500, background: '#f8fafc', padding: '2px 6px', borderRadius: 4, border: '1px solid #e2e8f0' }}>
-                                                ↵ Enter to view
-                                            </span>
                                         )}
                                     </div>
                                 </div>

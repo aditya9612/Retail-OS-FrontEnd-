@@ -1,12 +1,54 @@
 import apiClient from "../api/axios";
 
+export const normalizeProductListResponse = (res, fallbackPage = 1, fallbackPageSize = 100) => {
+    const body = res?.data ?? res;
+    const rawItems = Array.isArray(body)
+        ? body
+        : Array.isArray(body?.items)
+            ? body.items
+            : Array.isArray(body?.data)
+                ? body.data
+                : Array.isArray(body?.products)
+                    ? body.products
+                    : [];
+
+    const seenIds = new Set();
+    const items = [];
+    for (const item of rawItems) {
+        if (item?.id != null) {
+            if (seenIds.has(item.id)) continue;
+            seenIds.add(item.id);
+        }
+        items.push(item);
+    }
+
+    const hasTotal = typeof body?.total === "number";
+    const total = hasTotal
+        ? body.total
+        : (typeof body?.counts?.total === "number" ? body.counts.total : items.length);
+    const pageSize = typeof body?.page_size === "number" && body.page_size > 0
+        ? body.page_size
+        : fallbackPageSize;
+    const page = typeof body?.page === "number" && body.page > 0
+        ? body.page
+        : fallbackPage;
+    const totalPages = typeof body?.total_pages === "number"
+        ? Math.max(1, body.total_pages)
+        : Math.max(1, Math.ceil(total / pageSize));
+    const counts = body?.counts && typeof body.counts === "object" ? body.counts : null;
+    const isPaginatedEnvelope = Boolean(body && !Array.isArray(body) && (hasTotal || Array.isArray(body?.items)));
+
+    return { items, total, page, pageSize, totalPages, counts, isPaginatedEnvelope, raw: body };
+};
+
 const productService = {
     getAll: (page = 1, pageSize = 100, includeInactive = false, search = "", config = {}) => {
-        const safePageSize = Math.min(Math.max(1, Number(pageSize) || 20), 100);
+        const safePage = Math.max(1, Number(page) || 1);
+        const safePageSize = Math.min(Math.max(1, Number(pageSize) || 100), 100);
         const trimmed = (search || "").trim();
         const searchParam = trimmed ? `&search=${encodeURIComponent(trimmed)}` : "";
         return apiClient.get(
-            `/api/v1/products?page=${page}&page_size=${safePageSize}&include_inactive=${includeInactive}${searchParam}`,
+            `/api/v1/products?page=${safePage}&page_size=${safePageSize}&include_inactive=${Boolean(includeInactive)}${searchParam}`,
             config
         );
     },
@@ -58,24 +100,9 @@ const productService = {
     search: (query, page = 1, pageSize = 100, includeInactive = true, config = {}) => {
         const trimmed = (query || "").trim();
         if (trimmed.length < 1) {
-            return Promise.resolve({ data: [] });
+            return productService.getAll(page, pageSize, includeInactive, "", config);
         }
-        const encoded = encodeURIComponent(trimmed);
-        const safePageSize = Math.min(Math.max(1, Number(pageSize) || 20), 100);
-        return apiClient
-            .get(
-                `/api/v1/products?search=${encoded}&page=${page}&page_size=${safePageSize}&include_inactive=${includeInactive}`,
-                config
-            )
-            .catch((err) => {
-                if (err?.name === "CanceledError" || err?.code === "ERR_CANCELED") {
-                    throw err;
-                }
-                if (err?.response?.status === 404) {
-                    return { data: [] };
-                }
-                throw err;
-            });
+        return productService.getAll(page, pageSize, includeInactive, trimmed, config);
     },
 
     getById: (productId) => {
@@ -218,8 +245,8 @@ const productService = {
     },
 
     getCategories: () => {
-        return apiClient.get("/api/v1/products/categories/list").catch(() => {
-            return apiClient.get("/api/v1/categories");
+        return apiClient.get("/api/v1/categories").catch(() => {
+            return apiClient.get("/api/v1/products/categories/list");
         });
     },
 

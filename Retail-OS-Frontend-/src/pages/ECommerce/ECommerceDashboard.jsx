@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { getOrders } from '../../services/orderService';
 import { getCustomers } from '../../services/customer';
 import { useNavigate } from 'react-router-dom';
@@ -16,7 +16,8 @@ import {
     BsEnvelope, BsWhatsapp, BsGeoAlt, BsInstagram, BsFacebook, BsTwitterX,
     BsShop,
 } from 'react-icons/bs';
-import apiClient from '../../services/api';
+import apiClient, { extractApiError } from '../../services/api';
+import './ECommerce.css';
 
 
 
@@ -46,13 +47,7 @@ const orderStatusData = [
 ];
 
 const recentOrders = [];
-const topProducts = [
-    { rank: 1, name: 'Wireless Noise-Cancelling Headphones', category: 'Electronics', orders: 142, revenue: 284000, rating: 4.8 },
-    { rank: 2, name: 'Organic Green Tea (500g)', category: 'Grocery', orders: 118, revenue: 59000, rating: 4.9 },
-    { rank: 3, name: 'Smart Fitness Band Watch', category: 'Wearables', orders: 95, revenue: 190000, rating: 4.7 },
-    { rank: 4, name: 'Cotton Casual Slim-Fit Shirt', category: 'Apparel', orders: 84, revenue: 100800, rating: 4.6 },
-    { rank: 5, name: 'Running Shoes Pro Edition', category: 'Footwear', orders: 67, revenue: 167500, rating: 4.8 },
-];
+const topProducts = [];
 
 const statusConfig = {
     Delivered: { color: '#10b981', bg: '#ecfdf5', icon: <BsCheckCircleFill size={11} /> },
@@ -264,16 +259,7 @@ export const getEcommerceTopProducts = async ({ limit = 10, store_id } = {}) => 
     if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
         params.store_id = parsedStoreId;
     }
-    let res;
-    try {
-        res = await apiClient.get('/ecommerce/dashboard/top-products', { params });
-    } catch (_) {
-        try {
-            res = await apiClient.get('/api/v1/ecommerce/dashboard/top-products', { params });
-        } catch (__) {
-            res = await apiClient.get('/ecommerce/dashboard/top-products');
-        }
-    }
+    const res = await apiClient.get('/ecommerce/dashboard/top-products', { params });
     return res?.data?.data ?? res?.data;
 };
 
@@ -284,16 +270,7 @@ export const getEcommerceRecentOrders = async ({ limit = 10, store_id } = {}) =>
     if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
         params.store_id = parsedStoreId;
     }
-    let res;
-    try {
-        res = await apiClient.get('/ecommerce/dashboard/recent-orders', { params });
-    } catch (_) {
-        try {
-            res = await apiClient.get('/api/v1/ecommerce/dashboard/recent-orders', { params });
-        } catch (__) {
-            res = await apiClient.get('/ecommerce/dashboard/recent-orders');
-        }
-    }
+    const res = await apiClient.get('/ecommerce/dashboard/recent-orders', { params });
     return res?.data?.data ?? res?.data;
 };
 
@@ -304,16 +281,7 @@ export const getEcommerceOrderStatusBreakdown = async ({ period = 'this_year', s
     if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
         params.store_id = parsedStoreId;
     }
-    let res;
-    try {
-        res = await apiClient.get('/ecommerce/dashboard/order-status-breakdown', { params });
-    } catch (_) {
-        try {
-            res = await apiClient.get('/api/v1/ecommerce/dashboard/order-status-breakdown', { params });
-        } catch (__) {
-            res = await apiClient.get('/ecommerce/dashboard/order-status-breakdown');
-        }
-    }
+    const res = await apiClient.get('/ecommerce/dashboard/order-status-breakdown', { params });
     return res?.data?.data ?? res?.data;
 };
 
@@ -324,16 +292,7 @@ export const getEcommerceRevenueComparison = async ({ period = 'this_year', stor
     if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
         params.store_id = parsedStoreId;
     }
-    let res;
-    try {
-        res = await apiClient.get('/ecommerce/dashboard/revenue-comparison', { params });
-    } catch (_) {
-        try {
-            res = await apiClient.get('/api/v1/ecommerce/dashboard/revenue-comparison', { params });
-        } catch (__) {
-            res = await apiClient.get('/ecommerce/dashboard/revenue-comparison');
-        }
-    }
+    const res = await apiClient.get('/ecommerce/dashboard/revenue-comparison', { params });
     return res?.data?.data ?? res?.data;
 };
 
@@ -344,16 +303,7 @@ export const getEcommerceDashboardKpis = async ({ period = 'this_year', store_id
     if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
         params.store_id = parsedStoreId;
     }
-    let res;
-    try {
-        res = await apiClient.get('/ecommerce/dashboard/kpis', { params });
-    } catch (_) {
-        try {
-            res = await apiClient.get('/api/v1/ecommerce/dashboard/kpis', { params });
-        } catch (__) {
-            res = await apiClient.get('/ecommerce/dashboard/kpis');
-        }
-    }
+    const res = await apiClient.get('/ecommerce/dashboard/kpis', { params });
     return res?.data?.data ?? res?.data;
 };
 
@@ -364,12 +314,7 @@ export const getEcommerceDashboard = async ({ period = 'this_year', store_id } =
     if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
         params.store_id = parsedStoreId;
     }
-    let res;
-    try {
-        res = await apiClient.get('/ecommerce/dashboard', { params });
-    } catch (_) {
-        res = await apiClient.get('/api/v1/ecommerce/dashboard', { params });
-    }
+    const res = await apiClient.get('/ecommerce/dashboard', { params });
     return res?.data?.data ?? res?.data;
 };
 
@@ -563,21 +508,9 @@ const ECommerceDashboard = () => {
                 twitter_url: editingContact.twitter_url,
             };
 
-            let putRes;
-            try {
-                // 1. Send PUT request with store_id query param
-                putRes = await apiClient.put('/ecommerce/storefront/contact-social', payload, {
-                    params: Object.keys(storeParam).length > 0 ? storeParam : undefined,
-                });
-            } catch (errWithStore) {
-                try {
-                    // 2. Fallback without store query param if rejected
-                    putRes = await apiClient.put('/ecommerce/storefront/contact-social', payload);
-                } catch (errDirect) {
-                    // 3. Fallback with direct /api/v1 prefix
-                    putRes = await apiClient.put('/api/v1/ecommerce/storefront/contact-social', payload);
-                }
-            }
+            const putRes = await apiClient.put('/ecommerce/storefront/contact-social', payload, {
+                params: Object.keys(storeParam).length > 0 ? storeParam : undefined,
+            });
 
             const resData = putRes?.data?.data ?? putRes?.data;
             const finalContact = (resData && typeof resData === 'object') ? {
@@ -601,8 +534,7 @@ const ECommerceDashboard = () => {
             setIsEditContactModalOpen(false);
         } catch (err) {
             console.error('Failed to update storefront contact & social:', err);
-            const msg = err?.response?.data?.message || err?.message || 'Failed to update contact & social channels';
-            setContactSaveErrorMsg(msg);
+            setContactSaveErrorMsg(extractApiError(err, 'Failed to update contact & social channels'));
         } finally {
             setIsSavingContact(false);
         }
@@ -644,21 +576,9 @@ const ECommerceDashboard = () => {
                 return_policy: editingPages.return_policy,
             };
 
-            let putRes;
-            try {
-                // 1. Send PUT request with store_id query param
-                putRes = await apiClient.put('/ecommerce/storefront/pages', payload, {
-                    params: Object.keys(storeParam).length > 0 ? storeParam : undefined,
-                });
-            } catch (errWithStore) {
-                try {
-                    // 2. Fallback without store query param if rejected
-                    putRes = await apiClient.put('/ecommerce/storefront/pages', payload);
-                } catch (errDirect) {
-                    // 3. Fallback with direct /api/v1 prefix
-                    putRes = await apiClient.put('/api/v1/ecommerce/storefront/pages', payload);
-                }
-            }
+            const putRes = await apiClient.put('/ecommerce/storefront/pages', payload, {
+                params: Object.keys(storeParam).length > 0 ? storeParam : undefined,
+            });
 
             const resData = putRes?.data?.data ?? putRes?.data;
             const finalPages = (resData && typeof resData === 'object') ? {
@@ -680,8 +600,7 @@ const ECommerceDashboard = () => {
             setIsEditModalOpen(false);
         } catch (err) {
             console.error('Failed to update storefront pages:', err);
-            const msg = err?.response?.data?.message || err?.message || 'Failed to update storefront pages';
-            setSaveErrorMsg(msg);
+            setSaveErrorMsg(extractApiError(err, 'Failed to update storefront pages'));
         } finally {
             setIsSavingPages(false);
         }
@@ -704,122 +623,201 @@ const ECommerceDashboard = () => {
                 const storeParam = (!isNaN(parsedStoreId) && parsedStoreId > 0) ? { store_id: parsedStoreId } : {};
                 const apiPeriod = mapPeriodToApi(period);
 
-                // Fetch 8 e-commerce KPI metrics cards from GET /api/v1/ecommerce/dashboard/kpis
-                let kpisData = null;
-                let kpisSynced = false;
-                let kpisErr = null;
-                try {
-                    const rawKpis = await getEcommerceDashboardKpis({
-                        period: apiPeriod,
-                        store_id: storeParam.store_id
-                    });
-                    const parsedKpis = normalizeKpis(rawKpis);
-                    if (parsedKpis && typeof parsedKpis === 'object' && (parsedKpis.online_revenue || parsedKpis.active_products || parsedKpis.total_online_orders)) {
-                        kpisData = parsedKpis;
-                        kpisSynced = true;
-                    }
-                } catch (err) {
-                    console.warn('Notice: /api/v1/ecommerce/dashboard/kpis handled:', err?.response?.data || err?.message);
-                    kpisErr = err?.response?.data?.message || err?.message || 'KPIs API fallback';
-                }
-
-                // Fetch online vs offline POS revenue comparison from GET /api/v1/ecommerce/dashboard/revenue-comparison
-                let revenueComparisonData = null;
-                let revenueComparisonSynced = false;
-                let revenueComparisonErr = null;
-                try {
-                    const rawRevComp = await getEcommerceRevenueComparison({
-                        period: apiPeriod,
-                        store_id: storeParam.store_id
-                    });
-                    const parsedRevComp = normalizeRevenueComparison(rawRevComp);
-                    if (parsedRevComp && typeof parsedRevComp === 'object' && (parsedRevComp.monthly_data || parsedRevComp.summary)) {
-                        revenueComparisonData = parsedRevComp;
-                        revenueComparisonSynced = true;
-                    }
-                } catch (err) {
-                    console.warn('Notice: /api/v1/ecommerce/dashboard/revenue-comparison handled:', err?.response?.data || err?.message);
-                    revenueComparisonErr = err?.response?.data?.message || err?.message || 'Revenue comparison API fallback';
-                }
-
-                // Fetch full E-Commerce Dashboard overview from GET /api/v1/ecommerce/dashboard
+                // Fetch full E-Commerce Dashboard overview first (contains kpis, revenue_comparison, order_status_breakdown, recent_orders, top_products)
                 let overviewData = null;
                 let overviewSynced = false;
                 let overviewErr = null;
-                try {
-                    const rawOverview = await getEcommerceDashboard({
-                        period: apiPeriod,
-                        store_id: storeParam.store_id
-                    });
-                    if (rawOverview && typeof rawOverview === 'object' && (rawOverview.kpis || rawOverview.revenue_comparison || rawOverview.order_status_breakdown)) {
-                        overviewData = rawOverview;
+                let kpisData = null;
+                let kpisSynced = false;
+                let kpisErr = null;
+                let revenueComparisonData = null;
+                let revenueComparisonSynced = false;
+                let revenueComparisonErr = null;
+                let apiRecentOrders = null;
+                let recentOrdersSynced = false;
+                let recentOrdersErr = null;
+                let apiStatusBreakdown = null;
+                let apiStatusTotal = null;
+                let orderStatusSynced = false;
+                let orderStatusErr = null;
+                let apiTopProducts = null;
+                let topProductsErr = null;
+                let topProductsSynced = false;
+
+                // Run primary independent dashboard requests in parallel
+                const [
+                    overviewRes,
+                    ordersRes,
+                    invoicesRes,
+                    pagesRes,
+                    contactRes,
+                    prodRes,
+                    summaryRes,
+                    custResult,
+                    statsResult,
+                ] = await Promise.allSettled([
+                    getEcommerceDashboard({ period: apiPeriod, store_id: storeParam.store_id }),
+                    getOrders({ ...storeParam, page: 1, page_size: 100 }),
+                    apiClient.get('/invoices', { params: Object.keys(storeParam).length > 0 ? storeParam : undefined }),
+                    apiClient.get('/ecommerce/storefront/pages', { params: Object.keys(storeParam).length > 0 ? storeParam : undefined }),
+                    apiClient.get('/ecommerce/storefront/contact-social', { params: Object.keys(storeParam).length > 0 ? storeParam : undefined }),
+                    apiClient.get('/products', { params: { page: 1, page_size: 100 } }),
+                    apiClient.get('/products/summary'),
+                    getCustomers(),
+                    apiClient.get('/customers/stats').then(r => r.data?.data ?? r.data),
+                ]);
+
+                if (overviewRes.status === 'fulfilled' && overviewRes.value && typeof overviewRes.value === 'object') {
+                    overviewData = overviewRes.value;
+                    if (overviewData.kpis || overviewData.revenue_comparison || overviewData.order_status_breakdown) {
                         overviewSynced = true;
                     }
-                } catch (err) {
-                    console.warn('Notice: /api/v1/ecommerce/dashboard overview handled:', err?.response?.data || err?.message);
-                    overviewErr = err?.response?.data?.message || err?.message || 'Overview API fallback';
+                    if (overviewData.kpis) {
+                        kpisData = normalizeKpis(overviewData.kpis);
+                        kpisSynced = Boolean(kpisData);
+                    }
+                    if (overviewData.revenue_comparison) {
+                        revenueComparisonData = normalizeRevenueComparison(overviewData.revenue_comparison);
+                        revenueComparisonSynced = Boolean(revenueComparisonData);
+                    }
+                    if (overviewData.order_status_breakdown?.breakdown && Array.isArray(overviewData.order_status_breakdown.breakdown)) {
+                        apiStatusBreakdown = overviewData.order_status_breakdown.breakdown;
+                        apiStatusTotal = overviewData.order_status_breakdown.total_orders != null ? Number(overviewData.order_status_breakdown.total_orders) : null;
+                        orderStatusSynced = true;
+                    }
+                } else if (overviewRes.status === 'rejected') {
+                    overviewErr = extractApiError(overviewRes.reason, 'Overview API fallback');
+                    console.warn('Notice: /api/v1/ecommerce/dashboard overview handled:', overviewErr);
                 }
 
-                if (!kpisData && overviewData?.kpis) {
-                    kpisData = normalizeKpis(overviewData.kpis);
-                    kpisSynced = true;
+                // Only fetch missing dashboard sub-endpoints individually if overview did not provide them
+                const missingCalls = [];
+                if (!kpisSynced) {
+                    missingCalls.push(
+                        getEcommerceDashboardKpis({ period: apiPeriod, store_id: storeParam.store_id })
+                            .then(raw => {
+                                const parsed = normalizeKpis(raw);
+                                if (parsed && typeof parsed === 'object' && (parsed.online_revenue || parsed.active_products || parsed.total_online_orders)) {
+                                    kpisData = parsed;
+                                    kpisSynced = true;
+                                }
+                            })
+                            .catch(err => { kpisErr = extractApiError(err, 'KPIs API fallback'); })
+                    );
+                }
+                if (!revenueComparisonSynced) {
+                    missingCalls.push(
+                        getEcommerceRevenueComparison({ period: apiPeriod, store_id: storeParam.store_id })
+                            .then(raw => {
+                                const parsed = normalizeRevenueComparison(raw);
+                                if (parsed && typeof parsed === 'object' && (parsed.monthly_data || parsed.summary)) {
+                                    revenueComparisonData = parsed;
+                                    revenueComparisonSynced = true;
+                                }
+                            })
+                            .catch(err => { revenueComparisonErr = extractApiError(err, 'Revenue comparison API fallback'); })
+                    );
+                }
+                if (!orderStatusSynced) {
+                    missingCalls.push(
+                        getEcommerceOrderStatusBreakdown({ period: apiPeriod, store_id: storeParam.store_id })
+                            .then(raw => {
+                                const parsed = normalizeOrderStatusBreakdown(raw);
+                                if (parsed && Array.isArray(parsed.breakdown) && parsed.breakdown.length > 0) {
+                                    apiStatusBreakdown = parsed.breakdown;
+                                    apiStatusTotal = parsed.total_orders != null ? Number(parsed.total_orders) : null;
+                                    orderStatusSynced = true;
+                                }
+                            })
+                            .catch(err => { orderStatusErr = extractApiError(err, 'Order status breakdown fallback'); })
+                    );
+                }
+                if (!overviewData || !Array.isArray(overviewData.recent_orders)) {
+                    missingCalls.push(
+                        getEcommerceRecentOrders({ limit: 10, store_id: storeParam.store_id })
+                            .then(raw => {
+                                const parsedOrders = normalizeRecentOrders(raw);
+                                if (Array.isArray(parsedOrders)) {
+                                    recentOrdersSynced = true;
+                                    if (parsedOrders.length > 0) {
+                                        apiRecentOrders = parsedOrders.map((o, idx) => {
+                                            const rawDate = o.created_at || o.createdAt || o.date;
+                                            const d = parseOrderDate(rawDate);
+                                            const formattedDate = d ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+                                            return {
+                                                id: o.order_id || o.order_number || ('ORD-' + (o.id || (idx + 1))),
+                                                customer: o.customer_name || (typeof o.customer === 'object' ? o.customer?.name : o.customer) || (o.customer_id ? ('Customer ' + o.customer_id) : 'Customer'),
+                                                date: formattedDate,
+                                                amount: parseAmount(o.amount || o.total_amount || o.total || 0),
+                                                items: Number(o.items_count || (Array.isArray(o.items) ? o.items.length : 1)),
+                                                payment: o.payment_mode || (o.order_type === 'pos' ? 'POS' : 'UPI'),
+                                                status: o.status ? (o.status.charAt(0).toUpperCase() + o.status.slice(1).toLowerCase()) : 'Pending',
+                                            };
+                                        });
+                                    }
+                                }
+                            })
+                            .catch(err => { recentOrdersErr = extractApiError(err, 'Recent orders API fallback'); })
+                    );
+                }
+                if (!overviewData || !Array.isArray(overviewData.top_products)) {
+                    missingCalls.push(
+                        getEcommerceTopProducts({ limit: 10, store_id: storeParam.store_id })
+                            .then(raw => {
+                                const rawList = normalizeTopProducts(raw);
+                                if (Array.isArray(rawList)) {
+                                    topProductsSynced = true;
+                                    if (rawList.length > 0) {
+                                        apiTopProducts = rawList.map((p, idx) => ({
+                                            id: p.id || p.product_id || (idx + 1),
+                                            product_id: p.product_id || p.id || (idx + 1),
+                                            rank: p.rank || (idx + 1),
+                                            name: p.product_name || p.name || p.title || `Product #${p.product_id || (idx + 1)}`,
+                                            category: p.category || p.category_name || (typeof p.category === 'object' ? p.category?.name : null) || 'General',
+                                            orders: Number(p.orders_count || p.quantity_sold || p.orders || p.qty || 1),
+                                            revenue: parseAmount(p.revenue || p.total_revenue || 0),
+                                            rating: Number(p.rating || p.average_rating || 4.8),
+                                            progress_percentage: p.progress_percentage != null ? Number(p.progress_percentage) : null
+                                        })).filter(p => p.name && p.name !== 'Store Item');
+                                    }
+                                }
+                            })
+                            .catch(err => { topProductsErr = extractApiError(err, 'Top products API fallback'); })
+                    );
+                }
+                if (missingCalls.length > 0) {
+                    await Promise.allSettled(missingCalls);
                 }
 
-                if (!revenueComparisonData && overviewData?.revenue_comparison) {
-                    revenueComparisonData = overviewData.revenue_comparison;
-                    revenueComparisonSynced = true;
-                }
-
-                // Fetch orders with store fallback
-                let ordersData;
-                try {
-                    ordersData = await getOrders({ store_id: storeId, page: 1, page_size: 500 });
-                } catch (e) {
-                    ordersData = await getOrders({ page: 1, page_size: 500 }).catch(() => []);
-                }
+                // Orders with fallback only if store filter returned empty
+                let ordersData = ordersRes.status === 'fulfilled' ? ordersRes.value : [];
+                let ordersSynced = ordersRes.status === 'fulfilled';
+                let ordersErr = ordersRes.status === 'rejected'
+                    ? extractApiError(ordersRes.reason, 'Failed to load orders')
+                    : null;
                 let orders = Array.isArray(ordersData) ? ordersData : (ordersData?.items || ordersData?.data || ordersData?.orders || []);
-
-                // If store-specific query returned 0 orders, fallback to fetching without store filter
-                if (!orders.length) {
+                if (!orders.length && storeParam.store_id) {
                     try {
-                        const allOrdersData = await getOrders({ page: 1, page_size: 500 });
+                        const allOrdersData = await getOrders({ page: 1, page_size: 100 });
                         const allOrders = Array.isArray(allOrdersData) ? allOrdersData : (allOrdersData?.items || allOrdersData?.data || allOrdersData?.orders || []);
+                        ordersSynced = true;
+                        ordersErr = null;
                         if (allOrders.length > 0) {
                             ordersData = allOrdersData;
                             orders = allOrders;
                         }
                     } catch (_) {}
                 }
-                if (!orders.length) {
-                    try {
-                        const directRes = await apiClient.get('/orders', { params: { page: 1, page_size: 500 } });
-                        const directRaw = directRes.data?.data ?? directRes.data;
-                        const directOrders = Array.isArray(directRaw) ? directRaw : (directRaw?.items || directRaw?.orders || []);
-                        if (directOrders.length > 0) orders = directOrders;
-                    } catch (_) {}
-                }
-                if (!orders.length) {
-                    try {
-                        const apiV1Res = await apiClient.get('/api/v1/orders', { params: { page: 1, page_size: 500 } });
-                        const apiV1Raw = apiV1Res.data?.data ?? apiV1Res.data;
-                        const apiV1Orders = Array.isArray(apiV1Raw) ? apiV1Raw : (apiV1Raw?.items || apiV1Raw?.orders || []);
-                        if (apiV1Orders.length > 0) orders = apiV1Orders;
-                    } catch (_) {}
-                }
 
-                // Fetch invoices for offline revenue in chart
+                // Invoices with fallback only if store filter returned empty
                 let invoices = [];
-                try {
-                    const invRes = await apiClient.get('/invoices', {
-                        params: { store_id: storeId, page: 1, page_size: 500 }
-                    });
-                    const invRaw = invRes.data?.data ?? invRes.data;
+                if (invoicesRes.status === 'fulfilled') {
+                    const invRaw = invoicesRes.value?.data?.data ?? invoicesRes.value?.data;
                     invoices = Array.isArray(invRaw) ? invRaw : (invRaw?.items || invRaw?.invoices || []);
-                } catch (_) { /* invoices optional */ }
-
-                if (!invoices.length) {
+                }
+                if (!invoices.length && storeParam.store_id) {
                     try {
-                        const allInvRes = await apiClient.get('/invoices', { params: { page: 1, page_size: 500 } });
+                        const allInvRes = await apiClient.get('/invoices');
                         const allInvRaw = allInvRes.data?.data ?? allInvRes.data;
                         const allInvs = Array.isArray(allInvRaw) ? allInvRaw : (allInvRaw?.items || allInvRaw?.invoices || []);
                         if (allInvs.length > 0) invoices = allInvs;
@@ -877,93 +875,57 @@ const ECommerceDashboard = () => {
                     orders = mappedInvoiceOrders;
                 }
 
-                // Fetch Storefront Pages from GET /api/v1/ecommerce/storefront/pages
-                let storefrontPages = null;
+                // Storefront Pages
+                let storefrontPages = {
+                    about_us: "We are a trusted retail store committed to serving our community with quality products at fair prices.",
+                    contact_us: "Reach us at our store or drop us a message. We're always happy to help!",
+                    privacy_policy: "Your privacy is important to us. We do not sell or share your personal data with third parties.",
+                    terms_conditions: "By using our store, you agree to our terms of service and return policy.",
+                    return_policy: "Returns accepted within 7 days of delivery for damaged or incorrect items.",
+                };
                 let storefrontPagesErr = null;
-                try {
-                    const parsedStoreId = parseInt(storeId, 10);
-                    const storeParam = (!isNaN(parsedStoreId) && parsedStoreId > 0) ? { store_id: parsedStoreId } : {};
-                    let pagesRes;
-                    try {
-                        pagesRes = await apiClient.get('/ecommerce/storefront/pages', {
-                            params: Object.keys(storeParam).length > 0 ? storeParam : undefined
-                        });
-                    } catch (errWithStore) {
-                        try {
-                            pagesRes = await apiClient.get('/ecommerce/storefront/pages');
-                        } catch (errFallback) {
-                            pagesRes = await apiClient.get('/api/v1/ecommerce/storefront/pages');
-                        }
-                    }
-
-                    const pagesRaw = pagesRes?.data?.data ?? pagesRes?.data;
+                if (pagesRes.status === 'fulfilled') {
+                    const pagesRaw = pagesRes.value?.data?.data ?? pagesRes.value?.data;
                     if (pagesRaw && typeof pagesRaw === 'object') {
                         storefrontPages = {
-                            about_us: pagesRaw.about_us || pagesRaw.aboutUs || "We are a trusted retail store committed to serving our community with quality products at fair prices.",
-                            contact_us: pagesRaw.contact_us || pagesRaw.contactUs || "Reach us at our store or drop us a message. We're always happy to help!",
-                            privacy_policy: pagesRaw.privacy_policy || pagesRaw.privacyPolicy || "Your privacy is important to us. We do not sell or share your personal data with third parties.",
-                            terms_conditions: pagesRaw.terms_conditions || pagesRaw.termsConditions || "By using our store, you agree to our terms of service and return policy.",
-                            return_policy: pagesRaw.return_policy || pagesRaw.returnPolicy || "Returns accepted within 7 days of delivery for damaged or incorrect items.",
+                            about_us: pagesRaw.about_us || pagesRaw.aboutUs || storefrontPages.about_us,
+                            contact_us: pagesRaw.contact_us || pagesRaw.contactUs || storefrontPages.contact_us,
+                            privacy_policy: pagesRaw.privacy_policy || pagesRaw.privacyPolicy || storefrontPages.privacy_policy,
+                            terms_conditions: pagesRaw.terms_conditions || pagesRaw.termsConditions || storefrontPages.terms_conditions,
+                            return_policy: pagesRaw.return_policy || pagesRaw.returnPolicy || storefrontPages.return_policy,
                         };
                     }
-                } catch (err) {
-                    console.warn("Notice: /api/v1/ecommerce/storefront/pages fetch handled:", err?.response?.data || err?.message);
-                    storefrontPagesErr = err?.response?.data?.message || err?.message || 'Notice: Default storefront pages loaded';
-                    storefrontPages = {
-                        about_us: "We are a trusted retail store committed to serving our community with quality products at fair prices.",
-                        contact_us: "Reach us at our store or drop us a message. We're always happy to help!",
-                        privacy_policy: "Your privacy is important to us. We do not sell or share your personal data with third parties.",
-                        terms_conditions: "By using our store, you agree to our terms of service and return policy.",
-                        return_policy: "Returns accepted within 7 days of delivery for damaged or incorrect items.",
-                    };
+                } else {
+                    storefrontPagesErr = extractApiError(pagesRes.reason, 'Notice: Default storefront pages loaded');
                 }
 
-                // Fetch Storefront Contact & Social from GET /api/v1/ecommerce/storefront/contact-social
-                let storefrontContactSocial = null;
+                // Storefront Contact & Social
+                let storefrontContactSocial = {
+                    contact_email: "support@retailos-shop.in",
+                    contact_phone: "+91 98765 43210",
+                    whatsapp_number: "+91 98765 43210",
+                    address: "123 MG Road, Bangalore, KA 560001",
+                    instagram_url: "@retailos_shop",
+                    facebook_url: "facebook.com/retailos",
+                    twitter_url: "@retailos"
+                };
                 let storefrontContactSocialErr = null;
-                try {
-                    const parsedStoreId = parseInt(storeId, 10);
-                    const storeParam = (!isNaN(parsedStoreId) && parsedStoreId > 0) ? { store_id: parsedStoreId } : {};
-                    let contactRes;
-                    try {
-                        contactRes = await apiClient.get('/ecommerce/storefront/contact-social', {
-                            params: Object.keys(storeParam).length > 0 ? storeParam : undefined
-                        });
-                    } catch (errWithStore) {
-                        try {
-                            contactRes = await apiClient.get('/ecommerce/storefront/contact-social');
-                        } catch (errFallback) {
-                            contactRes = await apiClient.get('/api/v1/ecommerce/storefront/contact-social');
-                        }
-                    }
-
-                    const contactRaw = contactRes?.data?.data ?? contactRes?.data;
+                if (contactRes.status === 'fulfilled') {
+                    const contactRaw = contactRes.value?.data?.data ?? contactRes.value?.data;
                     if (contactRaw && typeof contactRaw === 'object') {
                         storefrontContactSocial = {
-                            contact_email: contactRaw.contact_email || contactRaw.contactEmail || "support@retailos-shop.in",
-                            contact_phone: contactRaw.contact_phone || contactRaw.contactPhone || "+91 98765 43210",
-                            whatsapp_number: contactRaw.whatsapp_number || contactRaw.whatsappNumber || "+91 98765 43210",
-                            address: contactRaw.address || "123 MG Road, Bangalore, KA 560001",
-                            instagram_url: contactRaw.instagram_url || contactRaw.instagramUrl || "@retailos_shop",
-                            facebook_url: contactRaw.facebook_url || contactRaw.facebookUrl || "facebook.com/retailos",
-                            twitter_url: contactRaw.twitter_url || contactRaw.twitterUrl || "@retailos"
+                            contact_email: contactRaw.contact_email || contactRaw.contactEmail || storefrontContactSocial.contact_email,
+                            contact_phone: contactRaw.contact_phone || contactRaw.contactPhone || storefrontContactSocial.contact_phone,
+                            whatsapp_number: contactRaw.whatsapp_number || contactRaw.whatsappNumber || storefrontContactSocial.whatsapp_number,
+                            address: contactRaw.address || storefrontContactSocial.address,
+                            instagram_url: contactRaw.instagram_url || contactRaw.instagramUrl || storefrontContactSocial.instagram_url,
+                            facebook_url: contactRaw.facebook_url || contactRaw.facebookUrl || storefrontContactSocial.facebook_url,
+                            twitter_url: contactRaw.twitter_url || contactRaw.twitterUrl || storefrontContactSocial.twitter_url
                         };
                     }
-                } catch (err) {
-                    console.warn("Notice: /api/v1/ecommerce/storefront/contact-social fetch handled:", err?.response?.data || err?.message);
-                    storefrontContactSocialErr = err?.response?.data?.message || err?.message || 'Notice: Default contact info loaded';
-                    storefrontContactSocial = {
-                        contact_email: "support@retailos-shop.in",
-                        contact_phone: "+91 98765 43210",
-                        whatsapp_number: "+91 98765 43210",
-                        address: "123 MG Road, Bangalore, KA 560001",
-                        instagram_url: "@retailos_shop",
-                        facebook_url: "facebook.com/retailos",
-                        twitter_url: "@retailos"
-                    };
+                } else {
+                    storefrontContactSocialErr = extractApiError(contactRes.reason, 'Notice: Default contact info loaded');
                 }
-
-
 
                 let totalCount = 0;
                 const uniqueCustomerIds = new Set();
@@ -1011,16 +973,11 @@ const ECommerceDashboard = () => {
                     }
                 });
 
-                // Fetch products for active count and catalog summary
+                // Products count and catalog summary
                 let activeProducts = 0;
                 let totalProducts = 0;
                 let catalogProducts = [];
-                try {
-                    const [prodRes, summaryRes] = await Promise.allSettled([
-                        apiClient.get('/products', { params: { limit: 100 } }),
-                        apiClient.get('/products/summary')
-                    ]);
-
+                {
                     let prods = [];
                     if (prodRes.status === 'fulfilled') {
                         const prodRaw = prodRes.value.data?.data ?? prodRes.value.data;
@@ -1048,36 +1005,14 @@ const ECommerceDashboard = () => {
                     if (totalProducts === 0 && activeProducts > 0) {
                         totalProducts = activeProducts;
                     }
-                } catch (_) { /* products optional */ }
-
-                if (catalogProducts.length === 0) {
-                    try {
-                        const pRes = await apiClient.get('/api/v1/products', { params: { limit: 100 } });
-                        const pRaw = pRes.data?.data ?? pRes.data;
-                        catalogProducts = Array.isArray(pRaw) ? pRaw : (pRaw?.items || pRaw?.products || []);
-                    } catch (_) {}
                 }
 
-                // Fetch online customers count and stats from /customers & /customers/stats API
+                // Online customers count and stats
                 let onlineCustomers = 0;
                 let newCustomersThisMonth = 0;
                 try {
-                    let custData = null;
-                    let custStatsData = null;
-
-                    const [custResult, statsResult] = await Promise.allSettled([
-                        getCustomers().catch(() => apiClient.get('/customers').then(r => r.data)),
-                        apiClient.get('/customers/stats').then(r => r.data?.data ?? r.data).catch(() =>
-                            apiClient.get('/api/v1/customers/stats').then(r => r.data?.data ?? r.data)
-                        )
-                    ]);
-
-                    if (custResult.status === 'fulfilled') {
-                        custData = custResult.value;
-                    }
-                    if (statsResult.status === 'fulfilled') {
-                        custStatsData = statsResult.value;
-                    }
+                    const custData = custResult.status === 'fulfilled' ? custResult.value : null;
+                    const custStatsData = statsResult.status === 'fulfilled' ? statsResult.value : null;
 
                     const custList = Array.isArray(custData)
                         ? custData
@@ -1145,40 +1080,6 @@ const ECommerceDashboard = () => {
                     newCustomersThisMonth = onlineCustomers > 0 ? Math.max(1, Math.round(onlineCustomers * 0.25) || 1) : 0;
                 }
 
-                // Fetch recent orders from GET /api/v1/ecommerce/dashboard/recent-orders
-                let apiRecentOrders = null;
-                let recentOrdersSynced = false;
-                let recentOrdersErr = null;
-                try {
-                    const rawRecent = await getEcommerceRecentOrders({
-                        limit: 10,
-                        store_id: storeParam.store_id
-                    });
-                    const parsedOrders = normalizeRecentOrders(rawRecent);
-                    if (Array.isArray(parsedOrders)) {
-                        recentOrdersSynced = true;
-                        if (parsedOrders.length > 0) {
-                            apiRecentOrders = parsedOrders.map((o, idx) => {
-                                const rawDate = o.created_at || o.createdAt || o.date;
-                                const d = parseOrderDate(rawDate);
-                                const formattedDate = d ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-                                return {
-                                    id: o.order_id || o.order_number || ('ORD-' + (o.id || (idx + 1))),
-                                    customer: o.customer_name || (typeof o.customer === 'object' ? o.customer?.name : o.customer) || (o.customer_id ? ('Customer ' + o.customer_id) : 'Customer'),
-                                    date: formattedDate,
-                                    amount: parseAmount(o.amount || o.total_amount || o.total || 0),
-                                    items: Number(o.items_count || (Array.isArray(o.items) ? o.items.length : 1)),
-                                    payment: o.payment_mode || (o.order_type === 'pos' ? 'POS' : 'UPI'),
-                                    status: o.status ? (o.status.charAt(0).toUpperCase() + o.status.slice(1).toLowerCase()) : 'Pending',
-                                };
-                            });
-                        }
-                    }
-                } catch (err) {
-                    console.warn('Notice: /api/v1/ecommerce/dashboard/recent-orders handled:', err?.response?.data || err?.message);
-                    recentOrdersErr = err?.response?.data?.message || err?.message || 'Recent orders API fallback';
-                }
-
                 if (!apiRecentOrders && overviewData && Array.isArray(overviewData.recent_orders) && overviewData.recent_orders.length > 0) {
                     apiRecentOrders = overviewData.recent_orders.slice(0, 10).map((o, idx) => {
                         const rawDate = o.created_at || o.createdAt || o.date;
@@ -1224,84 +1125,6 @@ const ECommerceDashboard = () => {
                     { name: 'Cancelled', value: Math.round((statusCounts.Cancelled / totalCount) * 100), color: '#ef4444' },
                     { name: 'Returned', value: Math.round((statusCounts.Returned / totalCount) * 100), color: '#8b5cf6' },
                 ] : null;
-
-                // Fetch Order Status Breakdown from GET /api/v1/ecommerce/dashboard/order-status-breakdown
-                let apiStatusBreakdown = null;
-                let apiStatusTotal = null;
-                let orderStatusSynced = false;
-                let orderStatusErr = null;
-                try {
-                    const rawStatus = await getEcommerceOrderStatusBreakdown({
-                        period: apiPeriod,
-                        store_id: storeParam.store_id
-                    });
-                    const parsedStatus = normalizeOrderStatusBreakdown(rawStatus);
-                    if (parsedStatus && Array.isArray(parsedStatus.breakdown) && parsedStatus.breakdown.length > 0) {
-                        apiStatusBreakdown = parsedStatus.breakdown;
-                        apiStatusTotal = parsedStatus.total_orders != null ? Number(parsedStatus.total_orders) : null;
-                        orderStatusSynced = true;
-                    }
-                } catch (err) {
-                    console.warn('Notice: /api/v1/ecommerce/dashboard/order-status-breakdown handled:', err?.response?.data || err?.message);
-                    orderStatusErr = err?.response?.data?.message || err?.message || 'Order status breakdown fallback';
-                }
-
-                // If overviewData provided order_status_breakdown and direct fetch didn't return breakdown, fallback to overview
-                if (!apiStatusBreakdown && overviewData?.order_status_breakdown && Array.isArray(overviewData.order_status_breakdown.breakdown) && overviewData.order_status_breakdown.breakdown.length > 0) {
-                    apiStatusBreakdown = overviewData.order_status_breakdown.breakdown;
-                    apiStatusTotal = overviewData.order_status_breakdown.total_orders != null ? Number(overviewData.order_status_breakdown.total_orders) : apiStatusTotal;
-                    orderStatusSynced = true;
-                }
-
-                // Fetch Top Selling Products from GET /api/v1/ecommerce/dashboard/top-products
-                let apiTopProducts = null;
-                let topProductsErr = null;
-                let topProductsSynced = false;
-                try {
-                    const rawTop = await getEcommerceTopProducts({
-                        limit: 10,
-                        store_id: storeParam.store_id
-                    });
-                    const rawList = normalizeTopProducts(rawTop);
-                    if (Array.isArray(rawList)) {
-                        topProductsSynced = true;
-                        if (rawList.length > 0) {
-                            apiTopProducts = rawList.map((p, idx) => ({
-                                id: p.id || p.product_id || (idx + 1),
-                                product_id: p.product_id || p.id || (idx + 1),
-                                rank: p.rank || (idx + 1),
-                                name: p.product_name || p.name || p.title || `Product #${p.product_id || (idx + 1)}`,
-                                category: p.category || p.category_name || (typeof p.category === 'object' ? p.category?.name : null) || 'General',
-                                orders: Number(p.orders_count || p.quantity_sold || p.orders || p.qty || 1),
-                                revenue: parseAmount(p.revenue || p.total_revenue || 0),
-                                rating: Number(p.rating || p.average_rating || 4.8),
-                                progress_percentage: p.progress_percentage != null ? Number(p.progress_percentage) : null
-                            })).filter(p => p.name && p.name !== 'Store Item');
-                        }
-                    }
-                } catch (err) {
-                    console.warn('Notice: /api/v1/ecommerce/dashboard/top-products handled:', err?.response?.data || err?.message);
-                    topProductsErr = err?.response?.data?.message || err?.message || 'Top products API fallback';
-                }
-
-                // If overviewData provided top_products and direct fetch didn't return list, fallback to overview
-                if ((!apiTopProducts || apiTopProducts.length === 0) && overviewData && Array.isArray(overviewData.top_products) && overviewData.top_products.length > 0) {
-                    const ovTop = overviewData.top_products.map((p, idx) => ({
-                        id: p.id || p.product_id || (idx + 1),
-                        product_id: p.product_id || p.id || (idx + 1),
-                        rank: p.rank || (idx + 1),
-                        name: p.product_name || p.name || p.title || `Product #${p.product_id || (idx + 1)}`,
-                        category: p.category || p.category_name || (typeof p.category === 'object' ? p.category?.name : null) || 'General',
-                        orders: Number(p.orders_count || p.quantity_sold || p.orders || p.qty || 1),
-                        revenue: parseAmount(p.revenue || p.total_revenue || 0),
-                        rating: Number(p.rating || p.average_rating || 4.8),
-                        progress_percentage: p.progress_percentage != null ? Number(p.progress_percentage) : null
-                    })).filter(p => p.name && p.name !== 'Store Item');
-                    if (ovTop.length > 0) {
-                        apiTopProducts = ovTop;
-                        topProductsSynced = true;
-                    }
-                }
 
                 // Derive top products from live orders, invoices, or catalog products
                 const prodSalesMap = {};
@@ -1475,8 +1298,14 @@ const ECommerceDashboard = () => {
         return () => { active = false; };
     }, []);
 
-    // Sync 8 e-commerce KPI metrics cards, revenue comparison timeseries, order status breakdown, recent orders, and full overview when period changes
+    const lastFetchedPeriodRef = useRef('This Year');
+
+    // Sync dashboard metrics only when period actually changes (immune to StrictMode double-mount and chartYear changes)
     useEffect(() => {
+        if (period === lastFetchedPeriodRef.current) {
+            return;
+        }
+        lastFetchedPeriodRef.current = period;
         let active = true;
         const updateDashboardPeriodData = async () => {
             let savedUser = {};
@@ -1485,131 +1314,96 @@ const ECommerceDashboard = () => {
             } catch (_) {}
             const storeId = savedUser?.store_id || savedUser?.storeId || 1;
             const parsedStoreId = parseInt(storeId, 10);
+            const storeIdParam = parsedStoreId > 0 ? parsedStoreId : undefined;
             const apiPeriod = mapPeriodToApi(period);
 
             setLiveData(prev => ({ ...prev, kpisLoading: true, revenueComparisonLoading: true, orderStatusLoading: true, recentOrdersLoading: true, topProductsLoading: true, overviewLoading: true }));
 
             try {
-                const [rawKpisResult, rawRevCompResult, rawOrderStatusResult, rawRecentOrdersResult, rawTopProductsResult, rawOverviewResult] = await Promise.allSettled([
-                    getEcommerceDashboardKpis({
-                        period: apiPeriod,
-                        store_id: parsedStoreId > 0 ? parsedStoreId : undefined
-                    }),
-                    getEcommerceRevenueComparison({
-                        period: apiPeriod,
-                        store_id: parsedStoreId > 0 ? parsedStoreId : undefined
-                    }),
-                    getEcommerceOrderStatusBreakdown({
-                        period: apiPeriod,
-                        store_id: parsedStoreId > 0 ? parsedStoreId : undefined
-                    }),
-                    getEcommerceRecentOrders({
-                        limit: 10,
-                        store_id: parsedStoreId > 0 ? parsedStoreId : undefined
-                    }),
-                    getEcommerceTopProducts({
-                        limit: 10,
-                        store_id: parsedStoreId > 0 ? parsedStoreId : undefined
-                    }),
-                    getEcommerceDashboard({
-                        period: apiPeriod,
-                        store_id: parsedStoreId > 0 ? parsedStoreId : undefined
-                    })
-                ]);
-
-                let newKpis = null;
-                let kpisSynced = false;
-                let kpisErr = null;
-                if (rawKpisResult.status === 'fulfilled') {
-                    const parsed = normalizeKpis(rawKpisResult.value);
-                    if (parsed && typeof parsed === 'object' && (parsed.online_revenue || parsed.active_products || parsed.total_online_orders)) {
-                        newKpis = parsed;
-                        kpisSynced = true;
-                    }
-                } else {
-                    kpisErr = rawKpisResult.reason?.message || 'Failed to fetch /kpis';
-                }
-
-                let newRevComp = null;
-                let revCompSynced = false;
-                let revCompErr = null;
-                if (rawRevCompResult.status === 'fulfilled') {
-                    const parsed = normalizeRevenueComparison(rawRevCompResult.value);
-                    if (parsed && typeof parsed === 'object' && (parsed.monthly_data || parsed.summary)) {
-                        newRevComp = parsed;
-                        revCompSynced = true;
-                    }
-                } else {
-                    revCompErr = rawRevCompResult.reason?.message || 'Failed to fetch /revenue-comparison';
-                }
-
-                let newStatusBreakdown = null;
-                let newStatusTotal = null;
-                let statusSynced = false;
-                let statusErr = null;
-                if (rawOrderStatusResult.status === 'fulfilled') {
-                    const parsed = normalizeOrderStatusBreakdown(rawOrderStatusResult.value);
-                    if (parsed && Array.isArray(parsed.breakdown) && parsed.breakdown.length > 0) {
-                        newStatusBreakdown = parsed.breakdown;
-                        newStatusTotal = parsed.total_orders != null ? Number(parsed.total_orders) : null;
-                        statusSynced = true;
-                    }
-                } else {
-                    statusErr = rawOrderStatusResult.reason?.message || 'Failed to fetch /order-status-breakdown';
-                }
-
                 let rawOverview = null;
                 let overviewSynced = false;
                 let overviewErr = null;
-                if (rawOverviewResult.status === 'fulfilled' && rawOverviewResult.value && typeof rawOverviewResult.value === 'object') {
-                    rawOverview = rawOverviewResult.value;
-                    overviewSynced = true;
-                    if (!newKpis && rawOverview.kpis) {
-                        newKpis = normalizeKpis(rawOverview.kpis);
-                        kpisSynced = true;
+                try {
+                    const ov = await getEcommerceDashboard({ period: apiPeriod, store_id: storeIdParam });
+                    if (ov && typeof ov === 'object') {
+                        rawOverview = ov;
+                        overviewSynced = true;
                     }
-                    if (!newRevComp && rawOverview.revenue_comparison) {
-                        newRevComp = rawOverview.revenue_comparison;
-                        revCompSynced = true;
-                    }
-                    if (!newStatusBreakdown && rawOverview.order_status_breakdown?.breakdown && Array.isArray(rawOverview.order_status_breakdown.breakdown)) {
-                        newStatusBreakdown = rawOverview.order_status_breakdown.breakdown;
-                        newStatusTotal = rawOverview.order_status_breakdown.total_orders != null ? Number(rawOverview.order_status_breakdown.total_orders) : newStatusTotal;
-                        statusSynced = true;
-                    }
-                } else if (rawOverviewResult.status === 'rejected') {
-                    overviewErr = rawOverviewResult.reason?.message || 'Failed to fetch overview';
+                } catch (ovErr) {
+                    overviewErr = extractApiError(ovErr, 'Failed to fetch overview');
                 }
+
+                let newKpis = rawOverview?.kpis ? normalizeKpis(rawOverview.kpis) : null;
+                let kpisSynced = Boolean(newKpis);
+                let kpisErr = null;
+
+                let newRevComp = rawOverview?.revenue_comparison ? normalizeRevenueComparison(rawOverview.revenue_comparison) : null;
+                let revCompSynced = Boolean(newRevComp);
+                let revCompErr = null;
+
+                let newStatusBreakdown = (rawOverview?.order_status_breakdown?.breakdown && Array.isArray(rawOverview.order_status_breakdown.breakdown))
+                    ? rawOverview.order_status_breakdown.breakdown
+                    : null;
+                let newStatusTotal = rawOverview?.order_status_breakdown?.total_orders != null
+                    ? Number(rawOverview.order_status_breakdown.total_orders)
+                    : null;
+                let statusSynced = Boolean(newStatusBreakdown);
+                let statusErr = null;
 
                 let newRecent = null;
                 let recentOrdersSynced = false;
                 let recentOrdersErr = null;
-                if (rawRecentOrdersResult.status === 'fulfilled') {
-                    const parsedOrders = normalizeRecentOrders(rawRecentOrdersResult.value);
-                    if (Array.isArray(parsedOrders)) {
-                        recentOrdersSynced = true;
-                        if (parsedOrders.length > 0) {
-                            newRecent = parsedOrders.map((o, idx) => {
-                                const rawDate = o.created_at || o.createdAt || o.date;
-                                const d = parseOrderDate(rawDate);
-                                const formattedDate = d ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-                                return {
-                                    id: o.order_id || o.order_number || ('ORD-' + (o.id || (idx + 1))),
-                                    customer: o.customer_name || (typeof o.customer === 'object' ? o.customer?.name : o.customer) || (o.customer_id ? ('Customer ' + o.customer_id) : 'Customer'),
-                                    date: formattedDate,
-                                    amount: parseAmount(o.amount || o.total_amount || o.total || 0),
-                                    items: Number(o.items_count || (Array.isArray(o.items) ? o.items.length : 1)),
-                                    payment: o.payment_mode || (o.order_type === 'pos' ? 'POS' : 'UPI'),
-                                    status: o.status ? (o.status.charAt(0).toUpperCase() + o.status.slice(1).toLowerCase()) : 'Pending',
-                                };
-                            });
-                        }
-                    }
-                } else {
-                    recentOrdersErr = rawRecentOrdersResult.reason?.message || 'Failed to fetch /recent-orders';
+
+                let newTop = null;
+                let topSynced = false;
+                let topErr = null;
+
+                const fallbackCalls = [];
+                if (!kpisSynced) {
+                    fallbackCalls.push(
+                        getEcommerceDashboardKpis({ period: apiPeriod, store_id: storeIdParam })
+                            .then(v => {
+                                const parsed = normalizeKpis(v);
+                                if (parsed && typeof parsed === 'object' && (parsed.online_revenue || parsed.active_products || parsed.total_online_orders)) {
+                                    newKpis = parsed;
+                                    kpisSynced = true;
+                                }
+                            })
+                            .catch(e => { kpisErr = extractApiError(e, 'Failed to fetch /kpis'); })
+                    );
+                }
+                if (!revCompSynced) {
+                    fallbackCalls.push(
+                        getEcommerceRevenueComparison({ period: apiPeriod, store_id: storeIdParam })
+                            .then(v => {
+                                const parsed = normalizeRevenueComparison(v);
+                                if (parsed && typeof parsed === 'object' && (parsed.monthly_data || parsed.summary)) {
+                                    newRevComp = parsed;
+                                    revCompSynced = true;
+                                }
+                            })
+                            .catch(e => { revCompErr = extractApiError(e, 'Failed to fetch /revenue-comparison'); })
+                    );
+                }
+                if (!statusSynced) {
+                    fallbackCalls.push(
+                        getEcommerceOrderStatusBreakdown({ period: apiPeriod, store_id: storeIdParam })
+                            .then(v => {
+                                const parsed = normalizeOrderStatusBreakdown(v);
+                                if (parsed && Array.isArray(parsed.breakdown) && parsed.breakdown.length > 0) {
+                                    newStatusBreakdown = parsed.breakdown;
+                                    newStatusTotal = parsed.total_orders != null ? Number(parsed.total_orders) : null;
+                                    statusSynced = true;
+                                }
+                            })
+                            .catch(e => { statusErr = extractApiError(e, 'Failed to fetch /order-status-breakdown'); })
+                    );
+                }
+                if (fallbackCalls.length > 0) {
+                    await Promise.allSettled(fallbackCalls);
                 }
 
-                if (!newRecent && rawOverview && Array.isArray(rawOverview.recent_orders) && rawOverview.recent_orders.length > 0) {
+                if (rawOverview && Array.isArray(rawOverview.recent_orders) && rawOverview.recent_orders.length > 0) {
                     newRecent = rawOverview.recent_orders.slice(0, 10).map((o, idx) => {
                         const rawDate = o.created_at || o.createdAt || o.date;
                         const d = parseOrderDate(rawDate);
@@ -1627,48 +1421,22 @@ const ECommerceDashboard = () => {
                     recentOrdersSynced = true;
                 }
 
+                if (rawOverview && Array.isArray(rawOverview.top_products) && rawOverview.top_products.length > 0) {
+                    newTop = rawOverview.top_products.map((p, idx) => ({
+                        id: p.id || p.product_id || (idx + 1),
+                        product_id: p.product_id || p.id || (idx + 1),
+                        rank: p.rank || (idx + 1),
+                        name: p.product_name || p.name || p.title || `Product #${p.product_id || (idx + 1)}`,
+                        category: p.category || p.category_name || (typeof p.category === 'object' ? p.category?.name : null) || 'General',
+                        orders: Number(p.orders_count || p.quantity_sold || p.orders || p.qty || 1),
+                        revenue: parseAmount(p.revenue || p.total_revenue || 0),
+                        rating: Number(p.rating || p.average_rating || 4.8),
+                        progress_percentage: p.progress_percentage != null ? Number(p.progress_percentage) : null
+                    })).filter(p => p.name && p.name !== 'Store Item');
+                    topSynced = true;
+                }
+
                 if (active) {
-
-                    let newTop = null;
-                    let topSynced = false;
-                    let topErr = null;
-                    if (rawTopProductsResult.status === 'fulfilled') {
-                        const rawList = normalizeTopProducts(rawTopProductsResult.value);
-                        if (Array.isArray(rawList)) {
-                            topSynced = true;
-                            if (rawList.length > 0) {
-                                newTop = rawList.map((p, idx) => ({
-                                    id: p.id || p.product_id || (idx + 1),
-                                    product_id: p.product_id || p.id || (idx + 1),
-                                    rank: p.rank || (idx + 1),
-                                    name: p.product_name || p.name || p.title || `Product #${p.product_id || (idx + 1)}`,
-                                    category: p.category || p.category_name || (typeof p.category === 'object' ? p.category?.name : null) || 'General',
-                                    orders: Number(p.orders_count || p.quantity_sold || p.orders || p.qty || 1),
-                                    revenue: parseAmount(p.revenue || p.total_revenue || 0),
-                                    rating: Number(p.rating || p.average_rating || 4.8),
-                                    progress_percentage: p.progress_percentage != null ? Number(p.progress_percentage) : null
-                                })).filter(p => p.name && p.name !== 'Store Item');
-                            }
-                        }
-                    } else {
-                        topErr = rawTopProductsResult.reason?.message || 'Failed to fetch /top-products';
-                    }
-
-                    if ((!newTop || newTop.length === 0) && rawOverview && Array.isArray(rawOverview.top_products) && rawOverview.top_products.length > 0) {
-                        newTop = rawOverview.top_products.map((p, idx) => ({
-                            id: p.id || p.product_id || (idx + 1),
-                            product_id: p.product_id || p.id || (idx + 1),
-                            rank: p.rank || (idx + 1),
-                            name: p.product_name || p.name || p.title || `Product #${p.product_id || (idx + 1)}`,
-                            category: p.category || p.category_name || (typeof p.category === 'object' ? p.category?.name : null) || 'General',
-                            orders: Number(p.orders_count || p.quantity_sold || p.orders || p.qty || 1),
-                            revenue: parseAmount(p.revenue || p.total_revenue || 0),
-                            rating: Number(p.rating || p.average_rating || 4.8),
-                            progress_percentage: p.progress_percentage != null ? Number(p.progress_percentage) : null
-                        })).filter(p => p.name && p.name !== 'Store Item');
-                        topSynced = true;
-                    }
-
                     setLiveData(prev => ({
                         ...prev,
                         kpisData: newKpis || prev.kpisData,
@@ -1700,18 +1468,19 @@ const ECommerceDashboard = () => {
                 }
             } catch (err) {
                 if (active) {
+                    const errMsg = extractApiError(err, 'Overview fallback');
                     setLiveData(prev => ({
                         ...prev,
                         kpisLoading: false,
                         revenueComparisonLoading: false,
                         orderStatusLoading: false,
                         overviewLoading: false,
-                        overviewError: err?.message || 'Overview fallback',
-                        kpisError: err?.message || 'KPIs fallback',
-                        revenueComparisonError: err?.message || 'Revenue comparison fallback',
-                        orderStatusError: err?.message || 'Order status breakdown fallback',
+                        overviewError: errMsg,
+                        kpisError: errMsg,
+                        revenueComparisonError: errMsg,
+                        orderStatusError: errMsg,
                         recentOrdersLoading: false,
-                        recentOrdersError: err?.message || 'Recent orders fallback'
+                        recentOrdersError: errMsg
                     }));
                 }
             }
@@ -1719,7 +1488,7 @@ const ECommerceDashboard = () => {
 
         updateDashboardPeriodData();
         return () => { active = false; };
-    }, [period, chartYear]);
+    }, [period]);
 
     // Filter orders by active period
     const currentOrders = filterOrdersByPeriod(liveData.allOrders || [], period);
@@ -2330,7 +2099,7 @@ const ECommerceDashboard = () => {
         : topProducts;
 
     return (
-        <div className="dash-page">
+        <div className="dash-page ec-page">
             {/* Header */}
             <div className="adm-page-header">
                 <div>
@@ -2379,7 +2148,7 @@ const ECommerceDashboard = () => {
             </div>
 
             {/* Quick Actions */}
-            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                 {quickActions.map((q, i) => (
                     <button key={i} className="ec-quick-action-btn" onClick={() => navigate(q.path)}
                         style={{ '--qa-color': q.color }}>
@@ -2390,22 +2159,22 @@ const ECommerceDashboard = () => {
             </div>
 
             {/* KPI Grid */}
-            <div className="ec-kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
+            <div className="ec-kpi-row">
                 {kpis.map((k, i) => (
-                    <div key={i} className="adm-kpi-card"
+                    <div key={i} className="ec-kpi-card"
                         onClick={k.path ? () => navigate(k.path) : undefined}
                         style={k.path ? { cursor: 'pointer' } : undefined}
                         title={k.path ? (`Open ${k.label} module`) : undefined}>
-                        <div className="adm-kpi-top">
-                            <div className="adm-kpi-icon" style={{ background: k.bg, color: k.color }}>{k.icon}</div>
+                        <div className="ec-kpi-top">
+                            <div className="ec-kpi-icon" style={{ background: k.bg, color: k.color }}>{k.icon}</div>
                             <span className={`adm-kpi-badge ${k.up ? 'adm-kpi-badge--up' : 'adm-kpi-badge--down'}`}>
                                 {k.change.startsWith('-') ? <BsArrowDownRight size={10} /> : <BsArrowUpRight size={10} />}
                                 {k.change}
                             </span>
                         </div>
-                        <p className="adm-kpi-label">{k.label}</p>
-                        <p className="adm-kpi-value">{k.value}</p>
-                        <p className="adm-kpi-sub">{k.sub}</p>
+                        <p className="ec-kpi-label">{k.label}</p>
+                        <p className="ec-kpi-value">{k.value}</p>
+                        <p className="ec-kpi-sub">{k.sub}</p>
                     </div>
                 ))}
             </div>
@@ -2508,8 +2277,9 @@ const ECommerceDashboard = () => {
                             </p>
                         </div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                        <ResponsiveContainer width="50%" height={220}>
+                    <div className="ec-donut-layout">
+                        <div className="ec-donut-chart">
+                        <ResponsiveContainer width="100%" height={220}>
                             {effectiveTotalOrders === 0 ? (
                                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#9ca3af', fontSize: 13 }}>
                                     <span style={{ fontSize: 26, marginBottom: 4 }}>📦</span>
@@ -2544,7 +2314,8 @@ const ECommerceDashboard = () => {
                                 </PieChart>
                             )}
                         </ResponsiveContainer>
-                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 7, maxHeight: 220, overflowY: 'auto' }}>
+                        </div>
+                        <div className="ec-donut-legend" style={{ maxHeight: 220, overflowY: 'auto' }}>
                             {statusBreakdownData.map((p, i) => (
                                 <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '2px 0' }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 95 }}>
@@ -2612,7 +2383,8 @@ const ECommerceDashboard = () => {
                         </div>
                         <button className="chart-view-all" onClick={() => navigate('/ecommerce/orders')}>View All</button>
                     </div>
-                    <table className="dash-table">
+                    <div className="ec-table-scroll">
+                    <table className="dash-table ec-table">
                         <thead>
                             <tr>
                                 <th>Order ID</th>
@@ -2663,6 +2435,7 @@ const ECommerceDashboard = () => {
                             )}
                         </tbody>
                     </table>
+                    </div>
                 </div>
 
                 {/* Top Products */}
@@ -2734,7 +2507,7 @@ const ECommerceDashboard = () => {
                 </div>
             </div>
             {/* Storefront Pages & Content (GET /api/v1/ecommerce/storefront/pages) */}
-            <div className="chart-card" style={{ marginTop: 20 }}>
+            <div className="chart-card">
                 <div className="chart-card-header">
                     <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -2919,7 +2692,7 @@ const ECommerceDashboard = () => {
             </div>
 
             {/* Storefront Contact & Social Channels (GET /api/v1/ecommerce/storefront/contact-social) */}
-            <div className="chart-card" style={{ marginTop: 20 }}>
+            <div className="chart-card">
                 <div className="chart-card-header">
                     <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>

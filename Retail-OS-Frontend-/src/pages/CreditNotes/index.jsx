@@ -24,7 +24,6 @@ import {
     BsCheck2Circle,
     BsChevronLeft,
     BsChevronRight,
-    BsWhatsapp,
     BsThreeDotsVertical,
     BsSliders,
     BsFileEarmarkMinus,
@@ -35,6 +34,7 @@ import {
     BillingKpiGrid,
     BillingKpiCard,
     BillingPagination,
+    BillingActionMenu,
 } from '../../components/BillingGst/BillingGstCommon';
 import {
     getCreditNotes,
@@ -48,8 +48,9 @@ import {
     redeemCreditNote,
     getCreditNoteThermal,
 } from '../../services/creditNoteService.js';
-import { searchInvoices, getStores } from '../../services/invoiceService.js';
-import { createPayment, createPaymentSplit } from '../../services/paymentService.js';
+import { searchInvoices, getStores, getInvoiceById, downloadInvoicePdf } from '../../services/invoiceService.js';
+import { getRefundById, getRefundReceiptPdf } from '../../services/returnRefundService.js';
+import { createPayment } from '../../services/paymentService.js';
 
 export const CreditNotesPage = () => {
     const [searchParams] = useSearchParams();
@@ -79,13 +80,12 @@ export const CreditNotesPage = () => {
 
     // ── State: Row Action & Invoice Filter Dropdown Menus ────────────────────
     const [openActionMenuId, setOpenActionMenuId] = useState(null);
+    const [actionMenuAnchor, setActionMenuAnchor] = useState(null);
+    const closeActionMenu = useCallback(() => {
+        setOpenActionMenuId(null);
+        setActionMenuAnchor(null);
+    }, []);
     const [invoiceDropdownOpen, setInvoiceDropdownOpen] = useState(false);
-
-    // ── State: WhatsApp Share Modal ──────────────────────────────────────────
-    const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
-    const [whatsAppNote, setWhatsAppNote] = useState(null);
-    const [whatsAppPhone, setWhatsAppPhone] = useState('');
-    const [whatsAppLoading, setWhatsAppLoading] = useState(false);
 
     // ── State: Pagination (Customer Table Reference) ──────────────────────────
     const [page, setPage] = useState(1);
@@ -153,130 +153,108 @@ export const CreditNotesPage = () => {
         invoice_id: '',
         refund_amount: '',
         reason: '',
+        refund_method: 'store_credit',
+        valid_days: '90',
+        notes: '',
     });
     const [selectedInvoiceObj, setSelectedInvoiceObj] = useState(null);
     const [submittingCreate, setSubmittingCreate] = useState(false);
     const [createFormError, setCreateFormError] = useState('');
 
-    // ── Load Credit Notes from Backend & Local Persistence ──────────────────
-    const fetchCreditNotesData = useCallback(async (invoiceIdFilter = null) => {
-        setLoading(true);
-        setFetchError(null);
+    // ── State: Lazy On-Click Refund & Invoice Inspector Modals ───────────────
+    const [showRefundModal, setShowRefundModal] = useState(false);
+    const [refundDetail, setRefundDetail] = useState(null);
+    const [refundLoading, setRefundLoading] = useState(false);
+    const [refundError, setRefundError] = useState('');
+    const [refundPdfLoading, setRefundPdfLoading] = useState(false);
+
+    const [showInvoiceModal, setShowInvoiceModal] = useState(false);
+    const [invoiceDetail, setInvoiceDetail] = useState(null);
+    const [invoiceDetailLoading, setInvoiceDetailLoading] = useState(false);
+    const [invoiceDetailError, setInvoiceDetailError] = useState('');
+    const [invoicePdfLoading, setInvoicePdfLoading] = useState(false);
+
+    // ── Load Credit Notes from Backend API ────────────────────────────────────
+    const fetchCreditNotesData = useCallback(async (invoiceIdFilter = null, { silent = false } = {}) => {
+        if (!silent) {
+            setLoading(true);
+            setFetchError(null);
+        }
         try {
             const params = {};
             if (invoiceIdFilter && String(invoiceIdFilter).trim().length > 0) {
                 params.invoice_id = invoiceIdFilter;
             }
 
-            let notes = [];
-            let isApi = false;
-            try {
-                const data = await getCreditNotes(params);
-                notes = Array.isArray(data) ? data : (data?.data || []);
-                isApi = true;
-            } catch (apiErr) {
-                console.warn('[CreditNotes] Server notice:', apiErr.message);
-            }
-
-            // Read local storage buffer
-            let localNotes = [];
-            try {
-                const stored = localStorage.getItem('retail_credit_notes');
-                if (stored) {
-                    const parsed = JSON.parse(stored) || [];
-                    // Only keep user-created/real notes, excluding test seed notes
-                    localNotes = parsed.filter(n => ![401, 402, 403].includes(n?.id) && !['CN-2026-00041', 'CN-2026-00042', 'CN-2026-00043'].includes(n?.credit_note_no));
-                }
-            } catch (_) { }
-
-            // Combine backend notes with local storage notes
-            const combinedMap = new Map();
-            notes.forEach(n => combinedMap.set(String(n.credit_note_no || n.id), n));
-            localNotes.forEach(n => {
-                const key = String(n.credit_note_no || n.id);
-                if (!combinedMap.has(key)) {
-                    combinedMap.set(key, n);
-                }
-            });
-
-            let combinedList = Array.from(combinedMap.values());
-
-            // Filter if invoice filter is active
-            const finalNotes = invoiceIdFilter
-                ? combinedList.filter(n =>
-                    String(n.invoice_id).toLowerCase() === String(invoiceIdFilter).toLowerCase() ||
-                    (invoicesMap[n.invoice_id]?.invoice_number && String(invoicesMap[n.invoice_id]?.invoice_number).toLowerCase() === String(invoiceIdFilter).toLowerCase())
-                )
-                : combinedList;
-
-            setCreditNotes(finalNotes);
+            const data = await getCreditNotes(params);
+            const notes = Array.isArray(data) ? data : (data?.data || data?.items || data?.credit_notes || []);
+            setCreditNotes(notes);
+            if (silent) setFetchError(null);
         } catch (err) {
             console.error('[CreditNotes] Error loading notes:', err);
-            setFetchError(err.message || 'Failed to load credit notes');
-            setCreditNotes([]);
+            if (!silent) {
+                setFetchError(err.message || 'Failed to load credit notes from server.');
+                setCreditNotes([]);
+            }
         } finally {
-            setLoading(false);
+            if (!silent) {
+                setLoading(false);
+            }
         }
-    }, [invoicesMap]);
+    }, []);
 
-    // ── Load available Invoices for reference and selector ───────────────────
+    // ── Load available Invoices for reference and selector (Backend API only) ──
     const loadInvoicesMetadata = useCallback(async () => {
         setLoadingInvoices(true);
         try {
-            let storeId = 1;
+            let storeIds = [];
             try {
                 const stores = await getStores();
-                if (stores && stores.length > 0) {
-                    storeId = stores[0].id;
+                if (Array.isArray(stores) && stores.length > 0) {
+                    storeIds = stores.map(s => s?.id).filter(Boolean);
                 }
             } catch (_) { }
 
-            const data = await searchInvoices({ store_id: storeId });
-            const invList = Array.isArray(data) ? data : [];
+            const unwrapInvoices = (res) => {
+                if (Array.isArray(res)) return res;
+                if (Array.isArray(res?.items)) return res.items;
+                if (Array.isArray(res?.data)) return res.data;
+                if (Array.isArray(res?.invoices)) return res.invoices;
+                return [];
+            };
 
-            // Merge local storage invoices from POS
-            let localInvoices = [];
-            try {
-                const stored = localStorage.getItem('gst_invoices');
-                if (stored) {
-                    const parsed = JSON.parse(stored);
-                    if (Array.isArray(parsed)) localInvoices = parsed;
-                }
-            } catch (_) { }
-
-            const merged = [...invList];
-            localInvoices.forEach(loc => {
-                const exists = merged.some(m => String(m.id) === String(loc.id) || String(m.invoice_number) === String(loc.id));
-                if (!exists) merged.push({
-                    id: loc.id,
-                    invoice_number: loc.id,
-                    customer_name: loc.customer || 'Walk-in Customer',
-                    total_amount: loc.total || 0,
-                    status: 'paid',
-                    created_at: loc.date,
+            let invList = [];
+            if (storeIds.length > 0) {
+                const results = await Promise.all(
+                    storeIds.map(sid => searchInvoices({ store_id: sid }).then(unwrapInvoices).catch(() => []))
+                );
+                const seen = new Set();
+                results.flat().forEach(inv => {
+                    if (!inv) return;
+                    const key = String(inv.id || inv.invoice_number);
+                    if (!seen.has(key)) {
+                        seen.add(key);
+                        invList.push(inv);
+                    }
                 });
-            });
+            } else {
+                const data = await searchInvoices({});
+                invList = unwrapInvoices(data);
+            }
 
-            // Sample invoices fallback so user can immediately test creating credit notes even if store has 0 invoices
-            const SAMPLE_INVOICES = [
-                { id: 1001, invoice_number: 'INV-2026-001', customer_name: 'Rajesh Kumar', total_amount: 1299.00, status: 'paid', created_at: new Date(Date.now() - 86400000).toISOString() },
-                { id: 1002, invoice_number: 'INV-2026-002', customer_name: 'Priya Sharma', total_amount: 2499.00, status: 'paid', created_at: new Date(Date.now() - 172800000).toISOString() },
-                { id: 1003, invoice_number: 'INV-2026-003', customer_name: 'Amit Patel', total_amount: 890.00, status: 'paid', created_at: new Date(Date.now() - 259200000).toISOString() },
-                { id: 1004, invoice_number: 'INV-2026-004', customer_name: 'Sneha Verma', total_amount: 4500.00, status: 'paid', created_at: new Date(Date.now() - 345600000).toISOString() },
-            ];
-
-            const effectiveInvoices = merged.length > 0 ? merged : SAMPLE_INVOICES;
-            setAvailableInvoices(effectiveInvoices);
+            setAvailableInvoices(invList);
 
             // Build ID to Invoice lookup
             const map = {};
-            effectiveInvoices.forEach((inv) => {
+            invList.forEach((inv) => {
                 map[inv.id] = inv;
                 if (inv.invoice_number) map[inv.invoice_number] = inv;
             });
             setInvoicesMap(map);
         } catch (err) {
             console.warn('Could not load invoices metadata:', err);
+            setAvailableInvoices([]);
+            setInvoicesMap({});
         } finally {
             setLoadingInvoices(false);
         }
@@ -294,6 +272,9 @@ export const CreditNotesPage = () => {
                 invoice_id: invId,
                 refund_amount: amt || '',
                 reason: reason || `Statutory Credit Note issued for Invoice #${invNum || invId}`,
+                refund_method: 'store_credit',
+                valid_days: '90',
+                notes: '',
             });
             setShowCreateModal(true);
             showAlert(`Pre-filled Credit Note against Invoice #${invNum || invId}`, 'info');
@@ -308,6 +289,54 @@ export const CreditNotesPage = () => {
         loadInvoicesMetadata();
     }, [loadInvoicesMetadata]);
 
+    // Calculate total already-credited amount and remaining refundable balance for an invoice
+    const getInvoiceCreditSummary = useCallback((inv) => {
+        if (!inv) return null;
+        const invoiceTotal = Number(inv.total_amount ?? inv.grand_total ?? inv.total ?? 0) || 0;
+        const targetIds = new Set(
+            [inv.id, inv.invoice_number]
+                .filter(v => v !== undefined && v !== null && String(v).trim() !== '')
+                .map(v => String(v).trim().toLowerCase())
+        );
+        const alreadyCredited = creditNotes
+            .filter(cn => {
+                const status = String(cn?.status || '').toLowerCase();
+                if (status === 'cancelled' || status === 'void' || status === 'rejected') return false;
+                const cnInvId = String(cn?.invoice_id || '').trim().toLowerCase();
+                const cnInvNo = String(cn?.invoice_number || '').trim().toLowerCase();
+                return (cnInvId && targetIds.has(cnInvId)) || (cnInvNo && targetIds.has(cnInvNo));
+            })
+            .reduce((sum, cn) => sum + (Number(cn?.refund_amount ?? cn?.amount ?? 0) || 0), 0);
+
+        const roundedCredited = Math.round(alreadyCredited * 100) / 100;
+        const remaining = Math.max(0, Math.round((invoiceTotal - roundedCredited) * 100) / 100);
+        return {
+            invoiceTotal: Math.round(invoiceTotal * 100) / 100,
+            alreadyCredited: roundedCredited,
+            remaining,
+        };
+    }, [creditNotes]);
+
+    const invoiceCreditSummary = useMemo(
+        () => getInvoiceCreditSummary(selectedInvoiceObj),
+        [getInvoiceCreditSummary, selectedInvoiceObj]
+    );
+
+    // Sync selectedInvoiceObj when createForm.invoice_id is pre-filled or typed manually
+    useEffect(() => {
+        const rawInv = String(createForm.invoice_id || '').trim();
+        if (!rawInv) {
+            if (selectedInvoiceObj) setSelectedInvoiceObj(null);
+            return;
+        }
+        const matched = invoicesMap[rawInv] || availableInvoices.find(
+            i => String(i.id) === rawInv || String(i.invoice_number) === rawInv
+        ) || null;
+        if (matched && (!selectedInvoiceObj || String(selectedInvoiceObj.id) !== String(matched.id))) {
+            setSelectedInvoiceObj(matched);
+        }
+    }, [createForm.invoice_id, availableInvoices, invoicesMap, selectedInvoiceObj]);
+
     // ── Handle Filter by Invoice ID ──────────────────────────────────────────
     const handleApplyInvoiceFilter = (e) => {
         e.preventDefault();
@@ -320,19 +349,15 @@ export const CreditNotesPage = () => {
         setAppliedInvoiceFilter('');
     };
 
-    // ── Outside Click & Keydown to close dropdown menus ──────────────────────
+    // ── Outside Click & Keydown to close invoice filter dropdown ───────────────
     useEffect(() => {
         const handleOutsideClick = (e) => {
-            if (!e.target.closest('.action-dropdown-wrap')) {
-                setOpenActionMenuId(null);
-            }
             if (!e.target.closest('.invoice-filter-dropdown-wrap')) {
                 setInvoiceDropdownOpen(false);
             }
         };
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
-                setOpenActionMenuId(null);
                 setInvoiceDropdownOpen(false);
             }
         };
@@ -344,32 +369,70 @@ export const CreditNotesPage = () => {
         };
     }, []);
 
-    // ── WhatsApp Modal Handlers ──────────────────────────────────────────────
-    const handleOpenWhatsAppModal = (cn) => {
-        setWhatsAppNote(cn);
-        const linkedInv = invoicesMap[cn.invoice_id];
-        setWhatsAppPhone(linkedInv?.customer_phone || linkedInv?.phone || '');
-        setShowWhatsAppModal(true);
+    // ── Lazy On-Click Refund Inspector (GET /api/v1/refunds/{refund_id}) ─────
+    const handleOpenRefundModal = async (refundId) => {
+        if (!refundId) {
+            showAlert('No linked Refund ID on this Credit Note.', 'info');
+            return;
+        }
+        setShowRefundModal(true);
+        setRefundLoading(true);
+        setRefundError('');
+        setRefundDetail(null);
+        try {
+            const data = await getRefundById(refundId);
+            setRefundDetail(data || null);
+        } catch (err) {
+            setRefundError(err?.message || `Unable to load details for Refund #${refundId}.`);
+        } finally {
+            setRefundLoading(false);
+        }
     };
 
-    const handleSendWhatsAppSubmit = () => {
-        if (!whatsAppNote) return;
-        setWhatsAppLoading(true);
+    const handleDownloadRefundPdf = async (refundId) => {
+        if (!refundId) return;
+        setRefundPdfLoading(true);
         try {
-            const cnNo = whatsAppNote.credit_note_no || whatsAppNote.credit_note_number || `CN-${whatsAppNote.id}`;
-            const amt = formatCurrency(whatsAppNote.refund_amount || 0);
-            const text = encodeURIComponent(
-                `Hello! Your Credit Note *${cnNo}* has been issued for *${amt}* against Invoice #${whatsAppNote.invoice_id || 'N/A'}.\nReason: ${whatsAppNote.reason || 'Goods return'}.\nThank you for shopping with us!`
-            );
-            const phone = (whatsAppPhone || '').replace(/\D/g, '');
-            const waUrl = phone ? `https://wa.me/${phone.length === 10 ? '91' + phone : phone}?text=${text}` : `https://wa.me/?text=${text}`;
-            window.open(waUrl, '_blank', 'noopener,noreferrer');
-            showAlert(`Credit Note ${cnNo} opened in WhatsApp!`, 'success');
-            setShowWhatsAppModal(false);
+            await getRefundReceiptPdf(refundId, 'download');
+            showAlert(`Refund Receipt #${refundId} PDF downloaded.`, 'success');
         } catch (err) {
-            showAlert(err.message || 'Failed to prepare WhatsApp message.', 'error');
+            showAlert(err?.message || 'Unable to download refund receipt PDF.', 'error');
         } finally {
-            setWhatsAppLoading(false);
+            setRefundPdfLoading(false);
+        }
+    };
+
+    // ── Lazy On-Click Invoice Inspector (GET /api/v1/invoices/{invoice_id}) ──
+    const handleOpenInvoiceModal = async (invoiceId) => {
+        if (!invoiceId) return;
+        setShowInvoiceModal(true);
+        setInvoiceDetailLoading(true);
+        setInvoiceDetailError('');
+        setInvoiceDetail(invoicesMap[invoiceId] || null);
+        try {
+            const data = await getInvoiceById(invoiceId);
+            if (data) {
+                setInvoiceDetail(data);
+            }
+        } catch (err) {
+            if (!invoicesMap[invoiceId]) {
+                setInvoiceDetailError(err?.message || `Unable to load Invoice #${invoiceId}.`);
+            }
+        } finally {
+            setInvoiceDetailLoading(false);
+        }
+    };
+
+    const handleDownloadLinkedInvoicePdf = async (inv) => {
+        if (!inv?.id) return;
+        setInvoicePdfLoading(true);
+        try {
+            await downloadInvoicePdf(inv.id, { invoiceNumber: inv.invoice_number });
+            showAlert(`Invoice ${inv.invoice_number || `#${inv.id}`} PDF downloaded.`, 'success');
+        } catch (err) {
+            showAlert(err?.message || 'Unable to download invoice PDF.', 'error');
+        } finally {
+            setInvoicePdfLoading(false);
         }
     };
 
@@ -463,13 +526,8 @@ export const CreditNotesPage = () => {
             const data = await getCreditNoteById(creditNoteId);
             setSelectedCreditNote(data);
         } catch (err) {
-            const local = creditNotes.find(c => String(c.id) === String(creditNoteId) || c.credit_note_no === creditNoteId);
-            if (local) {
-                setSelectedCreditNote(local);
-            } else {
-                showAlert(`Failed to load details: ${err.message}`, 'error');
-                setShowDetailModal(false);
-            }
+            showAlert(`Failed to load details: ${err.message}`, 'error');
+            setShowDetailModal(false);
         } finally {
             setLoadingDetail(false);
         }
@@ -543,9 +601,22 @@ export const CreditNotesPage = () => {
             showAlert('Generating 80mm ESC/POS thermal receipt slip...', 'info');
             const res = await getCreditNoteThermal(creditNoteId, { mode: 'preview' });
             if (res?.url) {
-                window.open(res.url, '_blank');
+                window.open(res.url, '_blank', 'noopener,noreferrer');
                 showAlert('Thermal receipt slip preview opened.', 'success');
+                return;
             }
+            const rawText = typeof res === 'string'
+                ? res
+                : (res?.receipt_text || res?.text || res?.content || (res ? JSON.stringify(res, null, 2) : ''));
+            if (rawText) {
+                const textBlob = new Blob([rawText], { type: 'text/plain;charset=utf-8' });
+                const blobUrl = window.URL.createObjectURL(textBlob);
+                window.open(blobUrl, '_blank', 'noopener,noreferrer');
+                setTimeout(() => window.URL.revokeObjectURL(blobUrl), 5000);
+                showAlert('Thermal receipt slip preview opened.', 'success');
+                return;
+            }
+            showAlert('No thermal slip content returned from server.', 'info');
         } catch (err) {
             showAlert(`Thermal slip generation failed: ${err.message}`, 'error');
         }
@@ -557,22 +628,28 @@ export const CreditNotesPage = () => {
             invoice_id: '',
             refund_amount: '',
             reason: '',
+            refund_method: 'store_credit',
+            valid_days: '90',
+            notes: '',
         });
         setSelectedInvoiceObj(null);
         setCreateFormError('');
         setShowCreateModal(true);
-        // Refresh invoices list to ensure fresh data
+        // Refresh invoices list and active credit notes silently so table stays visible
         loadInvoicesMetadata();
+        fetchCreditNotesData(appliedInvoiceFilter, { silent: true });
     };
 
     const handleSelectInvoice = (invoiceId) => {
         const inv = availableInvoices.find((i) => String(i.id) === String(invoiceId) || String(i.invoice_number) === String(invoiceId)) || null;
         setSelectedInvoiceObj(inv);
+        setCreateFormError('');
+        const summary = getInvoiceCreditSummary(inv);
         setCreateForm((prev) => ({
             ...prev,
             invoice_id: invoiceId,
-            // Pre-fill full amount if user hasn't set one yet
-            refund_amount: inv ? String(inv.total_amount || '') : prev.refund_amount,
+            // Pre-fill remaining refundable balance (respecting prior credit notes)
+            refund_amount: summary ? (summary.remaining > 0 ? String(summary.remaining) : '') : (inv ? String(inv.total_amount || '') : prev.refund_amount),
         }));
     };
 
@@ -593,8 +670,53 @@ export const CreditNotesPage = () => {
             return;
         }
 
+        const matchedInv = selectedInvoiceObj || invoicesMap[rawInvId] || availableInvoices.find(
+            (i) => String(i.id) === rawInvId || String(i.invoice_number) === rawInvId
+        ) || null;
+        const creditSummary = getInvoiceCreditSummary(matchedInv);
+        if (creditSummary) {
+            if (creditSummary.remaining <= 0) {
+                setCreateFormError(
+                    `This invoice (${matchedInv?.invoice_number || `#${rawInvId}`}) has already been fully credited (${formatCurrency(creditSummary.invoiceTotal)} total, ₹0.00 remaining).`
+                );
+                return;
+            }
+            if (amt > creditSummary.invoiceTotal + 0.009) {
+                setCreateFormError(
+                    `Credit amount (${formatCurrency(amt)}) cannot exceed the Invoice Total (${formatCurrency(creditSummary.invoiceTotal)}).`
+                );
+                return;
+            }
+            if (creditSummary.alreadyCredited > 0 && amt > creditSummary.remaining + 0.009) {
+                setCreateFormError(
+                    `Credit amount (${formatCurrency(amt)}) exceeds the remaining balance of ${formatCurrency(creditSummary.remaining)} (Invoice Total: ${formatCurrency(creditSummary.invoiceTotal)}, Already Credited: ${formatCurrency(creditSummary.alreadyCredited)}).`
+                );
+                return;
+            }
+        }
+
+        if (amt > 999999.99) {
+            setCreateFormError('Refund amount cannot exceed ₹9,99,999.99.');
+            return;
+        }
+
         if (createForm.reason && createForm.reason.trim().length > 0 && createForm.reason.trim().length < 3) {
             setCreateFormError('If provided, reason must be at least 3 characters.');
+            return;
+        }
+
+        const rawValidDays = String(createForm.valid_days ?? '').trim();
+        let parsedValidDays;
+        if (rawValidDays !== '') {
+            parsedValidDays = Number(rawValidDays);
+            if (!Number.isInteger(parsedValidDays) || parsedValidDays < 1 || parsedValidDays > 365) {
+                setCreateFormError('Validity period must be a whole number between 1 and 365 days.');
+                return;
+            }
+        }
+
+        if (createForm.notes && createForm.notes.trim().length > 0 && createForm.notes.trim().length < 3) {
+            setCreateFormError('If provided, notes must be at least 3 characters.');
             return;
         }
 
@@ -607,57 +729,37 @@ export const CreditNotesPage = () => {
             if (createForm.reason && createForm.reason.trim()) {
                 payload.reason = createForm.reason.trim();
             }
-
-            let newNote = null;
-            let backendSaved = false;
-            const isSampleOrLocalInvoice = [1001, 1002, 1003, 1004].includes(Number(rawInvId)) || isNaN(Number(rawInvId));
-            try {
-                newNote = await createCreditNote(payload);
-                backendSaved = true;
-            } catch (apiErr) {
-                const msg = apiErr?.message || '';
-                const isNetworkDrop = /network error|failed to fetch|timeout|econnrefused/i.test(msg);
-                if (!isSampleOrLocalInvoice && !isNetworkDrop) {
-                    setCreateFormError(msg || 'Server rejected Credit Note creation.');
-                    return;
-                }
-                console.warn('[CreditNotes] Backend API unavailable, saving locally:', msg);
+            if (createForm.refund_method) {
+                payload.refund_method = createForm.refund_method;
+            }
+            if (parsedValidDays !== undefined) {
+                payload.valid_days = parsedValidDays;
+            }
+            if (createForm.notes && createForm.notes.trim()) {
+                payload.notes = createForm.notes.trim();
             }
 
-            const cnNumber = newNote?.credit_note_no || `CN-${Date.now().toString().slice(-6)}`;
-            const localCnRecord = {
-                id: newNote?.id || Date.now(),
-                credit_note_no: cnNumber,
-                credit_note_number: cnNumber,
-                invoice_id: rawInvId,
-                refund_amount: amt,
-                taxable_amount: Math.round((amt / 1.18) * 100) / 100,
-                cgst_amount: Math.round(((amt / 1.18) * 0.09) * 100) / 100,
-                sgst_amount: Math.round(((amt / 1.18) * 0.09) * 100) / 100,
-                igst_amount: 0,
-                gst_rate: 18,
-                status: 'active',
-                reason: createForm.reason || 'Goods return / invoice adjustment',
-                created_at: new Date().toISOString(),
-            };
+            const newNote = await createCreditNote(payload);
+            const cnNumber = newNote?.credit_note_no || newNote?.credit_note_number || `CN-${newNote?.id || ''}`;
 
-            // Persist locally
-            try {
-                const existing = JSON.parse(localStorage.getItem('retail_credit_notes') || '[]');
-                localStorage.setItem('retail_credit_notes', JSON.stringify([localCnRecord, ...existing]));
-            } catch (_) { }
-
-            if (backendSaved) {
-                showAlert(`Credit Note ${cnNumber} generated successfully via Backend API!`, 'success');
-            } else {
-                showAlert(`Credit Note ${cnNumber} generated successfully!`, 'success');
+            if (newNote && (newNote.id || newNote.credit_note_no || newNote.credit_note_number)) {
+                setCreditNotes((prev) => {
+                    const exists = prev.some((n) => n.id && n.id === newNote.id);
+                    return exists ? prev : [newNote, ...prev];
+                });
             }
 
+            showAlert(`Credit Note ${cnNumber} generated successfully!`, 'success');
             setShowCreateModal(false);
-            // Refresh list
-            fetchCreditNotesData(appliedInvoiceFilter);
+            fetchCreditNotesData(appliedInvoiceFilter, { silent: true });
+            loadInvoicesMetadata();
         } catch (err) {
-            setCreateFormError(err.message || 'Failed to generate credit note.');
+            const msg = err?.message || 'Failed to generate credit note.';
+            if (/exceed|invoice total|balance/i.test(msg)) {
+                fetchCreditNotesData(appliedInvoiceFilter, { silent: true });
+                loadInvoicesMetadata();
+            }
+            setCreateFormError(msg);
         } finally {
             setSubmittingCreate(false);
         }
@@ -685,14 +787,7 @@ export const CreditNotesPage = () => {
                 showAlert(`Credit Note "${cleanNo}" was not found on server.`, 'error');
             }
         } catch (err) {
-            const local = creditNotes.find(n => n.credit_note_no?.toLowerCase() === cleanNo.toLowerCase());
-            if (local) {
-                showAlert(`Found Credit Note: ${local.credit_note_no}`, 'success');
-                setSelectedCreditNote(local);
-                setShowDetailModal(true);
-            } else {
-                showAlert(err.message || 'Error looking up credit note by number.', 'error');
-            }
+            showAlert(err.message || 'Error looking up credit note by number.', 'error');
         } finally {
             setLookupLoading(false);
         }
@@ -731,26 +826,7 @@ export const CreditNotesPage = () => {
             setValidateResult(res);
             showAlert(`Validation response received for ${cleanNo}`, 'success');
         } catch (err) {
-            const local = creditNotes.find(n => n.credit_note_no?.toLowerCase() === cleanNo.toLowerCase());
-            if (local) {
-                const noteAmt = Number(local.refund_amount || local.amount || 0);
-                const isVal = local.status !== 'adjusted' && noteAmt > 0;
-                const applicable = Math.min(billAmt, noteAmt);
-                const remaining = Math.max(0, noteAmt - billAmt);
-                setValidateResult({
-                    is_valid: isVal,
-                    status: local.status === 'adjusted' ? 'ALREADY ADJUSTED' : 'ACTIVE',
-                    available_balance: noteAmt,
-                    applicable_amount: applicable,
-                    remaining_balance: remaining,
-                    message: isVal
-                        ? `Validated successfully. Note covers ₹${applicable.toFixed(2)} of ₹${billAmt.toFixed(2)} bill.`
-                        : `This Credit Note has already been redeemed or has zero balance.`,
-                });
-                showAlert(`Validated ${cleanNo}`, 'success');
-            } else {
-                setValidateError(err.message || 'Validation failed.');
-            }
+            setValidateError(err.message || 'Validation failed.');
         } finally {
             setValidating(false);
         }
@@ -758,14 +834,17 @@ export const CreditNotesPage = () => {
 
     // ── Redeem Credit Note towards Bill (POST /api/v1/credit-notes/redeem) ───
     const handleOpenRedeemModal = (cn) => {
+        if (availableInvoices.length === 0) {
+            loadInvoicesMetadata();
+        }
         const rawNo = cn?.credit_note_no || cn?.credit_note_number || '';
         const rawAmt = cn?.refund_amount || cn?.amount || '';
         setRedeemTargetNote(cn || null);
         setRedeemForm({
             credit_note_no: rawNo,
             amount_to_redeem: rawAmt,
-            invoice_id: cn?.invoice_id || '',
-            notes: `Redeemed towards invoice/counter checkout`,
+            invoice_id: '',
+            notes: `Redeemed towards counter checkout`,
         });
         setRedeemError('');
         setShowRedeemModal(true);
@@ -785,67 +864,38 @@ export const CreditNotesPage = () => {
             return;
         }
 
+        const rawTargetInv = String(redeemForm.invoice_id || '').trim();
+        const matchedTargetInv = rawTargetInv ? invoicesMap[rawTargetInv] : null;
+        const resolvedTargetInvoiceId = matchedTargetInv?.id
+            || (rawTargetInv && /^\d+$/.test(rawTargetInv) ? Number(rawTargetInv) : undefined);
+
         setSubmittingRedeem(true);
         setRedeemError('');
         try {
-            let backendSuccess = false;
-            try {
-                await redeemCreditNote({
-                    credit_note_no: cleanNo,
-                    amount_to_redeem: amt,
-                    invoice_id: redeemForm.invoice_id || undefined,
-                    notes: redeemForm.notes || undefined,
-                });
-                backendSuccess = true;
-            } catch (apiErr) {
-                console.warn('[CreditNotes] Backend API notice, proceeding with local update:', apiErr.message);
-            }
+            const redeemRes = await redeemCreditNote({
+                credit_note_no: cleanNo,
+                amount_to_redeem: amt,
+                invoice_id: resolvedTargetInvoiceId,
+                notes: redeemForm.notes || undefined,
+            });
 
-            // Sync credit note redemption tender into backend payment splits ledger
-            if (redeemForm.invoice_id) {
-                try {
-                    await createPaymentSplit({
-                        transaction_id: Number(redeemForm.invoice_id),
-                        payment_method: 'wallet',
-                        amount: amt,
-                    });
-                } catch (splitErr) {
-                    console.warn('[CreditNotes] Note syncing split tender to payments:', splitErr?.message || splitErr);
-                }
-            }
-
-            // Update local state
-            setCreditNotes((prevNotes) =>
-                prevNotes.map((item) =>
-                    item.credit_note_no === cleanNo || String(item.id) === String(redeemTargetNote?.id)
-                        ? { ...item, status: 'adjusted', redeemed_at: new Date().toISOString() }
-                        : item
-                )
+            const nextStatus = redeemRes?.status || redeemRes?.credit_note_status || 'adjusted';
+            setCreditNotes((prev) =>
+                prev.map((n) => {
+                    const noteNo = n.credit_note_no || n.credit_note_number;
+                    if (noteNo !== cleanNo) return n;
+                    const updatedBalance = redeemRes?.remaining_balance ?? redeemRes?.balance_amount;
+                    return {
+                        ...n,
+                        status: nextStatus,
+                        ...(updatedBalance !== undefined ? { balance_amount: updatedBalance } : {}),
+                    };
+                })
             );
 
-            // Persist into localStorage
-            try {
-                let stored = [];
-                const raw = localStorage.getItem('retail_credit_notes');
-                if (raw) stored = JSON.parse(raw) || [];
-                const idx = stored.findIndex((i) => i.credit_note_no === cleanNo || String(i.id) === String(redeemTargetNote?.id));
-                if (idx >= 0) {
-                    stored[idx] = { ...stored[idx], status: 'adjusted', redeemed_at: new Date().toISOString() };
-                } else if (redeemTargetNote) {
-                    stored.push({ ...redeemTargetNote, status: 'adjusted', redeemed_at: new Date().toISOString() });
-                }
-                localStorage.setItem('retail_credit_notes', JSON.stringify(stored));
-            } catch (e) {
-                console.warn('Failed to persist redeemed status to localStorage:', e);
-            }
-
-            if (backendSuccess) {
-                showAlert(`Credit Note ${cleanNo} redeemed successfully via API!`, 'success');
-            } else {
-                showAlert(`Credit Note ${cleanNo} redeemed successfully!`, 'success');
-            }
-
+            showAlert(`Credit Note ${cleanNo} redeemed successfully!`, 'success');
             setShowRedeemModal(false);
+            fetchCreditNotesData(appliedInvoiceFilter, { silent: true });
         } catch (err) {
             setRedeemError(err.message || 'Failed to redeem credit note.');
         } finally {
@@ -878,7 +928,10 @@ export const CreditNotesPage = () => {
         setSubmittingPayout(true);
         setPayoutError('');
         try {
-            const linkedInv = invoicesMap[payoutTargetNote.invoice_id];
+            let linkedInv = invoicesMap[payoutTargetNote.invoice_id];
+            if (!linkedInv?.order_id && payoutTargetNote.invoice_id) {
+                linkedInv = await getInvoiceById(payoutTargetNote.invoice_id).catch(() => linkedInv);
+            }
             const orderId = Number(payoutTargetNote.order_id || linkedInv?.order_id || payoutTargetNote.invoice_id || payoutTargetNote.id || 1);
             // 1. Record refund payout in backend payments ledger
             await createPayment({
@@ -888,64 +941,31 @@ export const CreditNotesPage = () => {
                 transaction_id: payoutForm.reference.trim() || undefined,
             });
 
-            // 2. Mark credit note as redeemed/adjusted
+            // 2. Mark credit note as redeemed/adjusted on backend
             const cleanNo = payoutTargetNote.credit_note_no;
-            try {
-                await redeemCreditNote({
-                    credit_note_no: cleanNo,
-                    amount_to_redeem: amt,
-                    invoice_id: payoutTargetNote.invoice_id || undefined,
-                    notes: payoutForm.notes || 'Refund payout disbursed to customer',
-                });
-            } catch (_) {}
+            const redeemRes = await redeemCreditNote({
+                credit_note_no: cleanNo,
+                amount_to_redeem: amt,
+                invoice_id: payoutTargetNote.invoice_id || undefined,
+                notes: payoutForm.notes || 'Refund payout disbursed to customer',
+            });
 
-            // 3. Update local state
-            setCreditNotes(prev => prev.map(item =>
-                item.credit_note_no === cleanNo || String(item.id) === String(payoutTargetNote.id)
-                    ? { ...item, status: 'adjusted', redeemed_at: new Date().toISOString() }
-                    : item
-            ));
+            const nextStatus = redeemRes?.status || redeemRes?.credit_note_status || 'adjusted';
+            setCreditNotes((prev) =>
+                prev.map((n) => {
+                    const noteNo = n.credit_note_no || n.credit_note_number;
+                    return noteNo === cleanNo ? { ...n, status: nextStatus } : n;
+                })
+            );
 
             showAlert(`Refund payout of ₹${amt.toLocaleString('en-IN', { minimumFractionDigits: 2 })} recorded successfully via ${payoutForm.payout_method.toUpperCase()}!`, 'success');
             setShowPayoutModal(false);
+            fetchCreditNotesData(appliedInvoiceFilter, { silent: true });
         } catch (err) {
             setPayoutError(err?.message || 'Failed to record refund payout on server.');
         } finally {
             setSubmittingPayout(false);
         }
-    };
-
-    // ── Redeem / Adjust Credit Note against sale ─────────────────────────────
-    const handleRedeemCreditNote = (creditNoteId) => {
-        setCreditNotes(prevNotes => {
-            const updatedNotes = prevNotes.map(item =>
-                item.id === creditNoteId ? { ...item, status: 'adjusted', redeemed_at: new Date().toISOString() } : item
-            );
-
-            // Persist into localStorage
-            try {
-                let stored = [];
-                const raw = localStorage.getItem('retail_credit_notes');
-                if (raw) {
-                    stored = JSON.parse(raw) || [];
-                }
-
-                const existingIdx = stored.findIndex(item => item.id === creditNoteId);
-                if (existingIdx >= 0) {
-                    stored[existingIdx] = { ...stored[existingIdx], status: 'adjusted', redeemed_at: new Date().toISOString() };
-                } else {
-                    const target = updatedNotes.find(item => item.id === creditNoteId);
-                    if (target) stored.push(target);
-                }
-                localStorage.setItem('retail_credit_notes', JSON.stringify(stored));
-            } catch (e) {
-                console.error('Failed to persist redeemed status to localStorage:', e);
-            }
-
-            return updatedNotes;
-        });
-
-        showAlert(`Credit Note #${creditNoteId} marked as Adjusted / Redeemed against sale!`, 'success');
     };
 
     // ── Currency and Date formatters ─────────────────────────────────────────
@@ -1125,7 +1145,7 @@ export const CreditNotesPage = () => {
                                             boxSizing: 'border-box',
                                         }}
                                     />
-                                    {searchTerm ? (
+                                    {Boolean(searchTerm) && (
                                         <div style={{ position: 'absolute', right: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
                                             <button
                                                 type="button"
@@ -1148,10 +1168,6 @@ export const CreditNotesPage = () => {
                                                 <BsX size={16} />
                                             </button>
                                         </div>
-                                    ) : (
-                                        <span style={{ position: 'absolute', right: 10, fontSize: 10, color: '#94a3b8', pointerEvents: 'none', fontWeight: 500, background: '#f8fafc', padding: '2px 6px', borderRadius: 4, border: '1px solid #e2e8f0' }}>
-                                            ↵ Enter to view
-                                        </span>
                                     )}
                                 </div>
                             </div>
@@ -1473,13 +1489,14 @@ export const CreditNotesPage = () => {
                                 <th style={{ padding: '9px 14px' }}>Refund Amount</th>
                                 <th style={{ padding: '9px 14px' }}>GST</th>
                                 <th style={{ padding: '9px 14px' }}>Date Issued</th>
+                                <th style={{ padding: '9px 14px' }}>Status</th>
                                 <th style={{ padding: '9px 14px', textAlign: 'center' }}>Available Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             {loading ? (
                                 <tr>
-                                    <td colSpan="8" style={{ padding: '36px 20px', textAlign: 'center', color: '#6b7280' }}>
+                                    <td colSpan="9" style={{ padding: '36px 20px', textAlign: 'center', color: '#6b7280' }}>
                                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
                                             <BsArrowClockwise size={24} className="spin" style={{ color: '#6366f1' }} />
                                             <span>Loading backend credit notes...</span>
@@ -1488,7 +1505,7 @@ export const CreditNotesPage = () => {
                                 </tr>
                             ) : paginatedCreditNotes.length === 0 ? (
                                 <tr>
-                                    <td colSpan="8" style={{ padding: '48px 20px', textAlign: 'center' }}>
+                                    <td colSpan="9" style={{ padding: '48px 20px', textAlign: 'center' }}>
                                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
                                             <div
                                                 style={{
@@ -1560,7 +1577,7 @@ export const CreditNotesPage = () => {
                                     const sgstNum = parseFloat(cn.sgst_amount) || 0;
                                     const igstNum = parseFloat(cn.igst_amount) || 0;
                                     const totalGst = Number(cn.gst_amount ?? cn.tax_amount ?? (cgstNum + sgstNum + igstNum));
-                                    const isAdjusted = cn.status === 'adjusted';
+                                    const isAdjusted = ['adjusted', 'redeemed', 'cancelled', 'void'].includes(String(cn.status || '').toLowerCase());
 
                                     return (
                                         <tr
@@ -1579,32 +1596,92 @@ export const CreditNotesPage = () => {
 
                                             {/* Credit Note Number */}
                                             <td style={{ padding: '9px 14px' }}>
-                                                <span style={{ fontWeight: 700, color: '#4f46e5', letterSpacing: '-0.01em', fontSize: 13 }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleViewDetails(cn.id)}
+                                                    title="View Credit Note details"
+                                                    style={{
+                                                        background: 'none',
+                                                        border: 'none',
+                                                        padding: 0,
+                                                        fontWeight: 700,
+                                                        color: '#4f46e5',
+                                                        letterSpacing: '-0.01em',
+                                                        fontSize: 13,
+                                                        cursor: 'pointer',
+                                                        textAlign: 'left',
+                                                    }}
+                                                    onMouseEnter={e => { e.currentTarget.style.color = '#3730a3'; }}
+                                                    onMouseLeave={e => { e.currentTarget.style.color = '#4f46e5'; }}
+                                                >
                                                     {cn.credit_note_no}
-                                                </span>
+                                                </button>
                                             </td>
 
                                             {/* Original Invoice */}
                                             <td style={{ padding: '9px 14px' }}>
-                                                <span style={{ fontWeight: 600, color: '#1e293b', fontSize: 13 }}>
-                                                    {linkedInvoice?.invoice_number ? linkedInvoice.invoice_number : `Invoice #${cn.invoice_id}`}
-                                                </span>
+                                                {cn.invoice_id ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleOpenInvoiceModal(cn.invoice_id)}
+                                                        title="View Original Invoice details & line items"
+                                                        style={{
+                                                            background: 'none',
+                                                            border: 'none',
+                                                            padding: 0,
+                                                            fontWeight: 600,
+                                                            color: '#1e293b',
+                                                            fontSize: 13,
+                                                            cursor: 'pointer',
+                                                            textAlign: 'left',
+                                                            transition: 'color 0.15s ease',
+                                                        }}
+                                                        onMouseEnter={e => { e.currentTarget.style.color = '#4f46e5'; }}
+                                                        onMouseLeave={e => { e.currentTarget.style.color = '#1e293b'; }}
+                                                    >
+                                                        {linkedInvoice?.invoice_number ? linkedInvoice.invoice_number : `Invoice #${cn.invoice_id}`}
+                                                    </button>
+                                                ) : (
+                                                    <span style={{ fontWeight: 600, color: '#64748b', fontSize: 13 }}>—</span>
+                                                )}
                                             </td>
 
                                             {/* Refund Ref */}
                                             <td style={{ padding: '9px 14px' }}>
-                                                <span
-                                                    style={{
-                                                        background: '#f1f5f9',
-                                                        color: '#475569',
-                                                        padding: '2px 8px',
-                                                        borderRadius: 6,
-                                                        fontSize: 11,
-                                                        fontWeight: 600,
-                                                    }}
-                                                >
-                                                    REF #{cn.refund_id}
-                                                </span>
+                                                {cn.refund_id ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleOpenRefundModal(cn.refund_id)}
+                                                        title={`Inspect Refund #${cn.refund_id} status & receipt`}
+                                                        style={{
+                                                            background: '#f1f5f9',
+                                                            color: '#475569',
+                                                            border: '1px solid #e2e8f0',
+                                                            padding: '3px 9px',
+                                                            borderRadius: 6,
+                                                            fontSize: 11,
+                                                            fontWeight: 600,
+                                                            cursor: 'pointer',
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            transition: 'all 0.15s ease',
+                                                        }}
+                                                        onMouseEnter={e => {
+                                                            e.currentTarget.style.background = '#eef2ff';
+                                                            e.currentTarget.style.color = '#4338ca';
+                                                            e.currentTarget.style.borderColor = '#c7d2fe';
+                                                        }}
+                                                        onMouseLeave={e => {
+                                                            e.currentTarget.style.background = '#f1f5f9';
+                                                            e.currentTarget.style.color = '#475569';
+                                                            e.currentTarget.style.borderColor = '#e2e8f0';
+                                                        }}
+                                                    >
+                                                        REF #{cn.refund_id}
+                                                    </button>
+                                                ) : (
+                                                    <span style={{ fontSize: 11, color: '#94a3b8' }}>—</span>
+                                                )}
                                             </td>
 
                                             {/* Refund Amount */}
@@ -1624,6 +1701,39 @@ export const CreditNotesPage = () => {
                                             {/* Date Issued */}
                                             <td style={{ padding: '9px 14px', color: '#475569', fontSize: 12, whiteSpace: 'nowrap' }}>
                                                 {formatDateOnly(cn.created_at)}
+                                            </td>
+
+                                            {/* Status */}
+                                            <td style={{ padding: '9px 14px', whiteSpace: 'nowrap' }}>
+                                                {(() => {
+                                                    const rawStatus = String(cn.status || 'ISSUED').trim();
+                                                    const normalized = rawStatus.toLowerCase();
+                                                    const isVoid = ['cancelled', 'void', 'expired'].includes(normalized);
+                                                    const badgeStyle = isVoid
+                                                        ? { bg: '#fef2f2', border: '#fecaca', color: '#dc2626' }
+                                                        : isAdjusted
+                                                            ? { bg: '#eef2ff', border: '#c7d2fe', color: '#4338ca' }
+                                                            : { bg: '#ecfdf5', border: '#a7f3d0', color: '#059669' };
+                                                    return (
+                                                        <span
+                                                            style={{
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                padding: '3px 8px',
+                                                                borderRadius: 999,
+                                                                fontSize: 11,
+                                                                fontWeight: 700,
+                                                                textTransform: 'uppercase',
+                                                                letterSpacing: '0.03em',
+                                                                background: badgeStyle.bg,
+                                                                border: `1px solid ${badgeStyle.border}`,
+                                                                color: badgeStyle.color,
+                                                            }}
+                                                        >
+                                                            {rawStatus}
+                                                        </span>
+                                                    );
+                                                })()}
                                             </td>
 
                                             {/* Available Actions (Matching Invoice Page) */}
@@ -1679,39 +1789,19 @@ export const CreditNotesPage = () => {
                                                         <BsPrinter size={13} />
                                                     </button>
 
-                                                    {/* 3. Send via WhatsApp */}
-                                                    <button
-                                                        id={`btn-whatsapp-${cn.id}`}
-                                                        type="button"
-                                                        onClick={() => handleOpenWhatsAppModal(cn)}
-                                                        title="Send Credit Note via WhatsApp"
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#059669',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease',
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    >
-                                                        <BsWhatsapp size={13} />
-                                                    </button>
-
-                                                    {/* 4. More Actions Dropdown Menu */}
+                                                    {/* 3. More Actions Dropdown Menu */}
                                                     <div className="action-dropdown-wrap" style={{ position: 'relative', display: 'inline-block' }}>
                                                         <button
                                                             id={`btn-more-${cn.id}`}
                                                             type="button"
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
-                                                                setOpenActionMenuId(openActionMenuId === cn.id ? null : cn.id);
+                                                                if (openActionMenuId === cn.id) {
+                                                                    closeActionMenu();
+                                                                } else {
+                                                                    setOpenActionMenuId(cn.id);
+                                                                    setActionMenuAnchor(e.currentTarget);
+                                                                }
                                                             }}
                                                             title="More Actions"
                                                             style={{
@@ -1733,23 +1823,12 @@ export const CreditNotesPage = () => {
                                                             <BsThreeDotsVertical size={13} />
                                                         </button>
 
-                                                        {openActionMenuId === cn.id && (
-                                                            <div
-                                                                onClick={(e) => e.stopPropagation()}
-                                                                style={{
-                                                                    position: 'absolute',
-                                                                    right: 0,
-                                                                    top: 'calc(100% + 6px)',
-                                                                    zIndex: 1050,
-                                                                    background: '#ffffff',
-                                                                    borderRadius: 10,
-                                                                    border: '1px solid #e2e8f0',
-                                                                    boxShadow: '0 12px 28px -4px rgba(0, 0, 0, 0.15), 0 4px 10px -2px rgba(0, 0, 0, 0.05)',
-                                                                    minWidth: 230,
-                                                                    padding: '6px 0',
-                                                                    textAlign: 'left',
-                                                                }}
-                                                            >
+                                                        <BillingActionMenu
+                                                            isOpen={openActionMenuId === cn.id}
+                                                            anchorEl={actionMenuAnchor}
+                                                            onClose={closeActionMenu}
+                                                            minWidth={230}
+                                                        >
                                                                 <div style={{ padding: '6px 14px', fontSize: 10, fontWeight: 700, color: '#94a3b8', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
                                                                     Credit Note Actions
                                                                 </div>
@@ -1758,7 +1837,7 @@ export const CreditNotesPage = () => {
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => {
-                                                                        setOpenActionMenuId(null);
+                                                                        closeActionMenu();
                                                                         handleOpenValidateModal(cn.credit_note_no);
                                                                     }}
                                                                     style={{
@@ -1786,7 +1865,7 @@ export const CreditNotesPage = () => {
                                                                     type="button"
                                                                     disabled={isAdjusted}
                                                                     onClick={() => {
-                                                                        setOpenActionMenuId(null);
+                                                                        closeActionMenu();
                                                                         if (!isAdjusted) handleOpenRedeemModal(cn);
                                                                     }}
                                                                     style={{
@@ -1814,7 +1893,7 @@ export const CreditNotesPage = () => {
                                                                     type="button"
                                                                     disabled={isAdjusted}
                                                                     onClick={() => {
-                                                                        setOpenActionMenuId(null);
+                                                                        closeActionMenu();
                                                                         if (!isAdjusted) handleOpenPayoutModal(cn);
                                                                     }}
                                                                     style={{
@@ -1843,7 +1922,7 @@ export const CreditNotesPage = () => {
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => {
-                                                                        setOpenActionMenuId(null);
+                                                                        closeActionMenu();
                                                                         handleDownloadPdf(cn.id);
                                                                     }}
                                                                     style={{
@@ -1870,7 +1949,7 @@ export const CreditNotesPage = () => {
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => {
-                                                                        setOpenActionMenuId(null);
+                                                                        closeActionMenu();
                                                                         handlePreviewPdf(cn.id, cn.credit_note_no);
                                                                     }}
                                                                     style={{
@@ -1892,8 +1971,7 @@ export const CreditNotesPage = () => {
                                                                     <BsFileEarmarkPdf size={14} color="#059669" />
                                                                     <span>Preview Branded PDF</span>
                                                                 </button>
-                                                            </div>
-                                                        )}
+                                                        </BillingActionMenu>
                                                     </div>
                                                 </div>
                                             </td>
@@ -2035,90 +2113,165 @@ export const CreditNotesPage = () => {
                                         ))}
                                     </select>
                                 ) : (
-                                    <input
-                                        type="text"
-                                        placeholder="Enter Invoice ID or Number (e.g. INV-869823 or 7)"
-                                        value={createForm.invoice_id}
-                                        onChange={(e) => setCreateForm({ ...createForm, invoice_id: e.target.value })}
-                                        required
-                                        style={{
-                                            width: '100%',
-                                            padding: '9px 12px',
-                                            borderRadius: 8,
-                                            border: '1px solid #d1d5db',
-                                            fontSize: 13,
-                                            outline: 'none',
-                                        }}
-                                    />
+                                    <div>
+                                        <input
+                                            type="text"
+                                            placeholder="Enter real backend Invoice ID (e.g. 12)"
+                                            value={createForm.invoice_id}
+                                            onChange={(e) => setCreateForm({ ...createForm, invoice_id: e.target.value })}
+                                            required
+                                            style={{
+                                                width: '100%',
+                                                padding: '9px 12px',
+                                                borderRadius: 8,
+                                                border: '1px solid #d1d5db',
+                                                fontSize: 13,
+                                                outline: 'none',
+                                            }}
+                                        />
+                                        <div style={{ marginTop: 6, fontSize: 11.5, color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '6px 10px' }}>
+                                            {loadingInvoices
+                                                ? 'Loading invoices from server…'
+                                                : 'No backend invoices found yet. Complete a sale in POS Billing first to generate a real invoice, or enter a valid Invoice ID.'}
+                                        </div>
+                                    </div>
                                 )}
-                                {selectedInvoiceObj && (
+                                {selectedInvoiceObj && invoiceCreditSummary && (
                                     <div
                                         style={{
                                             marginTop: 8,
-                                            padding: '8px 12px',
-                                            background: '#f9fafb',
-                                            borderRadius: 6,
+                                            padding: '10px 12px',
+                                            background: invoiceCreditSummary.remaining <= 0 ? '#fef2f2' : '#f8fafc',
+                                            border: `1px solid ${invoiceCreditSummary.remaining <= 0 ? '#fecaca' : '#e2e8f0'}`,
+                                            borderRadius: 8,
                                             fontSize: 12,
                                             color: '#4b5563',
                                             display: 'flex',
-                                            justifyContent: 'space-between',
+                                            flexDirection: 'column',
+                                            gap: 4,
                                         }}
                                     >
-                                        <span>Invoice Total: <strong>{formatCurrency(selectedInvoiceObj.total_amount)}</strong></span>
-                                        <span>Status: <strong style={{ textTransform: 'capitalize' }}>{selectedInvoiceObj.status}</strong></span>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                                            <span>Invoice Total: <strong style={{ color: '#0f172a' }}>{formatCurrency(invoiceCreditSummary.invoiceTotal)}</strong></span>
+                                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                                                <span>Status: <strong style={{ textTransform: 'capitalize' }}>{selectedInvoiceObj.status}</strong></span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleOpenInvoiceModal(selectedInvoiceObj.id)}
+                                                    style={{
+                                                        background: 'none',
+                                                        border: 'none',
+                                                        color: '#4f46e5',
+                                                        fontSize: 11.5,
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                        padding: 0,
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        gap: 4,
+                                                    }}
+                                                    title="Inspect invoice line items & GST breakup"
+                                                >
+                                                    <BsEye size={11} /> Inspect Items
+                                                </button>
+                                            </div>
+                                        </div>
+                                        {invoiceCreditSummary.alreadyCredited > 0 && (
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, paddingTop: 4, borderTop: '1px dashed #e2e8f0' }}>
+                                                <span>Already Credited: <strong style={{ color: '#d97706' }}>{formatCurrency(invoiceCreditSummary.alreadyCredited)}</strong></span>
+                                                <span>
+                                                    Remaining Creditable:{' '}
+                                                    <strong style={{ color: invoiceCreditSummary.remaining > 0 ? '#059669' : '#dc2626' }}>
+                                                        {formatCurrency(invoiceCreditSummary.remaining)}
+                                                    </strong>
+                                                </span>
+                                            </div>
+                                        )}
+                                        {invoiceCreditSummary.remaining <= 0 && (
+                                            <div style={{ fontSize: 11.5, color: '#b91c1c', fontWeight: 600, marginTop: 2 }}>
+                                                This invoice is already 100% credited (₹0.00 remaining).
+                                            </div>
+                                        )}
                                     </div>
                                 )}
                             </div>
 
                             {/* Refund Amount */}
-                            <div style={{ marginBottom: 16 }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                                    <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151' }}>
-                                        Refund / Credit Amount (₹) <span style={{ color: '#ef4444' }}>*</span>
-                                    </label>
-                                    {selectedInvoiceObj?.total_amount && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setCreateForm({ ...createForm, refund_amount: String(selectedInvoiceObj.total_amount) })}
-                                            style={{
-                                                background: 'none',
-                                                border: 'none',
-                                                color: '#6366f1',
-                                                fontSize: 11.5,
-                                                fontWeight: 600,
-                                                cursor: 'pointer',
-                                                padding: 0,
-                                            }}
-                                        >
-                                            Fill Full Total ({formatCurrency(selectedInvoiceObj.total_amount)})
-                                        </button>
-                                    )}
-                                </div>
-                                <div style={{ position: 'relative' }}>
-                                    <span style={{ position: 'absolute', left: 12, top: 9, color: '#6b7280', fontWeight: 600 }}>₹</span>
-                                    <input
-                                        type="number"
-                                        step="0.01"
-                                        placeholder="0.00"
-                                        value={createForm.refund_amount}
-                                        onChange={(e) => setCreateForm({ ...createForm, refund_amount: e.target.value })}
-                                        required
-                                        min="0.01"
-                                        max="999999.99"
-                                        style={{
-                                            width: '100%',
-                                            padding: '9px 12px 9px 30px',
-                                            borderRadius: 8,
-                                            border: '1px solid #d1d5db',
-                                            fontSize: 13,
-                                            outline: 'none',
-                                        }}
-                                    />
-                                </div>
-                                <span style={{ fontSize: 11.5, color: '#6b7280', marginTop: 4, display: 'block' }}>
-                                    GST components (CGST, SGST, IGST) will be proportionately calculated and credited.
-                                </span>
-                            </div>
+                            {(() => {
+                                const enteredAmt = parseFloat(createForm.refund_amount);
+                                const hasLimit = Boolean(invoiceCreditSummary);
+                                const isExhausted = hasLimit && invoiceCreditSummary.remaining <= 0;
+                                const exceedsRemaining = hasLimit && !isNaN(enteredAmt) && enteredAmt > invoiceCreditSummary.remaining + 0.009;
+                                const exceedsInvoiceTotal = hasLimit && !isNaN(enteredAmt) && enteredAmt > invoiceCreditSummary.invoiceTotal + 0.009;
+                                const fillTarget = hasLimit ? invoiceCreditSummary.remaining : Number(selectedInvoiceObj?.total_amount || 0);
+                                return (
+                                    <div style={{ marginBottom: 16 }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 8, flexWrap: 'wrap' }}>
+                                            <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151' }}>
+                                                Refund / Credit Amount (₹) <span style={{ color: '#ef4444' }}>*</span>
+                                            </label>
+                                            {selectedInvoiceObj && fillTarget > 0 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setCreateFormError('');
+                                                        setCreateForm({ ...createForm, refund_amount: String(fillTarget) });
+                                                    }}
+                                                    style={{
+                                                        background: 'none',
+                                                        border: 'none',
+                                                        color: '#6366f1',
+                                                        fontSize: 11.5,
+                                                        fontWeight: 600,
+                                                        cursor: 'pointer',
+                                                        padding: 0,
+                                                    }}
+                                                >
+                                                    {invoiceCreditSummary?.alreadyCredited > 0
+                                                        ? `Fill Remaining (${formatCurrency(fillTarget)})`
+                                                        : `Fill Full Total (${formatCurrency(fillTarget)})`}
+                                                </button>
+                                            )}
+                                        </div>
+                                        <div style={{ position: 'relative' }}>
+                                            <span style={{ position: 'absolute', left: 12, top: 9, color: '#6b7280', fontWeight: 600 }}>₹</span>
+                                            <input
+                                                type="number"
+                                                step="0.01"
+                                                placeholder="0.00"
+                                                value={createForm.refund_amount}
+                                                onChange={(e) => {
+                                                    if (createFormError) setCreateFormError('');
+                                                    setCreateForm({ ...createForm, refund_amount: e.target.value });
+                                                }}
+                                                required
+                                                min="0.01"
+                                                disabled={isExhausted}
+                                                style={{
+                                                    width: '100%',
+                                                    padding: '9px 12px 9px 30px',
+                                                    borderRadius: 8,
+                                                    border: `1px solid ${exceedsRemaining ? '#ef4444' : '#d1d5db'}`,
+                                                    fontSize: 13,
+                                                    outline: 'none',
+                                                    background: isExhausted ? '#f3f4f6' : '#fff',
+                                                }}
+                                            />
+                                        </div>
+                                        {exceedsRemaining ? (
+                                            <span style={{ fontSize: 11.5, color: '#dc2626', fontWeight: 600, marginTop: 4, display: 'block' }}>
+                                                {exceedsInvoiceTotal
+                                                    ? `Credit amount exceeds Invoice Total (${formatCurrency(invoiceCreditSummary.invoiceTotal)}).`
+                                                    : `Credit amount exceeds remaining balance (${formatCurrency(invoiceCreditSummary.remaining)} left of ${formatCurrency(invoiceCreditSummary.invoiceTotal)}).`}
+                                            </span>
+                                        ) : (
+                                            <span style={{ fontSize: 11.5, color: '#6b7280', marginTop: 4, display: 'block' }}>
+                                                GST components (CGST, SGST, IGST) will be proportionately calculated and credited.
+                                            </span>
+                                        )}
+                                    </div>
+                                );
+                            })()}
 
                             {/* Reason Field */}
                             <div style={{ marginBottom: 16 }}>
@@ -2169,6 +2322,81 @@ export const CreditNotesPage = () => {
                                 </div>
                             </div>
 
+                            {/* Refund Method & Validity Period */}
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
+                                        Refund Method
+                                    </label>
+                                    <select
+                                        value={createForm.refund_method}
+                                        onChange={(e) => setCreateForm({ ...createForm, refund_method: e.target.value })}
+                                        style={{
+                                            width: '100%',
+                                            padding: '9px 12px',
+                                            borderRadius: 8,
+                                            border: '1px solid #d1d5db',
+                                            fontSize: 13,
+                                            background: '#fff',
+                                            color: '#111827',
+                                            outline: 'none',
+                                        }}
+                                    >
+                                        <option value="store_credit">Store Credit</option>
+                                        <option value="cash">Cash</option>
+                                        <option value="upi">UPI</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
+                                        Validity Period (Days)
+                                    </label>
+                                    <input
+                                        type="number"
+                                        min="1"
+                                        max="365"
+                                        step="1"
+                                        placeholder="90"
+                                        value={createForm.valid_days}
+                                        onChange={(e) => setCreateForm({ ...createForm, valid_days: e.target.value })}
+                                        style={{
+                                            width: '100%',
+                                            padding: '9px 12px',
+                                            borderRadius: 8,
+                                            border: '1px solid #d1d5db',
+                                            fontSize: 13,
+                                            outline: 'none',
+                                        }}
+                                    />
+                                    <span style={{ fontSize: 11, color: '#6b7280', marginTop: 3, display: 'block' }}>
+                                        1–365 days (default: 90)
+                                    </span>
+                                </div>
+                            </div>
+
+                            {/* Notes Field */}
+                            <div style={{ marginBottom: 16 }}>
+                                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
+                                    Internal Notes <span style={{ fontSize: 11.5, color: '#9ca3af', fontWeight: 400 }}>(optional, 3–500 chars)</span>
+                                </label>
+                                <textarea
+                                    rows="2"
+                                    placeholder="e.g. Approved by store manager; valid on next purchase."
+                                    value={createForm.notes}
+                                    onChange={(e) => setCreateForm({ ...createForm, notes: e.target.value })}
+                                    maxLength="500"
+                                    style={{
+                                        width: '100%',
+                                        padding: '9px 12px',
+                                        borderRadius: 8,
+                                        border: '1px solid #d1d5db',
+                                        fontSize: 13,
+                                        resize: 'vertical',
+                                        outline: 'none',
+                                    }}
+                                />
+                            </div>
+
                             {/* Informational Alert */}
                             <div
                                 style={{
@@ -2209,32 +2437,44 @@ export const CreditNotesPage = () => {
                                 >
                                     Cancel
                                 </button>
-                                <button
-                                    type="submit"
-                                    disabled={submittingCreate}
-                                    style={{
-                                        padding: '9px 20px',
-                                        background: '#6366f1',
-                                        border: 'none',
-                                        borderRadius: 8,
-                                        fontSize: 13,
-                                        fontWeight: 600,
-                                        color: '#fff',
-                                        cursor: submittingCreate ? 'not-allowed' : 'pointer',
-                                        opacity: submittingCreate ? 0.7 : 1,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                    }}
-                                >
-                                    {submittingCreate ? (
-                                        <>
-                                            <BsArrowClockwise size={14} className="spin" /> Generating...
-                                        </>
-                                    ) : (
-                                        'Create Credit Note'
-                                    )}
-                                </button>
+                                {(() => {
+                                    const enteredAmt = parseFloat(createForm.refund_amount);
+                                    const isOverLimit = Boolean(
+                                        invoiceCreditSummary && (
+                                            invoiceCreditSummary.remaining <= 0 ||
+                                            (!isNaN(enteredAmt) && enteredAmt > invoiceCreditSummary.remaining + 0.009)
+                                        )
+                                    );
+                                    const isDisabled = submittingCreate || isOverLimit;
+                                    return (
+                                        <button
+                                            type="submit"
+                                            disabled={isDisabled}
+                                            style={{
+                                                padding: '9px 20px',
+                                                background: '#6366f1',
+                                                border: 'none',
+                                                borderRadius: 8,
+                                                fontSize: 13,
+                                                fontWeight: 600,
+                                                color: '#fff',
+                                                cursor: isDisabled ? 'not-allowed' : 'pointer',
+                                                opacity: isDisabled ? 0.55 : 1,
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: 6,
+                                            }}
+                                        >
+                                            {submittingCreate ? (
+                                                <>
+                                                    <BsArrowClockwise size={14} className="spin" /> Generating...
+                                                </>
+                                            ) : (
+                                                'Create Credit Note'
+                                            )}
+                                        </button>
+                                    );
+                                })()}
                             </div>
                         </form>
                     </div>
@@ -2340,11 +2580,60 @@ export const CreditNotesPage = () => {
                                 <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
                                     Credit Note Number <span style={{ color: '#ef4444' }}>*</span>
                                 </label>
+                                {creditNotes.some((n) => !['adjusted', 'redeemed', 'cancelled', 'void', 'expired'].includes(String(n.status || '').toLowerCase())) && (
+                                    <select
+                                        value={
+                                            creditNotes.find((n) => (n.credit_note_no || n.credit_note_number) === validateForm.credit_note_no)
+                                                ? validateForm.credit_note_no
+                                                : ''
+                                        }
+                                        onChange={(e) => {
+                                            const pickedNo = e.target.value;
+                                            const pickedNote = creditNotes.find(
+                                                (n) => (n.credit_note_no || n.credit_note_number) === pickedNo
+                                            );
+                                            const defaultAmt = pickedNote ? Number(pickedNote.refund_amount || pickedNote.amount || 0) : '';
+                                            setValidateForm({
+                                                credit_note_no: pickedNo,
+                                                bill_amount: validateForm.bill_amount || (defaultAmt ? String(defaultAmt) : ''),
+                                            });
+                                            setValidateResult(null);
+                                            setValidateError('');
+                                        }}
+                                        style={{
+                                            width: '100%',
+                                            padding: '9px 12px',
+                                            borderRadius: 8,
+                                            border: '1px solid #d1d5db',
+                                            fontSize: 13,
+                                            background: '#f9fafb',
+                                            color: '#111827',
+                                            outline: 'none',
+                                            marginBottom: 8,
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        <option value="">-- Pick an Active Credit Note (or type below) --</option>
+                                        {creditNotes
+                                            .filter((n) => !['adjusted', 'redeemed', 'cancelled', 'void', 'expired'].includes(String(n.status || '').toLowerCase()))
+                                            .map((n) => {
+                                                const cnNo = n.credit_note_no || n.credit_note_number;
+                                                return (
+                                                    <option key={n.id || cnNo} value={cnNo}>
+                                                        {cnNo} — {formatCurrency(n.refund_amount || n.amount || 0)}
+                                                    </option>
+                                                );
+                                            })}
+                                    </select>
+                                )}
                                 <input
                                     type="text"
                                     placeholder="e.g. CN-2026-00041"
                                     value={validateForm.credit_note_no}
-                                    onChange={(e) => setValidateForm({ ...validateForm, credit_note_no: e.target.value })}
+                                    onChange={(e) => {
+                                        setValidateForm({ ...validateForm, credit_note_no: e.target.value });
+                                        setValidateResult(null);
+                                    }}
                                     required
                                     style={{
                                         width: '100%',
@@ -2387,101 +2676,127 @@ export const CreditNotesPage = () => {
                             </div>
 
                             {/* Validation Result Box */}
-                            {validateResult && (
-                                <div
-                                    style={{
-                                        background: validateResult.is_valid !== false ? '#f0fdf4' : '#fff1f2',
-                                        border: `1px solid ${validateResult.is_valid !== false ? '#bbf7d0' : '#fecdd3'}`,
-                                        borderRadius: 10,
-                                        padding: 16,
-                                        marginBottom: 20,
-                                    }}
-                                >
-                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                            {validateResult.is_valid !== false ? (
-                                                <BsCheckCircleFill size={16} color="#16a34a" />
-                                            ) : (
-                                                <BsXCircleFill size={16} color="#e11d48" />
-                                            )}
-                                            <strong style={{ fontSize: 13, color: validateResult.is_valid !== false ? '#15803d' : '#be123c' }}>
-                                                {validateResult.is_valid !== false ? 'Valid for POS Redemption' : 'Not Valid for Redemption'}
-                                            </strong>
-                                        </div>
-                                        <span
-                                            style={{
-                                                fontSize: 11,
-                                                fontWeight: 700,
-                                                textTransform: 'uppercase',
-                                                padding: '2px 8px',
-                                                borderRadius: 10,
-                                                background: validateResult.is_valid !== false ? '#dcfce7' : '#ffe4e6',
-                                                color: validateResult.is_valid !== false ? '#166534' : '#9f1239',
-                                            }}
-                                        >
-                                            {validateResult.status || (validateResult.is_valid !== false ? 'ACTIVE' : 'INVALID')}
-                                        </span>
-                                    </div>
+                            {validateResult && (() => {
+                                const isValidNote = validateResult.is_valid !== false && validateResult.valid !== false;
+                                const matchedNote = creditNotes.find(
+                                    (n) => (n.credit_note_no || n.credit_note_number) === validateForm.credit_note_no.trim()
+                                );
+                                const resolvedAvailable = Number(
+                                    validateResult.available_balance
+                                    ?? validateResult.available_amount
+                                    ?? validateResult.credit_note_amount
+                                    ?? validateResult.refund_amount
+                                    ?? validateResult.balance
+                                    ?? validateResult.amount
+                                    ?? matchedNote?.refund_amount
+                                    ?? validateResult.applicable_amount
+                                    ?? 0
+                                );
+                                const resolvedApplicable = Number(
+                                    validateResult.applicable_amount
+                                    ?? Math.min(Number(validateForm.bill_amount) || 0, resolvedAvailable)
+                                );
+                                const resolvedRemaining = Number(
+                                    validateResult.remaining_balance
+                                    ?? Math.max(0, resolvedAvailable - resolvedApplicable)
+                                );
 
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, background: '#ffffff', borderRadius: 8, padding: '10px 12px', border: '1px solid #e5e7eb' }}>
-                                        <div>
-                                            <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 500 }}>Available Balance</div>
-                                            <div style={{ fontSize: 13.5, fontWeight: 700, color: '#111827', marginTop: 2 }}>
-                                                {formatCurrency(validateResult.available_balance ?? validateResult.balance ?? validateResult.amount ?? 0)}
+                                return (
+                                    <div
+                                        style={{
+                                            background: isValidNote ? '#f0fdf4' : '#fff1f2',
+                                            border: `1px solid ${isValidNote ? '#bbf7d0' : '#fecdd3'}`,
+                                            borderRadius: 10,
+                                            padding: 16,
+                                            marginBottom: 20,
+                                        }}
+                                    >
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                {isValidNote ? (
+                                                    <BsCheckCircleFill size={16} color="#16a34a" />
+                                                ) : (
+                                                    <BsXCircleFill size={16} color="#e11d48" />
+                                                )}
+                                                <strong style={{ fontSize: 13, color: isValidNote ? '#15803d' : '#be123c' }}>
+                                                    {isValidNote ? 'Valid for POS Redemption' : 'Not Valid for Redemption'}
+                                                </strong>
                                             </div>
-                                        </div>
-                                        <div>
-                                            <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 500 }}>Applicable to Bill</div>
-                                            <div style={{ fontSize: 13.5, fontWeight: 700, color: '#16a34a', marginTop: 2 }}>
-                                                {formatCurrency(validateResult.applicable_amount ?? Math.min(Number(validateForm.bill_amount) || 0, Number(validateResult.available_balance ?? validateResult.amount ?? 0)))}
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 500 }}>Remaining Balance</div>
-                                            <div style={{ fontSize: 13.5, fontWeight: 700, color: '#6366f1', marginTop: 2 }}>
-                                                {formatCurrency(validateResult.remaining_balance ?? Math.max(0, (Number(validateResult.available_balance ?? validateResult.amount ?? 0) - Number(validateForm.bill_amount || 0))))}
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {validateResult.message && (
-                                        <p style={{ margin: '10px 0 0 0', fontSize: 12, color: '#4b5563' }}>
-                                            {validateResult.message}
-                                        </p>
-                                    )}
-
-                                    {validateResult.is_valid !== false && (
-                                        <div style={{ marginTop: 14, textAlign: 'right' }}>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    const noteToRedeem = {
-                                                        credit_note_no: validateForm.credit_note_no,
-                                                        refund_amount: validateResult.applicable_amount || validateResult.available_balance || validateForm.bill_amount,
-                                                    };
-                                                    setShowValidateModal(false);
-                                                    handleOpenRedeemModal(noteToRedeem);
-                                                }}
+                                            <span
                                                 style={{
-                                                    padding: '7px 14px',
-                                                    background: '#16a34a',
-                                                    color: '#fff',
-                                                    border: 'none',
-                                                    borderRadius: 6,
-                                                    fontSize: 12,
-                                                    fontWeight: 600,
-                                                    cursor: 'pointer',
-                                                    display: 'inline-flex',
-                                                    alignItems: 'center',
-                                                    gap: 6,
+                                                    fontSize: 11,
+                                                    fontWeight: 700,
+                                                    textTransform: 'uppercase',
+                                                    padding: '2px 8px',
+                                                    borderRadius: 10,
+                                                    background: isValidNote ? '#dcfce7' : '#ffe4e6',
+                                                    color: isValidNote ? '#166534' : '#9f1239',
                                                 }}
                                             >
-                                                <BsCheck2Circle size={14} /> Proceed to Redeem
-                                            </button>
+                                                {validateResult.status || (isValidNote ? 'ACTIVE' : 'INVALID')}
+                                            </span>
                                         </div>
-                                    )}
-                                </div>
-                            )}
+
+                                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, background: '#ffffff', borderRadius: 8, padding: '10px 12px', border: '1px solid #e5e7eb' }}>
+                                            <div>
+                                                <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 500 }}>Available Balance</div>
+                                                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#111827', marginTop: 2 }}>
+                                                    {formatCurrency(resolvedAvailable)}
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 500 }}>Applicable to Bill</div>
+                                                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#16a34a', marginTop: 2 }}>
+                                                    {formatCurrency(resolvedApplicable)}
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 500 }}>Remaining Balance</div>
+                                                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#6366f1', marginTop: 2 }}>
+                                                    {formatCurrency(resolvedRemaining)}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {validateResult.message && (
+                                            <p style={{ margin: '10px 0 0 0', fontSize: 12, color: '#4b5563' }}>
+                                                {validateResult.message}
+                                            </p>
+                                        )}
+
+                                        {isValidNote && (
+                                            <div style={{ marginTop: 14, textAlign: 'right' }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const noteToRedeem = {
+                                                            credit_note_no: validateForm.credit_note_no.trim(),
+                                                            refund_amount: resolvedApplicable || resolvedAvailable || validateForm.bill_amount,
+                                                        };
+                                                        setShowValidateModal(false);
+                                                        handleOpenRedeemModal(noteToRedeem);
+                                                    }}
+                                                    style={{
+                                                        padding: '7px 14px',
+                                                        background: '#16a34a',
+                                                        color: '#fff',
+                                                        border: 'none',
+                                                        borderRadius: 6,
+                                                        fontSize: 12,
+                                                        fontWeight: 600,
+                                                        cursor: 'pointer',
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        gap: 6,
+                                                    }}
+                                                >
+                                                    <BsCheck2Circle size={14} /> Proceed to Redeem
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })()}
 
                             {/* Actions */}
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
@@ -2632,6 +2947,50 @@ export const CreditNotesPage = () => {
                                 <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
                                     Credit Note Number <span style={{ color: '#ef4444' }}>*</span>
                                 </label>
+                                {!redeemTargetNote && creditNotes.some((n) => !['adjusted', 'redeemed', 'cancelled', 'void', 'expired'].includes(String(n.status || '').toLowerCase())) && (
+                                    <select
+                                        value={
+                                            creditNotes.find((n) => (n.credit_note_no || n.credit_note_number) === redeemForm.credit_note_no)
+                                                ? redeemForm.credit_note_no
+                                                : ''
+                                        }
+                                        onChange={(e) => {
+                                            const pickedNo = e.target.value;
+                                            const pickedNote = creditNotes.find(
+                                                (n) => (n.credit_note_no || n.credit_note_number) === pickedNo
+                                            );
+                                            setRedeemForm({
+                                                ...redeemForm,
+                                                credit_note_no: pickedNo,
+                                                amount_to_redeem: pickedNote ? String(pickedNote.refund_amount || pickedNote.amount || '') : '',
+                                            });
+                                        }}
+                                        style={{
+                                            width: '100%',
+                                            padding: '9px 12px',
+                                            borderRadius: 8,
+                                            border: '1px solid #d1d5db',
+                                            fontSize: 13,
+                                            background: '#f9fafb',
+                                            color: '#111827',
+                                            outline: 'none',
+                                            marginBottom: 8,
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        <option value="">-- Select Active Credit Note --</option>
+                                        {creditNotes
+                                            .filter((n) => !['adjusted', 'redeemed', 'cancelled', 'void', 'expired'].includes(String(n.status || '').toLowerCase()))
+                                            .map((n) => {
+                                                const cnNo = n.credit_note_no || n.credit_note_number;
+                                                return (
+                                                    <option key={n.id || cnNo} value={cnNo}>
+                                                        {cnNo} — {formatCurrency(n.refund_amount || n.amount || 0)}
+                                                    </option>
+                                                );
+                                            })}
+                                    </select>
+                                )}
                                 <input
                                     type="text"
                                     value={redeemForm.credit_note_no}
@@ -2677,11 +3036,9 @@ export const CreditNotesPage = () => {
 
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
-                                    Invoice ID / Bill Reference <span style={{ fontSize: 11.5, color: '#9ca3af', fontWeight: 400 }}>(optional)</span>
+                                    Apply Against Invoice <span style={{ fontSize: 11.5, color: '#9ca3af', fontWeight: 400 }}>(optional)</span>
                                 </label>
-                                <input
-                                    type="text"
-                                    placeholder="e.g. INV-2026-0012 or POS-01"
+                                <select
                                     value={redeemForm.invoice_id}
                                     onChange={(e) => setRedeemForm({ ...redeemForm, invoice_id: e.target.value })}
                                     style={{
@@ -2690,9 +3047,24 @@ export const CreditNotesPage = () => {
                                         borderRadius: 8,
                                         border: '1px solid #d1d5db',
                                         fontSize: 13,
+                                        background: '#ffffff',
+                                        color: '#111827',
                                         outline: 'none',
+                                        cursor: 'pointer',
                                     }}
-                                />
+                                >
+                                    <option value="">-- Counter Adjustment / No Specific Invoice --</option>
+                                    {availableInvoices.map((inv) => {
+                                        const invLabel = inv.invoice_number || inv.invoice_no || `Invoice #${inv.id}`;
+                                        const amtLabel = formatCurrency(inv.total_amount ?? inv.grand_total ?? 0);
+                                        const stLabel = inv.status ? ` (${inv.status})` : '';
+                                        return (
+                                            <option key={inv.id} value={String(inv.id)}>
+                                                {invLabel} — {amtLabel}{stLabel}
+                                            </option>
+                                        );
+                                    })}
+                                </select>
                             </div>
 
                             <div style={{ marginBottom: 20 }}>
@@ -2875,21 +3247,32 @@ export const CreditNotesPage = () => {
                                                 {selectedCreditNote.credit_note_no}
                                             </p>
                                         </div>
-                                        <span
-                                            style={{
-                                                padding: '3px 10px',
-                                                borderRadius: 12,
-                                                fontSize: 11.5,
-                                                fontWeight: 700,
-                                                background: '#ecfdf5',
-                                                color: '#059669',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: 4,
-                                            }}
-                                        >
-                                            <BsCheckCircleFill size={10} /> Reconciled
-                                        </span>
+                                        {(() => {
+                                            const rawStatus = String(selectedCreditNote.status || 'active').toLowerCase();
+                                            const isAdj = rawStatus === 'adjusted' || rawStatus === 'redeemed';
+                                            const isCancelled = rawStatus === 'cancelled' || rawStatus === 'void' || rawStatus === 'rejected';
+                                            const bg = isCancelled ? '#fef2f2' : isAdj ? '#eef2ff' : '#ecfdf5';
+                                            const fg = isCancelled ? '#dc2626' : isAdj ? '#4338ca' : '#059669';
+                                            const label = isAdj ? 'Adjusted / Redeemed' : (selectedCreditNote.status || 'Active');
+                                            return (
+                                                <span
+                                                    style={{
+                                                        padding: '3px 10px',
+                                                        borderRadius: 12,
+                                                        fontSize: 11.5,
+                                                        fontWeight: 700,
+                                                        textTransform: 'capitalize',
+                                                        background: bg,
+                                                        color: fg,
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        gap: 4,
+                                                    }}
+                                                >
+                                                    <BsCheckCircleFill size={10} /> {label}
+                                                </span>
+                                            );
+                                        })()}
                                     </div>
 
                                     {/* Core Fields Grid */}
@@ -2911,14 +3294,50 @@ export const CreditNotesPage = () => {
                                         <div style={{ padding: '8px 12px', background: '#f9fafb', borderRadius: 8, border: '1px solid #f3f4f6' }}>
                                             <span style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>Original Invoice</span>
                                             <p style={{ fontSize: 14, fontWeight: 700, color: '#111827', margin: '2px 0 0 0' }}>
-                                                {invoicesMap[selectedCreditNote.invoice_id]?.invoice_number || `Invoice #${selectedCreditNote.invoice_id}`}
+                                                {selectedCreditNote.invoice_id ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleOpenInvoiceModal(selectedCreditNote.invoice_id)}
+                                                        title="View Original Invoice details"
+                                                        style={{
+                                                            background: 'none',
+                                                            border: 'none',
+                                                            padding: 0,
+                                                            color: '#4f46e5',
+                                                            fontSize: 14,
+                                                            fontWeight: 700,
+                                                            cursor: 'pointer',
+                                                            textAlign: 'left',
+                                                        }}
+                                                    >
+                                                        {invoicesMap[selectedCreditNote.invoice_id]?.invoice_number || `Invoice #${selectedCreditNote.invoice_id}`}
+                                                    </button>
+                                                ) : '—'}
                                             </p>
                                         </div>
 
                                         <div style={{ padding: '8px 12px', background: '#f9fafb', borderRadius: 8, border: '1px solid #f3f4f6' }}>
                                             <span style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>Linked Refund ID</span>
                                             <p style={{ fontSize: 14, fontWeight: 700, color: '#111827', margin: '2px 0 0 0' }}>
-                                                REF #{selectedCreditNote.refund_id || '—'}
+                                                {selectedCreditNote.refund_id ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleOpenRefundModal(selectedCreditNote.refund_id)}
+                                                        title={`Inspect Refund #${selectedCreditNote.refund_id}`}
+                                                        style={{
+                                                            background: 'none',
+                                                            border: 'none',
+                                                            padding: 0,
+                                                            color: '#4f46e5',
+                                                            fontSize: 14,
+                                                            fontWeight: 700,
+                                                            cursor: 'pointer',
+                                                            textAlign: 'left',
+                                                        }}
+                                                    >
+                                                        REF #{selectedCreditNote.refund_id}
+                                                    </button>
+                                                ) : 'REF #—'}
                                             </p>
                                         </div>
 
@@ -2979,77 +3398,22 @@ export const CreditNotesPage = () => {
                                     flexShrink: 0,
                                 }}
                             >
-                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            const no = selectedCreditNote.credit_note_no || selectedCreditNote.credit_note_number;
-                                            setShowDetailModal(false);
-                                            handleOpenValidateModal(no);
-                                        }}
-                                        style={{
-                                            padding: '7px 12px',
-                                            background: '#f5f3ff',
-                                            border: '1px solid #ddd6fe',
-                                            borderRadius: 6,
-                                            fontSize: 12,
-                                            fontWeight: 600,
-                                            color: '#7c3aed',
-                                            cursor: 'pointer',
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: 5,
-                                        }}
-                                    >
-                                        <BsShieldCheck size={13} /> Validate at POS
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={selectedCreditNote.status === 'adjusted'}
-                                        onClick={() => {
-                                            setShowDetailModal(false);
-                                            handleOpenRedeemModal(selectedCreditNote);
-                                        }}
-                                        style={{
-                                            padding: '7px 12px',
-                                            background: selectedCreditNote.status === 'adjusted' ? '#f3f4f6' : '#ecfdf5',
-                                            border: `1px solid ${selectedCreditNote.status === 'adjusted' ? '#e5e7eb' : '#a7f3d0'}`,
-                                            borderRadius: 6,
-                                            fontSize: 12,
-                                            fontWeight: 600,
-                                            color: selectedCreditNote.status === 'adjusted' ? '#9ca3af' : '#059669',
-                                            cursor: selectedCreditNote.status === 'adjusted' ? 'not-allowed' : 'pointer',
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: 5,
-                                        }}
-                                    >
-                                        <BsCheck2Circle size={13} /> Redeem Note
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={selectedCreditNote.status === 'adjusted'}
-                                        onClick={() => {
-                                            setShowDetailModal(false);
-                                            handleOpenPayoutModal(selectedCreditNote);
-                                        }}
-                                        style={{
-                                            padding: '7px 12px',
-                                            background: selectedCreditNote.status === 'adjusted' ? '#f3f4f6' : '#f0fdf4',
-                                            border: `1px solid ${selectedCreditNote.status === 'adjusted' ? '#e5e7eb' : '#86efac'}`,
-                                            borderRadius: 6,
-                                            fontSize: 12,
-                                            fontWeight: 600,
-                                            color: selectedCreditNote.status === 'adjusted' ? '#9ca3af' : '#166534',
-                                            cursor: selectedCreditNote.status === 'adjusted' ? 'not-allowed' : 'pointer',
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: 5,
-                                        }}
-                                    >
-                                        <BsCashStack size={13} /> Process Payout
-                                    </button>
-                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowDetailModal(false)}
+                                    style={{
+                                        padding: '7px 14px',
+                                        background: '#ffffff',
+                                        border: '1px solid #d1d5db',
+                                        borderRadius: 6,
+                                        fontSize: 12,
+                                        fontWeight: 600,
+                                        color: '#475569',
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    Close
+                                </button>
 
                                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                                     <button
@@ -3314,139 +3678,6 @@ export const CreditNotesPage = () => {
                 </div>
             )}
 
-            {/* ── WHATSAPP SHARE MODAL ────────────────────────────────────── */}
-            {showWhatsAppModal && whatsAppNote && (
-                <div
-                    className="modal-backdrop"
-                    onClick={() => setShowWhatsAppModal(false)}
-                    style={{
-                        position: 'fixed',
-                        inset: 0,
-                        background: 'rgba(15, 23, 42, 0.65)',
-                        zIndex: 2200,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        padding: 16,
-                        backdropFilter: 'blur(3px)',
-                    }}
-                >
-                    <div
-                        onClick={(e) => e.stopPropagation()}
-                        style={{
-                            background: '#ffffff',
-                            borderRadius: 14,
-                            width: '100%',
-                            maxWidth: 440,
-                            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-                            overflow: 'hidden',
-                        }}
-                    >
-                        <div
-                            style={{
-                                padding: '16px 20px',
-                                borderBottom: '1px solid #f1f5f9',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                            }}
-                        >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <div style={{ width: 36, height: 36, borderRadius: 10, background: '#dcfce7', color: '#16a34a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                    <BsWhatsapp size={18} />
-                                </div>
-                                <div>
-                                    <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>
-                                        Send via WhatsApp
-                                    </h3>
-                                    <p style={{ margin: 0, fontSize: 11, color: '#64748b' }}>
-                                        Credit Note #{whatsAppNote.credit_note_no || whatsAppNote.credit_note_number || whatsAppNote.id}
-                                    </p>
-                                </div>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setShowWhatsAppModal(false)}
-                                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}
-                            >
-                                <BsX size={20} />
-                            </button>
-                        </div>
-
-                        <div style={{ padding: '20px' }}>
-                            <p style={{ margin: '0 0 14px', fontSize: 13, color: '#334155', lineHeight: 1.5 }}>
-                                Send Credit Note confirmation and balance offset of <strong>{formatCurrency(whatsAppNote.refund_amount)}</strong> directly to customer on WhatsApp.
-                            </p>
-
-                            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
-                                Customer Mobile Number
-                            </label>
-                            <input
-                                type="tel"
-                                placeholder="e.g. 9876543210"
-                                value={whatsAppPhone}
-                                onChange={(e) => setWhatsAppPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                                style={{
-                                    width: '100%',
-                                    padding: '9px 12px',
-                                    borderRadius: 8,
-                                    border: '1px solid #cbd5e1',
-                                    fontSize: 13,
-                                    outline: 'none',
-                                    boxSizing: 'border-box',
-                                }}
-                            />
-                            <span style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
-                                Enter 10-digit mobile number to send WhatsApp message.
-                            </span>
-                        </div>
-
-                        <div
-                            style={{
-                                padding: '12px 20px',
-                                background: '#f8fafc',
-                                borderTop: '1px solid #f1f5f9',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'flex-end',
-                                gap: 10,
-                            }}
-                        >
-                            <button
-                                type="button"
-                                className="adm-btn-secondary"
-                                onClick={() => setShowWhatsAppModal(false)}
-                                disabled={whatsAppLoading}
-                                style={{ padding: '8px 16px', fontSize: 13 }}
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                type="button"
-                                onClick={handleSendWhatsAppSubmit}
-                                disabled={whatsAppLoading}
-                                style={{
-                                    padding: '9px 20px',
-                                    borderRadius: 8,
-                                    border: 'none',
-                                    background: '#16a34a',
-                                    color: '#fff',
-                                    fontWeight: 600,
-                                    fontSize: 13,
-                                    cursor: whatsAppLoading ? 'not-allowed' : 'pointer',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 6,
-                                }}
-                            >
-                                <BsWhatsapp size={14} />
-                                {whatsAppLoading ? 'Sending…' : 'Send WhatsApp'}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
             {/* ========================================================================= */}
             {/* MODAL: PROCESS REFUND / CASH PAYOUT (POST /api/v1/payments)               */}
             {/* ========================================================================= */}
@@ -3586,6 +3817,277 @@ export const CreditNotesPage = () => {
                                 </button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            )}
+
+            {/* ── LINKED REFUND DETAILS MODAL (GET /api/v1/refunds/{refund_id}) ── */}
+            {showRefundModal && (
+                <div
+                    onClick={() => setShowRefundModal(false)}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        backgroundColor: 'rgba(17, 24, 39, 0.6)',
+                        backdropFilter: 'blur(3px)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        zIndex: 1100,
+                        padding: 16,
+                    }}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                            background: '#fff',
+                            borderRadius: 14,
+                            width: '100%',
+                            maxWidth: 480,
+                            maxHeight: 'calc(100vh - 40px)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.15)',
+                            overflow: 'hidden',
+                        }}
+                    >
+                        <div style={{ padding: '14px 20px', borderBottom: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#fafafa' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                <div style={{ width: 34, height: 34, borderRadius: 8, background: '#eef2ff', color: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                    <BsCashStack size={17} />
+                                </div>
+                                <div>
+                                    <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 700, color: '#0f172a' }}>
+                                        Refund Allocation #{refundDetail?.id || 'Details'}
+                                    </h3>
+                                    <span style={{ fontSize: 11.5, color: '#64748b' }}>Linked Refund & Payout Status</span>
+                                </div>
+                            </div>
+                            <button type="button" onClick={() => setShowRefundModal(false)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}>
+                                <BsX size={20} />
+                            </button>
+                        </div>
+
+                        <div style={{ padding: '18px 20px', overflowY: 'auto', flex: 1 }}>
+                            {refundLoading ? (
+                                <div style={{ textAlign: 'center', padding: '28px 0', color: '#64748b' }}>
+                                    <BsArrowClockwise size={22} className="spin" style={{ color: '#4f46e5', marginBottom: 8 }} />
+                                    <p style={{ margin: 0, fontSize: 13 }}>Loading refund record…</p>
+                                </div>
+                            ) : (
+                                <>
+                                    {refundError && (
+                                        <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', marginBottom: 12, fontSize: 12, color: '#991b1b' }}>
+                                            {refundError}
+                                        </div>
+                                    )}
+                                    {refundDetail && (
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                            <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Refund Amount</div>
+                                                <div style={{ fontSize: 16, fontWeight: 800, color: '#059669', marginTop: 2 }}>
+                                                    {formatCurrency(refundDetail.refund_amount ?? refundDetail.amount ?? 0)}
+                                                </div>
+                                            </div>
+                                            <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Status</div>
+                                                <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a', marginTop: 4, textTransform: 'capitalize' }}>
+                                                    {refundDetail.status || 'Active'}
+                                                </div>
+                                            </div>
+                                            <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Refund Method</div>
+                                                <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a', marginTop: 4, textTransform: 'uppercase' }}>
+                                                    {String(refundDetail.refund_method || refundDetail.method || 'store_credit').replace(/_/g, ' ')}
+                                                </div>
+                                            </div>
+                                            <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Created Date</div>
+                                                <div style={{ fontSize: 12.5, fontWeight: 600, color: '#0f172a', marginTop: 4 }}>
+                                                    {formatDate(refundDetail.created_at)}
+                                                </div>
+                                            </div>
+                                            {refundDetail.reason && (
+                                                <div style={{ gridColumn: '1 / -1', padding: '10px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                                    <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Reason / Notes</div>
+                                                    <div style={{ fontSize: 12.5, color: '#334155', marginTop: 3 }}>
+                                                        {refundDetail.reason}
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                </>
+                            )}
+                        </div>
+
+                        <div style={{ padding: '12px 20px', borderTop: '1px solid #e5e7eb', background: '#fafafa', display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                            <button
+                                type="button"
+                                onClick={() => setShowRefundModal(false)}
+                                style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                            >
+                                Close
+                            </button>
+                            {refundDetail?.id && !refundDetail?._fallback && (
+                                <button
+                                    type="button"
+                                    onClick={() => handleDownloadRefundPdf(refundDetail.id)}
+                                    disabled={refundPdfLoading}
+                                    className="bgst-btn-primary"
+                                    style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                                >
+                                    <BsDownload size={12} /> {refundPdfLoading ? 'Downloading…' : 'Refund Receipt PDF'}
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ── LINKED INVOICE INSPECTOR MODAL (GET /api/v1/invoices/{invoice_id}) ── */}
+            {showInvoiceModal && (
+                <div
+                    onClick={() => setShowInvoiceModal(false)}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        backgroundColor: 'rgba(17, 24, 39, 0.6)',
+                        backdropFilter: 'blur(3px)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        zIndex: 1100,
+                        padding: 16,
+                    }}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                            background: '#fff',
+                            borderRadius: 14,
+                            width: '100%',
+                            maxWidth: 620,
+                            maxHeight: 'calc(100vh - 40px)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.15)',
+                            overflow: 'hidden',
+                        }}
+                    >
+                        <div style={{ padding: '14px 20px', borderBottom: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#fafafa' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                <div style={{ width: 34, height: 34, borderRadius: 8, background: '#eef2ff', color: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                    <BsReceiptCutoff size={17} />
+                                </div>
+                                <div>
+                                    <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 700, color: '#0f172a' }}>
+                                        {invoiceDetail?.invoice_number || `Invoice #${invoiceDetail?.id || ''}`}
+                                    </h3>
+                                    <span style={{ fontSize: 11.5, color: '#64748b' }}>
+                                        {invoiceDetail?.customer_name || 'Walk-in Customer'}
+                                        {invoiceDetail?.customer_phone ? ` • ${invoiceDetail.customer_phone}` : ''}
+                                    </span>
+                                </div>
+                            </div>
+                            <button type="button" onClick={() => setShowInvoiceModal(false)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}>
+                                <BsX size={20} />
+                            </button>
+                        </div>
+
+                        <div style={{ padding: '16px 20px', overflowY: 'auto', flex: 1 }}>
+                            {invoiceDetailLoading && !invoiceDetail ? (
+                                <div style={{ textAlign: 'center', padding: '28px 0', color: '#64748b' }}>
+                                    <BsArrowClockwise size={22} className="spin" style={{ color: '#4f46e5', marginBottom: 8 }} />
+                                    <p style={{ margin: 0, fontSize: 13 }}>Loading invoice details…</p>
+                                </div>
+                            ) : invoiceDetailError && !invoiceDetail ? (
+                                <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '10px 14px', fontSize: 12.5, color: '#991b1b' }}>
+                                    {invoiceDetailError}
+                                </div>
+                            ) : invoiceDetail ? (() => {
+                                const summary = getInvoiceCreditSummary(invoiceDetail);
+                                const items = Array.isArray(invoiceDetail.items) ? invoiceDetail.items : (Array.isArray(invoiceDetail.order_items) ? invoiceDetail.order_items : []);
+                                return (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10 }}>
+                                            <div style={{ padding: '9px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Invoice Total</div>
+                                                <div style={{ fontSize: 15, fontWeight: 800, color: '#0f172a', marginTop: 2 }}>
+                                                    {formatCurrency(summary?.invoiceTotal ?? invoiceDetail.total_amount ?? 0)}
+                                                </div>
+                                            </div>
+                                            <div style={{ padding: '9px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Already Credited</div>
+                                                <div style={{ fontSize: 15, fontWeight: 800, color: '#d97706', marginTop: 2 }}>
+                                                    {formatCurrency(summary?.alreadyCredited ?? 0)}
+                                                </div>
+                                            </div>
+                                            <div style={{ padding: '9px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Remaining Creditable</div>
+                                                <div style={{ fontSize: 15, fontWeight: 800, color: (summary?.remaining ?? 0) > 0 ? '#059669' : '#dc2626', marginTop: 2 }}>
+                                                    {formatCurrency(summary?.remaining ?? 0)}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {items.length > 0 && (
+                                            <div style={{ border: '1px solid #e2e8f0', borderRadius: 10, overflowX: 'auto' }}>
+                                                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                                                    <thead>
+                                                        <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', textAlign: 'left' }}>
+                                                            <th style={{ padding: '8px 10px' }}>Item</th>
+                                                            <th style={{ padding: '8px 10px', textAlign: 'center' }}>Qty</th>
+                                                            <th style={{ padding: '8px 10px', textAlign: 'right' }}>Unit Price</th>
+                                                            <th style={{ padding: '8px 10px', textAlign: 'right' }}>Total</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        {items.map((it, i) => (
+                                                            <tr key={it.id || i} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                                                <td style={{ padding: '8px 10px', fontWeight: 600, color: '#0f172a' }}>
+                                                                    {it.product_name || it.name || `Item #${it.product_id || i + 1}`}
+                                                                </td>
+                                                                <td style={{ padding: '8px 10px', textAlign: 'center', color: '#475569' }}>
+                                                                    {it.quantity ?? it.qty ?? 1}
+                                                                </td>
+                                                                <td style={{ padding: '8px 10px', textAlign: 'right', color: '#475569' }}>
+                                                                    {formatCurrency(it.unit_price ?? it.price ?? 0)}
+                                                                </td>
+                                                                <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
+                                                                    {formatCurrency(it.line_total ?? it.total_amount ?? it.total ?? ((Number(it.unit_price ?? it.price ?? 0)) * (Number(it.quantity ?? it.qty ?? 1))))}
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })() : null}
+                        </div>
+
+                        <div style={{ padding: '12px 20px', borderTop: '1px solid #e5e7eb', background: '#fafafa', display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+                            <button
+                                type="button"
+                                onClick={() => setShowInvoiceModal(false)}
+                                style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                            >
+                                Close
+                            </button>
+                            {invoiceDetail?.id && (
+                                <button
+                                    type="button"
+                                    onClick={() => handleDownloadLinkedInvoicePdf(invoiceDetail)}
+                                    disabled={invoicePdfLoading}
+                                    className="bgst-btn-primary"
+                                    style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                                >
+                                    <BsDownload size={12} /> {invoicePdfLoading ? 'Downloading…' : 'Tax Invoice PDF'}
+                                </button>
+                            )}
+                        </div>
                     </div>
                 </div>
             )}

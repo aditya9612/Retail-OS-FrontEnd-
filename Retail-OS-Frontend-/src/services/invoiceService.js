@@ -97,6 +97,32 @@ export const createInvoice = async (payload) => {
 };
 
 /**
+ * 1b. PATCH /api/v1/invoices/{invoice_id}/customer - Complete or Update Invoice Customer Details
+ */
+export const updateInvoiceCustomer = async (invoiceId, payload = {}) => {
+    try {
+        const cleanOptional = (v) => (v !== undefined && v !== null && String(v).trim() ? String(v).trim() : null);
+        const body = {};
+        if (payload.customer_id !== undefined && payload.customer_id !== null && payload.customer_id !== '') {
+            body.customer_id = Number(payload.customer_id);
+        }
+        const cname = cleanOptional(payload.customer_name ?? payload.name);
+        const cphone = cleanOptional(payload.customer_phone ?? payload.mobile ?? payload.phone);
+        const caddr = cleanOptional(payload.billing_address ?? payload.customer_address ?? payload.address);
+        const cgstin = cleanOptional(payload.customer_gstin ?? payload.gstin);
+        if (cname) body.customer_name = cname;
+        if (cphone) body.customer_phone = cphone;
+        if (caddr) body.billing_address = caddr;
+        if (cgstin) body.customer_gstin = cgstin.toUpperCase();
+
+        const response = await apiClient.patch(`/invoices/${encodeURIComponent(invoiceId)}/customer`, body);
+        return response.data;
+    } catch (e) {
+        handleApiError(e);
+    }
+};
+
+/**
  * 2. GET /api/v1/invoices — Search Invoices
  * @param {Object} params
  * @param {string} [params.invoice_number] min 1, max 50
