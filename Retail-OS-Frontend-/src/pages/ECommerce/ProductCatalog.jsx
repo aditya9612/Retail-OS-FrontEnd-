@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
     BsSearch, BsPlus, BsDownload, BsPencilFill, BsTrashFill,
     BsEye, BsToggleOn, BsToggleOff, BsStar, BsStarFill, BsBoxSeam,
@@ -9,6 +9,8 @@ import {
 
 import productService from '../../services/product';
 import categoryService from '../../services/categoryService';
+import { extractApiError } from '../../services/api';
+import './ECommerce.css';
 
 const PAGE_SIZE = 10;
 const fmt = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');
@@ -332,7 +334,7 @@ const ProductModal = ({ product, categories = [], onClose, onSave }) => {
                         <input className="ec-input" value={form.brand} onChange={e => set('brand', e.target.value)} placeholder="Brand name" />
                     </div>
                 </div>
-                <div className="ec-form-row" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                <div className="ec-form-row ec-grid-3">
                     <div className="ec-field">
                         <label>Selling Price (₹) <span style={{ color: '#ef4444' }}>*</span></label>
                         <input
@@ -440,9 +442,12 @@ const ProductCatalog = () => {
     const [filterStatus, setFilterStatus] = useState('All');
     const [page, setPage] = useState(1);
     const [modal, setModal] = useState(null); // null | 'new' | product object
+    const [apiError, setApiError] = useState('');
+    const [categoryIdMap, setCategoryIdMap] = useState({});
 
     const fetchProducts = useCallback(async () => {
         setLoading(true);
+        setApiError('');
         try {
             const [prodRes, catRes] = await Promise.allSettled([
                 productService.getAll(1, 100, true),
@@ -466,11 +471,22 @@ const ProductCatalog = () => {
                 return [];
             };
 
+            if (prodRes.status === 'rejected') {
+                setApiError(extractApiError(prodRes.reason, 'Failed to load products from server.'));
+            }
             const prodList = prodRes.status === 'fulfilled' ? extractList(prodRes) : [];
             const catList = catRes.status === 'fulfilled' ? extractList(catRes) : [];
+            const catIdMap = {};
             const catNames = catList
-                .map(c => (typeof c === 'string' ? c : c?.name || c?.category_name || c?.title || ''))
+                .map(c => {
+                    const name = typeof c === 'string' ? c : (c?.name || c?.category_name || c?.title || '');
+                    if (name && c?.id !== undefined && c?.id !== null) {
+                        catIdMap[name.trim().toLowerCase()] = c.id;
+                    }
+                    return name;
+                })
                 .filter(Boolean);
+            setCategoryIdMap(catIdMap);
 
             const mapped = prodList.map(p => {
                 const stockCandidates = [
@@ -558,8 +574,6 @@ const ProductCatalog = () => {
                 ) {
                     if (lowerCat.includes('beauty') || lowerCat.includes('face') || lowerCat === 'general' || !rawCat) {
                         catName = 'Electronics & Mobiles';
-                        // Auto-correct backend category mapping
-                        productService.update(p.id, { category: 'Electronics & Mobiles', category_name: 'Electronics & Mobiles' }).catch(() => {});
                     }
                 } else if (lowerName.includes('salt') || lowerName.includes('tata salt')) {
                     if (!rawCat || lowerCat.includes('beauty') || lowerCat === 'general') {
@@ -574,9 +588,6 @@ const ProductCatalog = () => {
                     : (lowerName.includes('boat') ? 'boAt' : lowerName.includes('tata') ? 'Tata' : '—');
 
                 const standardizedSku = formatStandardSku(p.sku || p.barcode, p.id);
-                if (p.sku && p.sku !== standardizedSku) {
-                    productService.update(p.id, { sku: standardizedSku }).catch(() => {});
-                }
 
                 const cost_price = Number(p.cost_price ?? p.costPrice ?? p.cost ?? 0);
                 const sellingPrice = Number(p.selling_price ?? p.price ?? p.unit_price ?? 0);
@@ -608,11 +619,9 @@ const ProductCatalog = () => {
 
             setProducts(mapped);
 
-            const standardCategories = ['Electronics & Mobiles', 'Mobile Accessories', 'Groceries'];
             const extractedCats = Array.from(new Set([
-                ...standardCategories,
                 ...catNames,
-                ...mapped.map(p => p.category).filter(Boolean)
+                ...mapped.map(p => p.category).filter(c => c && c !== 'Uncategorized' && c !== 'General'),
             ]));
             setCategories(['All Categories', ...extractedCats]);
 
@@ -620,6 +629,7 @@ const ProductCatalog = () => {
             setBrands(['All Brands', ...extractedBrands]);
         } catch (err) {
             console.error('[ProductCatalog] Failed to load products:', err);
+            setApiError(extractApiError(err, 'Failed to load products.'));
         } finally {
             setLoading(false);
         }
@@ -629,7 +639,7 @@ const ProductCatalog = () => {
         fetchProducts();
     }, [fetchProducts]);
 
-    const filtered = products.filter(p => {
+    const filtered = useMemo(() => products.filter(p => {
         const matchSearch = p.name.toLowerCase().includes(search.toLowerCase()) ||
             p.sku.toLowerCase().includes(search.toLowerCase()) ||
             p.brand.toLowerCase().includes(search.toLowerCase());
@@ -642,7 +652,7 @@ const ProductCatalog = () => {
             : filterStatus === 'Out of Stock' ? p.status === 'Out of Stock'
             : p.status === filterStatus;
         return matchSearch && matchCat && matchStatus;
-    });
+    }), [products, search, filterCat, filterStatus]);
 
     const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
     const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -653,13 +663,17 @@ const ProductCatalog = () => {
             alert('Cannot save product: ' + Object.values(errs)[0]);
             return;
         }
+        setApiError('');
         try {
             const stock = Number(form.stock || 0);
             const status = form.status || (stock > 0 ? 'In Stock' : 'Out of Stock');
             const standardizedSku = formatStandardSku(form.sku, form.id);
+            const mappedCategoryId = categoryIdMap[String(form.category || '').trim().toLowerCase()];
+            const stockStatusApi = status === 'Out of Stock' ? 'out_of_stock' : 'in_stock';
             const payload = {
                 name: form.name,
                 sku: standardizedSku,
+                ...(mappedCategoryId !== undefined ? { category_id: mappedCategoryId } : {}),
                 category: form.category,
                 brand: form.brand,
                 price: Number(form.price || 0),
@@ -667,13 +681,13 @@ const ProductCatalog = () => {
                 cost_price: Number(form.cost_price || 0),
                 mrp: Number(form.mrp || 0),
                 stock,
-                stock_status: status === 'Out of Stock' ? 'out of stock' : 'in stock',
+                stock_status: stockStatusApi,
                 is_active: status === 'Active' || status === 'In Stock',
                 status,
                 featured: form.featured,
             };
             if (form.id) {
-                await productService.update(form.id, payload).catch(() => {});
+                await productService.update(form.id, payload);
                 setProducts(prev => prev.map(p => p.id === form.id ? {
                     ...p,
                     ...form,
@@ -687,8 +701,9 @@ const ProductCatalog = () => {
                     stock,
                 } : p));
             } else {
-                const res = await productService.create(payload).catch(() => {});
-                const newId = res?.id || `PRD-${Date.now().toString().slice(-4)}`;
+                const res = await productService.create(payload);
+                const created = res?.data || res;
+                const newId = created?.id || `PRD-${Date.now().toString().slice(-4)}`;
                 setProducts(prev => [...prev, {
                     ...form,
                     id: newId,
@@ -706,20 +721,24 @@ const ProductCatalog = () => {
                     is_active: status === 'Active' || status === 'In Stock',
                 }]);
             }
+            setPage(1);
         } catch (err) {
+            const msg = extractApiError(err, 'Failed to save product.');
             console.error('[ProductCatalog] Save failed:', err);
+            setApiError(msg);
         }
-        setPage(1);
     };
 
     const handleDelete = async (id) => {
         if (window.confirm('Are you sure you want to delete this product?')) {
+            setApiError('');
             try {
-                await productService.delete(id).catch(() => {});
+                await productService.delete(id);
+                setProducts(prev => prev.filter(p => p.id !== id));
             } catch (err) {
                 console.error('[ProductCatalog] Delete failed:', err);
+                setApiError(extractApiError(err, 'Failed to delete product.'));
             }
-            setProducts(prev => prev.filter(p => p.id !== id));
         }
     };
 
@@ -728,34 +747,43 @@ const ProductCatalog = () => {
         if (!target) return;
         const isCurrentActive = target.status === 'Active' || target.status === 'In Stock';
         const next = isCurrentActive ? 'Inactive' : 'In Stock';
+        setApiError('');
         try {
             await productService.update(id, {
                 is_active: next === 'In Stock' || next === 'Active',
                 status: next,
-                stock_status: next === 'In Stock' ? 'in stock' : 'out of stock',
-            }).catch(() => {});
-        } catch (_) {}
-        setProducts(prev => prev.map(p => p.id === id ? { ...p, status: next, stock_status: next === 'In Stock' ? 'in stock' : 'out of stock' } : p));
+                stock_status: next === 'In Stock' ? 'in_stock' : 'out_of_stock',
+            });
+            setProducts(prev => prev.map(p => p.id === id ? { ...p, status: next, stock_status: next === 'In Stock' ? 'in stock' : 'out of stock' } : p));
+        } catch (err) {
+            setApiError(extractApiError(err, 'Failed to update product status.'));
+        }
     };
 
     const activateProduct = async (id) => {
         const target = products.find(p => p.id === id);
         if (!target) return;
+        setApiError('');
         try {
             await productService.update(id, {
                 is_active: true,
                 status: 'In Stock',
-                stock_status: 'in stock',
-            }).catch(() => {});
-        } catch (_) {}
-        setProducts(prev => prev.map(p => p.id === id ? { ...p, status: 'In Stock', stock_status: 'in stock' } : p));
+                stock_status: 'in_stock',
+            });
+            setProducts(prev => prev.map(p => p.id === id ? { ...p, status: 'In Stock', stock_status: 'in stock' } : p));
+        } catch (err) {
+            setApiError(extractApiError(err, 'Failed to activate product.'));
+        }
     };
 
     const deactivateProduct = async (id) => {
+        setApiError('');
         try {
-            await productService.update(id, { is_active: false, status: 'Inactive' }).catch(() => {});
-        } catch (_) {}
-        setProducts(prev => prev.map(p => p.id === id ? { ...p, status: 'Inactive' } : p));
+            await productService.update(id, { is_active: false, status: 'Inactive' });
+            setProducts(prev => prev.map(p => p.id === id ? { ...p, status: 'Inactive' } : p));
+        } catch (err) {
+            setApiError(extractApiError(err, 'Failed to deactivate product.'));
+        }
     };
 
     const counts = {
@@ -828,7 +856,7 @@ const ProductCatalog = () => {
     };
 
     return (
-        <div className="dash-page">
+        <div className="dash-page ec-page">
             {/* Header */}
             <div className="adm-page-header">
                 <div>
@@ -844,28 +872,50 @@ const ProductCatalog = () => {
                                 ? 'No products to export (empty list)'
                                 : filtered.every(p => Number(p.stock || 0) <= 0)
                                 ? `Warning: All ${filtered.length} products are Out of Stock`
-                                : 'Export catalog to CSV'
+                                : 'Export catalog CSV'
                         }
                     >
-                        <BsDownload size={14} /> Export CSV
+                        <BsDownload size={14} /> Export
                     </button>
-                    <button className="adm-btn-primary" onClick={() => setModal('new')}>
-                        <BsPlus size={17} /> Add Product
+                    <button className="adm-btn-primary" onClick={() => setModal('new')} title="Add product">
+                        <BsPlus size={16} /> Add
                     </button>
                 </div>
             </div>
 
+            {apiError && (
+                <div style={{
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    color: '#b91c1c',
+                    padding: '10px 14px',
+                    borderRadius: 10,
+                    fontSize: 13,
+                    fontWeight: 500,
+                    marginBottom: 14,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                }}>
+                    <span>⚠️ {apiError}</span>
+                    <button
+                        type="button"
+                        onClick={() => setApiError('')}
+                        style={{ background: 'none', border: 'none', color: '#b91c1c', cursor: 'pointer', fontWeight: 700 }}
+                    >
+                        Dismiss
+                    </button>
+                </div>
+            )}
+
             {/* KPI Metric Overview Cards */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 14 }}>
+            <div className="ec-kpi-row--5">
                 {kpis.map((k, i) => (
                     <div
                         key={i}
-                        className="adm-kpi-card"
-                        style={{
-                            padding: '14px 18px',
-                            border: '1.5px solid transparent',
-                            cursor: 'pointer',
-                        }}
+                        className="ec-kpi-card"
+                        style={{ cursor: 'pointer' }}
                         onClick={() => {
                             if (k.label === 'Total Products') handleTabClick('All');
                             else if (k.label === 'Active Listings') handleTabClick('Active');
@@ -873,20 +923,20 @@ const ProductCatalog = () => {
                             else if (k.label === 'Out of Stock') handleTabClick('Out of Stock');
                         }}
                     >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                            <span style={{ fontSize: 22 }}>{k.icon}</span>
+                        <div className="ec-kpi-top">
+                            <span style={{ fontSize: 18 }}>{k.icon}</span>
                             <span style={{ fontSize: 11, fontWeight: 700, color: k.color, background: k.bg, padding: '2px 8px', borderRadius: 20 }}>
                                 {k.badge}
                             </span>
                         </div>
-                        <p style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{k.label}</p>
-                        <p style={{ fontSize: 26, fontWeight: 800, color: k.color, marginTop: 4 }}>{k.value}</p>
+                        <p className="ec-kpi-label">{k.label}</p>
+                        <p className="ec-kpi-value" style={{ color: k.color }}>{k.value}</p>
                     </div>
                 ))}
             </div>
 
             {/* Status Quick-Tabs */}
-            <div style={{ display: 'flex', gap: 0, background: '#fff', border: '1px solid #e8eaf0', borderRadius: 12, overflow: 'hidden' }}>
+            <div className="ec-tabs-scroll" style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12 }}>
                 {STATUS_ALL.map(s => {
                     const isActive = filterStatus === s;
                     const cnt = s === 'All' ? counts.all
@@ -899,7 +949,7 @@ const ProductCatalog = () => {
                             key={s}
                             onClick={() => handleTabClick(s)}
                             style={{
-                                flex: 1, padding: '12px 16px', border: 'none', cursor: 'pointer',
+                                flex: 1, minWidth: 110, padding: '11px 14px', border: 'none', cursor: 'pointer',
                                 background: isActive ? (s === 'Inactive' ? '#f9fafb' : s === 'Out of Stock' ? '#fffbeb' : s === 'All' ? '#eef2ff' : '#ecfdf5') : 'transparent',
                                 borderBottom: isActive ? `3px solid ${color}` : '3px solid transparent',
                                 fontWeight: isActive ? 700 : 500,
@@ -907,6 +957,7 @@ const ProductCatalog = () => {
                                 color: isActive ? color : '#6b7280',
                                 transition: 'all 0.15s',
                                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                                whiteSpace: 'nowrap',
                             }}
                         >
                             {s === 'Inactive' && <BsPauseFill size={12} />}
@@ -926,7 +977,7 @@ const ProductCatalog = () => {
             </div>
 
             {/* Filters */}
-            <div style={{ background: '#fff', border: '1px solid #e8eaf0', borderRadius: 12, padding: '14px 16px', display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="ec-toolbar-card">
                 <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
                     <BsSearch size={13} style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: '#9ca3af' }} />
                     <input className="ec-input" style={{ paddingLeft: 32 }} placeholder="Search by product name, SKU or brand..."
@@ -939,7 +990,7 @@ const ProductCatalog = () => {
                     <select
                         id="filter-category"
                         className="ec-input"
-                        style={{ minWidth: 160 }}
+                        style={{ width: 'auto', minWidth: 150 }}
                         value={filterCat}
                         onChange={e => { setFilterCat(e.target.value); setPage(1); }}
                     >
@@ -953,7 +1004,7 @@ const ProductCatalog = () => {
                     <select
                         id="filter-status"
                         className="ec-input"
-                        style={{ minWidth: 150 }}
+                        style={{ width: 'auto', minWidth: 140 }}
                         value={filterStatus}
                         onChange={e => { setFilterStatus(e.target.value); setPage(1); }}
                     >
@@ -967,7 +1018,7 @@ const ProductCatalog = () => {
                 {(filterStatus !== 'All' || filterCat !== 'All Categories' || search) && (
                     <button
                         className="adm-btn-secondary"
-                        style={{ padding: '8px 14px', fontSize: 12 }}
+                        style={{ fontSize: 12 }}
                         onClick={() => { setFilterStatus('All'); setFilterCat('All Categories'); setSearch(''); setPage(1); }}
                     >
                         ✕ Clear Filters
@@ -976,8 +1027,9 @@ const ProductCatalog = () => {
             </div>
 
             {/* Table */}
-            <div className="chart-card" style={{ padding: 0, overflow: 'hidden' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <div className="ec-table-card">
+                <div className="ec-table-scroll">
+                <table className="ec-table">
                     <thead>
                         <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                             {['Product', 'SKU', 'Category', 'Price', 'Stock', 'Sales', 'Rating', 'Status', 'Actions'].map(h => (
@@ -1191,46 +1243,47 @@ const ProductCatalog = () => {
                                             </span>
                                         )}
                                     </td>
-                                    <td style={{ padding: '12px 16px' }}>
-                                        <div style={{ display: 'flex', gap: 5, flexWrap: 'nowrap' }}>
-                                            {/* Edit */}
-                                            <button
-                                                className="adm-btn-secondary"
-                                                style={{ padding: '5px 10px', fontSize: 11 }}
-                                                title="Edit product"
-                                                onClick={() => setModal(p)}
-                                            >
-                                                <BsPencilFill size={11} />
-                                            </button>
-
+                                    <td style={{ textAlign: 'right' }}>
+                                        <div className="ec-row-actions">
                                             {/* Activate / Deactivate toggle */}
                                             {p.status === 'Inactive' || p.status === 'Out of Stock' ? (
                                                 <button
                                                     title="Activate listing"
                                                     onClick={() => activateProduct(p.id)}
-                                                    style={{ padding: '4px 8px', borderRadius: 8, border: '1px solid #fed7aa', background: '#fff7ed', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5 }}
+                                                    style={{ padding: '4px 8px', borderRadius: 8, border: '1px solid #fed7aa', background: '#fff7ed', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                                                 >
-                                                    <BsToggleOff size={18} color="#f59e0b" />
+                                                    <BsToggleOff size={16} color="#f59e0b" />
                                                     <span style={{ fontSize: 10, color: '#c2410c', fontWeight: 700 }}>Activate</span>
                                                 </button>
                                             ) : (
                                                 <button
                                                     title="Deactivate listing"
                                                     onClick={() => deactivateProduct(p.id)}
-                                                    style={{ padding: '4px 8px', borderRadius: 8, border: '1px solid #d1fae5', background: '#ecfdf5', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5 }}
+                                                    style={{ padding: '4px 8px', borderRadius: 8, border: '1px solid #d1fae5', background: '#ecfdf5', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                                                 >
-                                                    <BsToggleOn size={18} color="#10b981" />
+                                                    <BsToggleOn size={16} color="#10b981" />
                                                     <span style={{ fontSize: 10, color: '#059669', fontWeight: 700 }}>{p.status === 'Active' ? 'Active' : 'In Stock'}</span>
                                                 </button>
                                             )}
 
+                                            {/* Edit */}
+                                            <button
+                                                className="adm-action-btn"
+                                                style={{ marginRight: 0 }}
+                                                title="Edit"
+                                                onClick={() => setModal(p)}
+                                            >
+                                                <BsPencilFill size={12} />
+                                            </button>
+
                                             {/* Delete */}
                                             <button
-                                                title="Delete product"
+                                                className="adm-action-btn"
+                                                style={{ marginRight: 0, borderColor: '#fecaca', background: '#fef2f2', color: '#ef4444' }}
+                                                title="Delete"
                                                 onClick={() => handleDelete(p.id)}
-                                                style={{ padding: '5px 10px', borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', color: '#ef4444', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
                                             >
-                                                <BsTrashFill size={11} />
+                                                <BsTrashFill size={12} />
                                             </button>
                                         </div>
                                     </td>
@@ -1239,33 +1292,33 @@ const ProductCatalog = () => {
                         })}
                         {!loading && paginated.length === 0 && (
                             <tr>
-                                <td colSpan={9} style={{ padding: 60, textAlign: 'center' }}>
+                                <td colSpan={9} style={{ padding: 48, textAlign: 'center' }}>
                                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-                                        <span style={{ fontSize: 40 }}>
+                                        <span style={{ fontSize: 36 }}>
                                             {filterStatus === 'Inactive' ? '⏸️' : filterStatus === 'Out of Stock' ? '⚠️' : '📦'}
                                         </span>
-                                        <p style={{ fontSize: 15, fontWeight: 700, color: '#374151' }}>
+                                        <p style={{ fontSize: 14, fontWeight: 700, color: '#374151', margin: 0 }}>
                                             No {filterStatus !== 'All' ? filterStatus : ''} products found
                                         </p>
-                                        <p style={{ fontSize: 12, color: '#9ca3af', maxWidth: 300 }}>
+                                        <p style={{ fontSize: 12, color: '#9ca3af', maxWidth: 300, margin: 0 }}>
                                             {filterStatus === 'Inactive'
                                                 ? 'No inactive listings at the moment. Deactivate a product to see it here.'
                                                 : filterStatus === 'Out of Stock'
-                                                ? 'All products are in stock. Great!'
+                                                ? 'All products are in stock.'
                                                 : 'Try adjusting your search or filters, or add a new product.'}
                                         </p>
                                         {filterStatus !== 'All' && (
                                             <button
                                                 className="adm-btn-secondary"
-                                                style={{ marginTop: 6, fontSize: 12 }}
+                                                style={{ marginTop: 4 }}
                                                 onClick={() => { setFilterStatus('All'); setSearch(''); setFilterCat('All Categories'); }}
                                             >
                                                 View all products
                                             </button>
                                         )}
                                         {filterStatus === 'All' && !search && (
-                                            <button className="adm-btn-primary" style={{ marginTop: 6, fontSize: 12 }} onClick={() => setModal('new')}>
-                                                <BsPlus size={15} /> Add first product
+                                            <button className="adm-btn-primary" style={{ marginTop: 4 }} onClick={() => setModal('new')}>
+                                                <BsPlus size={16} /> Add
                                             </button>
                                         )}
                                     </div>
@@ -1274,10 +1327,11 @@ const ProductCatalog = () => {
                         )}
                     </tbody>
                 </table>
+                </div>
 
                 {/* Footer: count info + pagination */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderTop: '1px solid #f3f4f6', background: '#fafafa' }}>
-                    <span style={{ fontSize: 12, color: '#6b7280' }}>
+                <div className="ec-pagination">
+                    <span className="ec-pagination-info">
                         {filtered.length === 0
                             ? 'No products'
                             : `Showing ${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, filtered.length)} of ${filtered.length} products`
@@ -1289,18 +1343,17 @@ const ProductCatalog = () => {
                         )}
                     </span>
                     {totalPages > 1 && (
-                        <div style={{ display: 'flex', gap: 6 }}>
-                            <button className="adm-btn-secondary" style={{ padding: '5px 10px' }} disabled={page === 1} onClick={() => setPage(p => p - 1)}>
-                                <BsChevronLeft size={12} />
+                        <div className="ec-pagination-controls">
+                            <button className="ec-pg-btn" disabled={page === 1} onClick={() => setPage(p => p - 1)}>
+                                <BsChevronLeft size={11} /> Prev
                             </button>
                             {Array.from({ length: totalPages }, (_, i) => i + 1).map(pg => (
-                                <button key={pg} onClick={() => setPage(pg)}
-                                    style={{ width: 30, height: 30, borderRadius: 6, border: `1.5px solid ${pg === page ? '#6366f1' : '#e5e7eb'}`, background: pg === page ? '#eef2ff' : '#fff', color: pg === page ? '#6366f1' : '#6b7280', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                                <button key={pg} onClick={() => setPage(pg)} className={`ec-pg-btn ${pg === page ? 'ec-pg-btn--active' : ''}`}>
                                     {pg}
                                 </button>
                             ))}
-                            <button className="adm-btn-secondary" style={{ padding: '5px 10px' }} disabled={page === totalPages} onClick={() => setPage(p => p + 1)}>
-                                <BsChevronRight size={12} />
+                            <button className="ec-pg-btn" disabled={page === totalPages} onClick={() => setPage(p => p + 1)}>
+                                Next <BsChevronRight size={11} />
                             </button>
                         </div>
                     )}

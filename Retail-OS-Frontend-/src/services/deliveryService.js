@@ -1,6 +1,28 @@
 import apiClient from './api';
 
 const BASE_URL = '/delivery';
+const inFlightDeliveryGets = new Map();
+
+const dedupGet = (url, params = undefined) => {
+    const cleanParams = {};
+    if (params && typeof params === 'object') {
+        Object.entries(params).forEach(([k, v]) => {
+            if (v !== undefined && v !== null && v !== '') cleanParams[k] = v;
+        });
+    }
+    const key = `${url}:${JSON.stringify(cleanParams)}`;
+    if (inFlightDeliveryGets.has(key)) {
+        return inFlightDeliveryGets.get(key);
+    }
+    const promise = apiClient
+        .get(url, Object.keys(cleanParams).length ? { params: cleanParams } : undefined)
+        .then((res) => res.data)
+        .finally(() => {
+            inFlightDeliveryGets.delete(key);
+        });
+    inFlightDeliveryGets.set(key, promise);
+    return promise;
+};
 
 // ==========================================
 // 1. Deliveries CRUD & Lifecycle Management
@@ -12,10 +34,7 @@ const BASE_URL = '/delivery';
  * @param {Object} params - query parameters like page, page_size, status, etc.
  * @returns {Promise<Object>} { success, message, data: DeliveryResponse[], total }
  */
-export const getDeliveries = async (params = {}) => {
-    const response = await apiClient.get(BASE_URL, { params });
-    return response.data;
-};
+export const getDeliveries = async (params = {}) => dedupGet(BASE_URL, params);
 
 /**
  * 2. Create Delivery
@@ -33,10 +52,7 @@ export const createDelivery = async (data) => {
  * GET /api/v1/delivery/stats
  * @returns {Promise<Object>} { success, message, data: DeliveryStatsData }
  */
-export const getDeliveryStats = async () => {
-    const response = await apiClient.get(`${BASE_URL}/stats`);
-    return response.data;
-};
+export const getDeliveryStats = async () => dedupGet(`${BASE_URL}/stats`);
 
 /**
  * 4. Export Deliveries
@@ -59,10 +75,7 @@ export const exportDeliveries = async (params = { format: 'csv' }) => {
  * @param {number|string} deliveryId
  * @returns {Promise<Object>} { success, message, data: DeliveryResponse }
  */
-export const getDeliveryById = async (deliveryId) => {
-    const response = await apiClient.get(`${BASE_URL}/${deliveryId}`);
-    return response.data;
-};
+export const getDeliveryById = async (deliveryId) => dedupGet(`${BASE_URL}/${deliveryId}`);
 
 /**
  * 6. Update Delivery Status
@@ -121,10 +134,7 @@ export const updateDeliveryAddress = async (deliveryId, data) => {
  * @param {number|string} deliveryId
  * @returns {Promise<Object>} { success, message, data: DeliveryLabelData }
  */
-export const getDeliveryLabel = async (deliveryId) => {
-    const response = await apiClient.get(`${BASE_URL}/${deliveryId}/label`);
-    return response.data;
-};
+export const getDeliveryLabel = async (deliveryId) => dedupGet(`${BASE_URL}/${deliveryId}/label`);
 
 /**
  * 11. Get Delivery Tracking Information
@@ -132,10 +142,7 @@ export const getDeliveryLabel = async (deliveryId) => {
  * @param {number|string} deliveryId
  * @returns {Promise<Object>} { success, message, data: DeliveryTrackingData }
  */
-export const getDeliveryTracking = async (deliveryId) => {
-    const response = await apiClient.get(`${BASE_URL}/${deliveryId}/tracking`);
-    return response.data;
-};
+export const getDeliveryTracking = async (deliveryId) => dedupGet(`${BASE_URL}/${deliveryId}/tracking`);
 
 /**
  * 12. Get Delivery History / Timeline Audit
@@ -143,10 +150,7 @@ export const getDeliveryTracking = async (deliveryId) => {
  * @param {number|string} deliveryId
  * @returns {Promise<Object>} { success, message, data: DeliveryHistoryItem[], total }
  */
-export const getDeliveryHistory = async (deliveryId) => {
-    const response = await apiClient.get(`${BASE_URL}/${deliveryId}/history`);
-    return response.data;
-};
+export const getDeliveryHistory = async (deliveryId) => dedupGet(`${BASE_URL}/${deliveryId}/history`);
 
 // ==========================================
 // 2. Delivery Methods Management
@@ -155,13 +159,11 @@ export const getDeliveryHistory = async (deliveryId) => {
 /**
  * 13. List Delivery Methods
  * GET /api/v1/delivery/methods
- * @param {Object} params - { is_active?: boolean }
+ * @param {Object} params - { is_active?: 'all'|'true'|'false' }
  * @returns {Promise<Object>} { success, message, data: DeliveryMethodResponse[], total }
  */
-export const getDeliveryMethods = async (params = {}) => {
-    const response = await apiClient.get(`${BASE_URL}/methods`, { params });
-    return response.data;
-};
+export const getDeliveryMethods = async (params = {}) =>
+    dedupGet(`${BASE_URL}/methods`, { is_active: 'all', ...params });
 
 /**
  * 14. Create Delivery Method
@@ -218,10 +220,8 @@ export const toggleDeliveryMethod = async (methodId) => {
  * @param {Object} params - { is_active?: boolean }
  * @returns {Promise<Object>} { success, message, data: DeliveryZoneResponse[], total }
  */
-export const getDeliveryZones = async (params = {}) => {
-    const response = await apiClient.get(`${BASE_URL}/zones`, { params });
-    return response.data;
-};
+export const getDeliveryZones = async (params = {}) =>
+    dedupGet(`${BASE_URL}/zones`, { is_active: 'all', ...params });
 
 /**
  * 19. Create Delivery Zone
@@ -267,10 +267,7 @@ export const deleteDeliveryZone = async (zoneId) => {
  * @param {Object} params - { is_active?: boolean }
  * @returns {Promise<Object>} { success, message, data: DeliveryPartnerResponse[], total }
  */
-export const getDeliveryPartners = async (params = {}) => {
-    const response = await apiClient.get(`${BASE_URL}/partners`, { params });
-    return response.data;
-};
+export const getDeliveryPartners = async (params = {}) => dedupGet(`${BASE_URL}/partners`, params);
 
 /**
  * 23. Connect Delivery Partner
