@@ -1,5 +1,7 @@
 import axios from "axios";
 import { getAccessToken, getRefreshToken, setTokens, clearTokens } from "../utils/tokenStorage.js";
+import { validateOrderCoupon } from "./couponService.js";
+import { getSelectedStoreId } from "../context/StoreContext.jsx";
 
 export const extractApiError = (err, fallback = "Request failed. Please try again.") => {
     if (!err) return fallback;
@@ -75,6 +77,37 @@ apiClient.interceptors.request.use(
             } else {
                 config.headers = config.headers || {};
                 config.headers.Authorization = `Bearer ${token}`;
+            }
+        }
+
+        const activeStoreId = getSelectedStoreId();
+        if (activeStoreId) {
+            config.headers["X-Store-Id"] = activeStoreId;
+        } else {
+            delete config.headers["X-Store-Id"];
+        }
+
+        // Validate coupon_code on order creation or update (POST/PATCH /orders or //api/v1/orders)
+        const rawUrl = (config.url || "").split("?")[0];
+        const cleanUrl = rawUrl.replace(/\/+/g, "/");
+        const isOrderMutation = (
+            cleanUrl === "/orders" ||
+            cleanUrl.endsWith("/orders") ||
+            cleanUrl.includes("/api/v1/orders") ||
+            cleanUrl.match(/^\/?orders(\/\d+)?$/)
+        ) && ["post", "patch", "put"].includes((config.method || "").toLowerCase());
+
+        if (isOrderMutation && config.data) {
+            let data = config.data;
+            if (typeof data === "string") {
+                try { data = JSON.parse(data); } catch (_) {}
+            }
+            if (data && data.coupon_code) {
+                await validateOrderCoupon(data);
+                // If data was JSON string, update it
+                if (typeof config.data === "string") {
+                    config.data = JSON.stringify(data);
+                }
             }
         }
 

@@ -1,5 +1,6 @@
 import axios from "axios";
 import { getAccessToken, getRefreshToken, setTokens, clearTokens } from "../utils/tokenStorage";
+import { getSelectedStoreId } from "../context/StoreContext";
 
 const rawBaseURL = import.meta.env.VITE_API_URL || "https://api-testing.myretailos.com/api/v1";
 const normalizedBaseURL = rawBaseURL.endsWith("/api/v1")
@@ -53,6 +54,13 @@ axiosInstance.interceptors.request.use(
         config.headers = config.headers || {};
         config.headers.Authorization = `Bearer ${token}`;
       }
+    }
+
+    const activeStoreId = getSelectedStoreId();
+    if (activeStoreId) {
+      config.headers["X-Store-Id"] = activeStoreId;
+    } else {
+      delete config.headers["X-Store-Id"];
     }
 
     return config;

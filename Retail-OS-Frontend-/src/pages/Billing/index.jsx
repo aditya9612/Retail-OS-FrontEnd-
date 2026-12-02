@@ -8,7 +8,6 @@ import {
     applyDiscount,
     holdCart,
     getHeldCarts,
-    getHeldCartById,
     recallHeldCart,
     cancelHeldCart,
     validateCartStock,
@@ -17,8 +16,6 @@ import {
     removeCartCustomer,
     searchCustomers,
     quickCreateCustomer,
-    calculateTenderChange,
-    previewBilling,
     getActiveStoreId,
 } from '../../services/billingService';
 import { createInvoice, downloadInvoicePdf } from '../../services/invoiceService';
@@ -38,9 +35,7 @@ import {
     sendCustomerWhatsapp
 } from '../../services/customer';
 import productService from '../../services/product';
-import { inventoryService, listInventory, clearInventoryCache } from '../../services/inventoryService';
-import storeService from '../../services/storeService';
-import { getAvailableStoresForTransfers } from '../../services/storeTransferService';
+import { inventoryService, clearInventoryCache } from '../../services/inventoryService';
 import { resolveProductImage, LOCAL_PRODUCT_IMAGES } from '../../utils/productImages';
 import {
     BsSearch,
@@ -184,132 +179,6 @@ const isProductInStock = (p, stockCount) => {
     return stockCount > 0;
 };
 
-const extractArray = (res, extraKeys = []) => {
-    const body = res?.data ?? res;
-    if (Array.isArray(body)) return body;
-    const keys = ['items', 'data', 'results', 'content', ...extraKeys];
-    for (const key of keys) {
-        if (Array.isArray(body?.[key])) return body[key];
-        if (Array.isArray(res?.[key])) return res[key];
-    }
-    return [];
-};
-
-const getInventoryRowQty = (row) => {
-    const raw = row?.quantity ?? row?.qty ?? row?.available_quantity ?? row?.available_stock ?? row?.current_stock ?? row?.stock ?? 0;
-    const val = Number(raw);
-    return Number.isFinite(val) ? Math.max(0, val) : 0;
-};
-
-/**
- * Custom downward filter dropdown matching BillingManagement (Invoices) store filter.
- */
-const PosFilterDropdown = ({
-    id,
-    ariaLabel,
-    value,
-    label,
-    options,
-    isOpen,
-    onToggle,
-    onSelect,
-    icon = null,
-    disabled = false,
-    minWidth = 165,
-    maxWidth = 230,
-    alignRight = false,
-}) => (
-    <div
-        className={`pos-filter-dropdown-wrap${alignRight ? ' pos-filter-dropdown-wrap--align-right' : ''}`}
-        style={{ position: 'relative', flexShrink: 0 }}
-    >
-        <button
-            id={id}
-            type="button"
-            className="bgst-filter-select"
-            aria-label={ariaLabel}
-            aria-haspopup="listbox"
-            aria-expanded={isOpen}
-            disabled={disabled}
-            onClick={onToggle}
-            style={{
-                minWidth,
-                maxWidth,
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                textAlign: 'left',
-                fontWeight: 600,
-                borderColor: isOpen ? '#4f46e5' : undefined,
-                opacity: disabled ? 0.65 : 1,
-                cursor: disabled ? 'not-allowed' : 'pointer',
-            }}
-        >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, overflow: 'hidden', minWidth: 0 }}>
-                {icon}
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {label}
-                </span>
-            </span>
-            <svg
-                width="12"
-                height="12"
-                viewBox="0 0 12 12"
-                fill="none"
-                style={{
-                    flexShrink: 0,
-                    transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                    transition: 'transform 0.15s ease',
-                    color: '#64748b',
-                }}
-            >
-                <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-        </button>
-        {isOpen && (
-            <div
-                role="listbox"
-                className="pos-filter-menu custom-scrollbar"
-            >
-                {options.map(opt => {
-                    const isSelected = String(opt.value) === String(value);
-                    return (
-                        <button
-                            key={opt.value}
-                            type="button"
-                            role="option"
-                            aria-selected={isSelected}
-                            title={opt.label}
-                            onClick={() => onSelect(opt.value)}
-                            style={{
-                                width: '100%',
-                                textAlign: 'left',
-                                padding: '7px 10px',
-                                borderRadius: 7,
-                                border: 'none',
-                                background: isSelected ? '#eef2ff' : 'transparent',
-                                color: isSelected ? '#4338ca' : '#334155',
-                                fontSize: 13,
-                                fontWeight: isSelected ? 700 : 500,
-                                cursor: 'pointer',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                                display: 'block',
-                            }}
-                            onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
-                            onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
-                        >
-                            {opt.label}
-                        </button>
-                    );
-                })}
-            </div>
-        )}
-    </div>
-);
-
 const Billing = () => {
     const [customer, setCustomer] = useState({ name: '', phone: '', gstin: '' });
     const [cart, setCart] = useState([]);
@@ -328,32 +197,8 @@ const Billing = () => {
         };
     }, []);
     const [searchQuery, setSearchQuery] = useState('');
-    const [stores, setStores] = useState([]);
-    const [storesLoading, setStoresLoading] = useState(true);
-    const [selectedStoreId, setSelectedStoreId] = useState(() => getActiveStoreId());
-    const [storeStockCounts, setStoreStockCounts] = useState({});
-    const userSelectedStoreRef = useRef(false);
     const [categories, setCategories] = useState([]);
     const [selectedCategory, setSelectedCategory] = useState('all'); // 'all' or String(category_id)
-    const [openToolbarDropdown, setOpenToolbarDropdown] = useState(null); // null | 'store' | 'category'
-
-    useEffect(() => {
-        if (!openToolbarDropdown) return;
-        const handleOutside = (e) => {
-            if (!e.target.closest('.pos-filter-dropdown-wrap')) {
-                setOpenToolbarDropdown(null);
-            }
-        };
-        const handleEscape = (e) => {
-            if (e.key === 'Escape') setOpenToolbarDropdown(null);
-        };
-        document.addEventListener('mousedown', handleOutside);
-        document.addEventListener('keydown', handleEscape);
-        return () => {
-            document.removeEventListener('mousedown', handleOutside);
-            document.removeEventListener('keydown', handleEscape);
-        };
-    }, [openToolbarDropdown]);
     const lastCatalogFetchRef = useRef(0);
     const [discountType, setDiscountType] = useState('percentage');
     const [billDiscount, setBillDiscount] = useState(0);
@@ -361,16 +206,12 @@ const Billing = () => {
     const [paymentMode, setPaymentMode] = useState('Cash');
     const [invoiceNo, setInvoiceNo] = useState(`INV-${Date.now().toString().slice(-6)}`);
     const [showPreview, setShowPreview] = useState(false);
-    const [showInvoicePreviewModal, setShowInvoicePreviewModal] = useState(false);
-    const [previewLoading, setPreviewLoading] = useState(false);
     const [isOrderPanelOpen, setIsOrderPanelOpen] = useState(false);
     const [scannerValue, setScannerValue] = useState('');
     const [addingItemId, setAddingItemId] = useState(null);
     const [apiError, setApiError] = useState('');
     // ── Cash tendered & change calculation ─────────────────────────────────
     const [cashTendered, setCashTendered] = useState('');
-    const [tenderChangeResult, setTenderChangeResult] = useState(null);
-    const [billingPreview, setBillingPreview] = useState(null);
     // ── UPI Dynamic QR state ───────────────────────────────────────────────
     const [qrData, setQrData] = useState(null);
     const [qrLoading, setQrLoading] = useState(false);
@@ -397,11 +238,6 @@ const Billing = () => {
     // ── Quantity limit warning ─────────────────────────────────────────────
     const [qtyLimitWarning, setQtyLimitWarning] = useState('');
     const [stockWarning, setStockWarning] = useState('');
-    const [stockValidation, setStockValidation] = useState({
-        status: 'idle', // 'idle' | 'loading' | 'valid' | 'invalid' | 'error'
-        message: '',
-        shortages: [],
-    });
     const showStockWarning = useCallback((productName, availableStock) => {
         if (typeof availableStock === 'number' && availableStock > 0) {
             setStockWarning(`Only ${availableStock} unit${availableStock === 1 ? '' : 's'} of "${productName}" available in stock.`);
@@ -411,46 +247,16 @@ const Billing = () => {
         setTimeout(() => setStockWarning(''), 3000);
     }, []);
 
-    const runValidateCartStock = useCallback(async (overrideStoreId = null) => {
-        const targetStoreId = Number(overrideStoreId ?? selectedStoreId) || getActiveStoreId();
-        const storeLabel = stores.find(s => Number(s.id) === targetStoreId)?.name || `Store #${targetStoreId}`;
-        setStockValidation(prev => ({ ...prev, status: 'loading' }));
-        try {
-            const stockCheck = await validateCartStock(targetStoreId);
-            const shortages = stockCheck?.items?.filter(
-                i => i.in_stock === false || (i.available_stock != null && i.available_stock < i.quantity)
-            ) || [];
-            if (stockCheck && (stockCheck.has_insufficient_stock || stockCheck.valid === false || shortages.length > 0)) {
-                const desc = shortages.length > 0
-                    ? shortages.map(s => s.product_name || `Product #${s.product_id}`).join(', ')
-                    : 'one or more cart items';
-                const msg = `Insufficient stock in ${storeLabel} for: ${desc}. Please adjust quantities.`;
-                setStockValidation({ status: 'invalid', message: msg, shortages });
-                return { valid: false, message: msg, shortages };
-            }
-            const okMsg = `All cart items verified in stock (${storeLabel})`;
-            setStockValidation({ status: 'valid', message: okMsg, shortages: [] });
-            return { valid: true, message: okMsg, shortages: [] };
-        } catch (err) {
-            const errMsg = err?.message || 'Unable to validate stock with server';
-            setStockValidation({ status: 'error', message: errMsg, shortages: [] });
-            return { valid: null, message: errMsg, shortages: [] };
-        }
-    }, [selectedStoreId, stores]);
-
     // ── Hold & Recall (Parked Bills) State ─────────────────────────────────
     const [heldCarts, setHeldCarts] = useState([]);
     const [heldLoading, setHeldLoading] = useState(false);
     const [showHeldModal, setShowHeldModal] = useState(false);
-    const [selectedHeldCart, setSelectedHeldCart] = useState(null);
-    const [heldDetailLoadingId, setHeldDetailLoadingId] = useState(null);
-    const [heldModalError, setHeldModalError] = useState('');
 
-    // Load held carts on mount and when active store changes
+    // Load held carts on mount
     const loadHeldCarts = useCallback(async () => {
         setHeldLoading(true);
         try {
-            const data = await getHeldCarts({ store_id: selectedStoreId });
+            const data = await getHeldCarts();
             const list = Array.isArray(data) ? data : (data?.items || data?.data || []);
             setHeldCarts(list);
         } catch (_) {
@@ -458,7 +264,7 @@ const Billing = () => {
         } finally {
             setHeldLoading(false);
         }
-    }, [selectedStoreId]);
+    }, []);
 
     useEffect(() => {
         loadHeldCarts();
@@ -469,7 +275,6 @@ const Billing = () => {
         setApiError('');
         try {
             await holdCart({
-                store_id: selectedStoreId,
                 notes: `Parked at POS - Bill #${invoiceNo}`,
                 customer_name: customer.name.trim() || selectedCustomer?.name || 'Walk-in Customer',
                 customer_phone: customer.phone.trim() || selectedCustomer?.phone || null,
@@ -484,7 +289,6 @@ const Billing = () => {
 
     const handleRecallBill = async (holdId) => {
         setApiError('');
-        setHeldModalError('');
         try {
             const recalled = await recallHeldCart(holdId);
             if (recalled?.items && recalled.items.length > 0) {
@@ -497,45 +301,19 @@ const Billing = () => {
                     });
                 }
             }
-            setSelectedHeldCart(null);
             setShowHeldModal(false);
             loadHeldCarts();
         } catch (err) {
-            const msg = err?.message || 'Failed to recall held bill';
-            setHeldModalError(msg);
-            setApiError(msg);
-        }
-    };
-
-    const handleViewHeldBill = async (holdId) => {
-        if (!holdId) return;
-        if (selectedHeldCart && String(selectedHeldCart.id) === String(holdId)) {
-            setSelectedHeldCart(null);
-            return;
-        }
-        setHeldModalError('');
-        setHeldDetailLoadingId(holdId);
-        try {
-            const detail = await getHeldCartById(holdId);
-            setSelectedHeldCart(detail || { id: holdId, items: [] });
-        } catch (err) {
-            setHeldModalError(err?.message || 'Failed to load held bill details');
-        } finally {
-            setHeldDetailLoadingId(null);
+            setApiError(err?.message || 'Failed to recall held bill');
         }
     };
 
     const handleCancelHeldBill = async (holdId) => {
-        setHeldModalError('');
         try {
             await cancelHeldCart(holdId);
-            if (selectedHeldCart && String(selectedHeldCart.id) === String(holdId)) {
-                setSelectedHeldCart(null);
-            }
             loadHeldCarts();
         } catch (err) {
             console.warn('[Billing] Cancel held cart error:', err);
-            setHeldModalError(err?.message || 'Failed to cancel held bill');
         }
     };
 
@@ -562,8 +340,6 @@ const Billing = () => {
     const [loyaltyLoading, setLoyaltyLoading] = useState(false);
     const [customerSuggestions, setCustomerSuggestions] = useState([]);
     const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
-    const [showGstinField, setShowGstinField] = useState(false);
-    const [customerLinkLoading, setCustomerLinkLoading] = useState(false);
     const [creditNoteInput, setCreditNoteInput] = useState('');
     const [creditNoteData, setCreditNoteData] = useState(null);
     const [creditNoteLoading, setCreditNoteLoading] = useState(false);
@@ -619,120 +395,16 @@ const Billing = () => {
     const [productsLoading, setProductsLoading] = useState(true);
     const [productsError, setProductsError] = useState(null);
 
-    // Fetch active backend stores + multi-store stock counts for Store selector dropdown
-    useEffect(() => {
-        let cancelled = false;
-        const fetchStores = async () => {
-            setStoresLoading(true);
-            try {
-                const [storesRes, allInvRes] = await Promise.allSettled([
-                    storeService.listStores({ include_inactive: false }).catch(() => getAvailableStoresForTransfers()),
-                    inventoryService.getAll().catch(() => listInventory().catch(() => [])),
-                ]);
-                if (cancelled) return;
-
-                let list = storesRes.status === 'fulfilled'
-                    ? extractArray(storesRes.value, ['stores'])
-                    : [];
-                if (list.length === 0) {
-                    const fallbackStores = await getAvailableStoresForTransfers().catch(() => []);
-                    if (cancelled) return;
-                    list = Array.isArray(fallbackStores) ? fallbackStores : [];
-                }
-
-                const storeMap = new Map();
-                list.forEach(s => {
-                    const rawId = s?.id ?? s?.store_id;
-                    const id = Number(rawId);
-                    if (s && Number.isFinite(id) && id > 0 && s.is_active !== false) {
-                        storeMap.set(id, {
-                            id,
-                            name: s.name || s.store_name || `Store #${id}`,
-                            is_main: Boolean(s.is_main),
-                        });
-                    }
-                });
-
-                // Count stocked products per store from /api/v1/inventory across all stores
-                const storeProductQty = {};
-                if (allInvRes.status === 'fulfilled') {
-                    const allRows = extractArray(allInvRes.value, ['inventory', 'records', 'stocks']);
-                    allRows.forEach(row => {
-                        const sid = Number(row?.store_id ?? row?.storeId ?? row?.store?.id);
-                        const pid = row?.product_id ?? row?.productId ?? row?.product?.id;
-                        if (!Number.isFinite(sid) || sid <= 0 || pid == null) return;
-                        if (!storeMap.has(sid)) {
-                            storeMap.set(sid, {
-                                id: sid,
-                                name: row?.store_name || row?.store?.name || `Store #${sid}`,
-                                is_main: false,
-                            });
-                        }
-                        if (!storeProductQty[sid]) storeProductQty[sid] = {};
-                        storeProductQty[sid][String(pid)] = (storeProductQty[sid][String(pid)] ?? 0) + getInventoryRowQty(row);
-                    });
-                }
-
-                const counts = {};
-                Object.entries(storeProductQty).forEach(([sid, pidMap]) => {
-                    counts[Number(sid)] = Object.values(pidMap).filter(q => q > 0).length;
-                });
-                setStoreStockCounts(counts);
-
-                const normalized = Array.from(storeMap.values());
-                setStores(normalized);
-                if (normalized.length > 0 && !userSelectedStoreRef.current) {
-                    setSelectedStoreId(prev => {
-                        const prevId = Number(prev);
-                        const hasPrev = normalized.some(s => s.id === prevId);
-                        if (hasPrev && (counts[prevId] || 0) > 0) return prevId;
-                        const stockedStore = normalized.find(s => (counts[s.id] || 0) > 0);
-                        if (stockedStore) return stockedStore.id;
-                        if (hasPrev) return prevId;
-                        const mainStore = normalized.find(s => s.is_main) || normalized[0];
-                        return mainStore.id;
-                    });
-                }
-            } catch (_) {
-                if (!cancelled) setStores([]);
-            } finally {
-                if (!cancelled) setStoresLoading(false);
-            }
-        };
-        fetchStores();
-        return () => { cancelled = true; };
-    }, []);
-
-    const selectedStoreName = useMemo(() => {
-        const matched = stores.find(s => Number(s.id) === Number(selectedStoreId));
-        return matched?.name || `Store #${selectedStoreId}`;
-    }, [stores, selectedStoreId]);
-
-    const handleStoreChange = useCallback((nextValue) => {
-        const nextId = Number(nextValue);
-        if (!Number.isFinite(nextId) || nextId <= 0 || nextId === Number(selectedStoreId)) return;
-        userSelectedStoreRef.current = true;
-        clearInventoryCache();
-        setSelectedStoreId(nextId);
-        setCart([]);
-        setServerCart(null);
-        setApiError('');
-        setStockWarning('');
-        setQtyLimitWarning('');
-        setStockValidation({ status: 'idle', message: '', shortages: [] });
-    }, [selectedStoreId]);
-
     const loadProducts = useCallback(async () => {
         lastCatalogFetchRef.current = Date.now();
         setProductsLoading(true);
         setProductsError(null);
         try {
-            // Fetch ALL backend product pages, categories, and selected store inventory in parallel
-            const activeStoreId = Number(selectedStoreId) || getActiveStoreId();
+            // Fetch ALL backend product pages, categories, and store inventory in parallel
             const [prodRes, catRes, invRes] = await Promise.allSettled([
                 productService.getAllPages(true),
                 productService.getCategories(),
-                listInventory(activeStoreId).catch(() => inventoryService.getAll()),
+                inventoryService.getAll(),
             ]);
 
             // Build dynamic categories state & lookup map (id -> name) from backend API
@@ -773,44 +445,27 @@ const Billing = () => {
             });
 
             // Build store inventory stock map (product_id -> summed quantity for active store)
+            const activeStoreId = getActiveStoreId();
             const inventoryMap = {};
-            const populateInventoryMap = (rows) => {
-                rows.forEach(row => {
-                    const pid = row?.product_id ?? row?.productId ?? row?.product?.id;
-                    const sid = row?.store_id ?? row?.storeId ?? row?.store?.id;
+            if (invRes.status === 'fulfilled') {
+                const invBody = invRes.value?.data ?? invRes.value;
+                const invList = Array.isArray(invBody)
+                    ? invBody
+                    : Array.isArray(invBody?.items)
+                        ? invBody.items
+                        : Array.isArray(invBody?.data)
+                            ? invBody.data
+                            : [];
+                invList.forEach(row => {
+                    const pid = row?.product_id;
+                    const sid = row?.store_id;
                     if (pid != null && (sid == null || Number(sid) === Number(activeStoreId))) {
-                        const qty = getInventoryRowQty(row);
-                        inventoryMap[String(pid)] = (inventoryMap[String(pid)] ?? 0) + qty;
+                        const qty = Number(row.quantity ?? row.stock ?? row.available_stock ?? 0);
+                        if (!isNaN(qty)) {
+                            inventoryMap[String(pid)] = (inventoryMap[String(pid)] ?? 0) + Math.max(0, qty);
+                        }
                     }
                 });
-            };
-
-            let invLoaded = invRes.status === 'fulfilled';
-            if (invLoaded) {
-                const invList = extractArray(invRes.value, ['inventory', 'records', 'stocks']);
-                populateInventoryMap(invList);
-            }
-
-            // Fallback: if ?store_id=... returned empty/0 stocked items, check full /inventory list for activeStoreId
-            if (Object.values(inventoryMap).filter(q => q > 0).length === 0) {
-                try {
-                    const allInv = await inventoryService.getAll();
-                    const allRows = extractArray(allInv, ['inventory', 'records', 'stocks']);
-                    const matchingRows = allRows.filter(row => {
-                        const sid = row?.store_id ?? row?.storeId ?? row?.store?.id;
-                        return sid != null && Number(sid) === Number(activeStoreId);
-                    });
-                    if (matchingRows.length > 0) {
-                        Object.keys(inventoryMap).forEach(k => delete inventoryMap[k]);
-                        populateInventoryMap(matchingRows);
-                        invLoaded = true;
-                    }
-                } catch (_) { }
-            }
-
-            const inStockForStore = Object.values(inventoryMap).filter(q => q > 0).length;
-            if (invLoaded) {
-                setStoreStockCounts(prev => ({ ...prev, [activeStoreId]: inStockForStore }));
             }
 
             // Extract products array safely across all backend response shapes
@@ -831,27 +486,6 @@ const Billing = () => {
                 }
             } else {
                 throw prodRes.reason || new Error('Failed to connect to backend product catalog');
-            }
-
-            // Ensure any product stocked in this store that wasn't in the paged product list is also fetched
-            const rawIdSet = new Set(rawList.map(p => String(p?.id)));
-            const missingStockedIds = Object.entries(inventoryMap)
-                .filter(([pid, qty]) => qty > 0 && !rawIdSet.has(String(pid)))
-                .map(([pid]) => Number(pid))
-                .filter(pid => Number.isFinite(pid) && pid > 0);
-            if (missingStockedIds.length > 0) {
-                const fetchedMissing = await Promise.allSettled(
-                    missingStockedIds.map(pid => productService.getById(pid))
-                );
-                fetchedMissing.forEach(res => {
-                    if (res.status === 'fulfilled' && res.value) {
-                        const prod = res.value?.data ?? res.value;
-                        if (prod && prod.id != null && !rawIdSet.has(String(prod.id))) {
-                            rawIdSet.add(String(prod.id));
-                            rawList = [...rawList, prod];
-                        }
-                    }
-                });
             }
 
             if (rawList && rawList.length > 0) {
@@ -878,14 +512,9 @@ const Billing = () => {
                     const gstVal = rawGst != null ? Number(rawGst) : 18;
                     const barcodeVal = p.barcode || p.barcode_number || p.barcodeNumber || p.sku || String(p.id);
 
-                    const prodKey = String(p.id ?? p.product_id ?? '');
-                    const hasStoreInv = prodKey !== '' && Object.prototype.hasOwnProperty.call(inventoryMap, prodKey);
-                    const stockVal = hasStoreInv
-                        ? inventoryMap[prodKey]
-                        : (invLoaded ? 0 : extractProductStock(p));
-                    const inStock = (hasStoreInv || invLoaded)
-                        ? stockVal > 0
-                        : (p.is_active === false ? false : isProductInStock(p, stockVal));
+                    const hasStoreInv = Object.prototype.hasOwnProperty.call(inventoryMap, String(p.id));
+                    const stockVal = hasStoreInv ? inventoryMap[String(p.id)] : extractProductStock(p);
+                    const inStock = p.is_active === false ? false : (hasStoreInv ? stockVal > 0 : isProductInStock(p, stockVal));
                     const finalStock = inStock ? Math.max(stockVal, 1) : stockVal;
                     const formattedName = formatSystematicProductName(p.name || p.title || p.product_name, p.id);
 
@@ -910,13 +539,6 @@ const Billing = () => {
                         status: inStock ? 'In Stock' : 'Out of Stock',
                     };
                 });
-                console.info('[Billing Stock]', {
-                    activeStoreId,
-                    invLoaded,
-                    inventoryMapInStock: inStockForStore,
-                    mappedTotal: mapped.length,
-                    mappedInStock: mapped.filter(m => m.isInStock).length,
-                });
                 setProducts(mapped);
             } else {
                 setProducts([]);
@@ -929,7 +551,7 @@ const Billing = () => {
         } finally {
             setProductsLoading(false);
         }
-    }, [selectedStoreId]);
+    }, []);
 
     useEffect(() => {
         loadProducts();
@@ -961,109 +583,63 @@ const Billing = () => {
         const query = (searchQuery || '').trim().toLowerCase();
         const isAll = !selectedCategory || selectedCategory === 'all';
 
-        return products
-            .filter(p => {
-                const catMatches = isAll || (p.category_id != null && Number(p.category_id) === Number(selectedCategory));
-                const nameMatches = p.name && p.name.toLowerCase().includes(query);
-                const barcodeMatches = p.barcode && String(p.barcode).toLowerCase().includes(query);
-                const skuMatches = p.sku && String(p.sku).toLowerCase().includes(query);
-                const idMatches = p.id && String(p.id).includes(query);
-                return catMatches && (!query || nameMatches || barcodeMatches || skuMatches || idMatches);
-            })
-            .sort((a, b) => {
-                const aOut = isProductOutOfStock(a) || (a.stock != null && Number(a.stock) <= 0);
-                const bOut = isProductOutOfStock(b) || (b.stock != null && Number(b.stock) <= 0);
-                if (aOut === bOut) return 0;
-                return aOut ? 1 : -1;
-            });
+        return products.filter(p => {
+            const catMatches = isAll || (p.category_id != null && Number(p.category_id) === Number(selectedCategory));
+            const nameMatches = p.name && p.name.toLowerCase().includes(query);
+            const barcodeMatches = p.barcode && String(p.barcode).toLowerCase().includes(query);
+            const skuMatches = p.sku && String(p.sku).toLowerCase().includes(query);
+            const idMatches = p.id && String(p.id).includes(query);
+            return catMatches && (!query || nameMatches || barcodeMatches || skuMatches || idMatches);
+        });
     }, [products, selectedCategory, searchQuery]);
 
     const handleScanner = (e) => {
-        setScannerValue(e.target.value);
+        const val = e.target.value;
+        setScannerValue(val);
+        const trimmed = val.trim().toLowerCase();
+        if (!trimmed) return;
+        const product = products.find(p =>
+            String(p.barcode).toLowerCase() === trimmed ||
+            String(p.id).toLowerCase() === trimmed
+        );
+        if (product) {
+            addToCart(product);
+            setScannerValue('');
+            setLastScanned({ barcode: product.barcode, name: product.name, success: true });
+        }
     };
 
     const handleScanSubmit = async (codeToScan) => {
-        const rawBarcode = String(codeToScan !== undefined ? codeToScan : scannerValue).trim();
-        if (!rawBarcode) return;
-        const val = rawBarcode.toLowerCase();
+        const val = (codeToScan !== undefined ? codeToScan : scannerValue).trim().toLowerCase();
+        if (!val) return;
         setApiError('');
 
-        // 1. Call backend POST /api/v1/billing/cart/scan first
+        // 1. First attempt backend Swagger barcode scanning endpoint
         try {
-            const serverRes = await scanCartItem({
-                barcode: rawBarcode,
-                quantity: 1,
-                store_id: selectedStoreId,
-            });
-            const serverItems = serverRes?.items || serverRes?.cart?.items || serverRes?.data?.items;
-            if (Array.isArray(serverItems) && serverItems.length > 0) {
-                syncCartWithServer(serverItems);
-                setServerCart(serverRes?.cart || serverRes);
+            const serverRes = await scanCartItem({ barcode: val, quantity: 1 });
+            if (serverRes?.items && serverRes.items.length > 0) {
+                syncCartWithServer(serverRes.items);
                 setScannerValue('');
                 setManualBarcodeInput('');
-                const matchedItem = serverItems.find(it =>
-                    String(it?.barcode || '').toLowerCase() === val
-                ) || serverItems[serverItems.length - 1];
-                setLastScanned({
-                    barcode: rawBarcode,
-                    name: matchedItem?.product_name || matchedItem?.name || rawBarcode,
-                    success: true,
-                });
+                const lastItem = serverRes.items[serverRes.items.length - 1];
+                setLastScanned({ barcode: val, name: lastItem?.product_name || val, success: true });
                 return;
             }
-            if (serverRes) {
-                try {
-                    const freshCart = await getCart(selectedStoreId);
-                    if (freshCart?.items && freshCart.items.length > 0) {
-                        syncCartWithServer(freshCart.items);
-                        setServerCart(freshCart);
-                    }
-                } catch (_) { }
-                setScannerValue('');
-                setManualBarcodeInput('');
-                setLastScanned({
-                    barcode: rawBarcode,
-                    name: serverRes?.product_name || serverRes?.name || rawBarcode,
-                    success: true,
-                });
-                return;
-            }
-        } catch (err) {
-            const status = err?.status ?? err?.response?.status;
-            // Surface backend business/validation errors (e.g., 400/409/422 out of stock or inactive)
-            if (status && status !== 404 && status !== 405 && status !== 501) {
-                setLastScanned({
-                    barcode: rawBarcode,
-                    error: err?.message || 'Unable to scan barcode into cart',
-                    success: false,
-                });
-                return;
-            }
-        }
+        } catch (_) { }
 
-        // 2. Fallback to local catalog resolution only when /billing/cart/scan is unavailable or 404
+        // 2. Fallback to local catalog resolution
         const product = products.find(p =>
             String(p.barcode).toLowerCase() === val ||
-            String(p.sku || '').toLowerCase() === val ||
             String(p.id).toLowerCase() === val ||
             p.name.toLowerCase().includes(val)
         );
         if (product) {
-            const avail = product.stock != null ? Number(product.stock) : MAX_QTY;
-            if (isProductOutOfStock(product) || avail <= 0) {
-                setLastScanned({
-                    barcode: rawBarcode,
-                    error: `"${product.name}" is Out of Stock in ${selectedStoreName}`,
-                    success: false,
-                });
-                return;
-            }
             addToCart(product);
             setScannerValue('');
             setManualBarcodeInput('');
-            setLastScanned({ barcode: product.barcode || rawBarcode, name: product.name, success: true });
+            setLastScanned({ barcode: product.barcode, name: product.name, success: true });
         } else {
-            setLastScanned({ barcode: rawBarcode, error: 'Product with this barcode not found in catalog', success: false });
+            setLastScanned({ barcode: val, error: 'Product with this barcode not found in catalog', success: false });
         }
     };
 
@@ -1075,13 +651,13 @@ const Billing = () => {
         }
     }, [lastScanned]);
 
-    // ── Fetch cart from server on mount and store switch ─────────────────────
+    // ── Fetch cart from server on mount ──────────────────────────────────────
     useEffect(() => {
         let cancelled = false;
         const fetchCart = async () => {
             setCartLoading(true);
             try {
-                const data = await getCart(selectedStoreId);
+                const data = await getCart();
                 if (cancelled) return;
                 setServerCart(data);
                 setOfflineMode(false);
@@ -1105,26 +681,8 @@ const Billing = () => {
         fetchCart();
         return () => { cancelled = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [selectedStoreId]);
+    }, []);
     // ────────────────────────────────────────────────────────────────────────
-
-    // ── Auto-validate server cart stock when cart items change or Current Order opens ──
-    const cartValidationKey = useMemo(
-        () => cart.map(i => `${i.id}:${i.qty}`).join(','),
-        [cart]
-    );
-
-    useEffect(() => {
-        if (cart.length === 0) {
-            setStockValidation({ status: 'idle', message: '', shortages: [] });
-            return;
-        }
-        if (cartLoading) return;
-        const timer = setTimeout(() => {
-            runValidateCartStock(selectedStoreId);
-        }, 450);
-        return () => clearTimeout(timer);
-    }, [cartValidationKey, cart.length, cartLoading, selectedStoreId, isOrderPanelOpen, runValidateCartStock]);
 
     const syncCartWithServer = useCallback((responseItems) => {
         // Only merge if server provides valid item list; never clear cart on empty array
@@ -1212,7 +770,6 @@ const Billing = () => {
                 quantity: currentQty + 1,
                 unit_price: product.price,
                 discount: product.discount || 0,
-                store_id: selectedStoreId,
             };
 
             let response;
@@ -1238,7 +795,7 @@ const Billing = () => {
         }
 
         setAddingItemId(null);
-    }, [cart, selectedStoreId, syncCartWithServer, showQtyLimitWarning, showStockWarning]);
+    }, [cart, syncCartWithServer, showQtyLimitWarning, showStockWarning]);
 
     const removeFromCart = useCallback(async (id) => {
         setApiError(''); // Clear error banner on cart modification
@@ -1420,136 +977,16 @@ const Billing = () => {
         };
     }, [cart, billDiscount, discountType, billGstRate, effectiveBranding?.gstin, customer.gstin, selectedCustomer?.gstin, loyaltyRedeemApplied, loyaltyPointsRedeemed, creditNoteData]);
 
-    // Change Due calculation when cash is tendered (backed by POST /api/v1/billing/tender-change/calculate)
-    const activePayableAmount = totals.netPayable != null ? totals.netPayable : totals.grandTotal;
-
-    const localChangeDue = useMemo(() => {
-        const tendered = parseFloat(cashTendered);
-        if (isNaN(tendered) || tendered <= 0) return 0;
-        return Math.max(0, Math.round((tendered - activePayableAmount) * 100) / 100);
-    }, [cashTendered, activePayableAmount]);
-
-    useEffect(() => {
-        const tendered = parseFloat(cashTendered);
-        if (paymentMode !== 'Cash' || isNaN(tendered) || tendered <= 0 || activePayableAmount <= 0) {
-            setTenderChangeResult(null);
-            return;
-        }
-        let cancelled = false;
-        const timer = setTimeout(async () => {
-            try {
-                const res = await calculateTenderChange({
-                    payable_amount: activePayableAmount,
-                    tendered_amount: tendered,
-                });
-                if (!cancelled && res) {
-                    setTenderChangeResult(res);
-                }
-            } catch (_) {
-                if (!cancelled) setTenderChangeResult(null);
-            }
-        }, 250);
-        return () => {
-            cancelled = true;
-            clearTimeout(timer);
-        };
-    }, [paymentMode, cashTendered, activePayableAmount]);
-
+    // Change Due calculation when cash is tendered
     const changeDue = useMemo(() => {
         const tendered = parseFloat(cashTendered);
-        if (
-            tenderChangeResult &&
-            Number(tenderChangeResult.tendered_amount) === tendered &&
-            Number(tenderChangeResult.payable_amount) === Number(activePayableAmount)
-        ) {
-            return Number(tenderChangeResult.change_due ?? localChangeDue) || 0;
-        }
-        return localChangeDue;
-    }, [tenderChangeResult, cashTendered, activePayableAmount, localChangeDue]);
-
-    // ── Live Billing Preview (POST /api/v1/billing/preview) ─────────────────
-    useEffect(() => {
-        if (cart.length === 0) {
-            setBillingPreview(null);
-            return;
-        }
-        let cancelled = false;
-        const timer = setTimeout(async () => {
-            try {
-                const res = await previewBilling({
-                    store_id: selectedStoreId,
-                    customer_id: selectedCustomer?.id || selectedCustomer?.backendId || null,
-                    same_state: totals.sameState !== false,
-                    discount_amount: totals.discountAmount || 0,
-                    coupon_code: discountApplied && couponCode.trim() ? couponCode.trim() : null,
-                    items: cart.map(item => ({
-                        product_id: Number(item.id),
-                        variant_id: item.variant_id || null,
-                        quantity: Number(item.qty) || 1,
-                        unit_price: Number(item.price) || 0,
-                        discount: Number(item.discountPerItem || 0) * (Number(item.qty) || 1),
-                    })),
-                });
-                if (!cancelled && res) {
-                    setBillingPreview(res);
-                }
-            } catch (_) {
-                if (!cancelled) setBillingPreview(null);
-            }
-        }, 350);
-        return () => {
-            cancelled = true;
-            clearTimeout(timer);
-        };
-    }, [
-        cart,
-        selectedStoreId,
-        selectedCustomer?.id,
-        selectedCustomer?.backendId,
-        totals.sameState,
-        totals.discountAmount,
-        discountApplied,
-        couponCode,
-        isOrderPanelOpen,
-    ]);
-
-    const summaryTotals = useMemo(() => {
-        if (billGstRate !== 'auto' || !billingPreview || loyaltyRedeemApplied || creditNoteData) {
-            return totals;
-        }
-        const numOr = (val, fallback) => {
-            const n = Number(val);
-            return val != null && Number.isFinite(n) ? n : fallback;
-        };
-        const srvSubtotal = numOr(billingPreview.subtotal ?? billingPreview.sub_total, totals.subtotal);
-        const srvDiscount = numOr(billingPreview.discount_amount ?? billingPreview.discount, totals.discountAmount);
-        const srvTaxable = numOr(billingPreview.taxable_amount ?? billingPreview.taxable_value ?? billingPreview.taxable, totals.taxable);
-        const srvCgst = numOr(billingPreview.cgst_amount ?? billingPreview.cgst, totals.cgstAmount);
-        const srvSgst = numOr(billingPreview.sgst_amount ?? billingPreview.sgst, totals.sgstAmount);
-        const srvIgst = numOr(billingPreview.igst_amount ?? billingPreview.igst, totals.igstAmount);
-        const srvGst = numOr(
-            billingPreview.total_gst ?? billingPreview.gst_amount ?? billingPreview.tax_amount ?? billingPreview.total_tax,
-            totals.totalGST
-        );
-        const srvGrand = numOr(
-            billingPreview.grand_total ?? billingPreview.total_amount ?? billingPreview.net_total ?? billingPreview.total,
-            totals.grandTotal
-        );
-        return {
-            ...totals,
-            subtotal: srvSubtotal,
-            discountAmount: srvDiscount,
-            taxable: srvTaxable,
-            cgstAmount: srvCgst,
-            sgstAmount: srvSgst,
-            igstAmount: srvIgst,
-            totalGST: srvGst,
-            grandTotal: srvGrand,
-            netPayable: Math.max(0, Math.round((srvGrand - (totals.creditNoteApplied || 0)) * 100) / 100),
-        };
-    }, [billGstRate, billingPreview, loyaltyRedeemApplied, creditNoteData, totals]);
+        if (isNaN(tendered) || tendered <= 0) return 0;
+        const targetDue = totals.netPayable != null ? totals.netPayable : totals.grandTotal;
+        return Math.max(0, Math.round((tendered - targetDue) * 100) / 100);
+    }, [cashTendered, totals.netPayable, totals.grandTotal]);
 
     // ── Dynamic UPI QR Code fetch handler ──────────────────────────────────
+    const activePayableAmount = totals.netPayable != null ? totals.netPayable : totals.grandTotal;
 
     const fetchUpiQr = useCallback(async () => {
         if (activePayableAmount <= 0) {
@@ -1640,12 +1077,12 @@ const Billing = () => {
         }
     };
 
-    // ── Customer Search, Link & Unlink ────────────────────────────────────
-    const runCustomerLookup = async (val, minLen) => {
-        const trimmed = String(val || '').trim();
-        if (trimmed.length >= minLen) {
+    // ── Customer Search & Lookup ──────────────────────────────────────────
+    const handleCustomerPhoneChange = async (val) => {
+        setCustomer(prev => ({ ...prev, phone: val }));
+        if (val.trim().length >= 4) {
             try {
-                const res = await searchCustomers(trimmed);
+                const res = await searchCustomers(val);
                 if (Array.isArray(res) && res.length > 0) {
                     setCustomerSuggestions(res);
                     setShowCustomerDropdown(true);
@@ -1663,16 +1100,6 @@ const Billing = () => {
         }
     };
 
-    const handleCustomerNameChange = (val) => {
-        setCustomer(prev => ({ ...prev, name: val }));
-        runCustomerLookup(val, 2);
-    };
-
-    const handleCustomerPhoneChange = (val) => {
-        setCustomer(prev => ({ ...prev, phone: val }));
-        runCustomerLookup(val, 4);
-    };
-
     const handleSelectCustomer = async (cust) => {
         setSelectedCustomer(cust);
         setCustomer({
@@ -1687,7 +1114,7 @@ const Billing = () => {
         const custId = cust.id || cust.backendId;
         if (custId) {
             try {
-                await setCartCustomer({ customer_id: custId, store_id: selectedStoreId });
+                await setCartCustomer({ customer_id: custId });
             } catch (_) { }
             setLoyaltyLoading(true);
             try {
@@ -1702,52 +1129,6 @@ const Billing = () => {
         } else {
             setCustomerLoyaltyPoints(Number(cust.loyalty_points || cust.loyaltyPoints || 0));
         }
-    };
-
-    const handleLinkCustomer = async () => {
-        const cleanName = customer.name.trim();
-        const cleanPhone = String(customer.phone || '').trim().replace(/\D/g, '');
-        if (!cleanName || cleanPhone.length < 10 || customerLinkLoading) return;
-        setCustomerLinkLoading(true);
-        setApiError('');
-        try {
-            const matches = await searchCustomers(cleanPhone);
-            const exact = Array.isArray(matches)
-                ? matches.find(c => String(c.phone || c.mobile || '').replace(/\D/g, '') === cleanPhone) || matches[0]
-                : null;
-            if (exact && (exact.id || exact.backendId)) {
-                await handleSelectCustomer(exact);
-                return;
-            }
-            const newCust = await quickCreateCustomer({
-                name: cleanName,
-                phone: cleanPhone,
-                gstin: customer.gstin?.trim() || null,
-            });
-            if (newCust && (newCust.id || newCust.backendId)) {
-                await handleSelectCustomer(newCust);
-            }
-        } catch (err) {
-            setApiError(err?.message || 'Unable to link customer to cart');
-        } finally {
-            setCustomerLinkLoading(false);
-        }
-    };
-
-    const handleRemoveCustomer = async () => {
-        setCustomerLinkLoading(true);
-        setApiError('');
-        try {
-            await removeCartCustomer(selectedStoreId);
-        } catch (_) { }
-        setSelectedCustomer(null);
-        setCustomer({ name: '', phone: '', gstin: '' });
-        setCustomerSuggestions([]);
-        setShowCustomerDropdown(false);
-        setCustomerLoyaltyPoints(0);
-        setLoyaltyRedeemApplied(false);
-        setLoyaltyPointsRedeemed(0);
-        setCustomerLinkLoading(false);
     };
 
     const handleToggleLoyaltyRedeem = () => {
@@ -1771,16 +1152,7 @@ const Billing = () => {
         setCreditNoteError('');
         try {
             const res = await validateCreditNote(creditNoteInput.trim(), totals.grandTotal);
-            const isValid = res && (
-                res.valid === true
-                || res.is_valid === true
-                || (
-                    res.valid !== false
-                    && res.is_valid !== false
-                    && Number(res.applicable_amount ?? res.available_balance ?? res.refund_amount ?? 0) > 0
-                )
-            );
-            if (isValid) {
+            if (res && res.valid) {
                 setCreditNoteData(res);
                 setCreditNoteError('');
             } else {
@@ -1793,61 +1165,13 @@ const Billing = () => {
         }
     };
 
-    const handleCompleteSalePreview = async () => {
-        if (cart.length === 0 || saleLoading || previewLoading) return;
-        setPreviewLoading(true);
-        setApiError('');
-
-        const activeBillingStoreId = Number(selectedStoreId) || getActiveStoreId();
-
-        // 1. Validate cart stock first
-        const stockResult = await runValidateCartStock(activeBillingStoreId);
-        if (stockResult.valid === false) {
-            setApiError(stockResult.message);
-            setPreviewLoading(false);
-            return;
-        }
-
-        // 2. Fetch live bill preview via POST /api/v1/billing/preview before generating invoice
-        try {
-            const previewRes = await previewBilling({
-                store_id: activeBillingStoreId,
-                customer_id: selectedCustomer?.id || selectedCustomer?.backendId || null,
-                same_state: totals.sameState !== false,
-                discount_amount: totals.discountAmount || 0,
-                coupon_code: discountApplied && couponCode.trim() ? couponCode.trim() : null,
-                items: cart.map(item => ({
-                    product_id: Number(item.id),
-                    variant_id: item.variant_id || null,
-                    quantity: Number(item.qty) || 1,
-                    unit_price: Number(item.price) || 0,
-                    discount: Number(item.discountPerItem || 0) * (Number(item.qty) || 1),
-                })),
-            });
-            if (previewRes) {
-                setBillingPreview(previewRes);
-            }
-        } catch (err) {
-            const status = err?.status ?? err?.response?.status;
-            if (status && status !== 404 && status !== 405 && status !== 501) {
-                setApiError(err?.message || 'Unable to generate billing preview');
-                setPreviewLoading(false);
-                return;
-            }
-        } finally {
-            setPreviewLoading(false);
-        }
-
-        setShowInvoicePreviewModal(true);
-    };
-
     const handleFinishSale = async () => {
         if (cart.length === 0 || saleLoading) return;
         setSaleLoading(true);
         setApiError('');
 
-        const finalGrandTotal = summaryTotals.grandTotal;
-        const targetPayable = summaryTotals.netPayable != null ? summaryTotals.netPayable : finalGrandTotal;
+        const finalGrandTotal = totals.grandTotal;
+        const targetPayable = totals.netPayable != null ? totals.netPayable : finalGrandTotal;
         const tenderVal = paymentMode === 'Cash' && cashTendered ? Number(cashTendered) : targetPayable;
         const changeVal = paymentMode === 'Cash' ? Math.max(0, tenderVal - targetPayable) : 0;
 
@@ -1908,9 +1232,8 @@ const Billing = () => {
         let remainingExtraDiscount = extraBillDiscount;
 
         // Prepare live backend InvoiceCreate payload
-        const activeBillingStoreId = Number(selectedStoreId) || getActiveStoreId();
         const invoicePayload = {
-            store_id: activeBillingStoreId,
+            store_id: getActiveStoreId(),
             customer_id: activeCustomerId,
             same_state: totals.sameState !== false,
             items: cart.map((item, idx) => {
@@ -1935,13 +1258,19 @@ const Billing = () => {
             payments: paymentSplits,
         };
 
-        // Pre-validate stock availability via GET /api/v1/billing/cart/validate-stock
-        const stockResult = await runValidateCartStock(activeBillingStoreId);
-        if (stockResult.valid === false) {
-            setApiError(stockResult.message);
-            setSaleLoading(false);
-            return;
-        }
+        // Pre-validate stock availability via Swagger stock validator
+        try {
+            const stockCheck = await validateCartStock();
+            if (stockCheck && (stockCheck.has_insufficient_stock || stockCheck.valid === false)) {
+                const shortages = stockCheck.items?.filter(i => !i.in_stock || (i.available_stock != null && i.available_stock < i.quantity)) || [];
+                if (shortages.length > 0) {
+                    const desc = shortages.map(s => s.product_name || `Product #${s.product_id}`).join(', ');
+                    setApiError(`Insufficient stock in Store for: ${desc}. Please adjust quantities.`);
+                    setSaleLoading(false);
+                    return;
+                }
+            }
+        } catch (_) { }
 
         let serverRes = null;
         try {
@@ -2136,7 +1465,6 @@ const Billing = () => {
         }
 
         setSaleLoading(false);
-        setShowInvoicePreviewModal(false);
         setShowPreview(true);
         // Refresh backend inventory quantities after completing checkout
         clearInventoryCache();
@@ -2159,18 +1487,15 @@ const Billing = () => {
     const handleReset = async () => {
         setApiError('');
         try {
-            await clearCart(selectedStoreId);
+            await clearCart();
         } catch (_) { }
         try {
-            await removeCartCustomer(selectedStoreId);
+            await removeCartCustomer();
         } catch (_) { }
         setCart([]);
         setServerCart(null);
         setOfflineMode(false);
-        setStockValidation({ status: 'idle', message: '', shortages: [] });
         setCustomer({ name: '', phone: '', gstin: '' });
-        setBillingPreview(null);
-        setShowInvoicePreviewModal(false);
         setSelectedCustomer(null);
         setCustomerLoyaltyPoints(0);
         setLoyaltyRedeemApplied(false);
@@ -2299,11 +1624,10 @@ const Billing = () => {
         setDiscountLoading(true);
         setApiError('');
         try {
-            const isCouponTab = activePromoTab === 'coupon';
             const payload = {
-                discount_type: isCouponTab ? 'coupon' : (discType === 'percentage' ? 'percentage' : 'fixed'),
+                discount_type: activePromoTab === 'coupon' ? 'coupon' : (discType === 'percentage' ? 'percentage' : 'fixed'),
                 value: Number(discVal) || 0,
-                coupon_code: isCouponTab ? (trimmedCoupon || null) : null,
+                coupon_code: trimmedCoupon || null,
             };
             const response = await applyDiscount(payload);
             if (response) {
@@ -2376,13 +1700,12 @@ const Billing = () => {
             )}
 
             {/* ── LEFT: Product Catalog ── */}
-            <div className={`pos-left${!isOrderPanelOpen && cart.length > 0 ? ' pos-left--has-mobile-bar' : ''}`}>
+            <div className="pos-left">
 
                 {/* Top bar */}
                 <div className="pos-left-header">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                         <div
-                            className="pos-header-icon-box"
                             style={{
                                 width: 40,
                                 height: 40,
@@ -2399,10 +1722,9 @@ const Billing = () => {
                         >
                             <BsReceiptCutoff />
                         </div>
-                        <div style={{ minWidth: 0 }}>
+                        <div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                                 <h1
-                                    className="pos-page-title"
                                     style={{
                                         fontSize: 22,
                                         fontWeight: 800,
@@ -2416,7 +1738,6 @@ const Billing = () => {
                                 </h1>
                             </div>
                             <div
-                                className="pos-page-subtitle"
                                 style={{
                                     fontSize: 13,
                                     color: '#64748b',
@@ -2425,7 +1746,6 @@ const Billing = () => {
                                     display: 'flex',
                                     alignItems: 'center',
                                     gap: 6,
-                                    flexWrap: 'wrap',
                                 }}
                             >
                                 <span className="pos-status-dot" style={{ display: 'inline-block' }} />
@@ -2434,52 +1754,37 @@ const Billing = () => {
                         </div>
                     </div>
                     <div className="pos-search-row" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                        <PosFilterDropdown
-                            id="pos-store-dropdown"
-                            ariaLabel="Select store for billing"
-                            value={selectedStoreId}
-                            label={stores.length > 0
-                                ? selectedStoreName
-                                : (storesLoading ? 'Loading stores…' : `Store #${selectedStoreId}`)}
-                            options={stores.length > 0
-                                ? stores.map(store => ({ value: store.id, label: store.name }))
-                                : [{ value: selectedStoreId, label: storesLoading ? 'Loading stores…' : `Store #${selectedStoreId}` }]}
-                            isOpen={openToolbarDropdown === 'store'}
-                            onToggle={() => setOpenToolbarDropdown(prev => prev === 'store' ? null : 'store')}
-                            onSelect={(val) => {
-                                handleStoreChange(val);
-                                setOpenToolbarDropdown(null);
-                            }}
-                            disabled={storesLoading && stores.length === 0}
-                            icon={<BsShop size={14} color="#4f46e5" style={{ flexShrink: 0 }} />}
-                            minWidth={145}
-                            maxWidth={210}
-                        />
-                        <PosFilterDropdown
+                        <select
                             id="pos-category-dropdown"
-                            ariaLabel="Filter products by category"
+                            aria-label="Filter products by category"
                             value={selectedCategory}
-                            label={dynamicCategories.find(c => String(c.id) === String(selectedCategory))?.name || 'All Categories'}
-                            options={dynamicCategories.map(cat => ({ value: cat.id, label: cat.name }))}
-                            isOpen={openToolbarDropdown === 'category'}
-                            onToggle={() => setOpenToolbarDropdown(prev => prev === 'category' ? null : 'category')}
-                            onSelect={(val) => {
-                                setSelectedCategory(val);
-                                setOpenToolbarDropdown(null);
+                            onChange={(e) => setSelectedCategory(e.target.value)}
+                            style={{
+                                height: 40,
+                                minWidth: 165,
+                                padding: '0 12px',
+                                borderRadius: 10,
+                                border: '1.5px solid #cbd5e1',
+                                background: '#ffffff',
+                                color: '#0f172a',
+                                fontSize: 13,
+                                fontWeight: 600,
+                                fontFamily: 'inherit',
+                                cursor: 'pointer',
+                                outline: 'none',
+                                flexShrink: 0,
+                                boxSizing: 'border-box',
                             }}
-                            minWidth={145}
-                            maxWidth={210}
-                            alignRight
-                        />
+                        >
+                            {dynamicCategories.map(cat => (
+                                <option key={cat.id} value={cat.id}>
+                                    {cat.name}
+                                </option>
+                            ))}
+                        </select>
                         <button
                             type="button"
-                            className="pos-toolbar-action-btn"
-                            onClick={() => {
-                                setHeldModalError('');
-                                setSelectedHeldCart(null);
-                                setShowHeldModal(true);
-                                loadHeldCarts();
-                            }}
+                            onClick={() => setShowHeldModal(true)}
                             style={{
                                 display: 'flex',
                                 alignItems: 'center',
@@ -2550,41 +1855,26 @@ const Billing = () => {
                             {searchQuery && (
                                 <button
                                     type="button"
-                                    className="pos-search-clear-btn"
                                     onClick={() => setSearchQuery('')}
+                                    style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#94a3b8', display: 'flex', padding: 0 }}
                                     title="Clear search"
-                                    aria-label="Clear product search"
                                 >
                                     <BsX size={15} />
                                 </button>
                             )}
                         </div>
-                        <button
-                            type="button"
-                            id="pos-scan-barcode-btn"
-                            className="pos-toolbar-action-btn"
-                            onClick={() => setShowBarcodeModal(true)}
-                            style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 6,
-                                height: 40,
-                                padding: '0 14px',
-                                background: '#eef2ff',
-                                border: '1px solid #c7d2fe',
-                                color: '#4338ca',
-                                borderRadius: 10,
-                                fontSize: 13,
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                                whiteSpace: 'nowrap',
-                                boxSizing: 'border-box',
-                            }}
-                            title="Open Barcode Scanner & Product Barcodes"
-                        >
-                            <BsUpcScan size={14} />
-                            <span>Scan Barcode</span>
-                        </button>
+                        <div className="pos-search-wrap pos-scanner-wrap">
+                            <BsUpcScan className="pos-search-icon" size={13} />
+                            <input
+                                ref={scanInputRef}
+                                type="text"
+                                className="pos-search-input"
+                                placeholder="Scan barcode"
+                                value={scannerValue}
+                                onChange={handleScanner}
+                                onKeyDown={e => e.key === 'Enter' && handleScanSubmit()}
+                            />
+                        </div>
                     </div>
 
                     {/* Scan Barcode Section feedback */}
@@ -2692,6 +1982,7 @@ const Billing = () => {
                                         className="pos-product-image"
                                         style={{
                                             width: '100%',
+                                            height: 86,
                                             borderRadius: 10,
                                             overflow: 'hidden',
                                             background: '#f8fafc',
@@ -2784,32 +2075,6 @@ const Billing = () => {
                                         )}
                                     </div>
                                     <div className="pos-product-actions-row">
-                                        <span
-                                            className="pos-product-stock-pill"
-                                            style={{
-                                                display: 'inline-flex',
-                                                alignItems: 'center',
-                                                gap: 4,
-                                                fontSize: 9.5,
-                                                fontWeight: 700,
-                                                color: isOutOfStock ? '#ef4444' : '#059669',
-                                                background: isOutOfStock ? '#fef2f2' : '#ecfdf5',
-                                                border: `1px solid ${isOutOfStock ? '#fecaca' : '#a7f3d0'}`,
-                                                borderRadius: 6,
-                                                padding: '2px 5px',
-                                                whiteSpace: 'nowrap',
-                                                flexShrink: 1,
-                                            }}
-                                        >
-                                            <span style={{
-                                                width: 5,
-                                                height: 5,
-                                                borderRadius: '50%',
-                                                background: isOutOfStock ? '#ef4444' : '#10b981',
-                                                display: 'inline-block',
-                                            }} />
-                                            {isOutOfStock ? 'Out of Stock' : `${availableStock} In Stock`}
-                                        </span>
                                         <div
                                             className="pos-card-qty-ctrl"
                                             onClick={(e) => e.stopPropagation()}
@@ -2871,52 +2136,9 @@ const Billing = () => {
                             );
                         }))}
                 </div>
-
-                {/* Sticky Mobile/Tablet Cart Summary Bar */}
-                {!isOrderPanelOpen && cart.length > 0 && (
-                    <div className="pos-mobile-cart-bar">
-                        <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: 11, color: '#cbd5e1', fontWeight: 600 }}>
-                                {cart.length} {cart.length === 1 ? 'item' : 'items'} • {totalUnits} {totalUnits === 1 ? 'unit' : 'units'}
-                            </div>
-                            <div style={{ fontSize: 16, fontWeight: 800, color: '#ffffff', lineHeight: 1.2 }}>
-                                ₹{(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </div>
-                        </div>
-                        <button
-                            type="button"
-                            onClick={() => setIsOrderPanelOpen(true)}
-                            style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 6,
-                                padding: '9px 14px',
-                                borderRadius: 10,
-                                border: 'none',
-                                background: '#4f46e5',
-                                color: '#ffffff',
-                                fontSize: 13,
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                                flexShrink: 0,
-                                boxShadow: '0 4px 12px rgba(79, 70, 229, 0.35)',
-                            }}
-                        >
-                            <BsReceiptCutoff size={14} />
-                            <span>View Order</span>
-                        </button>
-                    </div>
-                )}
             </div>
 
             {/* ── RIGHT: Cart & Payment ── */}
-            {isOrderPanelOpen && (
-                <div
-                    className="pos-right-backdrop"
-                    onClick={() => setIsOrderPanelOpen(false)}
-                    aria-hidden="true"
-                />
-            )}
             {isOrderPanelOpen && (
                 <div className="pos-right">
 
@@ -2956,95 +2178,25 @@ const Billing = () => {
                                 </button>
                             </div>
                         </div>
-                    </div>
 
-                    {/* ── Scrollable middle body: Customer + Cart + Discounts + Breakdown + Payment ── */}
-                    <div className="pos-right-content custom-scrollbar">
-
-                        {/* Customer CRM Card */}
+                        {/* Customer Box */}
                         <div style={{
-                            background: '#ffffff',
+                            background: '#f8fafc',
                             border: '1px solid #e2e8f0',
-                            borderRadius: 12,
-                            padding: '12px 14px',
-                            position: 'relative',
-                            boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)',
+                            borderRadius: 10,
+                            padding: '10px 12px',
+                            marginTop: 4,
+                            position: 'relative'
                         }}>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 6 }}>
-                                <span style={{ fontSize: 11.5, fontWeight: 700, color: '#334155', display: 'flex', alignItems: 'center', gap: 6 }}>
-                                    <BsPersonFill size={13} color="#6366f1" /> Customer CRM
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                                <span style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'flex', alignItems: 'center', gap: 5 }}>
+                                    <BsPersonFill size={12} color="#6366f1" /> Customer CRM
                                 </span>
-                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowGstinField(prev => !prev)}
-                                        style={{
-                                            fontSize: 10,
-                                            fontWeight: 700,
-                                            color: (showGstinField || customer.gstin) ? '#4338ca' : '#64748b',
-                                            background: (showGstinField || customer.gstin) ? '#eef2ff' : '#f8fafc',
-                                            border: '1px solid #e2e8f0',
-                                            borderRadius: 999,
-                                            padding: '2px 8px',
-                                            cursor: 'pointer',
-                                        }}
-                                        title="Toggle optional B2B GSTIN field"
-                                    >
-                                        {(showGstinField || customer.gstin) ? 'GSTIN' : '+ B2B GSTIN'}
-                                    </button>
-                                    {selectedCustomer ? (
-                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                            <span style={{ fontSize: 10, color: '#059669', background: '#ecfdf5', padding: '2px 7px', borderRadius: 999, fontWeight: 700, border: '1px solid #a7f3d0' }}>
-                                                ✓ Linked #{selectedCustomer.id || selectedCustomer.backendId}
-                                            </span>
-                                            <button
-                                                type="button"
-                                                id="pos-unlink-customer-btn"
-                                                onClick={handleRemoveCustomer}
-                                                disabled={customerLinkLoading}
-                                                title="Unlink customer from cart (DELETE /api/v1/billing/cart/customer)"
-                                                aria-label="Unlink customer"
-                                                style={{
-                                                    display: 'inline-flex',
-                                                    alignItems: 'center',
-                                                    justifyContent: 'center',
-                                                    width: 18,
-                                                    height: 18,
-                                                    borderRadius: '50%',
-                                                    background: '#fef2f2',
-                                                    color: '#dc2626',
-                                                    border: '1px solid #fecaca',
-                                                    cursor: customerLinkLoading ? 'wait' : 'pointer',
-                                                    padding: 0,
-                                                }}
-                                            >
-                                                <BsX size={13} />
-                                            </button>
-                                        </div>
-                                    ) : (
-                                        customer.name.trim().length >= 2 && String(customer.phone || '').replace(/\D/g, '').length >= 10 && (
-                                            <button
-                                                type="button"
-                                                id="pos-link-customer-btn"
-                                                onClick={handleLinkCustomer}
-                                                disabled={customerLinkLoading}
-                                                title="Link customer to cart (POST /api/v1/billing/cart/customer)"
-                                                style={{
-                                                    fontSize: 10,
-                                                    fontWeight: 700,
-                                                    color: '#4338ca',
-                                                    background: '#eef2ff',
-                                                    border: '1px solid #c7d2fe',
-                                                    borderRadius: 999,
-                                                    padding: '2px 8px',
-                                                    cursor: customerLinkLoading ? 'wait' : 'pointer',
-                                                }}
-                                            >
-                                                {customerLinkLoading ? 'Linking…' : '+ Link'}
-                                            </button>
-                                        )
-                                    )}
-                                </div>
+                                {selectedCustomer && (
+                                    <span style={{ fontSize: 10, color: '#059669', background: '#ecfdf5', padding: '1px 6px', borderRadius: 10, fontWeight: 700, border: '1px solid #a7f3d0' }}>
+                                        ✓ Linked #{selectedCustomer.id || selectedCustomer.backendId}
+                                    </span>
+                                )}
                             </div>
 
                             <div className="pos-customer-row">
@@ -3055,7 +2207,7 @@ const Billing = () => {
                                         className="pos-cust-input"
                                         placeholder="Customer Name"
                                         value={customer.name}
-                                        onChange={e => handleCustomerNameChange(e.target.value)}
+                                        onChange={e => setCustomer({ ...customer, name: e.target.value })}
                                     />
                                 </div>
                                 <div className="pos-cust-field-wrap" title="Customer Phone Number">
@@ -3068,18 +2220,16 @@ const Billing = () => {
                                         onChange={e => handleCustomerPhoneChange(e.target.value)}
                                     />
                                 </div>
-                                {(showGstinField || Boolean(customer.gstin)) && (
-                                    <div className="pos-cust-field-wrap pos-cust-field-wrap--full" title="GSTIN (Optional)">
-                                        <BsHash size={12} className="pos-cust-icon" color="#94a3b8" />
-                                        <input
-                                            type="text"
-                                            className="pos-cust-input"
-                                            placeholder="GSTIN (Optional for B2B Invoice)"
-                                            value={customer.gstin || ''}
-                                            onChange={e => setCustomer({ ...customer, gstin: e.target.value })}
-                                        />
-                                    </div>
-                                )}
+                                <div className="pos-cust-field-wrap pos-cust-field-wrap--full" title="GSTIN (Optional)">
+                                    <BsHash size={12} className="pos-cust-icon" color="#94a3b8" />
+                                    <input
+                                        type="text"
+                                        className="pos-cust-input"
+                                        placeholder="GSTIN (Optional for B2B Invoice)"
+                                        value={customer.gstin || ''}
+                                        onChange={e => setCustomer({ ...customer, gstin: e.target.value })}
+                                    />
+                                </div>
 
                                 {/* Customer Live Suggestions Dropdown */}
                                 {showCustomerDropdown && customerSuggestions.length > 0 && (
@@ -3156,6 +2306,10 @@ const Billing = () => {
                                 </div>
                             )}
                         </div>
+                    </div>
+
+                    {/* ── Scrollable middle body: Cart + Discounts + Breakdown + Payment ── */}
+                    <div className="pos-right-content custom-scrollbar">
 
                         {/* ── Quantity Limit Warning Toast ── */}
                         {stockWarning && (
@@ -3205,74 +2359,29 @@ const Billing = () => {
                             </span>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                 {cart.length > 0 && (
-                                    <>
-                                        <button
-                                            type="button"
-                                            id="pos-validate-stock-btn"
-                                            onClick={() => runValidateCartStock(selectedStoreId)}
-                                            disabled={stockValidation.status === 'loading'}
-                                            style={{
-                                                background: stockValidation.status === 'valid' ? '#ecfdf5' : '#eef2ff',
-                                                border: `1px solid ${stockValidation.status === 'valid' ? '#a7f3d0' : '#c7d2fe'}`,
-                                                fontSize: 11,
-                                                color: stockValidation.status === 'valid' ? '#047857' : '#4338ca',
-                                                fontWeight: 700,
-                                                cursor: stockValidation.status === 'loading' ? 'wait' : 'pointer',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: 4,
-                                                padding: '3px 8px',
-                                                borderRadius: 5,
-                                                opacity: stockValidation.status === 'loading' ? 0.7 : 1,
-                                            }}
-                                            title="Validate cart stock via GET /api/v1/billing/cart/validate-stock"
-                                        >
-                                            <BsCheckCircleFill size={10} color={stockValidation.status === 'valid' ? '#059669' : '#4f46e5'} />
-                                            {stockValidation.status === 'loading' ? 'Checking…' : 'Validate Stock'}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={handleHoldBill}
-                                            style={{
-                                                background: '#fef3c7',
-                                                border: '1px solid #fde68a',
-                                                fontSize: 11,
-                                                color: '#92400e',
-                                                fontWeight: 700,
-                                                cursor: 'pointer',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: 4,
-                                                padding: '3px 8px',
-                                                borderRadius: 5
-                                            }}
-                                            title="Park / Hold this bill to attend next customer"
-                                        >
-                                            <BsPauseCircleFill size={11} color="#b45309" /> Hold Bill
-                                        </button>
-                                    </>
+                                    <button
+                                        type="button"
+                                        onClick={handleHoldBill}
+                                        style={{
+                                            background: '#fef3c7',
+                                            border: '1px solid #fde68a',
+                                            fontSize: 11,
+                                            color: '#92400e',
+                                            fontWeight: 700,
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 4,
+                                            padding: '3px 8px',
+                                            borderRadius: 5
+                                        }}
+                                        title="Park / Hold this bill to attend next customer"
+                                    >
+                                        <BsPauseCircleFill size={11} color="#b45309" /> Hold Bill
+                                    </button>
                                 )}
                             </div>
                         </div>
-
-                        {cart.length > 0 && stockValidation.status === 'invalid' && (
-                            <div style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                gap: 8,
-                                padding: '5px 10px',
-                                marginBottom: 8,
-                                borderRadius: 7,
-                                fontSize: 11,
-                                fontWeight: 600,
-                                background: '#fef2f2',
-                                color: '#991b1b',
-                                border: '1px solid #fecaca',
-                            }}>
-                                <span>{stockValidation.message}</span>
-                            </div>
-                        )}
 
                         {/* Cart items list */}
                         <div className="pos-cart-list custom-scrollbar">
@@ -3405,18 +2514,15 @@ const Billing = () => {
                                             </div>
 
                                             {/* Bottom Row: Unit Price + Quantity Stepper + Line Total */}
-                                            <div
-                                                className="pos-cart-item-footer"
-                                                style={{
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    justifyContent: 'space-between',
-                                                    paddingTop: 8,
-                                                    borderTop: '1px dashed #f1f5f9',
-                                                    width: '100%',
-                                                    boxSizing: 'border-box'
-                                                }}
-                                            >
+                                            <div style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'space-between',
+                                                paddingTop: 8,
+                                                borderTop: '1px dashed #f1f5f9',
+                                                width: '100%',
+                                                boxSizing: 'border-box'
+                                            }}>
                                                 {/* Unit Price & Discounts */}
                                                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
                                                     <span style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>
@@ -3505,12 +2611,11 @@ const Billing = () => {
 
                             {/* Discounts & Vouchers Card (Clean & Collapsible) */}
                             <div style={{
-                                background: '#ffffff',
+                                background: '#f8fafc',
                                 border: '1px solid #e2e8f0',
-                                borderRadius: 12,
-                                padding: '12px 14px',
-                                marginBottom: 0,
-                                boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)',
+                                borderRadius: 10,
+                                padding: '10px 12px',
+                                marginBottom: 10
                             }}>
                                 {/* Active Discount / Credit Note Badges */}
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -3645,30 +2750,8 @@ const Billing = () => {
                                                     placeholder={discountType === 'percentage' ? '% discount' : '₹ discount'}
                                                     value={billDiscount || ''}
                                                     onChange={e => setBillDiscount(Number(e.target.value))}
-                                                    onKeyDown={e => e.key === 'Enter' && handleApplyDiscount()}
-                                                    style={{ flex: 1, minWidth: 0 }}
+                                                    style={{ flex: 1 }}
                                                 />
-                                                <button
-                                                    type="button"
-                                                    id="pos-apply-discount-btn"
-                                                    onClick={handleApplyDiscount}
-                                                    disabled={discountLoading || !(Number(billDiscount) > 0)}
-                                                    style={{
-                                                        background: '#6366f1',
-                                                        color: '#fff',
-                                                        border: 'none',
-                                                        borderRadius: 6,
-                                                        padding: '4px 12px',
-                                                        fontSize: 11,
-                                                        fontWeight: 600,
-                                                        cursor: discountLoading || !(Number(billDiscount) > 0) ? 'not-allowed' : 'pointer',
-                                                        opacity: discountLoading || !(Number(billDiscount) > 0) ? 0.6 : 1,
-                                                        whiteSpace: 'nowrap',
-                                                    }}
-                                                    title="Apply discount via POST /api/v1/billing/cart/apply-discount"
-                                                >
-                                                    {discountLoading ? '…' : 'Apply'}
-                                                </button>
                                             </div>
                                         )}
 
@@ -3742,116 +2825,95 @@ const Billing = () => {
                             <div className="pos-summary">
                                 <div className="pos-summary-row">
                                     <span>Subtotal</span>
-                                    <span>₹{summaryTotals.subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                    <span>₹{totals.subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                 </div>
-                                {summaryTotals.discountAmount > 0 && (
+                                {totals.discountAmount > 0 && (
                                     <div className="pos-summary-row pos-summary-row--discount">
                                         <span>Discount</span>
-                                        <span>−₹{summaryTotals.discountAmount.toFixed(2)}</span>
+                                        <span>−₹{totals.discountAmount.toFixed(2)}</span>
                                     </div>
                                 )}
-                                {summaryTotals.loyaltyDiscount > 0 && (
+                                {totals.loyaltyDiscount > 0 && (
                                     <div className="pos-summary-row pos-summary-row--discount" style={{ color: '#d97706', fontWeight: 600 }}>
                                         <span>🪙 Loyalty Discount ({loyaltyPointsRedeemed} pts)</span>
-                                        <span>−₹{summaryTotals.loyaltyDiscount.toFixed(2)}</span>
+                                        <span>−₹{totals.loyaltyDiscount.toFixed(2)}</span>
                                     </div>
                                 )}
                                 <div className="pos-summary-row">
                                     <span>Taxable Value</span>
-                                    <span>₹{summaryTotals.taxable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                    <span>₹{totals.taxable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                 </div>
                                 <div className="pos-summary-row" style={{ alignItems: 'center' }}>
-                                    <span>GST ({billGstRate === 'auto' ? `Item-wise (${summaryTotals.gstRate}%)` : `${summaryTotals.gstRate}%`})</span>
-                                    <span>₹{summaryTotals.totalGST.toFixed(2)}</span>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                        <span>GST ({billGstRate === 'auto' ? `Item-wise (${totals.gstRate}%)` : `${totals.gstRate}%`})</span>
+                                        <div style={{ display: 'inline-flex', gap: 3, background: '#f1f5f9', padding: '2px 4px', borderRadius: 6 }}>
+                                            {['auto', 0, 5, 12, 18, 28].map(r => (
+                                                <button
+                                                    key={r}
+                                                    type="button"
+                                                    onClick={() => setBillGstRate(r)}
+                                                    style={{
+                                                        border: 'none',
+                                                        background: billGstRate === r ? '#4f46e5' : 'transparent',
+                                                        color: billGstRate === r ? '#fff' : '#64748b',
+                                                        borderRadius: 4,
+                                                        padding: '1px 5px',
+                                                        fontSize: 10,
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                        transition: 'all .15s',
+                                                    }}
+                                                    title={r === 'auto' ? 'Statutory Item-wise GST (HSN)' : `Override Bill GST to ${r}%`}
+                                                >
+                                                    {r === 'auto' ? 'Item-wise' : `${r}%`}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <span>₹{totals.totalGST.toFixed(2)}</span>
                                 </div>
-                                <div style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 4,
-                                    flexWrap: 'wrap',
-                                    background: '#f8fafc',
-                                    border: '1px solid #e2e8f0',
-                                    padding: '4px 6px',
-                                    borderRadius: 8,
-                                    marginTop: 2,
-                                    marginBottom: 6,
-                                }}>
-                                    {['auto', 0, 5, 12, 18, 28].map(r => (
-                                        <button
-                                            key={r}
-                                            type="button"
-                                            onClick={() => setBillGstRate(r)}
-                                            style={{
-                                                border: 'none',
-                                                background: billGstRate === r ? '#4f46e5' : 'transparent',
-                                                color: billGstRate === r ? '#fff' : '#64748b',
-                                                borderRadius: 5,
-                                                padding: '2px 7px',
-                                                fontSize: 10.5,
-                                                fontWeight: 700,
-                                                cursor: 'pointer',
-                                                transition: 'all .15s',
-                                            }}
-                                            title={r === 'auto' ? 'Statutory Item-wise GST (HSN)' : `Override Bill GST to ${r}%`}
-                                        >
-                                            {r === 'auto' ? 'Item-wise' : `${r}%`}
-                                        </button>
-                                    ))}
-                                </div>
-                                {summaryTotals.totalGST > 0 && (
-                                    <div style={{ fontSize: '11px', color: '#64748b', display: 'flex', justifyContent: 'space-between', paddingLeft: 4, paddingRight: 4, marginBottom: 6 }}>
-                                        <span>CGST: ₹{summaryTotals.cgstAmount?.toFixed(2)} | SGST: ₹{summaryTotals.sgstAmount?.toFixed(2)}</span>
-                                        {summaryTotals.igstAmount > 0 && <span>IGST: ₹{summaryTotals.igstAmount.toFixed(2)}</span>}
+                                {totals.totalGST > 0 && (
+                                    <div style={{ fontSize: '11px', color: '#64748b', display: 'flex', justifyContent: 'space-between', paddingLeft: 8, paddingRight: 4, marginBottom: 6 }}>
+                                        <span>CGST: ₹{totals.cgstAmount?.toFixed(2)} | SGST: ₹{totals.sgstAmount?.toFixed(2)}</span>
+                                        {totals.igstAmount > 0 && <span>IGST: ₹{totals.igstAmount.toFixed(2)}</span>}
                                     </div>
                                 )}
-                                {summaryTotals.creditNoteApplied > 0 && (
+                                {totals.creditNoteApplied > 0 && (
                                     <div className="pos-summary-row" style={{ color: '#059669', fontWeight: 600 }}>
                                         <span>Credit Note Applied</span>
-                                        <span>−₹{summaryTotals.creditNoteApplied.toFixed(2)}</span>
+                                        <span>−₹{totals.creditNoteApplied.toFixed(2)}</span>
                                     </div>
                                 )}
                                 <div className="pos-summary-divider" />
                                 <div className="pos-summary-total">
-                                    <span>{summaryTotals.creditNoteApplied > 0 ? 'Net Payable' : 'Grand Total'}</span>
-                                    <span className="pos-grand-amount">₹{(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                    <span>{totals.creditNoteApplied > 0 ? 'Net Payable' : 'Grand Total'}</span>
+                                    <span className="pos-grand-amount">₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                 </div>
                             </div>
 
-                            {/* Payment Method Card */}
-                            <div style={{
-                                background: '#ffffff',
-                                border: '1px solid #e2e8f0',
-                                borderRadius: 12,
-                                padding: '12px 14px',
-                                boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)',
-                            }}>
-                                <div style={{ fontSize: 11.5, fontWeight: 700, color: '#334155', marginBottom: 8 }}>
-                                    Payment Method
-                                </div>
+                            {/* Payment mode */}
+                            <div className="pos-payment-modes">
+                                {PAYMENT_MODES.map(m => (
+                                    <button
+                                        key={m.id}
+                                        onClick={() => setPaymentMode(m.id)}
+                                        className={`pos-pay-btn${paymentMode === m.id ? ' pos-pay-btn--active' : ''}`}
+                                    >
+                                        {m.icon}
+                                        {m.label}
+                                    </button>
+                                ))}
+                            </div>
 
-                                {/* Payment mode */}
-                                <div className="pos-payment-modes">
-                                    {PAYMENT_MODES.map(m => (
-                                        <button
-                                            key={m.id}
-                                            onClick={() => setPaymentMode(m.id)}
-                                            className={`pos-pay-btn${paymentMode === m.id ? ' pos-pay-btn--active' : ''}`}
-                                        >
-                                            {m.icon}
-                                            {m.label}
-                                        </button>
-                                    ))}
-                                </div>
-
-                                {/* Cash Tender & Change Due Section */}
-                                {paymentMode === 'Cash' && (
-                                    <div style={{
-                                        background: '#f8fafc',
-                                        border: '1px solid #e2e8f0',
-                                        borderRadius: 10,
-                                        padding: '10px 12px',
-                                        marginTop: 10,
-                                        marginBottom: 0,
+                            {/* Cash Tender & Change Due Section */}
+                            {paymentMode === 'Cash' && (
+                                <div style={{
+                                    background: '#f8fafc',
+                                    border: '1.5px solid #e2e8f0',
+                                    borderRadius: 10,
+                                    padding: '10px 12px',
+                                    marginTop: 8,
+                                    marginBottom: 8,
                                     display: 'flex',
                                     flexDirection: 'column',
                                     gap: 8,
@@ -3911,37 +2973,27 @@ const Billing = () => {
                                     </div>
 
                                     {/* Change Due Display */}
-                                    {Number(cashTendered) > 0 && (() => {
-                                        const isSufficient = (
-                                            tenderChangeResult &&
-                                            Number(tenderChangeResult.tendered_amount) === Number(cashTendered) &&
-                                            tenderChangeResult.sufficient_tender != null
-                                        )
-                                            ? Boolean(tenderChangeResult.sufficient_tender)
-                                            : Number(cashTendered) >= activePayableAmount;
-                                        const remainingBalance = Math.max(0, activePayableAmount - Number(cashTendered));
-                                        return (
-                                            <div style={{
-                                                display: 'flex',
-                                                justifyContent: 'space-between',
-                                                alignItems: 'center',
-                                                background: isSufficient ? '#ecfdf5' : '#fef2f2',
-                                                border: `1px solid ${isSufficient ? '#a7f3d0' : '#fecaca'}`,
-                                                borderRadius: 6,
-                                                padding: '5px 10px',
-                                                fontSize: 12,
-                                                fontWeight: 700,
-                                                color: isSufficient ? '#065f46' : '#991b1b',
-                                            }}>
-                                                <span>
-                                                    {isSufficient ? 'Change to Return:' : 'Remaining Balance:'}
-                                                </span>
-                                                <span style={{ fontSize: 13, fontWeight: 800 }}>
-                                                    ₹{isSufficient ? changeDue.toFixed(2) : remainingBalance.toFixed(2)}
-                                                </span>
-                                            </div>
-                                        );
-                                    })()}
+                                    {Number(cashTendered) > 0 && (
+                                        <div style={{
+                                            display: 'flex',
+                                            justifyContent: 'space-between',
+                                            alignItems: 'center',
+                                            background: changeDue >= 0 && Number(cashTendered) >= totals.grandTotal ? '#ecfdf5' : '#fef2f2',
+                                            border: `1px solid ${changeDue >= 0 && Number(cashTendered) >= totals.grandTotal ? '#a7f3d0' : '#fecaca'}`,
+                                            borderRadius: 6,
+                                            padding: '5px 10px',
+                                            fontSize: 12,
+                                            fontWeight: 700,
+                                            color: changeDue >= 0 && Number(cashTendered) >= totals.grandTotal ? '#065f46' : '#991b1b',
+                                        }}>
+                                            <span>
+                                                {Number(cashTendered) >= totals.grandTotal ? 'Change to Return:' : 'Remaining Balance:'}
+                                            </span>
+                                            <span style={{ fontSize: 13, fontWeight: 800 }}>
+                                                ₹{Number(cashTendered) >= totals.grandTotal ? changeDue.toFixed(2) : (totals.grandTotal - Number(cashTendered)).toFixed(2)}
+                                            </span>
+                                        </div>
+                                    )}
                                 </div>
                             )}
 
@@ -3949,11 +3001,11 @@ const Billing = () => {
                             {paymentMode === 'UPI' && (
                                 <div style={{
                                     background: '#f8fafc',
-                                    border: '1px solid #cbd5e1',
-                                    borderRadius: 10,
+                                    border: '1.5px solid #cbd5e1',
+                                    borderRadius: 12,
                                     padding: '12px',
-                                    marginTop: 10,
-                                    marginBottom: 0,
+                                    marginTop: 8,
+                                    marginBottom: 8,
                                     display: 'flex',
                                     flexDirection: 'column',
                                     alignItems: 'center',
@@ -4064,11 +3116,11 @@ const Billing = () => {
                             {paymentMode === 'Card' && (
                                 <div style={{
                                     background: '#f8fafc',
-                                    border: '1px solid #e2e8f0',
+                                    border: '1.5px solid #e2e8f0',
                                     borderRadius: 10,
                                     padding: '10px 12px',
-                                    marginTop: 10,
-                                    marginBottom: 0,
+                                    marginTop: 8,
+                                    marginBottom: 8,
                                     display: 'flex',
                                     flexDirection: 'column',
                                     gap: 8,
@@ -4153,7 +3205,6 @@ const Billing = () => {
                                     </span>
                                 </div>
                             )}
-                            </div>
 
                             {/* End pos-right-options and pos-right-content */}
                         </div>
@@ -4167,7 +3218,7 @@ const Billing = () => {
                                 <span className="pos-checkout-items-count">({cart.length} {cart.length === 1 ? 'item' : 'items'})</span>
                             </div>
                             <div className="pos-checkout-grand-total">
-                                ₹{(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                ₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </div>
                         </div>
 
@@ -4212,187 +3263,11 @@ const Billing = () => {
                             <button
                                 type="button"
                                 className="pos-btn-checkout"
-                                disabled={cart.length === 0 || saleLoading || previewLoading}
-                                onClick={handleCompleteSalePreview}
+                                disabled={cart.length === 0 || saleLoading}
+                                onClick={handleFinishSale}
                             >
                                 <BsCheckCircleFill size={16} />
-                                {previewLoading ? 'Loading Preview…' : (saleLoading ? 'Generating Invoice…' : 'Complete Sale')}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* ── Invoice Preview Modal (POST /api/v1/billing/preview → Confirm → Generate Invoice) ── */}
-            {showInvoicePreviewModal && (
-                <div className="ec-modal-overlay" onClick={() => !saleLoading && setShowInvoicePreviewModal(false)} style={{ zIndex: 1045 }}>
-                    <div
-                        className="pos-receipt-modal pos-invoice-preview-modal"
-                        onClick={e => e.stopPropagation()}
-                        style={{ maxWidth: 540, width: '100%', padding: 24, borderRadius: 16, overflowY: 'auto' }}
-                    >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, paddingBottom: 12, borderBottom: '1px solid #e2e8f0' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <div style={{ background: '#eef2ff', borderRadius: 8, padding: 8, display: 'flex' }}>
-                                    <BsReceiptCutoff size={18} color="#4f46e5" />
-                                </div>
-                                <div>
-                                    <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#0f172a' }}>
-                                        Invoice Preview
-                                    </h3>
-                                    <p style={{ margin: 0, fontSize: 11, color: '#64748b' }}>
-                                        Review bill breakdown before generating invoice
-                                    </p>
-                                </div>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => !saleLoading && setShowInvoicePreviewModal(false)}
-                                style={{ background: '#f1f5f9', border: 'none', borderRadius: 8, width: 32, height: 32, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                            >
-                                <BsX size={18} color="#64748b" />
-                            </button>
-                        </div>
-
-                        <div className="pos-invoice-meta-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '10px 12px', marginBottom: 14, fontSize: 12 }}>
-                            <div>
-                                <div style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>STORE</div>
-                                <div style={{ fontWeight: 700, color: '#0f172a' }}>{selectedStoreName}</div>
-                            </div>
-                            <div>
-                                <div style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>PAYMENT MODE</div>
-                                <div style={{ fontWeight: 700, color: '#4f46e5' }}>{paymentMode}</div>
-                            </div>
-                            <div>
-                                <div style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>CUSTOMER</div>
-                                <div style={{ fontWeight: 700, color: '#0f172a' }}>
-                                    {customer.name.trim() || selectedCustomer?.name || 'Walk-in Customer'}
-                                    {(customer.phone.trim() || selectedCustomer?.phone) && (
-                                        <span style={{ fontWeight: 500, color: '#64748b', marginLeft: 4 }}>
-                                            ({customer.phone.trim() || selectedCustomer?.phone})
-                                        </span>
-                                    )}
-                                </div>
-                            </div>
-                            <div>
-                                <div style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>TAX TYPE</div>
-                                <div style={{ fontWeight: 700, color: '#0f172a' }}>
-                                    {summaryTotals.isInterState ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)'}
-                                </div>
-                            </div>
-                        </div>
-
-                        <div style={{ maxHeight: 200, overflowY: 'auto', overflowX: 'auto', border: '1px solid #e2e8f0', borderRadius: 10, marginBottom: 14 }}>
-                            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-                                <thead>
-                                    <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#475569' }}>
-                                        <th style={{ padding: '8px 10px' }}>Item</th>
-                                        <th style={{ padding: '8px 10px', textAlign: 'center' }}>Qty</th>
-                                        <th style={{ padding: '8px 10px', textAlign: 'right' }}>Rate</th>
-                                        <th style={{ padding: '8px 10px', textAlign: 'right' }}>Amount</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {cart.map(item => {
-                                        const netRate = Number(item.price) - Number(item.discountPerItem || 0);
-                                        const lineAmt = netRate * Number(item.qty);
-                                        return (
-                                            <tr key={item.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                                <td style={{ padding: '8px 10px', fontWeight: 600, color: '#0f172a' }}>{item.name}</td>
-                                                <td style={{ padding: '8px 10px', textAlign: 'center', color: '#334155' }}>{item.qty}</td>
-                                                <td style={{ padding: '8px 10px', textAlign: 'right', color: '#334155' }}>₹{netRate.toFixed(2)}</td>
-                                                <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>₹{lineAmt.toFixed(2)}</td>
-                                            </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        </div>
-
-                        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '10px 12px', marginBottom: 14, fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#475569' }}>
-                                <span>Subtotal</span>
-                                <span>₹{summaryTotals.subtotal.toFixed(2)}</span>
-                            </div>
-                            {summaryTotals.discountAmount > 0 && (
-                                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#dc2626' }}>
-                                    <span>Discount</span>
-                                    <span>−₹{summaryTotals.discountAmount.toFixed(2)}</span>
-                                </div>
-                            )}
-                            {summaryTotals.loyaltyDiscount > 0 && (
-                                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#d97706' }}>
-                                    <span>Loyalty Discount</span>
-                                    <span>−₹{summaryTotals.loyaltyDiscount.toFixed(2)}</span>
-                                </div>
-                            )}
-                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#475569' }}>
-                                <span>Taxable Value</span>
-                                <span>₹{summaryTotals.taxable.toFixed(2)}</span>
-                            </div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#475569' }}>
-                                <span>GST ({summaryTotals.isInterState ? `IGST ₹${summaryTotals.igstAmount.toFixed(2)}` : `CGST ₹${summaryTotals.cgstAmount.toFixed(2)} + SGST ₹${summaryTotals.sgstAmount.toFixed(2)}`})</span>
-                                <span>₹{summaryTotals.totalGST.toFixed(2)}</span>
-                            </div>
-                            {summaryTotals.creditNoteApplied > 0 && (
-                                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#059669' }}>
-                                    <span>Credit Note Applied</span>
-                                    <span>−₹{summaryTotals.creditNoteApplied.toFixed(2)}</span>
-                                </div>
-                            )}
-                            <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: 6, marginTop: 4, borderTop: '1px solid #cbd5e1', fontSize: 15, fontWeight: 800, color: '#0f172a' }}>
-                                <span>Payable Total</span>
-                                <span style={{ color: '#4f46e5' }}>
-                                    ₹{(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                </span>
-                            </div>
-                        </div>
-
-                        {apiError && (
-                            <div style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d', borderRadius: 8, padding: '8px 10px', fontSize: 11.5, marginBottom: 12 }}>
-                                ⚠️ {apiError}
-                            </div>
-                        )}
-
-                        <div className="pos-invoice-preview-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                            <button
-                                type="button"
-                                onClick={() => setShowInvoicePreviewModal(false)}
-                                disabled={saleLoading}
-                                style={{
-                                    padding: '9px 16px',
-                                    borderRadius: 10,
-                                    border: '1px solid #cbd5e1',
-                                    background: '#fff',
-                                    color: '#334155',
-                                    fontSize: 13,
-                                    fontWeight: 600,
-                                    cursor: saleLoading ? 'not-allowed' : 'pointer',
-                                }}
-                            >
-                                Back to Edit
-                            </button>
-                            <button
-                                type="button"
-                                id="pos-generate-invoice-btn"
-                                onClick={handleFinishSale}
-                                disabled={saleLoading}
-                                style={{
-                                    padding: '9px 18px',
-                                    borderRadius: 10,
-                                    border: 'none',
-                                    background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
-                                    color: '#fff',
-                                    fontSize: 13,
-                                    fontWeight: 700,
-                                    cursor: saleLoading ? 'wait' : 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 6,
-                                }}
-                            >
-                                <BsCheckCircleFill size={14} />
-                                {saleLoading ? 'Generating Invoice…' : 'Generate Invoice'}
+                                {saleLoading ? 'Completing Sale…' : 'Complete Sale'}
                             </button>
                         </div>
                     </div>
@@ -4695,31 +3570,7 @@ const Billing = () => {
                             </button>
                         </div>
 
-                        <div className="pos-barcode-modal-body" style={{ padding: '20px' }}>
-                            {lastScanned && (
-                                <div style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    padding: '8px 12px',
-                                    borderRadius: 8,
-                                    fontSize: 12,
-                                    fontWeight: 600,
-                                    background: lastScanned.success ? '#ecfdf5' : '#fef2f2',
-                                    color: lastScanned.success ? '#065f46' : '#991b1b',
-                                    border: `1px solid ${lastScanned.success ? '#a7f3d0' : '#fecaca'}`,
-                                    marginBottom: 14,
-                                }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                        <BsUpcScan size={13} />
-                                        {lastScanned.success ? (
-                                            <span>Scanned: <strong>{lastScanned.barcode}</strong> — {lastScanned.name} added to cart!</span>
-                                        ) : (
-                                            <span>Barcode <strong>"{lastScanned.barcode}"</strong>: {lastScanned.error}</span>
-                                        )}
-                                    </div>
-                                </div>
-                            )}
+                        <div style={{ padding: '20px' }}>
                             {/* Manual scan input */}
                             <div style={{
                                 background: '#f8fafc', border: '1px solid #e2e8f0',
@@ -4728,11 +3579,11 @@ const Billing = () => {
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#475569', marginBottom: 8 }}>
                                     Quick Barcode Scanner
                                 </label>
-                                <div className="pos-barcode-scan-row" style={{ display: 'flex', gap: 8 }}>
+                                <div style={{ display: 'flex', gap: 8 }}>
                                     <div style={{
                                         flex: 1, display: 'flex', alignItems: 'center', gap: 8,
                                         background: '#fff', border: '1px solid #cbd5e1',
-                                        borderRadius: 8, padding: '0 12px', minWidth: 0,
+                                        borderRadius: 8, padding: '0 12px',
                                     }}>
                                         <BsUpcScan size={14} color="#64748b" />
                                         <input
@@ -4742,7 +3593,7 @@ const Billing = () => {
                                             onChange={e => setManualBarcodeInput(e.target.value)}
                                             onKeyDown={e => e.key === 'Enter' && handleScanSubmit(manualBarcodeInput)}
                                             style={{
-                                                flex: 1, minWidth: 0, border: 'none', background: 'transparent',
+                                                flex: 1, border: 'none', background: 'transparent',
                                                 fontSize: 13, padding: '10px 0', outline: 'none',
                                             }}
                                         />
@@ -4752,9 +3603,9 @@ const Billing = () => {
                                         onClick={() => handleScanSubmit(manualBarcodeInput)}
                                         style={{
                                             background: '#4f46e5', color: '#fff', border: 'none',
-                                            borderRadius: 8, padding: '10px 18px', fontWeight: 600,
+                                            borderRadius: 8, padding: '0 18px', fontWeight: 600,
                                             fontSize: 13, cursor: 'pointer', display: 'flex',
-                                            alignItems: 'center', justifyContent: 'center', gap: 6,
+                                            alignItems: 'center', gap: 6,
                                         }}
                                     >
                                         <BsCheckCircleFill size={13} /> Scan
@@ -4767,7 +3618,7 @@ const Billing = () => {
                                 <h4 style={{
                                     fontSize: 12, fontWeight: 700, color: '#64748b',
                                     textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 12,
-                                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6,
+                                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                                 }}>
                                     <span>Available Product Barcodes</span>
                                     <span style={{ fontSize: 11, color: '#94a3b8', textTransform: 'none' }}>
@@ -4775,7 +3626,7 @@ const Billing = () => {
                                     </span>
                                 </h4>
 
-                                <div className="pos-barcode-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 12 }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 12 }}>
                                     {products.map(p => (
                                         <div
                                             key={p.id}
@@ -4843,7 +3694,8 @@ const Billing = () => {
                                             <button
                                                 type="button"
                                                 onClick={() => {
-                                                    handleScanSubmit(p.barcode);
+                                                    addToCart(p);
+                                                    setLastScanned({ barcode: p.barcode, name: p.name, success: true });
                                                 }}
                                                 style={{
                                                     width: '100%',
@@ -5132,9 +3984,9 @@ const Billing = () => {
             {showHeldModal && (
                 <div className="ec-modal-overlay" onClick={() => setShowHeldModal(false)}>
                     <div
-                        className="pos-receipt-modal pos-invoice-preview-modal"
+                        className="pos-receipt-modal"
                         onClick={e => e.stopPropagation()}
-                        style={{ maxWidth: 540, width: '100%', padding: 24, borderRadius: 16, overflowY: 'auto' }}
+                        style={{ maxWidth: 540, width: '100%', padding: 24, borderRadius: 16 }}
                     >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -5152,21 +4004,6 @@ const Billing = () => {
                             </button>
                         </div>
 
-                        {heldModalError && (
-                            <div style={{
-                                padding: '8px 12px',
-                                marginBottom: 12,
-                                borderRadius: 8,
-                                background: '#fef2f2',
-                                border: '1px solid #fecaca',
-                                color: '#991b1b',
-                                fontSize: 12,
-                                fontWeight: 600,
-                            }}>
-                                {heldModalError}
-                            </div>
-                        )}
-
                         {heldLoading ? (
                             <div style={{ padding: '30px 0', textAlign: 'center', color: '#64748b' }}>
                                 Loading held bills…
@@ -5178,120 +4015,64 @@ const Billing = () => {
                                 <p style={{ margin: '4px 0 0', fontSize: 12 }}>Click "Hold Bill" in the cart to park a sale temporarily.</p>
                             </div>
                         ) : (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 400, overflowY: 'auto' }}>
-                                {heldCarts.map((h, idx) => {
-                                    const holdId = h.id ?? h.hold_id ?? idx + 1;
-                                    const isExpanded = selectedHeldCart && String(selectedHeldCart.id) === String(holdId);
-                                    const isDetailLoading = String(heldDetailLoadingId) === String(holdId);
-                                    const detailItems = isExpanded ? (selectedHeldCart?.items || h.items || []) : [];
-
-                                    return (
-                                        <div
-                                            key={holdId}
-                                            style={{
-                                                border: `1.5px solid ${isExpanded ? '#a5b4fc' : '#e2e8f0'}`,
-                                                borderRadius: 12,
-                                                padding: 14,
-                                                background: isExpanded ? '#f5f7ff' : '#f8fafc'
-                                            }}
-                                        >
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                                                <div>
-                                                    <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>
-                                                        {h.customer_name || 'Walk-in Customer'}
-                                                        {h.customer_phone && <span style={{ fontSize: 11, color: '#64748b', marginLeft: 6 }}>({h.customer_phone})</span>}
-                                                    </div>
-                                                    <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
-                                                        Hold #{holdId} • {h.items?.length || h.item_count || 1} items
-                                                        {h.total_amount != null && (
-                                                            <strong style={{ color: '#059669', marginLeft: 6 }}>
-                                                                ₹{Number(h.total_amount).toFixed(2)}
-                                                            </strong>
-                                                        )}
-                                                    </div>
-                                                    {h.notes && (
-                                                        <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }}>
-                                                            {h.notes}
-                                                        </div>
-                                                    )}
-                                                </div>
-
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleViewHeldBill(holdId)}
-                                                        disabled={isDetailLoading}
-                                                        style={{
-                                                            background: '#fff',
-                                                            color: '#4338ca',
-                                                            border: '1px solid #c7d2fe',
-                                                            borderRadius: 8,
-                                                            padding: '7px 10px',
-                                                            fontSize: 12,
-                                                            fontWeight: 700,
-                                                            cursor: isDetailLoading ? 'wait' : 'pointer',
-                                                        }}
-                                                        title="Fetch held cart details (GET /api/v1/billing/cart/held/{hold_id})"
-                                                    >
-                                                        {isDetailLoading ? 'Loading…' : (isExpanded ? 'Hide' : 'Details')}
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleRecallBill(holdId)}
-                                                        style={{
-                                                            background: '#4f46e5', color: '#fff', border: 'none',
-                                                            borderRadius: 8, padding: '7px 12px', fontSize: 12, fontWeight: 700,
-                                                            cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4
-                                                        }}
-                                                        title="Recall held cart to active billing"
-                                                    >
-                                                        <BsPlayCircleFill size={13} />
-                                                        Recall
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleCancelHeldBill(holdId)}
-                                                        style={{
-                                                            background: '#fff', color: '#ef4444', border: '1px solid #fecaca',
-                                                            borderRadius: 8, padding: '7px 10px', fontSize: 12, fontWeight: 700,
-                                                            cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4
-                                                        }}
-                                                        title="Cancel / Discard this held cart (DELETE /api/v1/billing/cart/held/{hold_id})"
-                                                    >
-                                                        <BsTrash size={13} />
-                                                        Cancel
-                                                    </button>
-                                                </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 380, overflowY: 'auto' }}>
+                                {heldCarts.map((h, idx) => (
+                                    <div
+                                        key={h.id || idx}
+                                        style={{
+                                            border: '1.5px solid #e2e8f0', borderRadius: 12, padding: 14,
+                                            display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12,
+                                            background: '#f8fafc'
+                                        }}
+                                    >
+                                        <div>
+                                            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>
+                                                {h.customer_name || 'Walk-in Customer'}
+                                                {h.customer_phone && <span style={{ fontSize: 11, color: '#64748b', marginLeft: 6 }}>({h.customer_phone})</span>}
                                             </div>
-
-                                            {isExpanded && (
-                                                <div style={{
-                                                    marginTop: 10,
-                                                    paddingTop: 10,
-                                                    borderTop: '1px dashed #cbd5e1',
-                                                    fontSize: 11.5,
-                                                }}>
-                                                    {detailItems.length === 0 ? (
-                                                        <div style={{ color: '#64748b' }}>No line items returned for Hold #{holdId}.</div>
-                                                    ) : (
-                                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                                            {detailItems.map((it, itemIdx) => (
-                                                                <div key={it.id || it.product_id || itemIdx} style={{ display: 'flex', justifyContent: 'space-between', color: '#334155' }}>
-                                                                    <span>
-                                                                        <strong>{it.product_name || it.name || `Product #${it.product_id}`}</strong> × {it.quantity ?? it.qty ?? 1}
-                                                                    </span>
-                                                                    <span style={{ fontWeight: 700 }}>
-                                                                        ₹{Number((it.line_total ?? it.total) ?? (Number(it.unit_price || 0) * Number(it.quantity || 1))).toFixed(2)}
-                                                                    </span>
-                                                                </div>
-                                                            ))}
-                                                        </div>
-                                                    )}
+                                            <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                                                Hold #{h.id || idx + 1} • {h.items?.length || h.item_count || 1} items
+                                                {h.total_amount != null && (
+                                                    <strong style={{ color: '#059669', marginLeft: 6 }}>
+                                                        ₹{Number(h.total_amount).toFixed(2)}
+                                                    </strong>
+                                                )}
+                                            </div>
+                                            {h.notes && (
+                                                <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }}>
+                                                    {h.notes}
                                                 </div>
                                             )}
                                         </div>
-                                    );
-                                })}
+
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleRecallBill(h.id)}
+                                                style={{
+                                                    background: '#4f46e5', color: '#fff', border: 'none',
+                                                    borderRadius: 8, padding: '7px 12px', fontSize: 12, fontWeight: 700,
+                                                    cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4
+                                                }}
+                                            >
+                                                <BsPlayCircleFill size={13} />
+                                                Recall
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleCancelHeldBill(h.id)}
+                                                style={{
+                                                    background: '#fff', color: '#ef4444', border: '1px solid #fecaca',
+                                                    borderRadius: 8, padding: '7px 10px', fontSize: 12, fontWeight: 700,
+                                                    cursor: 'pointer'
+                                                }}
+                                                title="Discard this held cart"
+                                            >
+                                                <BsTrash size={13} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))}
                             </div>
                         )}
                     </div>

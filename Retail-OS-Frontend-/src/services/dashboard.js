@@ -25,6 +25,32 @@ const resolveUrl = (endpoint) => {
 };
 
 /**
+ * Strips internal flags (`noCache`, `throwOnError`) and attaches cache-bypass headers on manual refresh.
+ */
+const buildRequestConfig = (config = {}, extra = {}) => {
+    const { noCache = false, throwOnError: _throwOnError, headers, params, ...rest } = config || {};
+    const mergedParams = extra.params !== undefined
+        ? { ...(params || {}), ...(extra.params || {}) }
+        : params;
+    const nextConfig = {
+        ...rest,
+        ...extra,
+    };
+    if (mergedParams !== undefined) {
+        nextConfig.params = mergedParams;
+    }
+    if (noCache || headers) {
+        nextConfig.headers = {
+            ...(headers || {}),
+            ...(noCache ? { "Cache-Control": "no-cache", Pragma: "no-cache" } : {}),
+        };
+    }
+    return nextConfig;
+};
+
+const isCanceledError = (err) => err?.name === "CanceledError" || err?.code === "ERR_CANCELED";
+
+/**
  * Fetch dashboard summary / KPI data.
  * Endpoint: GET /api/v1/dashboard
  * @param {number|string|null} storeId - Optional store ID filter
@@ -96,7 +122,7 @@ export const buildDateFilterParams = (period, year) => {
  * @param {number|string|null} year - Optional calendar year filter (e.g. current year or selected historical year)
  * @returns {Promise<Object>} DashboardResponse: { today_sales, monthly_sales, total_customers, total_revenue, low_stock_products, mode, stores_summary }
  */
-export const getDashboardSummary = async (period = "this_year", storeId = null, year = null) => {
+export const getDashboardSummary = async (period = "this_year", storeId = null, year = null, config = {}) => {
     const isYearNumber = typeof period === "string" && /^\d{4}$/.test(period.trim());
     const effectivePeriod = isYearNumber ? "this_year" : period;
     const effectiveYear = isYearNumber ? Number(period.trim()) : year;
@@ -109,18 +135,8 @@ export const getDashboardSummary = async (period = "this_year", storeId = null, 
     if (storeId !== null && storeId !== undefined && storeId !== "") {
         params.store_id = Number(storeId);
     }
-    const url = resolveUrl("/api/v1/dashboard");
-    const sortedParams = Object.keys(params)
-        .sort()
-        .reduce((acc, k) => {
-            acc[k] = params[k];
-            return acc;
-        }, {});
-    const cacheKey = `${url}?${JSON.stringify(sortedParams)}`;
-    return deduplicateGet(cacheKey, async () => {
-        const response = await apiClient.get(url, { params });
-        return response.data;
-    });
+    const response = await apiClient.get(resolveUrl("/api/v1/dashboard"), buildRequestConfig(config, { params }));
+    return response.data;
 };
 
 /**
@@ -131,7 +147,7 @@ export const getDashboardSummary = async (period = "this_year", storeId = null, 
  * @param {number|string|null} year - Optional calendar year filter (e.g. current year or selected historical year)
  * @returns {Promise<Object>} DashboardOverviewResponse: { period, overview: Array<{ month, sales }> }
  */
-export const getDashboardOverview = async (period = "this_year", storeId = null, year = null) => {
+export const getDashboardOverview = async (period = "this_year", storeId = null, year = null, config = {}) => {
     const isYearNumber = typeof period === "string" && /^\d{4}$/.test(period.trim());
     const effectivePeriod = isYearNumber ? "this_year" : period;
     const effectiveYear = isYearNumber ? Number(period.trim()) : year;
@@ -142,7 +158,7 @@ export const getDashboardOverview = async (period = "this_year", storeId = null,
     if (storeId !== null && storeId !== undefined && storeId !== "") {
         params.store_id = Number(storeId);
     }
-    const response = await apiClient.get(resolveUrl("/api/v1/dashboard/overview"), { params });
+    const response = await apiClient.get(resolveUrl("/api/v1/dashboard/overview"), buildRequestConfig(config, { params }));
     return response.data;
 };
 
@@ -154,7 +170,7 @@ export const getDashboardOverview = async (period = "this_year", storeId = null,
  * @param {number|string|null} year - Optional calendar year filter (e.g. current year or selected historical year)
  * @returns {Promise<Object>} RevenueVsCostResponse: { period, revenue, cost }
  */
-export const getRevenueVsCost = async (period = "this_year", storeId = null, year = null) => {
+export const getRevenueVsCost = async (period = "this_year", storeId = null, year = null, config = {}) => {
     const isYearNumber = typeof period === "string" && /^\d{4}$/.test(period.trim());
     const effectivePeriod = isYearNumber ? "this_year" : period;
     const effectiveYear = isYearNumber ? Number(period.trim()) : year;
@@ -165,7 +181,7 @@ export const getRevenueVsCost = async (period = "this_year", storeId = null, yea
     if (storeId !== null && storeId !== undefined && storeId !== "") {
         params.store_id = Number(storeId);
     }
-    const response = await apiClient.get(resolveUrl("/api/v1/dashboard/revenue-vs-cost"), { params });
+    const response = await apiClient.get(resolveUrl("/api/v1/dashboard/revenue-vs-cost"), buildRequestConfig(config, { params }));
     return response.data;
 };
 
@@ -178,7 +194,7 @@ export const getRevenueVsCost = async (period = "this_year", storeId = null, yea
  * @param {number|string|null} year - Optional calendar year filter
  * @returns {Promise<Object>} TopProductsResponse: { top_products: Array<{ product_name, quantity_sold, revenue }> }
  */
-export const getTopProducts = async (limit = 10, storeId = null, period = null, year = null) => {
+export const getTopProducts = async (limit = 10, storeId = null, period = null, year = null, config = {}) => {
     const params = {
         limit,
         ...buildDateFilterParams(period, year),
@@ -189,7 +205,7 @@ export const getTopProducts = async (limit = 10, storeId = null, period = null, 
     if (period) {
         params.period = period;
     }
-    const response = await apiClient.get(resolveUrl("/api/v1/dashboard/top-products"), { params });
+    const response = await apiClient.get(resolveUrl("/api/v1/dashboard/top-products"), buildRequestConfig(config, { params }));
     return response.data;
 };
 
@@ -198,28 +214,90 @@ export const getTopProducts = async (limit = 10, storeId = null, period = null, 
  * Endpoint: GET /api/v1/stores/
  * @returns {Promise<Array>} List of stores
  */
-/**
- * Fetch latest recent transactions and payment statuses.
- * Endpoint: GET /api/v1/dashboard/recent-transactions
- * @param {number} limit - Number of transactions (default 10)
- * @param {number|string|null} storeId - Optional store ID filter
- * @returns {Promise<Object>} RecentTransactionsResponse: { transactions: Array<{ order_id, order_number, amount, order_status, payment_status, created_at }> }
- */
-export const getRecentTransactions = async (limit = 10, storeId = null, period = null, year = null) => {
-    const params = {
-        limit,
-        ...buildDateFilterParams(period, year),
+const normalizeRecentTransactionsResponse = (rawData, fallbackPage = 1, fallbackPageSize = 10) => {
+    const data = rawData && typeof rawData === "object" ? rawData : {};
+    const transactions = Array.isArray(data.transactions) ? data.transactions : [];
+    const total = Number(data.total_records ?? data.total ?? transactions.length) || 0;
+    const pageSize = Number(data.page_size ?? fallbackPageSize) || 10;
+    const page = Number(data.page ?? fallbackPage) || 1;
+    const totalPages = Number(
+        data.total_pages ?? (total > 0 ? Math.ceil(total / pageSize) : 0)
+    );
+
+    return {
+        ...data,
+        transactions,
+        total,
+        total_records: total,
+        page,
+        page_size: pageSize,
+        total_pages: totalPages,
     };
-    if (storeId !== null && storeId !== undefined && storeId !== "") {
-        params.store_id = Number(storeId);
-    }
-    const response = await apiClient.get(resolveUrl("/api/v1/dashboard/recent-transactions"), { params });
-    return response.data;
 };
 
-export const getStores = async (params = {}) => {
+/**
+ * Fetch latest recent transactions and payment statuses with server-side pagination.
+ * Endpoint: GET /api/v1/dashboard/recent-transactions
+ * Supports both options object `{ page, page_size, store_id, start_date, end_date, period, year }`
+ * and legacy positional `(limit, storeId, period, year, config)`.
+ * @returns {Promise<Object>} RecentTransactionsResponse
+ */
+export const getRecentTransactions = async (
+    limitOrOptions = 10,
+    storeId = null,
+    period = null,
+    year = null,
+    config = {}
+) => {
+    const isOptionsObject =
+        typeof limitOrOptions === "object" &&
+        limitOrOptions !== null &&
+        !Array.isArray(limitOrOptions);
+
+    const opts = isOptionsObject
+        ? limitOrOptions
+        : {
+              limit: limitOrOptions,
+              store_id: storeId,
+              period,
+              year,
+          };
+    const requestConfig = isOptionsObject ? (storeId && typeof storeId === "object" ? storeId : {}) : config;
+
+    const page = Math.max(1, Number(opts.page) || 1);
+    const pageSize = Math.max(1, Math.min(Number(opts.page_size ?? opts.limit) || 10, 100));
+    const effectiveStoreId = opts.store_id ?? opts.storeId ?? null;
+
+    const params = {
+        page,
+        page_size: pageSize,
+        limit: pageSize,
+    };
+
+    if (opts.start_date) params.start_date = opts.start_date;
+    if (opts.end_date) params.end_date = opts.end_date;
+
+    if (!opts.start_date && !opts.end_date && (opts.period || opts.year)) {
+        Object.assign(params, buildDateFilterParams(opts.period ?? null, opts.year ?? null));
+    }
+
+    if (effectiveStoreId !== null && effectiveStoreId !== undefined && effectiveStoreId !== "") {
+        params.store_id = Number(effectiveStoreId);
+    }
+
+    const response = await apiClient.get(
+        resolveUrl("/api/v1/dashboard/recent-transactions"),
+        buildRequestConfig(requestConfig, { params })
+    );
+    return normalizeRecentTransactionsResponse(response.data, page, pageSize);
+};
+
+export const getStores = async (params = {}, config = {}) => {
     const queryParams = { include_inactive: true, ...(params || {}) };
-    const response = await apiClient.get(resolveUrl("/api/v1/stores/"), { params: queryParams });
+    const response = await apiClient.get(
+        resolveUrl("/api/v1/stores/"),
+        buildRequestConfig(config, { params: queryParams })
+    );
     return Array.isArray(response.data) ? response.data : (response.data?.items || []);
 };
 
@@ -229,9 +307,40 @@ export const getStores = async (params = {}) => {
  * @param {number|string} storeId
  * @returns {Promise<Object>} StoreSummaryResponse
  */
-export const getStoreSummary = async (storeId) => {
-    const response = await apiClient.get(resolveUrl(`/api/v1/stores/${storeId}/summary`));
+export const getStoreSummary = async (storeId, config = {}) => {
+    const response = await apiClient.get(
+        resolveUrl(`/api/v1/stores/${storeId}/summary`),
+        buildRequestConfig(config)
+    );
     return response.data;
+};
+
+/**
+ * Shared GET helper for auxiliary Dashboard endpoints: supports AbortSignal, noCache, and opt-in error throwing.
+ */
+const fetchOptionalGet = async (endpoint, { config = {}, params, fallback = null, warnLabel = endpoint, transform } = {}) => {
+    try {
+        const extra = params !== undefined ? { params } : {};
+        const response = await apiClient.get(resolveUrl(endpoint), buildRequestConfig(config, extra));
+        return transform ? transform(response.data) : response.data;
+    } catch (err) {
+        if (isCanceledError(err) || config?.throwOnError) throw err;
+        console.warn(`${warnLabel}:`, err?.message || err);
+        return fallback;
+    }
+};
+
+/**
+ * Fetch single store details (including GSTIN, address, phone) for Dashboard receipts.
+ * Endpoint: GET /api/v1/stores/{store_id}
+ */
+export const getDashboardStoreById = async (storeId, config = {}) => {
+    if (!storeId) return null;
+    return fetchOptionalGet(`/api/v1/stores/${encodeURIComponent(storeId)}`, {
+        config,
+        fallback: null,
+        warnLabel: "Could not fetch store details for receipt",
+    });
 };
 
 /**
@@ -240,14 +349,13 @@ export const getStoreSummary = async (storeId) => {
  * @param {Object} queryParams - Optional analytics query parameters
  * @returns {Promise<Object>} AnalyticsProductsResponse
  */
-export const getAnalyticsProducts = async (queryParams = {}) => {
-    try {
-        const response = await apiClient.get(resolveUrl("/api/v1/analytics/products"), { params: queryParams });
-        return response.data;
-    } catch (err) {
-        console.warn("Analytics products endpoint returned notice:", err?.message || err);
-        return null;
-    }
+export const getAnalyticsProducts = async (queryParams = {}, config = {}) => {
+    return fetchOptionalGet("/api/v1/analytics/products", {
+        config,
+        params: queryParams,
+        fallback: null,
+        warnLabel: "Analytics products endpoint returned notice",
+    });
 };
 
 /**
@@ -271,14 +379,169 @@ export const getInventoryValuationBreakdown = async (storeId = null) => {
  * @param {Object} params - Query parameters (page, page_size, store_id, etc.)
  * @returns {Promise<Object|Array>} Sales list
  */
-export const getSales = async (params = {}) => {
-    try {
-        const response = await apiClient.get(resolveUrl("/api/v1/sales"), { params });
-        return response.data;
-    } catch (e) {
-        console.warn("Could not fetch sales:", e?.message || e);
-        return [];
-    }
+export const getSales = async (params = {}, config = {}) => {
+    return fetchOptionalGet("/api/v1/sales", {
+        config,
+        params,
+        fallback: [],
+        warnLabel: "Could not fetch sales",
+    });
+};
+
+/**
+ * Fetch Profit & Loss report for net tax-exclusive revenue, GST tax, discounts, refunds, and COGS.
+ * Endpoint: GET /api/v1/reports/profit-loss
+ */
+export const getProfitLoss = async (params = {}, config = {}) => {
+    return fetchOptionalGet("/api/v1/reports/profit-loss", {
+        config,
+        params,
+        fallback: null,
+        warnLabel: "Could not fetch profit-loss report",
+    });
+};
+
+/**
+ * Fetch GST summary report for output tax breakdown.
+ * Endpoint: GET /api/v1/reports/gst/summary
+ */
+export const getGstSummary = async (params = {}, config = {}) => {
+    return fetchOptionalGet("/api/v1/reports/gst/summary", {
+        config,
+        params,
+        fallback: null,
+        warnLabel: "Could not fetch GST summary report",
+    });
+};
+
+/**
+ * Fetch Product Profitability report for item-level COGS coverage verification.
+ * Endpoint: GET /api/v1/reports/products/profitability
+ */
+export const getProductProfitability = async (params = {}, config = {}) => {
+    return fetchOptionalGet("/api/v1/reports/products/profitability", {
+        config,
+        params,
+        fallback: null,
+        warnLabel: "Could not fetch product profitability report",
+    });
+};
+
+/**
+ * Fetch aggregated sales summary (subtotal, tax, discounts, payment methods).
+ * Endpoint: GET /api/v1/sales/summary
+ */
+export const getSalesSummary = async (params = {}, config = {}) => {
+    return fetchOptionalGet("/api/v1/sales/summary", {
+        config,
+        params,
+        fallback: null,
+        warnLabel: "Could not fetch sales summary",
+    });
+};
+
+/**
+ * Fetch backend payments list directly (without localStorage mock entries) to resolve transaction payment modes.
+ * Endpoint: GET /api/v1/payments
+ */
+export const getDashboardPayments = async (params = {}, config = {}) => {
+    const cleanParams = {};
+    if (params.store_id) cleanParams.store_id = Number(params.store_id);
+    if (params.order_id) cleanParams.order_id = Number(params.order_id);
+    return fetchOptionalGet("/api/v1/payments", {
+        config,
+        params: cleanParams,
+        fallback: [],
+        warnLabel: "Could not fetch payments for dashboard",
+        transform: (data) => (Array.isArray(data) ? data : (data?.items || data?.data || [])),
+    });
+};
+
+/**
+ * Fetch orders list for Dashboard period reconciliation and lookups with AbortSignal/noCache support.
+ * Endpoint: GET /api/v1/orders
+ */
+export const getDashboardOrders = async (params = {}, config = {}) => {
+    return fetchOptionalGet("/api/v1/orders", {
+        config,
+        params,
+        fallback: [],
+        warnLabel: "Could not fetch orders for dashboard",
+    });
+};
+
+/**
+ * Fetch invoices list for Dashboard period reconciliation and lookups with AbortSignal/noCache support.
+ * Endpoint: GET /api/v1/invoices
+ */
+export const getDashboardInvoices = async (params = {}, config = {}) => {
+    const cleanParams = {};
+    if (params.store_id && Number(params.store_id) > 0) cleanParams.store_id = Number(params.store_id);
+    if (params.date_from) cleanParams.date_from = String(params.date_from).trim();
+    if (params.date_to) cleanParams.date_to = String(params.date_to).trim();
+    if (params.page) cleanParams.page = Number(params.page);
+    if (params.page_size) cleanParams.page_size = Number(params.page_size);
+    if (params.limit) cleanParams.limit = Number(params.limit);
+    if (Object.keys(cleanParams).length === 0) cleanParams.store_id = 1;
+
+    return fetchOptionalGet("/api/v1/invoices", {
+        config,
+        params: cleanParams,
+        fallback: [],
+        warnLabel: "Could not fetch invoices for dashboard",
+    });
+};
+
+/**
+ * Fetch Sales Report for Dashboard historical/monthly reconciliation with AbortSignal/noCache support.
+ * Endpoint: GET /api/v1/reports/sales
+ */
+export const getDashboardSalesReport = async (params = {}, config = {}) => {
+    return fetchOptionalGet("/api/v1/reports/sales", {
+        config,
+        params,
+        fallback: null,
+        warnLabel: "Could not fetch sales report for dashboard",
+    });
+};
+
+/**
+ * Fetch Customer Stats for Dashboard Total Customers KPI with AbortSignal/noCache support.
+ * Endpoint: GET /api/v1/customers/stats
+ */
+export const getDashboardCustomerStats = async (params = {}, config = {}) => {
+    return fetchOptionalGet("/api/v1/customers/stats", {
+        config,
+        params,
+        fallback: null,
+        warnLabel: "Could not fetch customer stats for dashboard",
+    });
+};
+
+/**
+ * Fetch an invoice by exact invoice_number for Dashboard Tax Invoice Receipt lookup.
+ * Endpoint: GET /api/v1/invoices/by-number/{invoice_number}
+ */
+export const getDashboardInvoiceByNumber = async (invoiceNumber, config = {}) => {
+    if (!invoiceNumber) return null;
+    return fetchOptionalGet(`/api/v1/invoices/by-number/${encodeURIComponent(String(invoiceNumber).trim())}`, {
+        config,
+        fallback: null,
+        warnLabel: "Could not fetch invoice by number for receipt",
+    });
+};
+
+/**
+ * Fetch product details (including barcode and variant barcodes) when missing from historical order/invoice lines.
+ * Endpoint: GET /api/v1/products/{product_id}
+ */
+export const getDashboardProductById = async (productId, config = {}) => {
+    if (!productId) return null;
+    return fetchOptionalGet(`/api/v1/products/${encodeURIComponent(productId)}`, {
+        config,
+        fallback: null,
+        warnLabel: "Could not fetch product details for receipt barcode",
+    });
 };
 
 const dashboardService = {
@@ -294,6 +557,18 @@ const dashboardService = {
     getAnalyticsProducts,
     getInventoryValuationBreakdown,
     getSales,
+    getProfitLoss,
+    getGstSummary,
+    getProductProfitability,
+    getSalesSummary,
+    getDashboardPayments,
+    getDashboardOrders,
+    getDashboardInvoices,
+    getDashboardSalesReport,
+    getDashboardCustomerStats,
+    getDashboardStoreById,
+    getDashboardInvoiceByNumber,
+    getDashboardProductById,
 };
 
 export default dashboardService;
