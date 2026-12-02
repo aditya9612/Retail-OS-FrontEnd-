@@ -103,7 +103,7 @@ const ReturnModal = ({
                         className="adm-btn-secondary"
                         style={{ padding: '6px 12px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6, color: '#4f46e5', borderColor: '#c7d2fe' }}
                         onClick={() => onPrintSlip && onPrintSlip(request)}
-                        title="Print / View Printable RMA Return Slip (GET /slip)"
+                        title="Print / View Printable RMA Return Slip"
                     >
                         <BsPrinter size={13} /> Print RMA Slip
                     </button>
@@ -113,7 +113,7 @@ const ReturnModal = ({
                             className="adm-btn-secondary"
                             style={{ padding: '6px 12px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6, color: '#16a34a', borderColor: '#bbf7d0', background: '#f0fdf4' }}
                             onClick={() => { onApprove && onApprove(request); onClose(); }}
-                            title="Approve Return Request (POST /approve)"
+                            title="Approve Return Request"
                         >
                             <BsCheckLg size={13} /> Approve Return
                         </button>
@@ -124,7 +124,7 @@ const ReturnModal = ({
                             className="adm-btn-secondary"
                             style={{ padding: '6px 12px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6, color: '#059669', borderColor: '#a7f3d0', background: '#ecfdf5' }}
                             onClick={() => { onComplete && onComplete(request); onClose(); }}
-                            title="Complete Return & Restock (POST /complete)"
+                            title="Complete Return & Restock"
                         >
                             <BsBoxSeam size={13} /> Complete & Restock
                         </button>
@@ -135,7 +135,7 @@ const ReturnModal = ({
                             className="adm-btn-secondary"
                             style={{ padding: '6px 12px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6, color: '#0284c7', borderColor: '#bae6fd' }}
                             onClick={() => { onExchange && onExchange(request); onClose(); }}
-                            title="Generate Replacement Exchange Order (POST /exchange)"
+                            title="Generate Replacement Exchange Order"
                         >
                             <BsArrowLeftRight size={13} /> Exchange Order
                         </button>
@@ -317,7 +317,7 @@ const CreateReturnModal = ({ onClose, onSuccess }) => {
                 }];
             }
             await createOrderReturn(payload);
-            onSuccess('Return request created successfully via POST /api/v1/order-returns!');
+            onSuccess('Return request created successfully!');
             onClose();
         } catch (err) {
             setError(err.message || 'Failed to create return request.');
@@ -332,7 +332,7 @@ const CreateReturnModal = ({ onClose, onSuccess }) => {
                 <div className="ec-modal-header">
                     <div>
                         <h3 style={{ fontWeight: 700, fontSize: 16, color: '#111827' }}>Create New Return Request</h3>
-                        <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>POST /api/v1/order-returns</p>
+                        <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>Submit a customer order return or exchange</p>
                     </div>
                     <button className="ec-modal-close" onClick={onClose}>✕</button>
                 </div>
@@ -474,7 +474,7 @@ const EditReturnModal = ({ request, onClose, onSuccess }) => {
                 reason: reason.trim(),
                 remarks: remarks.trim(),
             });
-            onSuccess(`Return ${request.id} updated successfully via PATCH /order-returns!`);
+            onSuccess(`Return ${request.id} updated successfully!`);
             onClose();
         } catch (err) {
             setError(err.message || 'Failed to update return details.');
@@ -489,7 +489,7 @@ const EditReturnModal = ({ request, onClose, onSuccess }) => {
                 <div className="ec-modal-header">
                     <div>
                         <h3 style={{ fontWeight: 700, fontSize: 16, color: '#111827' }}>Edit Return Details</h3>
-                        <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>PATCH /api/v1/order-returns/{request.rawId}</p>
+                        <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>Update return reason and remarks for {request.id}</p>
                     </div>
                     <button className="ec-modal-close" onClick={onClose}>✕</button>
                 </div>
@@ -545,7 +545,7 @@ const RejectReturnModal = ({ request, onClose, onSuccess }) => {
         setError('');
         try {
             await rejectOrderReturn(request.rawId, reason.trim() || 'Return policy terms not met');
-            onSuccess(`Return ${request.id} rejected via POST /reject!`);
+            onSuccess(`Return ${request.id} rejected.`);
             onClose();
         } catch (err) {
             setError(err.message || 'Failed to reject return.');
@@ -560,7 +560,7 @@ const RejectReturnModal = ({ request, onClose, onSuccess }) => {
                 <div className="ec-modal-header">
                     <div>
                         <h3 style={{ fontWeight: 700, fontSize: 16, color: '#ef4444' }}>Reject Return {request.id}</h3>
-                        <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>POST /api/v1/order-returns/{request.rawId}/reject</p>
+                        <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>Provide a reason for rejecting this return</p>
                     </div>
                     <button className="ec-modal-close" onClick={onClose}>✕</button>
                 </div>
@@ -617,7 +617,7 @@ const ExchangeModal = ({ request, onClose, onSuccess }) => {
                 exchange_items: productId ? [{ product_id: Number(productId), quantity: Number(quantity) || 1 }] : [],
             };
             await createExchangeOrder(request.rawId, payload);
-            onSuccess(`Exchange order generated for ${request.id} via POST /exchange!`);
+            onSuccess(`Exchange order generated for ${request.id}!`);
             onClose();
         } catch (err) {
             setError(err.message || 'Failed to generate exchange order.');
@@ -632,7 +632,7 @@ const ExchangeModal = ({ request, onClose, onSuccess }) => {
                 <div className="ec-modal-header">
                     <div>
                         <h3 style={{ fontWeight: 700, fontSize: 16, color: '#111827' }}>Generate Exchange Order</h3>
-                        <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>POST /api/v1/order-returns/{request.rawId}/exchange</p>
+                        <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>Create replacement order for {request.id}</p>
                     </div>
                     <button className="ec-modal-close" onClick={onClose}>✕</button>
                 </div>
@@ -903,7 +903,7 @@ const ReturnManagement = () => {
         setActionLoading(r.id);
         try {
             await approveOrderReturn(r.rawId);
-            showToast(`Return ${r.id} approved successfully via POST /approve!`);
+            showToast(`Return ${r.id} approved successfully!`);
             await fetchReturns();
         } catch (err) {
             showToast(err.message || 'Failed to approve return.', 'error');
@@ -916,7 +916,7 @@ const ReturnManagement = () => {
         setActionLoading(r.id);
         try {
             await completeOrderReturn(r.rawId);
-            showToast(`Return ${r.id} completed & inventory restocked via POST /complete!`);
+            showToast(`Return ${r.id} completed & inventory restocked!`);
             await fetchReturns();
         } catch (err) {
             showToast(err.message || 'Failed to complete return.', 'error');
@@ -939,7 +939,7 @@ const ReturnManagement = () => {
         if (target && target.rawId) {
             try {
                 await updateOrderReturnStatus(target.rawId, newStatus.toLowerCase(), remarks);
-                showToast(`Return ${id} status updated to ${newStatus} via PATCH /status!`);
+                showToast(`Return ${id} status updated to ${newStatus}!`);
                 await fetchReturns();
             } catch (err) {
                 showToast(err.message || 'Failed to update status.', 'error');
@@ -1384,12 +1384,12 @@ const ReturnManagement = () => {
                                                 className="adm-btn-secondary"
                                                 style={{ padding: '4px 8px', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 3 }}
                                                 onClick={() => handleView(r)}
-                                                title="View & Process Return Details (GET /order-returns/{id})"
+                                                title="View & Process Return Details"
                                             >
                                                 <BsEye size={12} /> Process
                                             </button>
 
-                                            {/* 2. Approve Return (POST /api/v1/order-returns/{return_id}/approve) */}
+                                            {/* 2. Approve Return */}
                                             {r.status !== 'Approved' && r.status !== 'Refunded' && r.status !== 'Rejected' && (
                                                 <button
                                                     type="button"
@@ -1397,13 +1397,13 @@ const ReturnManagement = () => {
                                                     style={{ padding: '4px 7px', fontSize: 11, color: '#16a34a', borderColor: '#bbf7d0', background: '#f0fdf4' }}
                                                     onClick={() => handleApprove(r)}
                                                     disabled={actionLoading === r.id}
-                                                    title="Approve Return (POST /order-returns/{id}/approve)"
+                                                    title="Approve Return"
                                                 >
                                                     <BsCheckLg size={12} />
                                                 </button>
                                             )}
 
-                                            {/* 3. Complete & Restock (POST /api/v1/order-returns/{return_id}/complete) */}
+                                            {/* 3. Complete & Restock */}
                                             {(r.status === 'Approved' || r.status === 'Pickup Scheduled') && (
                                                 <button
                                                     type="button"
@@ -1411,55 +1411,55 @@ const ReturnManagement = () => {
                                                     style={{ padding: '4px 7px', fontSize: 11, color: '#059669', borderColor: '#a7f3d0', background: '#ecfdf5' }}
                                                     onClick={() => handleComplete(r)}
                                                     disabled={actionLoading === r.id}
-                                                    title="Complete Return & Restock Inventory (POST /order-returns/{id}/complete)"
+                                                    title="Complete Return & Restock Inventory"
                                                 >
                                                     <BsBoxSeam size={12} />
                                                 </button>
                                             )}
 
-                                            {/* 4. Exchange Order (POST /api/v1/order-returns/{return_id}/exchange) */}
+                                            {/* 4. Exchange Order */}
                                             {r.status !== 'Refunded' && (
                                                 <button
                                                     type="button"
                                                     className="adm-btn-secondary"
                                                     style={{ padding: '4px 7px', fontSize: 11, color: '#8b5cf6', borderColor: '#ddd6fe', background: '#f5f3ff' }}
                                                     onClick={() => setExchangeTarget(r)}
-                                                    title="Create Exchange Order (POST /order-returns/{id}/exchange)"
+                                                    title="Create Exchange Order"
                                                 >
                                                     <BsArrowLeftRight size={12} />
                                                 </button>
                                             )}
 
-                                            {/* 5. Print RMA Slip (GET /api/v1/order-returns/{return_id}/slip) */}
+                                            {/* 5. Print RMA Slip */}
                                             <button
                                                 type="button"
                                                 className="adm-btn-secondary"
                                                 style={{ padding: '4px 7px', fontSize: 11, color: '#0284c7', borderColor: '#bae6fd', background: '#f0f9ff' }}
                                                 onClick={() => handlePrintSlip(r)}
-                                                title="Print RMA Return Slip (GET /order-returns/{id}/slip)"
+                                                title="Print RMA Return Slip"
                                             >
                                                 <BsPrinter size={12} />
                                             </button>
 
-                                            {/* 6. Edit Return Details (PATCH /api/v1/order-returns/{return_id}) */}
+                                            {/* 6. Edit Return Details */}
                                             <button
                                                 type="button"
                                                 className="adm-btn-secondary"
                                                 style={{ padding: '4px 7px', fontSize: 11, color: '#2563eb', borderColor: '#bfdbfe', background: '#eff6ff' }}
                                                 onClick={() => setEditTarget(r)}
-                                                title="Edit Return Details (PATCH /order-returns/{id})"
+                                                title="Edit Return Details"
                                             >
                                                 <BsPencilSquare size={12} />
                                             </button>
 
-                                            {/* 7. Reject Return (POST /api/v1/order-returns/{return_id}/reject) */}
+                                            {/* 7. Reject Return */}
                                             {r.status !== 'Rejected' && r.status !== 'Refunded' && (
                                                 <button
                                                     type="button"
                                                     className="adm-btn-secondary"
                                                     style={{ padding: '4px 7px', fontSize: 11, color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }}
                                                     onClick={() => setRejectTarget(r)}
-                                                    title="Reject Return (POST /order-returns/{id}/reject)"
+                                                    title="Reject Return"
                                                 >
                                                     <BsXCircle size={12} />
                                                 </button>
@@ -1597,7 +1597,7 @@ const ReturnManagement = () => {
                     onClose={() => setShowCreateModal(false)}
                     onSuccess={() => {
                         setShowCreateModal(false);
-                        showToast('New return request created successfully via POST /api/v1/order-returns!');
+                        showToast('New return request created successfully!');
                         fetchReturns();
                     }}
                 />
@@ -1609,7 +1609,7 @@ const ReturnManagement = () => {
                     onClose={() => setEditTarget(null)}
                     onSuccess={() => {
                         setEditTarget(null);
-                        showToast(`Return ${editTarget.id} updated successfully via PATCH /api/v1/order-returns!`);
+                        showToast(`Return ${editTarget.id} updated successfully!`);
                         fetchReturns();
                     }}
                 />
@@ -1621,7 +1621,7 @@ const ReturnManagement = () => {
                     onClose={() => setRejectTarget(null)}
                     onSuccess={() => {
                         setRejectTarget(null);
-                        showToast(`Return ${rejectTarget.id} marked as rejected via POST /reject!`);
+                        showToast(`Return ${rejectTarget.id} marked as rejected.`);
                         fetchReturns();
                     }}
                 />
@@ -1633,7 +1633,7 @@ const ReturnManagement = () => {
                     onClose={() => setExchangeTarget(null)}
                     onSuccess={(exOrder) => {
                         setExchangeTarget(null);
-                        showToast(`Exchange order created successfully (Order #${exOrder?.id || ''}) via POST /exchange!`);
+                        showToast(`Exchange order created successfully${exOrder?.id ? ` (Order #${exOrder.id})` : ''}!`);
                         fetchReturns();
                     }}
                 />

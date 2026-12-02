@@ -596,12 +596,12 @@ const ECommerceDashboard = () => {
                 storefrontContactSocialError: null,
             }));
 
-            setContactSaveSuccessMsg('✓ Contact & social channels saved successfully via PUT /api/v1/ecommerce/storefront/contact-social');
+            setContactSaveSuccessMsg('✓ Contact & social channels saved successfully!');
             setTimeout(() => setContactSaveSuccessMsg(null), 4000);
             setIsEditContactModalOpen(false);
         } catch (err) {
-            console.error('Failed to update storefront contact & social via PUT:', err);
-            const msg = err?.response?.data?.message || err?.message || 'Failed to update contact & social via PUT API';
+            console.error('Failed to update storefront contact & social:', err);
+            const msg = err?.response?.data?.message || err?.message || 'Failed to update contact & social channels';
             setContactSaveErrorMsg(msg);
         } finally {
             setIsSavingContact(false);
@@ -675,12 +675,12 @@ const ECommerceDashboard = () => {
                 storefrontPagesError: null,
             }));
 
-            setSaveSuccessMsg('✓ Storefront pages saved successfully via PUT /api/v1/ecommerce/storefront/pages');
+            setSaveSuccessMsg('✓ Storefront pages saved successfully!');
             setTimeout(() => setSaveSuccessMsg(null), 4000);
             setIsEditModalOpen(false);
         } catch (err) {
-            console.error('Failed to update storefront pages via PUT:', err);
-            const msg = err?.response?.data?.message || err?.message || 'Failed to update storefront pages via PUT API';
+            console.error('Failed to update storefront pages:', err);
+            const msg = err?.response?.data?.message || err?.message || 'Failed to update storefront pages';
             setSaveErrorMsg(msg);
         } finally {
             setIsSavingPages(false);
@@ -2181,7 +2181,7 @@ const ECommerceDashboard = () => {
             sub: effectiveKpis?.total_online_orders?.today_count != null
                 ? (effectiveKpis.total_online_orders.today_count + ' today (' + periodLabel + ')')
                 : (effectiveKpis?.total_online_orders?.subtext || (liveData.ordersLoading
-                    ? 'Fetching GET /api/v1/ecommerce/dashboard/kpis...'
+                    ? 'Loading order metrics...'
                     : (fulfilledCount.toLocaleString('en-IN') + ' fulfilled in ' + periodLabel)))
         },
         {
@@ -2355,10 +2355,8 @@ const ECommerceDashboard = () => {
                                 background: (liveData.kpisApiSynced || liveData.overviewApiSynced) ? '#10b981' : ((liveData.kpisError || liveData.overviewError) ? '#f59e0b' : '#0ea5e9')
                             }} />
                             {(liveData.kpisLoading || liveData.overviewLoading)
-                                ? `Fetching GET /api/v1/ecommerce/dashboard/kpis?period=${mapPeriodToApi(period)}...`
-                                : ((liveData.kpisApiSynced || liveData.overviewApiSynced)
-                                    ? `API Synced (/api/v1/ecommerce/dashboard/kpis?period=${mapPeriodToApi(period)})`
-                                    : 'API Synced (/api/v1/ecommerce/dashboard/kpis)')}
+                                ? 'Loading...'
+                                : 'Synced'}
                         </span>
                     </div>
                     <p className="adm-page-sub" style={{ margin: '4px 0 0 0' }}>
@@ -2422,7 +2420,7 @@ const ECommerceDashboard = () => {
                                 <h2 className="chart-title">Online vs Offline Revenue ({targetChartYear})</h2>
                                 {(liveData.revenueComparisonApiSynced || liveData.overviewApiSynced) && (
                                     <span style={{ fontSize: 10, fontWeight: 700, color: '#059669', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 10, padding: '1px 7px' }}>
-                                        API Synced (/revenue-comparison)
+                                        Synced
                                     </span>
                                 )}
                             </div>
@@ -2499,9 +2497,9 @@ const ECommerceDashboard = () => {
                                         background: liveData.orderStatusError && !liveData.orderStatusApiSynced ? '#f59e0b' : '#10b981'
                                     }} />
                                     {liveData.orderStatusLoading
-                                        ? `Fetching GET /api/v1/ecommerce/dashboard/order-status-breakdown?period=${mapPeriodToApi(period)}...`
+                                        ? 'Loading...'
                                         : (liveData.orderStatusApiSynced
-                                            ? `API Synced (/order-status-breakdown?period=${mapPeriodToApi(period)})`
+                                            ? 'Synced'
                                             : 'Live Status Distribution')}
                                 </span>
                             </div>
@@ -2604,14 +2602,12 @@ const ECommerceDashboard = () => {
                                         background: liveData.ordersError ? '#f59e0b' : '#10b981'
                                     }} />
                                     {liveData.recentOrdersLoading
-                                        ? 'Fetching GET /api/v1/ecommerce/dashboard/recent-orders...'
-                                        : (liveData.recentOrdersApiSynced
-                                            ? 'API Synced (/api/v1/ecommerce/dashboard/recent-orders)'
-                                            : 'API Synced (GET /api/v1/orders)')}
+                                        ? 'Loading...'
+                                        : 'Synced'}
                                 </span>
                             </div>
                             <p style={{ margin: '4px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                Recent online store orders fetched from GET /api/v1/ecommerce/dashboard/recent-orders · Year {currentYear}
+                                Recent online store orders · Year {currentYear}
                             </p>
                         </div>
                         <button className="chart-view-all" onClick={() => navigate('/ecommerce/orders')}>View All</button>
@@ -2634,7 +2630,7 @@ const ECommerceDashboard = () => {
                                     <td colSpan="7" style={{ textAlign: 'center', padding: '32px 16px', color: '#6b7280', fontSize: 13 }}>
                                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                                             <span style={{ width: 14, height: 14, border: '2px solid #6366f1', borderTopColor: 'transparent', borderRadius: '50%', display: 'inline-block' }} />
-                                            <span>Fetching recent orders from GET /api/v1/ecommerce/dashboard/recent-orders...</span>
+                                            <span>Loading recent orders...</span>
                                         </div>
                                     </td>
                                 </tr>
@@ -2694,9 +2690,9 @@ const ECommerceDashboard = () => {
                                         background: liveData.topProductsError && !liveData.topProductsApiSynced ? '#f59e0b' : '#10b981'
                                     }} />
                                     {liveData.topProductsLoading
-                                        ? 'Fetching GET /api/v1/ecommerce/dashboard/top-products...'
+                                        ? 'Loading...'
                                         : (liveData.topProductsApiSynced
-                                            ? 'API Synced (/api/v1/ecommerce/dashboard/top-products)'
+                                            ? 'Synced'
                                             : 'Live Catalog Ranking')}
                                 </span>
                             </div>
@@ -2762,12 +2758,12 @@ const ECommerceDashboard = () => {
                                     background: liveData.storefrontPagesError ? '#f59e0b' : '#10b981'
                                 }} />
                                 {liveData.storefrontPagesLoading
-                                    ? 'Fetching Pages...'
-                                    : (liveData.storefrontPagesError ? 'Default Pages Loaded' : 'API Synced (/api/v1/ecommerce/storefront/pages)')}
+                                    ? 'Loading Pages...'
+                                    : (liveData.storefrontPagesError ? 'Default Pages Loaded' : 'Synced')}
                             </span>
                         </div>
                         <p style={{ margin: '4px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                            Customer-facing online store information & public policies fetched from backend
+                            Customer-facing online store information & public policies
                         </p>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -2776,7 +2772,7 @@ const ECommerceDashboard = () => {
                             onClick={openEditModal}
                             style={{ padding: '6px 14px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}
                         >
-                            <BsPencilFill size={12} /> Edit Pages (PUT API)
+                            <BsPencilFill size={12} /> Edit Pages
                         </button>
                         <button className="chart-view-all" onClick={() => navigate('/ecommerce/store')}>
                             Store Settings →
@@ -2947,12 +2943,12 @@ const ECommerceDashboard = () => {
                                     background: liveData.storefrontContactSocialError ? '#f59e0b' : '#10b981'
                                 }} />
                                 {liveData.storefrontContactSocialLoading
-                                    ? 'Fetching Channels...'
-                                    : (liveData.storefrontContactSocialError ? 'Default Channels Loaded' : 'API Synced (/api/v1/ecommerce/storefront/contact-social)')}
+                                    ? 'Loading Channels...'
+                                    : (liveData.storefrontContactSocialError ? 'Default Channels Loaded' : 'Synced')}
                             </span>
                         </div>
                         <p style={{ margin: '4px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                            Support contact endpoints & public social profiles linked to your storefront
+                            Support contact details & public social profiles linked to your storefront
                         </p>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -2961,7 +2957,7 @@ const ECommerceDashboard = () => {
                             onClick={openEditContactModal}
                             style={{ padding: '6px 14px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}
                         >
-                            <BsPencilFill size={12} /> Edit Channels (PUT API)
+                            <BsPencilFill size={12} /> Edit Channels
                         </button>
                         <button className="chart-view-all" onClick={() => navigate('/ecommerce/store')}>
                             Store Settings →
@@ -3136,7 +3132,7 @@ const ECommerceDashboard = () => {
                                     ✏️ Update Storefront Pages
                                 </h3>
                                 <p style={{ margin: '3px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                    PUT /api/v1/ecommerce/storefront/pages
+                                    Edit your storefront policies and information pages
                                 </p>
                             </div>
                             <button
@@ -3282,7 +3278,7 @@ const ECommerceDashboard = () => {
                                     }}
                                 >
                                     <BsSave size={13} />
-                                    {isSavingPages ? 'Saving (PUT)...' : 'Save Changes'}
+                                    {isSavingPages ? 'Saving...' : 'Save Changes'}
                                 </button>
                             </div>
                         </form>
@@ -3328,7 +3324,7 @@ const ECommerceDashboard = () => {
                                     ✏️ Update Storefront Contact & Social Links
                                 </h3>
                                 <p style={{ margin: '3px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                    PUT /api/v1/ecommerce/storefront/contact-social
+                                    Manage customer support contacts and social media profiles
                                 </p>
                             </div>
                             <button
@@ -3504,7 +3500,7 @@ const ECommerceDashboard = () => {
                                     }}
                                 >
                                     <BsSave size={13} />
-                                    {isSavingContact ? 'Saving (PUT)...' : 'Save Channels'}
+                                    {isSavingContact ? 'Saving...' : 'Save Channels'}
                                 </button>
                             </div>
                         </form>

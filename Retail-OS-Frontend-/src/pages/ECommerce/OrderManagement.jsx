@@ -385,9 +385,6 @@ const OrderReceiptModal = ({ receipt, order, onClose }) => {
                             <h3 style={{ fontWeight: 800, fontSize: 16, color: '#111827', margin: 0 }}>
                                 Order Receipt · {receipt.order_number || order?.id}
                             </h3>
-                            <span style={{ fontSize: 10, fontWeight: 700, background: '#e0e7ff', color: '#4338ca', padding: '2px 8px', borderRadius: 10 }}>
-                                GET /receipt (Live API)
-                            </span>
                         </div>
                         <p style={{ fontSize: 11, color: '#64748b', margin: '3px 0 0' }}>
                             Official structured order receipt synced with backend
@@ -652,9 +649,6 @@ const OrderThermalModal = ({ thermalUrl, order, onClose, onRefresh }) => {
                             <h3 style={{ fontWeight: 800, fontSize: 16, color: '#111827', margin: 0 }}>
                                 80mm ESC/POS Thermal Slip
                             </h3>
-                            <span style={{ fontSize: 10, fontWeight: 700, background: '#dcfce7', color: '#166534', padding: '2px 8px', borderRadius: 10 }}>
-                                GET /thermal (Live API)
-                            </span>
                         </div>
                         <p style={{ fontSize: 11, color: '#64748b', margin: '3px 0 0' }}>
                             Order #{order?.id || orderId} · 80mm Continuous Thermal Receipt Roll
@@ -821,7 +815,7 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
             }
         } catch (err) {
             console.error('Error fetching receipt:', err);
-            setDocError(getErrorMessage(err, 'Failed to fetch order receipt from backend API (/api/v1/orders/{order_id}/receipt).'));
+            setDocError(getErrorMessage(err, 'Failed to fetch order receipt from server.'));
         } finally {
             setReceiptLoading(false);
         }
@@ -842,7 +836,7 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
             }
         } catch (err) {
             console.error('Error generating thermal slip:', err);
-            setDocError(getErrorMessage(err, 'Failed to generate 80mm thermal slip from backend API (/api/v1/orders/{order_id}/thermal).'));
+            setDocError(getErrorMessage(err, 'Failed to generate 80mm thermal slip from server.'));
         } finally {
             setThermalLoading(false);
         }
@@ -1504,7 +1498,7 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
                                         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
                                         boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
                                     }}
-                                    title="Fetch Order Receipt (GET /api/v1/orders/{order_id}/receipt)">
+                                    title="Fetch Order Receipt">
                                     <BsReceipt size={15} color="#4f46e5" />
                                     {receiptLoading ? 'Fetching Receipt…' : '🧾 View / Print Receipt'}
                                 </button>
@@ -1520,7 +1514,7 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
                                         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
                                         boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
                                     }}
-                                    title="Export 80mm ESC/POS Thermal Slip (GET /api/v1/orders/{order_id}/thermal)">
+                                    title="Export 80mm ESC/POS Thermal Slip">
                                     <BsPrinter size={15} color="#15803d" />
                                     {thermalLoading ? 'Generating Slip…' : '🖨️ 80mm Thermal Slip'}
                                 </button>
