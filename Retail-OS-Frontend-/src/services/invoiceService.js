@@ -68,17 +68,53 @@ export const createInvoice = async (payload) => {
             discount: Number(it.discount || 0),
         }));
 
+        const cleanOptional = (v) => (v !== undefined && v !== null && String(v).trim() ? String(v).trim() : null);
+        const customerName = cleanOptional(payload.customer_name);
+        const customerPhone = cleanOptional(payload.customer_phone);
+        const billingAddress = cleanOptional(payload.billing_address ?? payload.customer_address);
+        const customerGstin = cleanOptional(payload.customer_gstin);
+
         const sanitizedPayload = {
             store_id: Number(payload.store_id) || 1,
             customer_id: payload.customer_id !== null && payload.customer_id !== undefined && payload.customer_id !== '' 
                 ? Number(payload.customer_id) 
                 : null,
+            ...(customerName ? { customer_name: customerName } : {}),
+            ...(customerPhone ? { customer_phone: customerPhone } : {}),
+            ...(billingAddress ? { billing_address: billingAddress } : {}),
+            ...(customerGstin ? { customer_gstin: customerGstin.toUpperCase() } : {}),
             same_state: payload.same_state !== undefined ? Boolean(payload.same_state) : true,
             ...(sanitizedItems && sanitizedItems.length > 0 ? { items: sanitizedItems } : {}),
             ...(sanitizedPayments && sanitizedPayments.length > 0 ? { payments: sanitizedPayments } : {}),
         };
 
         const response = await apiClient.post('/invoices', sanitizedPayload);
+        return response.data;
+    } catch (e) {
+        handleApiError(e);
+    }
+};
+
+/**
+ * 1b. PATCH /api/v1/invoices/{invoice_id}/customer - Complete or Update Invoice Customer Details
+ */
+export const updateInvoiceCustomer = async (invoiceId, payload = {}) => {
+    try {
+        const cleanOptional = (v) => (v !== undefined && v !== null && String(v).trim() ? String(v).trim() : null);
+        const body = {};
+        if (payload.customer_id !== undefined && payload.customer_id !== null && payload.customer_id !== '') {
+            body.customer_id = Number(payload.customer_id);
+        }
+        const cname = cleanOptional(payload.customer_name ?? payload.name);
+        const cphone = cleanOptional(payload.customer_phone ?? payload.mobile ?? payload.phone);
+        const caddr = cleanOptional(payload.billing_address ?? payload.customer_address ?? payload.address);
+        const cgstin = cleanOptional(payload.customer_gstin ?? payload.gstin);
+        if (cname) body.customer_name = cname;
+        if (cphone) body.customer_phone = cphone;
+        if (caddr) body.billing_address = caddr;
+        if (cgstin) body.customer_gstin = cgstin.toUpperCase();
+
+        const response = await apiClient.patch(`/invoices/${encodeURIComponent(invoiceId)}/customer`, body);
         return response.data;
     } catch (e) {
         handleApiError(e);
@@ -273,7 +309,7 @@ export const getStores = async () => {
 
 export const getCustomers = async () => {
     try {
-        const res = await apiClient.get('/customers');
+        const res = await apiClient.get('/customers', { params: { page: 1, page_size: 100 } });
         return Array.isArray(res.data) ? res.data : (res.data?.data || res.data?.items || []);
     } catch (_) {
         return [];
@@ -291,6 +327,7 @@ export const getProducts = async () => {
 
 export default {
     createInvoice,
+    updateInvoiceCustomer,
     searchInvoices,
     getInvoices,
     getInvoiceById,

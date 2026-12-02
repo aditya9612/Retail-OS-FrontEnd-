@@ -16,6 +16,7 @@ import {
 import {
     getCart,
     createInvoice,
+    updateInvoiceCustomer,
     searchInvoices,
     getInvoiceById,
     getInvoiceByOrderId,
@@ -126,7 +127,7 @@ const loadLocalInvoices = () => {
                 }));
             }
         }
-    } catch (_) {}
+    } catch (_) { }
     return [];
 };
 
@@ -185,7 +186,7 @@ const BillingManagement = () => {
                         setAvailableProducts(products.value);
                     }
                 }
-            } catch (_) {}
+            } catch (_) { }
         };
         loadMetadata();
         return () => { isMounted = false; };
@@ -278,7 +279,7 @@ const BillingManagement = () => {
             local.forEach((loc) => {
                 const exists = merged.some(
                     (m) => String(m.id).toLowerCase() === String(loc.id).toLowerCase() ||
-                           String(m.invoice_number).toLowerCase() === String(loc.invoice_number).toLowerCase()
+                        String(m.invoice_number).toLowerCase() === String(loc.invoice_number).toLowerCase()
                 );
                 if (!exists) {
                     merged.push(loc);
@@ -338,18 +339,18 @@ const BillingManagement = () => {
             if (/^\d+$/.test(query)) {
                 try {
                     found = await getInvoiceById(query);
-                } catch (_) {}
+                } catch (_) { }
             }
             if (!found) {
                 try {
                     found = await getInvoiceByOrderId(query);
-                } catch (_) {}
+                } catch (_) { }
             }
             if (!found) {
                 found = invoices.find(
                     (inv) => String(inv.id) === query ||
-                             String(inv.order_id) === query ||
-                             String(inv.invoice_number).toLowerCase() === query.toLowerCase()
+                        String(inv.order_id) === query ||
+                        String(inv.invoice_number).toLowerCase() === query.toLowerCase()
                 );
             }
 
@@ -373,18 +374,69 @@ const BillingManagement = () => {
     const [pdfPreviewUrl, setPdfPreviewUrl] = useState(null);
     const [pdfLoading, setPdfLoading] = useState(false);
     const [pdfDocType, setPdfDocType] = useState('invoice'); // 'invoice' | 'bill'
+    const [detailCustomerEditOpen, setDetailCustomerEditOpen] = useState(false);
+    const [detailCustomerSaving, setDetailCustomerSaving] = useState(false);
+    const [detailCustomerError, setDetailCustomerError] = useState('');
+    const [detailCustomerForm, setDetailCustomerForm] = useState({
+        customer_name: '',
+        customer_phone: '',
+        billing_address: '',
+        customer_gstin: '',
+    });
 
     const handleOpenDetail = async (inv) => {
         setSelectedInvoice(inv);
         setShowDetailModal(true);
         setActiveDetailTab('details');
         setPdfPreviewUrl(null);
+        setDetailCustomerEditOpen(false);
+        setDetailCustomerError('');
 
         if (inv.id && !isNaN(Number(inv.id))) {
             try {
                 const fresh = await getInvoiceById(inv.id);
                 if (fresh) setSelectedInvoice(fresh);
-            } catch (_) {}
+            } catch (_) { }
+        }
+    };
+
+    const handleSaveDetailCustomer = async (e) => {
+        e.preventDefault();
+        if (!selectedInvoice?.id) return;
+        const cname = (detailCustomerForm.customer_name || '').trim();
+        const cphone = (detailCustomerForm.customer_phone || '').trim();
+        const caddr = (detailCustomerForm.billing_address || '').trim();
+        const cgstin = (detailCustomerForm.customer_gstin || '').trim().toUpperCase();
+        if (!cname) {
+            setDetailCustomerError('Customer Name is required.');
+            return;
+        }
+        if (!/^(?:\+91)?[6-9]\d{9}$/.test(cphone)) {
+            setDetailCustomerError('Valid 10-digit Indian mobile number is required.');
+            return;
+        }
+        if (!caddr || caddr.length < 3) {
+            setDetailCustomerError('Billing Address (at least 3 characters) is required.');
+            return;
+        }
+        setDetailCustomerSaving(true);
+        setDetailCustomerError('');
+        try {
+            const updated = await updateInvoiceCustomer(selectedInvoice.id, {
+                customer_id: selectedInvoice.customer_id ?? null,
+                customer_name: cname,
+                customer_phone: cphone,
+                billing_address: caddr,
+                ...(cgstin ? { customer_gstin: cgstin } : {}),
+            });
+            setSelectedInvoice(updated);
+            setInvoices((prev) => prev.map((row) => (Number(row.id) === Number(selectedInvoice.id) ? updated : row)));
+            setDetailCustomerEditOpen(false);
+            showAlert('Customer details saved to invoice record successfully!', 'success');
+        } catch (err) {
+            setDetailCustomerError(err?.message || 'Could not save customer details.');
+        } finally {
+            setDetailCustomerSaving(false);
         }
     };
 
@@ -476,6 +528,10 @@ const BillingManagement = () => {
     const [newInvoiceData, setNewInvoiceData] = useState({
         store_id: 1,
         customer_id: null,
+        customer_name: '',
+        customer_phone: '',
+        billing_address: '',
+        customer_gstin: '',
         same_state: true,
         items: [
             { product_id: 1, quantity: 1, unit_price: 500, discount: 0 },
@@ -485,27 +541,53 @@ const BillingManagement = () => {
         ],
     });
 
-    // Helper to calculate estimated total from line items and tax
-    const calculateEstimatedGrandTotal = (items, sameState = true) => {
-        let subtotal = 0;
-        let discount = 0;
-        items.forEach(it => {
+    const selectedCreateStore = useMemo(
+        () => availableStores.find((s) => Number(s.id) === Number(newInvoiceData.store_id)) || null,
+        [availableStores, newInvoiceData.store_id]
+    );
+
+    const isCreateStoreGstRegistered = useMemo(() => {
+        if (!selectedCreateStore) return true;
+        if (selectedCreateStore.is_gst_registered === false) return false;
+        return Boolean(selectedCreateStore.gstin || selectedCreateStore.is_gst_registered !== false);
+    }, [selectedCreateStore]);
+
+    // Helper to calculate estimated total from actual product GST rates and store GST registration status
+    const calculateEstimatedGrandTotal = useCallback((items, storeObj = selectedCreateStore) => {
+        const gstEnabled = storeObj ? storeObj.is_gst_registered !== false : true;
+        let taxableTotal = 0;
+        let taxTotal = 0;
+        items.forEach((it) => {
             const p = Number(it.unit_price || 0);
             const q = Number(it.quantity || 1);
             const d = Number(it.discount || 0);
-            subtotal += p * q;
-            discount += d;
+            const lineTaxable = Math.max(0, p * q - d);
+            const matchedProd = availableProducts.find((ap) => Number(ap.id) === Number(it.product_id));
+            const itemGstRate = gstEnabled ? Number(matchedProd?.gst_rate ?? matchedProd?.tax_rate ?? it.gst_rate ?? 0) : 0;
+            taxableTotal += lineTaxable;
+            taxTotal += (lineTaxable * itemGstRate) / 100;
         });
-        const taxable = Math.max(0, subtotal - discount);
-        const tax = (taxable * 18) / 100;
-        return Math.round((taxable + tax) * 100) / 100;
+        return Math.round((taxableTotal + taxTotal) * 100) / 100;
+    }, [availableProducts, selectedCreateStore]);
+
+    const handleCreateStoreChange = (nextStoreId) => {
+        const nextStoreObj = availableStores.find((s) => Number(s.id) === nextStoreId) || null;
+        let updatedPayments = newInvoiceData.payments;
+        if (updatedPayments.length === 1) {
+            const newTotal = calculateEstimatedGrandTotal(newInvoiceData.items, nextStoreObj);
+            const isCash = updatedPayments[0].payment_mode === 'cash';
+            const tendered = isCash ? Math.ceil(newTotal) : newTotal;
+            const change = isCash ? Math.max(0, Math.round((tendered - newTotal) * 100) / 100) : 0;
+            updatedPayments = [{ ...updatedPayments[0], amount: newTotal, amount_tendered: tendered, change_due: change }];
+        }
+        setNewInvoiceData({ ...newInvoiceData, store_id: nextStoreId, payments: updatedPayments });
     };
 
     // Helper to update line items and auto-sync payments if single split
-    const updateItemsAndAutoSyncPayments = (updatedItems) => {
+    const updateItemsAndAutoSyncPayments = (updatedItems, overrideStoreObj = null) => {
         let updatedPayments = newInvoiceData.payments;
         if (newInvoiceData.payments.length === 1) {
-            const newTotal = calculateEstimatedGrandTotal(updatedItems, newInvoiceData.same_state);
+            const newTotal = calculateEstimatedGrandTotal(updatedItems, overrideStoreObj || selectedCreateStore);
             const isCash = newInvoiceData.payments[0].payment_mode === 'cash';
             const tendered = isCash ? Math.ceil(newTotal) : newTotal;
             const change = isCash ? Math.max(0, Math.round((tendered - newTotal) * 100) / 100) : 0;
@@ -528,16 +610,22 @@ const BillingManagement = () => {
     // Open Create Modal with fresh, perfectly synchronized defaults
     const handleOpenCreateModal = () => {
         setCreateError('');
-        const firstStore = availableStores.length > 0 ? availableStores[0].id : 1;
+        const firstStoreObj = availableStores.length > 0 ? availableStores[0] : null;
+        const firstStore = firstStoreObj ? firstStoreObj.id : 1;
         const firstProd = availableProducts.length > 0 ? availableProducts[0] : null;
         const prodId = firstProd ? firstProd.id : 1;
         const price = firstProd ? Number(firstProd.price || firstProd.selling_price || 500) : 500;
-        const lineTotal = price;
-        const grandTotal = Math.round((lineTotal + (lineTotal * 0.18)) * 100) / 100;
+        const gstEnabled = firstStoreObj ? firstStoreObj.is_gst_registered !== false : true;
+        const prodGstRate = gstEnabled && firstProd ? Number(firstProd.gst_rate ?? firstProd.tax_rate ?? 0) : 0;
+        const grandTotal = Math.round((price + (price * prodGstRate) / 100) * 100) / 100;
 
         setNewInvoiceData({
             store_id: firstStore,
             customer_id: null,
+            customer_name: '',
+            customer_phone: '',
+            billing_address: '',
+            customer_gstin: '',
             same_state: true,
             items: [
                 {
@@ -585,25 +673,35 @@ const BillingManagement = () => {
     const createTotals = useMemo(() => {
         let itemsSubtotal = 0;
         let totalDiscount = 0;
+        let totalTax = 0;
 
         newInvoiceData.items.forEach((item) => {
             const price = Number(item.unit_price || 0);
             const qty = Number(item.quantity || 1);
             const disc = Number(item.discount || 0);
+            const lineTaxable = Math.max(0, price * qty - disc);
+            const matchedProd = availableProducts.find((ap) => Number(ap.id) === Number(item.product_id));
+            const itemGstRate = isCreateStoreGstRegistered
+                ? Number(matchedProd?.gst_rate ?? matchedProd?.tax_rate ?? item.gst_rate ?? 0)
+                : 0;
             itemsSubtotal += price * qty;
             totalDiscount += disc;
+            totalTax += (lineTaxable * itemGstRate) / 100;
         });
 
         const taxableAmount = Math.max(0, itemsSubtotal - totalDiscount);
-        // Standard Indian GST rate estimation (18%)
-        const taxRate = 18;
-        const totalTax = (taxableAmount * taxRate) / 100;
-        const cgst = newInvoiceData.same_state ? totalTax / 2 : 0;
-        const sgst = newInvoiceData.same_state ? totalTax / 2 : 0;
-        const igst = newInvoiceData.same_state ? 0 : totalTax;
-        const grandTotal = taxableAmount + totalTax;
+        totalTax = Math.round(totalTax * 100) / 100;
+        const cgst = isCreateStoreGstRegistered && newInvoiceData.same_state ? Math.round((totalTax / 2) * 100) / 100 : 0;
+        const sgst = isCreateStoreGstRegistered && newInvoiceData.same_state ? Math.round((totalTax - cgst) * 100) / 100 : 0;
+        const igst = isCreateStoreGstRegistered && !newInvoiceData.same_state ? totalTax : 0;
+        const grandTotal = Math.round((taxableAmount + totalTax) * 100) / 100;
 
         const totalPayments = newInvoiceData.payments.reduce((s, p) => s + Number(p.amount || 0), 0);
+        const cashPaymentTotal = newInvoiceData.payments.reduce(
+            (s, p) => ((p.payment_mode || '').toLowerCase() === 'cash' ? s + Number(p.amount || 0) : s),
+            0
+        );
+        const isHighValueCash = cashPaymentTotal >= 200000;
         const paymentDifference = totalPayments - grandTotal;
 
         return {
@@ -616,9 +714,11 @@ const BillingManagement = () => {
             totalTax,
             grandTotal,
             totalPayments,
+            cashPaymentTotal,
+            isHighValueCash,
             paymentDifference,
         };
-    }, [newInvoiceData.items, newInvoiceData.payments, newInvoiceData.same_state]);
+    }, [newInvoiceData.items, newInvoiceData.payments, newInvoiceData.same_state, availableProducts, isCreateStoreGstRegistered]);
 
     const handleCreateInvoiceSubmit = async (e) => {
         e.preventDefault();
@@ -632,11 +732,37 @@ const BillingManagement = () => {
                 throw new Error('Please add at least one line item.');
             }
 
+            const selectedCust = newInvoiceData.customer_id
+                ? availableCustomers.find((c) => Number(c.id) === Number(newInvoiceData.customer_id)) || null
+                : null;
+            const effName = (newInvoiceData.customer_name || selectedCust?.name || '').trim();
+            const effPhone = (newInvoiceData.customer_phone || selectedCust?.phone || '').trim();
+            const effAddr = (newInvoiceData.billing_address || selectedCust?.address || '').trim();
+            const effGstin = (newInvoiceData.customer_gstin || selectedCust?.gstin || '').trim().toUpperCase();
+            const placeholderNames = new Set(['walk-in customer', 'walk-in', 'walkin customer', 'customer', 'guest', 'not provided', 'unknown', 'n/a', 'na', '-']);
+
+            if (createTotals.isHighValueCash) {
+                const missing = [];
+                if (!effName || placeholderNames.has(effName.toLowerCase())) missing.push('Customer Name');
+                if (!effPhone || placeholderNames.has(effPhone.toLowerCase())) missing.push('Mobile Number');
+                if (!effAddr || placeholderNames.has(effAddr.toLowerCase())) missing.push('Billing Address');
+                if (missing.length > 0) {
+                    throw new Error(`High-value cash transactions (>= ₹2,00,000) require complete customer details. Missing: ${missing.join(', ')}. Walk-in Customer is not permitted.`);
+                }
+                if (!/^(?:\+91)?[6-9]\d{9}$/.test(effPhone)) {
+                    throw new Error('Please enter a valid 10-digit Indian mobile number (starting with 6-9).');
+                }
+            }
+
             const payload = {
                 store_id: Number(newInvoiceData.store_id) || 1,
-                customer_id: newInvoiceData.customer_id !== null && newInvoiceData.customer_id !== '' 
-                    ? Number(newInvoiceData.customer_id) 
+                customer_id: newInvoiceData.customer_id !== null && newInvoiceData.customer_id !== ''
+                    ? Number(newInvoiceData.customer_id)
                     : null,
+                ...(effName && !placeholderNames.has(effName.toLowerCase()) ? { customer_name: effName } : {}),
+                ...(effPhone ? { customer_phone: effPhone } : {}),
+                ...(effAddr ? { billing_address: effAddr } : {}),
+                ...(effGstin ? { customer_gstin: effGstin } : {}),
                 same_state: Boolean(newInvoiceData.same_state),
                 items: newInvoiceData.items.map((it) => ({
                     product_id: Number(it.product_id) || 1,
@@ -1167,28 +1293,28 @@ const BillingManagement = () => {
                                 searchFilters.store_id ||
                                 searchFilters.date_from ||
                                 searchFilters.date_to) && (
-                                <button
-                                    id="reset-filters-btn"
-                                    onClick={() => {
-                                        setSearchTerm('');
-                                        setSearchFilters({
-                                            invoice_number: '',
-                                            customer_name: '',
-                                            mobile: '',
-                                            gstin: '',
-                                            payment_status: 'All',
-                                            store_id: '',
-                                            date_from: '',
-                                            date_to: '',
-                                        });
-                                        setPage(1);
-                                    }}
-                                    className="adm-btn-secondary"
-                                    style={{ color: '#ef4444', borderColor: '#fca5a5' }}
-                                >
-                                    <BsX size={14} /> Clear Filters
-                                </button>
-                            )}
+                                    <button
+                                        id="reset-filters-btn"
+                                        onClick={() => {
+                                            setSearchTerm('');
+                                            setSearchFilters({
+                                                invoice_number: '',
+                                                customer_name: '',
+                                                mobile: '',
+                                                gstin: '',
+                                                payment_status: 'All',
+                                                store_id: '',
+                                                date_from: '',
+                                                date_to: '',
+                                            });
+                                            setPage(1);
+                                        }}
+                                        className="adm-btn-secondary"
+                                        style={{ color: '#ef4444', borderColor: '#fca5a5' }}
+                                    >
+                                        <BsX size={14} /> Clear Filters
+                                    </button>
+                                )}
                         </div>
                     </div>
 
@@ -1613,7 +1739,7 @@ const BillingManagement = () => {
                                         <select
                                             id="modal-store-select"
                                             value={newInvoiceData.store_id}
-                                            onChange={(e) => setNewInvoiceData({ ...newInvoiceData, store_id: Number(e.target.value) })}
+                                            onChange={(e) => handleCreateStoreChange(Number(e.target.value))}
                                             style={{ width: '100%', padding: '8px 12px', fontSize: 13, borderRadius: 8, border: '1px solid #cbd5e1' }}
                                         >
                                             {availableStores.map(st => (
@@ -1629,7 +1755,7 @@ const BillingManagement = () => {
                                             required
                                             min="1"
                                             value={newInvoiceData.store_id}
-                                            onChange={(e) => setNewInvoiceData({ ...newInvoiceData, store_id: Number(e.target.value) })}
+                                            onChange={(e) => handleCreateStoreChange(Number(e.target.value))}
                                             placeholder="Store ID (e.g. 1)"
                                             style={{ width: '100%', padding: '8px 12px', fontSize: 13, borderRadius: 8, border: '1px solid #cbd5e1' }}
                                         />
@@ -1638,17 +1764,30 @@ const BillingManagement = () => {
 
                                 {/* Customer Selector */}
                                 <div>
-                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4 }}>
-                                        Customer (Optional)
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: createTotals.isHighValueCash ? '#92400e' : '#334155', marginBottom: 4 }}>
+                                        {createTotals.isHighValueCash ? 'Customer Details * (Required for Cash ≥ ₹2L)' : 'Customer (Optional)'}
                                     </label>
                                     {availableCustomers.length > 0 ? (
                                         <select
                                             id="modal-customer-select"
                                             value={newInvoiceData.customer_id ?? ''}
-                                            onChange={(e) => setNewInvoiceData({ ...newInvoiceData, customer_id: e.target.value ? Number(e.target.value) : null })}
+                                            onChange={(e) => {
+                                                const cid = e.target.value ? Number(e.target.value) : null;
+                                                const picked = cid ? availableCustomers.find((c) => Number(c.id) === cid) : null;
+                                                setNewInvoiceData({
+                                                    ...newInvoiceData,
+                                                    customer_id: cid,
+                                                    customer_name: picked?.name || '',
+                                                    customer_phone: picked?.phone || '',
+                                                    billing_address: picked?.address || '',
+                                                    customer_gstin: picked?.gstin || '',
+                                                });
+                                            }}
                                             style={{ width: '100%', padding: '8px 12px', fontSize: 13, borderRadius: 8, border: '1px solid #cbd5e1' }}
                                         >
-                                            <option value="">Walk-in Customer (None)</option>
+                                            <option value="">
+                                                {createTotals.isHighValueCash ? 'Select Customer or Enter New Below *' : 'Walk-in Customer (None)'}
+                                            </option>
                                             {availableCustomers.map(c => (
                                                 <option key={c.id} value={c.id}>
                                                     {c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || `Customer #${c.id}`} {c.phone ? `(${c.phone})` : ''}
@@ -1662,13 +1801,13 @@ const BillingManagement = () => {
                                             min="1"
                                             value={newInvoiceData.customer_id ?? ''}
                                             onChange={(e) => setNewInvoiceData({ ...newInvoiceData, customer_id: e.target.value ? Number(e.target.value) : null })}
-                                            placeholder="Customer ID e.g. 7 (or blank for Walk-in)"
+                                            placeholder={createTotals.isHighValueCash ? 'Customer ID or enter details below' : 'Customer ID e.g. 7 (or blank for Walk-in)'}
                                             style={{ width: '100%', padding: '8px 12px', fontSize: 13, borderRadius: 8, border: '1px solid #cbd5e1' }}
                                         />
                                     )}
                                 </div>
 
-                                {/* Same State Toggle (Intra-state vs Inter-state) */}
+                                {/* Tax Jurisdiction */}
                                 <div>
                                     <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4 }}>
                                         Tax Jurisdiction *
@@ -1684,6 +1823,52 @@ const BillingManagement = () => {
                                     </select>
                                 </div>
                             </div>
+
+                            {/* Inline / High-Value Cash Customer Details */}
+                            {(createTotals.isHighValueCash || !newInvoiceData.customer_id || newInvoiceData.customer_name || newInvoiceData.customer_phone || newInvoiceData.billing_address) && (
+                                <div style={{
+                                    border: `1px solid ${createTotals.isHighValueCash ? '#fcd34d' : '#e2e8f0'}`,
+                                    background: createTotals.isHighValueCash ? '#fffbeb' : '#f8fafc',
+                                    borderRadius: 10,
+                                    padding: '12px 14px',
+                                }}>
+                                    <div style={{ fontSize: 12, fontWeight: 700, color: createTotals.isHighValueCash ? '#92400e' : '#334155', marginBottom: 8 }}>
+                                        {createTotals.isHighValueCash
+                                            ? 'High-Value Cash Compliance (≥ ₹2,00,000): Complete Customer Name, Mobile Number, and Billing Address are mandatory'
+                                            : 'Customer Billing Details (Optional — saved to customer record)'}
+                                    </div>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
+                                        <input
+                                            type="text"
+                                            placeholder={createTotals.isHighValueCash ? 'Customer Name *' : 'Customer Name'}
+                                            value={newInvoiceData.customer_name || ''}
+                                            onChange={(e) => setNewInvoiceData({ ...newInvoiceData, customer_name: e.target.value })}
+                                            style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                                        />
+                                        <input
+                                            type="tel"
+                                            placeholder={createTotals.isHighValueCash ? 'Mobile Number * (10 digits)' : 'Mobile Number'}
+                                            value={newInvoiceData.customer_phone || ''}
+                                            onChange={(e) => setNewInvoiceData({ ...newInvoiceData, customer_phone: e.target.value })}
+                                            style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                                        />
+                                        <input
+                                            type="text"
+                                            placeholder={createTotals.isHighValueCash ? 'Billing Address *' : 'Billing Address'}
+                                            value={newInvoiceData.billing_address || ''}
+                                            onChange={(e) => setNewInvoiceData({ ...newInvoiceData, billing_address: e.target.value })}
+                                            style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                                        />
+                                        <input
+                                            type="text"
+                                            placeholder="Customer GSTIN (optional)"
+                                            value={newInvoiceData.customer_gstin || ''}
+                                            onChange={(e) => setNewInvoiceData({ ...newInvoiceData, customer_gstin: e.target.value })}
+                                            style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
+                                        />
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Section 2: Line Items Management */}
                             <div style={{ border: '1px solid #e2e8f0', borderRadius: 12, padding: 14, background: '#f8fafc' }}>
@@ -2330,8 +2515,37 @@ const BillingManagement = () => {
                                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, fontSize: 13 }}>
                                         <div style={{ background: '#f8fafc', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                             <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Customer Info</span>
-                                            <p style={{ margin: '4px 0 0', fontWeight: 600 }}>{selectedInvoice.customer_name || 'Walk-in Customer'}</p>
-                                            {selectedInvoice.customer_phone && <p style={{ margin: '2px 0 0', fontSize: 11, color: '#64748b' }}>Phone: {selectedInvoice.customer_phone}</p>}
+                                            <p style={{ margin: '4px 0 0', fontWeight: 600 }}>{selectedInvoice.customer_name || selectedInvoice.customer?.name || 'Walk-in Customer'}</p>
+                                            <p style={{ margin: '2px 0 0', fontSize: 11, color: '#64748b' }}>
+                                                Mobile: {selectedInvoice.customer_phone || selectedInvoice.mobile || selectedInvoice.customer?.phone || 'Not Provided'}
+                                            </p>
+                                            <p style={{ margin: '2px 0 0', fontSize: 11, color: '#64748b' }}>
+                                                Billing Address: {selectedInvoice.customer_address || selectedInvoice.billing_address || selectedInvoice.customer?.address || 'Not Provided'}
+                                            </p>
+                                            {(selectedInvoice.customer_gstin || selectedInvoice.customer?.gstin) && (
+                                                <p style={{ margin: '2px 0 0', fontSize: 11, color: '#64748b', fontFamily: 'monospace' }}>
+                                                    GSTIN: {selectedInvoice.customer_gstin || selectedInvoice.customer?.gstin}
+                                                </p>
+                                            )}
+                                            {(!selectedInvoice.customer_name || !selectedInvoice.customer_phone || !(selectedInvoice.customer_address || selectedInvoice.billing_address)) &&
+                                                !isNaN(Number(selectedInvoice.id)) && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setDetailCustomerError('');
+                                                            setDetailCustomerForm({
+                                                                customer_name: selectedInvoice.customer_name || '',
+                                                                customer_phone: selectedInvoice.customer_phone || '',
+                                                                billing_address: selectedInvoice.customer_address || selectedInvoice.billing_address || '',
+                                                                customer_gstin: selectedInvoice.customer_gstin || '',
+                                                            });
+                                                            setDetailCustomerEditOpen((p) => !p);
+                                                        }}
+                                                        style={{ marginTop: 6, background: '#fff', border: '1px solid #cbd5e1', borderRadius: 4, padding: '3px 8px', fontSize: 11, fontWeight: 600, color: '#4f46e5', cursor: 'pointer' }}
+                                                    >
+                                                        {detailCustomerEditOpen ? 'Cancel' : 'Complete Customer Details'}
+                                                    </button>
+                                                )}
                                         </div>
                                         <div style={{ background: '#f8fafc', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                             <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Billing Date &amp; Timestamp</span>
@@ -2339,6 +2553,52 @@ const BillingManagement = () => {
                                             <p style={{ margin: '2px 0 0', fontSize: 11, color: '#64748b' }}>Invoice ID: #{selectedInvoice.id}</p>
                                         </div>
                                     </div>
+
+                                    {detailCustomerEditOpen && (
+                                        <form onSubmit={handleSaveDetailCustomer} style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                            <div style={{ fontSize: 12, fontWeight: 700, color: '#92400e' }}>
+                                                Complete Missing Customer Details (Invoice #{selectedInvoice.invoice_number || selectedInvoice.id})
+                                            </div>
+                                            {detailCustomerError && (
+                                                <div style={{ fontSize: 11, color: '#b91c1c', background: '#fef2f2', padding: '5px 8px', borderRadius: 4 }}>{detailCustomerError}</div>
+                                            )}
+                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                                                <input
+                                                    type="text"
+                                                    placeholder="Customer Name *"
+                                                    value={detailCustomerForm.customer_name}
+                                                    onChange={(e) => setDetailCustomerForm((p) => ({ ...p, customer_name: e.target.value }))}
+                                                    style={{ padding: '6px 8px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
+                                                />
+                                                <input
+                                                    type="tel"
+                                                    placeholder="Mobile Number * (10 digits)"
+                                                    value={detailCustomerForm.customer_phone}
+                                                    onChange={(e) => setDetailCustomerForm((p) => ({ ...p, customer_phone: e.target.value }))}
+                                                    style={{ padding: '6px 8px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
+                                                />
+                                                <input
+                                                    type="text"
+                                                    placeholder="Billing Address *"
+                                                    value={detailCustomerForm.billing_address}
+                                                    onChange={(e) => setDetailCustomerForm((p) => ({ ...p, billing_address: e.target.value }))}
+                                                    style={{ padding: '6px 8px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
+                                                />
+                                                <input
+                                                    type="text"
+                                                    placeholder="Customer GSTIN (optional)"
+                                                    value={detailCustomerForm.customer_gstin}
+                                                    onChange={(e) => setDetailCustomerForm((p) => ({ ...p, customer_gstin: e.target.value }))}
+                                                    style={{ padding: '6px 8px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
+                                                />
+                                            </div>
+                                            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                                                <button type="submit" disabled={detailCustomerSaving} className="adm-btn-primary" style={{ fontSize: 12, padding: '6px 14px' }}>
+                                                    {detailCustomerSaving ? 'Saving…' : 'Save Customer Details'}
+                                                </button>
+                                            </div>
+                                        </form>
+                                    )}
 
                                     {/* Action Buttons inside Details */}
                                     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', paddingTop: 10, borderTop: '1px solid #e2e8f0' }}>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
+import { useStore } from '../../context/StoreContext';
 import {
     BsGrid1X2Fill,
     BsCartCheck,
@@ -110,14 +111,6 @@ export const menuGroups = [
         ],
     },
     {
-        id: 'people',
-        label: 'PEOPLE',
-        items: [
-            { name: 'Staff', icon: <BsPersonBadge />, path: '/employees' },
-            { name: 'Roles & Permissions', icon: <BsShieldLock />, path: '/roles-permissions' },
-        ],
-    },
-    {
         id: 'multi_store',
         label: 'MULTI-STORE',
         items: [
@@ -164,11 +157,9 @@ const NO_COLLAPSE_ROUTES = [
 const Sidebar = ({ collapsed, onToggle }) => {
     const location = useLocation();
     const currentPath = location.pathname;
+    const { selectedStoreId, openStoreWarning } = useStore();
 
-    const isNoCollapseModule = NO_COLLAPSE_ROUTES.some(r =>
-        currentPath === r || currentPath.startsWith(r + '/')
-    );
-    const isEffectiveCollapsed = isNoCollapseModule ? false : collapsed;
+    const isEffectiveCollapsed = collapsed;
 
     const [searchQuery, setSearchQuery] = useState('');
     const [collapsedGroups, setCollapsedGroups] = useState({});
@@ -267,7 +258,7 @@ const Sidebar = ({ collapsed, onToggle }) => {
                         <span className="sidebar-pro-pill">PRO</span>
                     </div>
                 )}
-                {!isEffectiveCollapsed && !isNoCollapseModule && (
+                {!isEffectiveCollapsed && (
                     <button
                         type="button"
                         className="sidebar-toggle"
@@ -366,6 +357,12 @@ const Sidebar = ({ collapsed, onToggle }) => {
                                                     <NavLink
                                                         to={item.path}
                                                         className={`sidebar-item ${active ? 'sidebar-item--active' : ''}`}
+                                                        onClick={(e) => {
+                                                            if (!selectedStoreId && item.path !== '/dashboard') {
+                                                                e.preventDefault();
+                                                                openStoreWarning();
+                                                            }
+                                                        }}
                                                     >
                                                         <span className="sidebar-item-icon">{item.icon}</span>
 
@@ -427,7 +424,6 @@ const Sidebar = ({ collapsed, onToggle }) => {
             {!isEffectiveCollapsed ? (
                 <div className="sidebar-footer">
                     <div className="sidebar-footer-store">
-                        <span className="sidebar-footer-store-name">Store: Main Outlet</span>
                         <span className="sidebar-footer-store-status">
                             <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
                             Register Online

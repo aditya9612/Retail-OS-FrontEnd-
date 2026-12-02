@@ -30,9 +30,10 @@ export const normalizeLogoUrl = (url) => {
     return `${apiOrigin}${cleanPath}`;
 };
 
-export const getEffectiveBranding = async () => {
+export const getEffectiveBranding = async (storeId = null) => {
     try {
-        const response = await apiClient.get('/document-settings/effective');
+        const params = storeId ? { store_id: Number(storeId) } : {};
+        const response = await apiClient.get('/document-settings/effective', { params });
         const data = response.data;
         if (data && typeof data === 'object') {
             return {
@@ -42,27 +43,28 @@ export const getEffectiveBranding = async () => {
         }
         return data;
     } catch (e) {
-        console.warn('[documentSettingsService] getEffectiveBranding fallback to default:', e?.message || e);
+        console.warn('[documentSettingsService] getEffectiveBranding fallback:', e?.message || e);
         return {
-            store_name: 'RetailOS',
-            legal_name: 'RetailOS Enterprise Pvt Ltd',
-            tagline: 'Smart Retail Solutions',
-            gstin: '27AABCS1429B1Z',
-            address: 'MG Road, Retail Hub, Pune, Maharashtra - 411001',
-            phone: '+91 98765 43210',
-            email: 'support@retailos.in',
-            website: 'www.retailos.in',
+            business_name: '',
+            gstin: '',
+            is_gst_registered: false,
+            show_gstin: false,
+            address: '',
+            phone: '',
+            email: '',
+            website: '',
             logo_url: null,
-            footer_message: 'Thank you for shopping with us! 🙏',
-            terms_and_conditions: 'Goods once sold can only be returned/exchanged within 7 days with original invoice.',
-            invoice_prefix: 'INV-',
+            footer_text: '',
+            terms_and_conditions: '',
+            invoice_prefix: 'INV',
         };
     }
 };
 
-export const getDocumentSetting = async () => {
+export const getDocumentSetting = async (storeId = null) => {
     try {
-        const response = await apiClient.get('/document-settings');
+        const params = storeId ? { store_id: Number(storeId) } : {};
+        const response = await apiClient.get('/document-settings', { params });
         return response.data;
     } catch (e) {
         console.warn('[documentSettingsService] getDocumentSetting fallback:', e?.message || e);
@@ -70,8 +72,9 @@ export const getDocumentSetting = async () => {
     }
 };
 
-export const updateDocumentSetting = async (settings) => {
-    const response = await apiClient.put('/document-settings', settings);
+export const updateDocumentSetting = async (settings, storeId = null) => {
+    const params = storeId ? { store_id: Number(storeId) } : {};
+    const response = await apiClient.put('/document-settings', settings, { params });
     return response.data;
 };
 

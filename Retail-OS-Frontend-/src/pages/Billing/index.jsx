@@ -1,6 +1,9 @@
 import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
-import { addCartItem, updateCartItem, removeCartItem, getCart, applyDiscount } from '../../services/billingService';
+import { addCartItem, updateCartItem, removeCartItem, getCart, applyDiscount, checkoutBilling } from '../../services/billingService';
+import { getCustomers } from '../../services/invoiceService';
 import productService from '../../services/product';
+import { getStores } from '../../services/dashboard';
+import { getDocumentSetting, getEffectiveBranding } from '../../services/documentSettingsService';
 import {
     BsSearch,
     BsTrash,
@@ -59,7 +62,10 @@ const isProductOutOfStock = (product) => {
 };
 
 const Billing = () => {
-    const [customer, setCustomer] = useState({ name: '', phone: '', gstin: '' });
+    const [customer, setCustomer] = useState({ id: null, name: '', phone: '', address: '', gstin: '' });
+    const [availableCustomers, setAvailableCustomers] = useState([]);
+    const [completingSale, setCompletingSale] = useState(false);
+    const [persistedReceiptCustomer, setPersistedReceiptCustomer] = useState(null);
     const [cart, setCart] = useState([]);
     const [serverCart, setServerCart] = useState(null); // last server cart response
     const [cartLoading, setCartLoading] = useState(false);  // initial fetch
@@ -110,6 +116,60 @@ const Billing = () => {
     // Live product catalog fetched from backend
     const [products, setProducts] = useState([]);
     const [productsLoading, setProductsLoading] = useState(true);
+    const [storeGstMeta, setStoreGstMeta] = useState({
+        storeId: 1,
+        storeName: 'RetailOS',
+        storeAddress: '',
+        storeGstin: null,
+        isGstRegistered: true,
+    });
+
+    useEffect(() => {
+        let isMounted = true;
+        const loadStoreGstConfig = async () => {
+            try {
+                const [storesList, customersList] = await Promise.all([
+                    getStores().catch(() => []),
+                    getCustomers().catch(() => []),
+                ]);
+                if (isMounted && Array.isArray(customersList)) {
+                    setAvailableCustomers(customersList);
+                }
+                const activeStore =
+                    (Array.isArray(storesList) && (storesList.find((s) => s.is_main) || storesList[0])) || null;
+                const sid = activeStore?.id ?? 1;
+                const [docSetting, branding] = await Promise.all([
+                    getDocumentSetting(sid),
+                    getEffectiveBranding(sid),
+                ]);
+                if (!isMounted) return;
+                const rawGstin = docSetting?.gstin || branding?.gstin || activeStore?.gstin || null;
+                const cleanGstin = rawGstin && String(rawGstin).trim() ? String(rawGstin).trim().toUpperCase() : null;
+                const isGstReg =
+                    activeStore?.is_gst_registered === false ||
+                        docSetting?.show_gstin === false ||
+                        docSetting?.gst_invoice_enabled === false ||
+                        branding?.is_gst_registered === false
+                        ? false
+                        : Boolean(cleanGstin || (activeStore == null && docSetting == null));
+
+                const addrParts = [activeStore?.address, activeStore?.city, activeStore?.state, activeStore?.pincode]
+                    .filter(Boolean)
+                    .join(', ');
+                setStoreGstMeta({
+                    storeId: sid,
+                    storeName: activeStore?.name || docSetting?.business_name || branding?.business_name || 'RetailOS',
+                    storeAddress: addrParts || docSetting?.address || branding?.address || '',
+                    storeGstin: isGstReg ? cleanGstin : null,
+                    isGstRegistered: isGstReg,
+                });
+            } catch (err) {
+                console.warn('[Billing] Could not load store GST config:', err?.message || err);
+            }
+        };
+        loadStoreGstConfig();
+        return () => { isMounted = false; };
+    }, []);
 
     useEffect(() => {
         let isMounted = true;
@@ -127,7 +187,7 @@ const Billing = () => {
                             name: p.name || p.title || 'Product #' + p.id,
                             price: Number(p.sale_price ?? p.price ?? p.unit_price ?? 0),
                             hsn: p.hsn_code || p.hsn || '',
-                            gstRate: Number(p.gst_rate ?? p.tax_rate ?? 18),
+                            gstRate: Number(p.gst_rate ?? p.tax_rate ?? 0),
                             category: p.category_name || p.category?.name || p.category || 'General',
                             barcode: String(p.barcode || p.sku || p.id),
                             image: p.image_url || p.image || null,
@@ -259,7 +319,7 @@ const Billing = () => {
                     qty: parseInt(serverItem.quantity, 10),
                     price: parseFloat(serverItem.unit_price),
                     discountPerItem: parseFloat(serverItem.discount || 0),
-                    gstRate: parseFloat(serverItem.gst_rate || existing?.gstRate || 5),
+                    gstRate: parseFloat(serverItem.gst_rate ?? existing?.gstRate ?? 0),
                     gstAmount: parseFloat(serverItem.gst_amount || 0),
                     cgstAmount: parseFloat(serverItem.cgst_amount || 0),
                     sgstAmount: parseFloat(serverItem.sgst_amount || 0),
@@ -407,7 +467,7 @@ const Billing = () => {
     }, [cart, removeFromCart, syncCartWithServer, showQtyLimitWarning]);
 
     const totals = useMemo(() => {
-        // Compute subtotal from cart items directly (pure taxable amount, no GST added per item)
+        // Compute subtotal from cart items directly (pure taxable amount, excl. GST)
         let subtotal = 0;
         cart.forEach(item => {
             const base = (item.price - (item.discountPerItem || 0)) * item.qty;
@@ -423,26 +483,35 @@ const Billing = () => {
         }
 
         const discountedTaxable = Math.max(0, subtotal - discountAmount);
+        const isGstReg = Boolean(storeGstMeta.isGstRegistered);
 
-        // GST rate is automatically determined by product statutory tax classification (manual selection disabled)
+        // Inter-state detection when both store GSTIN and customer GSTIN have distinct state codes
+        const custGstinClean = (customer.gstin || '').trim().toUpperCase();
+        const storeStateCode = storeGstMeta.storeGstin ? storeGstMeta.storeGstin.slice(0, 2) : null;
+        const custStateCode = /^[0-9]{2}[A-Z]{5}/.test(custGstinClean) ? custGstinClean.slice(0, 2) : null;
+        const isSameState = (serverCart && typeof serverCart.same_state === 'boolean')
+            ? serverCart.same_state
+            : !(storeStateCode && custStateCode && storeStateCode !== custStateCode);
+
         let calculatedGST = 0;
-        if (cart.length > 0) {
+        if (isGstReg && cart.length > 0) {
             const discountRatio = subtotal > 0 ? (discountAmount / subtotal) : 0;
             cart.forEach(item => {
                 const itemBase = (item.price - (item.discountPerItem || 0)) * item.qty;
                 const itemTaxable = itemBase * (1 - discountRatio);
-                const rate = item.gstRate != null ? Number(item.gstRate) : 18;
+                const rate = Number(item.gstRate ?? 0);
                 calculatedGST += (itemTaxable * rate) / 100;
             });
         }
 
-        const effectiveRate = cart.length > 0 && cart[0]?.gstRate != null
-            ? Number(cart[0].gstRate)
-            : 18;
+        const effectiveRate = !isGstReg
+            ? 0
+            : (cart.length > 0 && cart[0]?.gstRate != null ? Number(cart[0].gstRate) : 0);
 
-        const totalGST = Math.round(calculatedGST * 100) / 100;
-        const cgstAmount = Math.round((totalGST / 2) * 100) / 100;
-        const sgstAmount = Math.round((totalGST - cgstAmount) * 100) / 100;
+        const totalGST = isGstReg ? Math.round(calculatedGST * 100) / 100 : 0;
+        const cgstAmount = isGstReg && isSameState ? Math.round((totalGST / 2) * 100) / 100 : 0;
+        const sgstAmount = isGstReg && isSameState ? Math.round((totalGST - cgstAmount) * 100) / 100 : 0;
+        const igstAmount = isGstReg && !isSameState ? totalGST : 0;
 
         return {
             subtotal,
@@ -450,12 +519,14 @@ const Billing = () => {
             totalGST,
             cgstAmount,
             sgstAmount,
-            igstAmount: 0,
+            igstAmount,
+            isGstRegistered: isGstReg,
+            isSameState,
             discountAmount,
             gstRate: effectiveRate,
             grandTotal: Math.round((discountedTaxable + totalGST) * 100) / 100
         };
-    }, [cart, billDiscount, discountType]);
+    }, [cart, billDiscount, discountType, storeGstMeta, customer.gstin, serverCart]);
 
     // Change Due calculation when cash is tendered
     const changeDue = useMemo(() => {
@@ -509,20 +580,143 @@ const Billing = () => {
         }
     };
 
-    const handleFinishSale = () => {
+    const isHighValueCash = paymentMode === 'Cash' && totals.grandTotal >= 200000;
+
+    const validateCustomerForSale = () => {
+        const cleanName = (customer.name || '').trim();
+        const cleanPhone = (customer.phone || '').trim();
+        const cleanAddress = (customer.address || '').trim();
+        const placeholderNames = new Set(['walk-in customer', 'walk-in', 'walkin customer', 'customer', 'guest', 'not provided', 'unknown', 'n/a', 'na', '-']);
+
+        if (isHighValueCash) {
+            const missing = [];
+            if (!cleanName || placeholderNames.has(cleanName.toLowerCase())) missing.push('Customer Name');
+            if (!cleanPhone) missing.push('Mobile Number');
+            if (!cleanAddress || placeholderNames.has(cleanAddress.toLowerCase())) missing.push('Billing Address');
+            if (missing.length > 0) {
+                return `High-value cash transactions (>= ₹2,00,000) require complete customer details. Missing: ${missing.join(', ')}. Walk-in Customer is not permitted.`;
+            }
+            if (!/^(?:\+91)?[6-9]\d{9}$/.test(cleanPhone)) {
+                return 'Please enter a valid 10-digit Indian mobile number (starting with 6-9) for high-value cash billing.';
+            }
+            if (cleanAddress.length < 3) {
+                return 'Billing Address must be at least 3 characters.';
+            }
+        }
+        return null;
+    };
+
+    const handleFinishSale = async () => {
         if (cart.length === 0 || totals.grandTotal <= 0) {
             showPaymentWarning('Cart must have at least 1 item to complete sale.');
             return;
         }
 
+        const custErr = validateCustomerForSale();
+        if (custErr) {
+            setApiError(custErr);
+            showPaymentWarning(custErr);
+            return;
+        }
+
+        if (paymentMode === 'Cash' && cashTendered && Number(cashTendered) < totals.grandTotal) {
+            const msg = `Cash tendered (₹${Number(cashTendered).toFixed(2)}) cannot be less than grand total (₹${totals.grandTotal.toFixed(2)}).`;
+            setApiError(msg);
+            showPaymentWarning(msg);
+            return;
+        }
+
+        setApiError('');
+        setCompletingSale(true);
+
+        const cleanName = (customer.name || '').trim();
+        const cleanPhone = (customer.phone || '').trim();
+        const cleanAddress = (customer.address || '').trim();
+        const cleanGstin = (customer.gstin || '').trim().toUpperCase();
+        const tenderedVal = paymentMode === 'Cash' && cashTendered ? Number(cashTendered) : totals.grandTotal;
+        const normalizedMode = paymentMode.toLowerCase();
+
+        let createdInvoice = null;
+        try {
+            const checkoutPayload = {
+                store_id: storeGstMeta.storeId || 1,
+                customer_id: customer.id ? Number(customer.id) : null,
+                ...(cleanName ? { customer_name: cleanName } : {}),
+                ...(cleanPhone ? { customer_phone: cleanPhone } : {}),
+                ...(cleanAddress ? { billing_address: cleanAddress } : {}),
+                ...(cleanGstin ? { customer_gstin: cleanGstin } : {}),
+                same_state: Boolean(totals.isSameState),
+                items: cart.map((item) => ({
+                    product_id: Number(item.id),
+                    quantity: Number(item.qty) || 1,
+                    unit_price: Number(item.price),
+                    discount: Number(item.discountPerItem || 0),
+                })),
+                payments: [
+                    {
+                        payment_mode: normalizedMode,
+                        amount: totals.grandTotal,
+                        amount_tendered: normalizedMode === 'cash' ? tenderedVal : null,
+                        change_due: normalizedMode === 'cash' ? changeDue : null,
+                    },
+                ],
+            };
+            createdInvoice = await checkoutBilling(checkoutPayload);
+            if (createdInvoice?.invoice_number) {
+                setInvoiceNo(createdInvoice.invoice_number);
+            }
+            const resolvedCustName =
+                createdInvoice?.customer_name ||
+                createdInvoice?.customer?.name ||
+                cleanName ||
+                'Walk-in Customer';
+            const resolvedCustPhone =
+                createdInvoice?.customer_phone ||
+                createdInvoice?.customer?.phone ||
+                cleanPhone ||
+                'Not Provided';
+            const resolvedCustAddr =
+                createdInvoice?.customer_address ||
+                createdInvoice?.billing_address ||
+                createdInvoice?.customer?.address ||
+                cleanAddress ||
+                'Not Provided';
+            const resolvedCustGstin =
+                createdInvoice?.customer_gstin ||
+                createdInvoice?.customer?.gstin ||
+                cleanGstin ||
+                '';
+
+            setPersistedReceiptCustomer({
+                name: resolvedCustName,
+                phone: resolvedCustPhone,
+                address: resolvedCustAddr,
+                gstin: resolvedCustGstin,
+            });
+            getCustomers().then((list) => {
+                if (Array.isArray(list)) setAvailableCustomers(list);
+            }).catch(() => { });
+        } catch (err) {
+            const msg = err?.message || 'Could not complete checkout. Please check customer and payment details.';
+            setApiError(msg);
+            showPaymentWarning(msg);
+            setCompletingSale(false);
+            return;
+        } finally {
+            setCompletingSale(false);
+        }
+
+        const resolvedInvoiceId = createdInvoice?.invoice_number || invoiceNo;
         const newInvoice = {
-            id: invoiceNo,
-            customer: customer.name.trim() || 'Walk-in Customer',
-            phone: customer.phone.trim() || '—',
-            gstin: customer.gstin.trim() || '—',
+            id: resolvedInvoiceId,
+            customer_id: createdInvoice?.customer_id || customer.id || null,
+            customer: createdInvoice?.customer_name || cleanName || 'Walk-in Customer',
+            phone: createdInvoice?.customer_phone || cleanPhone || '—',
+            address: createdInvoice?.customer_address || cleanAddress || '',
+            gstin: createdInvoice?.customer_gstin || cleanGstin || '—',
             date: new Date().toISOString().split('T')[0],
             paymentMode,
-            cashTendered: paymentMode === 'Cash' && cashTendered ? Number(cashTendered) : totals.grandTotal,
+            cashTendered: tenderedVal,
             changeDue: paymentMode === 'Cash' ? changeDue : 0,
             taxable: totals.taxable != null ? totals.taxable : (totals.subtotal - (totals.discountAmount || 0)),
             cgst: totals.cgstAmount,
@@ -539,7 +733,7 @@ const Billing = () => {
                 price: item.price,
                 discount: item.discountPerItem || 0,
                 taxable: (item.price - (item.discountPerItem || 0)) * item.qty,
-                rate: totals.gstRate,
+                rate: totals.isGstRegistered ? Number(item.gstRate ?? 0) : 0,
                 hsn: item.hsn || '',
                 barcode: item.barcode || '',
             })),
@@ -567,7 +761,8 @@ const Billing = () => {
         setCart([]);
         setServerCart(null);
         setOfflineMode(false);
-        setCustomer({ name: '', phone: '', gstin: '' });
+        setCustomer({ id: null, name: '', phone: '', address: '', gstin: '' });
+        setPersistedReceiptCustomer(null);
         setCashTendered('');
         setBillDiscount(0);
         setCouponCode('');
@@ -1219,16 +1414,49 @@ const Billing = () => {
                         </span>
                     </div>
 
-                    {/* Customer fields */}
+                    {/* Customer selector + fields */}
+                    {availableCustomers.length > 0 && (
+                        <div style={{ marginBottom: 6 }}>
+                            <select
+                                className="pos-cust-input"
+                                style={{ width: '100%', fontSize: 12, padding: '6px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff' }}
+                                value={customer.id ?? ''}
+                                onChange={(e) => {
+                                    const pickedId = e.target.value ? Number(e.target.value) : null;
+                                    if (!pickedId) {
+                                        setCustomer({ id: null, name: '', phone: '', address: '', gstin: '' });
+                                        return;
+                                    }
+                                    const found = availableCustomers.find((c) => Number(c.id) === pickedId);
+                                    if (found) {
+                                        setCustomer({
+                                            id: found.id,
+                                            name: found.name || '',
+                                            phone: found.phone || '',
+                                            address: found.address || '',
+                                            gstin: found.gstin || '',
+                                        });
+                                    }
+                                }}
+                            >
+                                <option value="">{isHighValueCash ? 'Select Existing Customer or Enter New Details Below *' : 'Walk-in Customer (or select existing)'}</option>
+                                {availableCustomers.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                        {c.name} {c.phone ? `(${c.phone})` : ''}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
                     <div className="pos-customer-row">
                         <div className="pos-cust-field-wrap" title="Customer Name">
                             <BsPersonFill size={12} className="pos-cust-icon" />
                             <input
                                 type="text"
                                 className="pos-cust-input"
-                                placeholder="Customer Name"
+                                placeholder={isHighValueCash ? 'Customer Name *' : 'Customer Name'}
                                 value={customer.name}
-                                onChange={e => setCustomer({ ...customer, name: e.target.value })}
+                                onChange={e => setCustomer({ ...customer, id: null, name: e.target.value })}
                             />
                         </div>
                         <div className="pos-cust-field-wrap" title="Customer Phone Number">
@@ -1236,9 +1464,9 @@ const Billing = () => {
                             <input
                                 type="tel"
                                 className="pos-cust-input"
-                                placeholder="Phone No. (e.g. 9876543210)"
+                                placeholder={isHighValueCash ? 'Mobile No. * (10 digits)' : 'Phone No. (e.g. 9820145612)'}
                                 value={customer.phone}
-                                onChange={e => setCustomer({ ...customer, phone: e.target.value })}
+                                onChange={e => setCustomer({ ...customer, id: null, phone: e.target.value })}
                             />
                         </div>
                         <div className="pos-cust-field-wrap" title="GSTIN (Optional)">
@@ -1252,6 +1480,30 @@ const Billing = () => {
                             />
                         </div>
                     </div>
+                    <div style={{ marginTop: 6 }}>
+                        <input
+                            type="text"
+                            className="pos-cust-input"
+                            style={{ width: '100%', fontSize: 12, padding: '6px 10px', borderRadius: 8, border: `1px solid ${isHighValueCash && !(customer.address || '').trim() ? '#f59e0b' : '#e2e8f0'}`, background: '#fff' }}
+                            placeholder={isHighValueCash ? 'Billing Address * (Required for Cash >= ₹2,00,000)' : 'Billing Address (optional)'}
+                            value={customer.address || ''}
+                            onChange={e => setCustomer({ ...customer, address: e.target.value })}
+                        />
+                    </div>
+                    {isHighValueCash && (
+                        <div style={{
+                            marginTop: 6,
+                            background: '#fffbeb',
+                            border: '1px solid #fcd34d',
+                            borderRadius: 8,
+                            padding: '6px 10px',
+                            fontSize: 11,
+                            fontWeight: 600,
+                            color: '#92400e',
+                        }}>
+                            Cash payment ≥ ₹2,00,000: Customer Name, 10-digit Mobile Number, and Billing Address are mandatory before completing sale.
+                        </div>
+                    )}
                 </div>
 
                 {/* ── Quantity Limit Warning Toast ── */}
@@ -1546,8 +1798,8 @@ const Billing = () => {
                                         isCartEmpty
                                             ? 'Cart is empty. Add at least 1 item to apply a coupon code.'
                                             : !couponCode.trim()
-                                            ? 'Enter a coupon code to apply'
-                                            : 'Apply coupon code'
+                                                ? 'Enter a coupon code to apply'
+                                                : 'Apply coupon code'
                                     }
                                 >
                                     {discountLoading
@@ -1825,11 +2077,11 @@ const Billing = () => {
                         </button>
                         <button
                             className="pos-btn-checkout"
-                            disabled={isCartEmpty}
+                            disabled={isCartEmpty || completingSale}
                             onClick={handleFinishSale}
                         >
                             <BsCheckCircleFill size={16} />
-                            Complete Sale
+                            {completingSale ? 'Completing Sale…' : 'Complete Sale'}
                         </button>
                     </div>
                 </div>
@@ -1849,8 +2101,15 @@ const Billing = () => {
                                 <div className="pos-receipt-logo">
                                     <BsLightningChargeFill size={22} color="#fff" />
                                 </div>
-                                <h1 className="pos-receipt-store-name">RetailOS</h1>
-                                <p className="pos-receipt-store-tag">Smart Retail Solutions</p>
+                                <h1 className="pos-receipt-store-name">{storeGstMeta.storeName || 'RetailOS'}</h1>
+                                {storeGstMeta.storeAddress && (
+                                    <p className="pos-receipt-store-tag">{storeGstMeta.storeAddress}</p>
+                                )}
+                                <p className="pos-receipt-store-tag" style={{ fontWeight: 700, marginTop: 2 }}>
+                                    {totals.isGstRegistered && storeGstMeta.storeGstin
+                                        ? `TAX INVOICE • GSTIN: ${storeGstMeta.storeGstin}`
+                                        : 'BILL OF SUPPLY / CASH RECEIPT (Non-GST Store)'}
+                                </p>
                             </div>
 
                             <div className="pos-receipt-divider-dots" />
@@ -1867,19 +2126,23 @@ const Billing = () => {
                                 </div>
                                 <div>
                                     <p className="pos-receipt-meta-label">Customer</p>
-                                    <p className="pos-receipt-meta-value">{customer.name.trim() || 'Walk-in Customer'}</p>
+                                    <p className="pos-receipt-meta-value">{persistedReceiptCustomer?.name || customer.name.trim() || 'Walk-in Customer'}</p>
                                 </div>
                                 <div style={{ textAlign: 'right' }}>
                                     <p className="pos-receipt-meta-label">Phone No.</p>
-                                    <p className="pos-receipt-meta-value" style={{ fontFamily: 'monospace' }}>{customer.phone.trim() || '—'}</p>
+                                    <p className="pos-receipt-meta-value" style={{ fontFamily: 'monospace' }}>{persistedReceiptCustomer?.phone || customer.phone.trim() || 'Not Provided'}</p>
                                 </div>
-                                {customer.gstin && customer.gstin !== '—' && (
+                                <div style={{ gridColumn: '1 / -1' }}>
+                                    <p className="pos-receipt-meta-label">Billing Address</p>
+                                    <p className="pos-receipt-meta-value">{persistedReceiptCustomer?.address || customer.address.trim() || 'Not Provided'}</p>
+                                </div>
+                                {(persistedReceiptCustomer?.gstin || (customer.gstin && customer.gstin !== '—')) && (
                                     <div>
                                         <p className="pos-receipt-meta-label">GSTIN</p>
-                                        <p className="pos-receipt-meta-value" style={{ fontFamily: 'monospace', fontSize: 11 }}>{customer.gstin}</p>
+                                        <p className="pos-receipt-meta-value" style={{ fontFamily: 'monospace', fontSize: 11 }}>{persistedReceiptCustomer?.gstin || customer.gstin}</p>
                                     </div>
                                 )}
-                                <div style={{ textAlign: customer.gstin && customer.gstin !== '—' ? 'right' : 'left' }}>
+                                <div style={{ textAlign: (persistedReceiptCustomer?.gstin || (customer.gstin && customer.gstin !== '—')) ? 'right' : 'left' }}>
                                     <p className="pos-receipt-meta-label">Payment Mode</p>
                                     <p className="pos-receipt-meta-value">{paymentMode} {paymentMode === 'Cash' && cashTendered ? `(Paid: ₹${Number(cashTendered).toLocaleString()})` : ''}</p>
                                 </div>
@@ -1935,25 +2198,29 @@ const Billing = () => {
                                         <span>−₹{totals.discountAmount.toFixed(2)}</span>
                                     </div>
                                 )}
-                                <div className="pos-receipt-sum-row" style={{ fontWeight: 600 }}>
-                                    <span>Taxable Value</span>
-                                    <span>₹{totals.taxable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                                </div>
-                                <div className="pos-receipt-sum-row">
-                                    <span>GST Total ({totals.gstRate}%)</span>
-                                    <span>₹{totals.totalGST.toFixed(2)}</span>
-                                </div>
-                                {totals.totalGST > 0 && (
-                                    <div className="pos-receipt-sum-row" style={{ fontSize: 10, color: '#6b7280', marginTop: -4 }}>
-                                        <span>CGST ({totals.gstRate / 2}%) / SGST ({totals.gstRate / 2}%)</span>
-                                        <span>₹{totals.cgstAmount.toFixed(2)} / ₹{totals.sgstAmount.toFixed(2)}</span>
-                                    </div>
-                                )}
-                                {totals.igstAmount > 0 && (
-                                    <div className="pos-receipt-sum-row" style={{ fontSize: 10, color: '#6b7280', marginTop: -4 }}>
-                                        <span>IGST</span>
-                                        <span>₹{totals.igstAmount.toFixed(2)}</span>
-                                    </div>
+                                {totals.isGstRegistered && (
+                                    <>
+                                        <div className="pos-receipt-sum-row" style={{ fontWeight: 600 }}>
+                                            <span>Taxable Value</span>
+                                            <span>₹{totals.taxable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                        </div>
+                                        <div className="pos-receipt-sum-row">
+                                            <span>Total GST</span>
+                                            <span>₹{totals.totalGST.toFixed(2)}</span>
+                                        </div>
+                                        {totals.cgstAmount > 0 && totals.sgstAmount > 0 && (
+                                            <div className="pos-receipt-sum-row" style={{ fontSize: 10, color: '#6b7280', marginTop: -4 }}>
+                                                <span>CGST / SGST</span>
+                                                <span>₹{totals.cgstAmount.toFixed(2)} / ₹{totals.sgstAmount.toFixed(2)}</span>
+                                            </div>
+                                        )}
+                                        {totals.igstAmount > 0 && (
+                                            <div className="pos-receipt-sum-row" style={{ fontSize: 10, color: '#6b7280', marginTop: -4 }}>
+                                                <span>IGST</span>
+                                                <span>₹{totals.igstAmount.toFixed(2)}</span>
+                                            </div>
+                                        )}
+                                    </>
                                 )}
                             </div>
 

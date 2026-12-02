@@ -5,7 +5,7 @@ import {
     BsStarFill, BsGrid3X3Gap, BsArrowCounterclockwise, BsEye,
     BsBoxSeam, BsTagFill, BsClockHistory
 } from 'react-icons/bs';
-import productService from "../../services/product";
+import productService, { normalizeProductListResponse } from "../../services/product";
 import categoryService from "../../services/categoryService";
 import apiClient from "../../api/axios";
 import ProductVariantModal from "./ProductVariantModal";
@@ -747,9 +747,15 @@ export const toPayload = (form, categories = [], existingProduct = null) => {
 
 export const mapProductRecord = (p, activeCatMap = {}, inventoryExpiryMap = {}) => {
     if (!p) return null;
-    const mrpVal = p.mrp ?? p.cost_price ?? p.mrp_price ?? null;
+    const mrpVal = p.mrp ?? p.mrp_price ?? p.cost_price ?? null;
     const priceVal = p.selling_price ?? p.price ?? p.sellingPrice ?? null;
-    const variants = (typeof p.variants === 'object' && p.variants !== null) ? p.variants : {};
+    const costVal = p.cost_price ?? null;
+    const variantList = Array.isArray(p.variant_list)
+        ? p.variant_list
+        : (Array.isArray(p.variants) ? p.variants : []);
+    const variants = (!Array.isArray(p.variants) && typeof p.variants === 'object' && p.variants !== null)
+        ? p.variants
+        : {};
     const localMeta = getLocalProductMeta(p.id, p.sku);
 
     const isFeatured = Boolean(
@@ -784,7 +790,6 @@ export const mapProductRecord = (p, activeCatMap = {}, inventoryExpiryMap = {}) 
         variants.expire_date ||
         batchExpiry ||
         inventoryExpiryMap[p.id] ||
-        localMeta.expiryDate ||
         null
     );
 
@@ -796,15 +801,13 @@ export const mapProductRecord = (p, activeCatMap = {}, inventoryExpiryMap = {}) 
         variants.manufacturing_date ||
         variants.manufacturingDate ||
         variants.mfg_date ||
-        localMeta.manufacturingDate ||
         null
     );
 
     const brandVal = (
-        p.brand ||
-        p.brand_name ||
-        variants.brand ||
-        localMeta.brand ||
+        p.brand ??
+        p.brand_name ??
+        variants.brand ??
         ''
     );
 
@@ -814,7 +817,6 @@ export const mapProductRecord = (p, activeCatMap = {}, inventoryExpiryMap = {}) 
         (Array.isArray(p.images) && p.images.length > 0 ? (p.images[0].image_url || p.images[0].url) : null) ||
         p.image ||
         variants.image_url ||
-        localMeta.imageUrl ||
         null
     );
     const imageUrl = normalizeImageUrl(rawImg);
@@ -829,10 +831,10 @@ export const mapProductRecord = (p, activeCatMap = {}, inventoryExpiryMap = {}) 
                 : null));
 
     let catName = '';
-    if (resolvedCatId != null && activeCatMap[resolvedCatId]) {
-        catName = activeCatMap[resolvedCatId];
-    } else if (p.category_name && typeof p.category_name === 'string') {
+    if (p.category_name && typeof p.category_name === 'string' && p.category_name.trim()) {
         catName = p.category_name.trim();
+    } else if (resolvedCatId != null && activeCatMap[resolvedCatId]) {
+        catName = activeCatMap[resolvedCatId];
     } else if (typeof p.category === 'object' && p.category?.name) {
         catName = String(p.category.name).trim();
     } else if (typeof p.category === 'string' && !/^\d+$/.test(p.category.trim()) && p.category.trim()) {
@@ -850,7 +852,7 @@ export const mapProductRecord = (p, activeCatMap = {}, inventoryExpiryMap = {}) 
         p.barcode_number ||
         p.barcodeNumber ||
         variants.barcode ||
-        (Array.isArray(p.variants) && p.variants.length > 0 ? p.variants[0]?.barcode : null) ||
+        (variantList.length > 0 ? variantList[0]?.barcode : null) ||
         null
     );
 
@@ -861,48 +863,50 @@ export const mapProductRecord = (p, activeCatMap = {}, inventoryExpiryMap = {}) 
         variants.hsn_code ||
         variants.hsnCode ||
         variants.hsn ||
-        localMeta.hsnCode ||
         null
     );
 
     const isExpired = isProductExpired(expiryDate);
-    const rawActive = Boolean(p.is_active ?? p.status ?? true);
+    const rawActive = p.is_active !== undefined ? Boolean(p.is_active) : (p.status !== undefined ? Boolean(p.status) : true);
     const effectiveStatus = isExpired ? false : rawActive;
     const statusLabel = isExpired ? 'Expired' : (effectiveStatus ? 'Active' : 'Inactive');
 
-    if (isExpired && p.id && (p.is_active === true || p.is_active === 1)) {
-        productService.update(p.id, { is_active: false }).catch(() => { });
-    }
+    const isSoftDeleted = Boolean(
+        variants.soft_deleted ||
+        (!effectiveStatus && localMeta?.soft_deleted)
+    );
 
-    const isSoftDeleted = Boolean(localMeta?.soft_deleted || p.variants?.soft_deleted);
+    const gstRateVal = p.gst_rate ?? p.tax_rate ?? p.effective_gst_rate ?? null;
 
     return {
         ...p,
-        sku: p.sku || variants.sku || localMeta.sku || '',
+        sku: p.sku || variants.sku || '',
         category: catName,
         category_name: catName,
         barcode: barcodeVal,
         hsn_code: hsnVal,
         hsnCode: hsnVal,
-        gst_rate: p.gst_rate ?? p.tax_rate ?? null,
-        tax_rate: p.tax_rate ?? p.gst_rate ?? null,
-        gst: p.gst_rate != null ? `${Number(p.gst_rate)}%` : (p.tax_rate != null ? `${Number(p.tax_rate)}%` : (p.gst || '—')),
+        gst_rate: gstRateVal,
+        tax_rate: p.tax_rate ?? gstRateVal,
+        gst: gstRateVal != null ? `${Number(gstRateVal)}%` : (p.gst || '—'),
         is_active: effectiveStatus,
         status: effectiveStatus,
         is_expired: isExpired,
         is_soft_deleted: isSoftDeleted,
         status_label: statusLabel,
         sellingPrice: priceVal,
+        selling_price: priceVal,
         price: priceVal,
         mrp: mrpVal,
-        cost_price: mrpVal,
+        cost_price: costVal,
         brand: brandVal,
         featured: isFeatured,
         expiry_date: expiryDate,
         manufacturing_date: manufacturingDate,
         imageUrl: imageUrl,
         image_url: imageUrl,
-        variants: variants,
+        variants: Array.isArray(p.variants) ? variants : variants,
+        variant_list: variantList,
     };
 };
 
@@ -2841,7 +2845,16 @@ const Products = () => {
     const [kpiFilter, setKpiFilter] = useState('all'); // 'all' | 'featured' | 'categories' | 'expirySoon'
     const [showSoftDeleted, setShowSoftDeleted] = useState(false);
     const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(20);
+    const [pageSize, setPageSize] = useState(100);
+    const [backendPagination, setBackendPagination] = useState({
+        total: 0,
+        page: 1,
+        pageSize: 100,
+        totalPages: 1,
+        counts: null,
+        isPaginatedEnvelope: false,
+    });
+    const [refreshTick, setRefreshTick] = useState(0);
     const [modalMode, setModalMode] = useState(null); // null | 'add' | 'edit'
     const [selectedProduct, setSelectedProduct] = useState(null);
     const [selectedProductId, setSelectedProductId] = useState(null);
@@ -2858,7 +2871,6 @@ const Products = () => {
     const [brokenImages, setBrokenImages] = useState(new Set());
     const [backendExpiringIds, setBackendExpiringIds] = useState(new Set());
     const [isExporting, setIsExporting] = useState(false);
-    const isInitialMount = React.useRef(true);
     const fetchSeqRef = React.useRef(0);
     const searchAbortRef = React.useRef(null);
 
@@ -2972,7 +2984,29 @@ const Products = () => {
         return map;
     }, [categories]);
 
-    const fetchProducts = async (currentCatMap = null, searchQuery = '') => {
+    const categoryIdByName = useMemo(() => {
+        const map = {};
+        categories.forEach(c => {
+            if (c.id != null && c.name) {
+                map[c.name.trim().toLowerCase()] = c.id;
+            }
+        });
+        return map;
+    }, [categories]);
+
+    const isServerPaginatedMode = statusFilter !== 'inactive' && kpiFilter === 'all' && !showSoftDeleted;
+
+    const fetchProducts = useCallback(async ({
+        reqPage = page,
+        reqPageSize = pageSize,
+        searchQuery = debouncedSearch,
+        catMap = categoryMap,
+        catIdByName = categoryIdByName,
+        statusVal = statusFilter,
+        categoryVal = selectedCategory,
+        kpiVal = kpiFilter,
+        softDelVal = showSoftDeleted,
+    } = {}) => {
         if (searchAbortRef.current) {
             searchAbortRef.current.abort();
         }
@@ -2985,102 +3019,161 @@ const Products = () => {
 
         try {
             const trimmedQuery = (searchQuery || '').trim();
-            const pageSizeLimit = 100;
-            let pageNum = 1;
-            let totalPages = 1;
-            let list = [];
+            const includeInactive = statusVal !== 'active';
+            const serverPaged = statusVal !== 'inactive' && kpiVal === 'all' && !softDelVal;
+            const resolvedCategoryId = categoryVal && categoryVal !== 'All'
+                ? (catIdByName[categoryVal.trim().toLowerCase()] || null)
+                : null;
+            const extraParams = resolvedCategoryId ? { category_id: resolvedCategoryId } : undefined;
 
-            do {
-                const res = trimmedQuery.length >= 1
-                    ? await productService.search(trimmedQuery, pageNum, pageSizeLimit, true, { signal: controller.signal })
-                    : await productService.getAll(pageNum, pageSizeLimit, true, '', { signal: controller.signal });
+            let list = [];
+            let paginationMeta = {
+                total: 0,
+                page: reqPage,
+                pageSize: reqPageSize,
+                totalPages: 1,
+                counts: null,
+                isPaginatedEnvelope: false,
+            };
+
+            if (serverPaged) {
+                const res = await productService.getAll(
+                    reqPage,
+                    reqPageSize,
+                    includeInactive,
+                    trimmedQuery,
+                    {
+                        signal: controller.signal,
+                        ...(extraParams ? { params: extraParams } : {}),
+                    }
+                );
 
                 if (reqId !== fetchSeqRef.current) return;
 
-                const body = res?.data ?? res;
-                const pageItems = Array.isArray(body)
-                    ? body
-                    : Array.isArray(body?.items)
-                        ? body.items
-                        : Array.isArray(body?.data)
-                            ? body.data
-                            : [];
+                const parsed = normalizeProductListResponse(res, reqPage, reqPageSize);
+                list = parsed.items;
+                paginationMeta = {
+                    total: parsed.total,
+                    page: parsed.page,
+                    pageSize: parsed.pageSize,
+                    totalPages: parsed.totalPages,
+                    counts: parsed.counts,
+                    isPaginatedEnvelope: parsed.isPaginatedEnvelope,
+                };
+            } else {
+                const pageSizeLimit = 100;
+                let pageNum = 1;
+                let maxPages = 1;
+                const seenIds = new Set();
 
-                list = list.concat(pageItems);
-
-                if (typeof body?.total_pages === 'number' && body.total_pages > 0) {
-                    totalPages = body.total_pages;
-                } else if (typeof body?.total === 'number') {
-                    totalPages = Math.max(1, Math.ceil(body.total / pageSizeLimit));
-                } else if (pageItems.length === pageSizeLimit) {
-                    totalPages = pageNum + 1;
-                } else {
-                    totalPages = pageNum;
-                }
-
-                pageNum += 1;
-            } while (pageNum <= totalPages && pageNum <= 50);
-
-            if (reqId !== fetchSeqRef.current) return;
-
-            // Attempt to retrieve inventory/batch expiry information if available
-            let inventoryExpiryMap = {};
-            try {
-                const invRes = await apiClient.get('/api/v1/inventory/expiry', { signal: controller.signal });
-                const invList = Array.isArray(invRes?.data)
-                    ? invRes.data
-                    : Array.isArray(invRes?.data?.items)
-                        ? invRes.data.items
-                        : [];
-                invList.forEach(item => {
-                    const pid = item.product_id;
-                    const exp = item.expiry_date || item.expiry || item.expire_date;
-                    if (pid && exp) {
-                        const parsed = parseDateSafe(exp);
-                        if (parsed) {
-                            if (!inventoryExpiryMap[pid] || parsed < parseDateSafe(inventoryExpiryMap[pid])) {
-                                inventoryExpiryMap[pid] = exp;
-                            }
+                do {
+                    const res = await productService.getAll(
+                        pageNum,
+                        pageSizeLimit,
+                        true,
+                        trimmedQuery,
+                        {
+                            signal: controller.signal,
+                            ...(extraParams ? { params: extraParams } : {}),
                         }
+                    );
+
+                    if (reqId !== fetchSeqRef.current) return;
+
+                    const parsed = normalizeProductListResponse(res, pageNum, pageSizeLimit);
+                    for (const item of parsed.items) {
+                        if (item?.id != null) {
+                            if (seenIds.has(item.id)) continue;
+                            seenIds.add(item.id);
+                        }
+                        list.push(item);
                     }
-                });
-            } catch {
-                // Silently fallback if endpoint is not enabled or requires store_id
+
+                    maxPages = parsed.isPaginatedEnvelope
+                        ? parsed.totalPages
+                        : (parsed.items.length === pageSizeLimit ? pageNum + 1 : pageNum);
+                    if (parsed.counts) {
+                        paginationMeta.counts = parsed.counts;
+                    }
+                    pageNum += 1;
+                } while (pageNum <= maxPages && pageNum <= 50);
+
+                paginationMeta.total = list.length;
+                paginationMeta.page = reqPage;
+                paginationMeta.pageSize = reqPageSize;
+                paginationMeta.totalPages = Math.max(1, Math.ceil(list.length / reqPageSize));
+                paginationMeta.isPaginatedEnvelope = false;
             }
 
             if (reqId !== fetchSeqRef.current) return;
 
-            const activeCatMap = currentCatMap || categoryMap;
+            const seenMapped = new Set();
+            const mapped = [];
+            for (const raw of list) {
+                const rec = mapProductRecord(raw, catMap);
+                if (!rec) continue;
+                if (rec.id != null) {
+                    if (seenMapped.has(rec.id)) continue;
+                    seenMapped.add(rec.id);
+                }
+                mapped.push(rec);
+            }
 
-            setProducts(
-                list.map(p => mapProductRecord(p, activeCatMap, inventoryExpiryMap)).filter(Boolean)
-            );
+            setBackendPagination(paginationMeta);
+            setProducts(mapped);
         } catch (err) {
             if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' || reqId !== fetchSeqRef.current) {
                 return;
             }
             console.error('Failed to load products', err);
             const detail = err?.response?.data?.detail;
-            setError(typeof detail === 'string' ? detail : (err?.message || 'Failed to load products from server.'));
+            const msg = typeof detail === 'string'
+                ? detail
+                : (detail?.message || err?.response?.data?.message || err?.message || 'Failed to load products from server.');
+            setError(msg);
         } finally {
             if (reqId === fetchSeqRef.current) {
                 setLoading(false);
             }
         }
-    };
+    }, [page, pageSize, debouncedSearch, categoryMap, categoryIdByName, statusFilter, selectedCategory, kpiFilter, showSoftDeleted]);
 
+    // Load categories once on mount without triggering duplicate product fetches
     useEffect(() => {
-        const loadInitialData = async () => {
-            const loadedCats = await fetchDatabaseCategories();
-            setCategories(loadedCats);
-            const map = {};
-            loadedCats.forEach(c => {
-                if (c.id != null) map[c.id] = c.name;
-            });
-            await fetchProducts(map, '');
-        };
-        loadInitialData();
+        let active = true;
+        fetchDatabaseCategories().then((loadedCats) => {
+            if (active && Array.isArray(loadedCats) && loadedCats.length > 0) {
+                setCategories(loadedCats);
+            }
+        });
+        return () => { active = false; };
     }, []);
+
+    // Enrich already-loaded product category labels cleanly when categories resolve
+    useEffect(() => {
+        if (!categories.length) return;
+        setProducts(prev => {
+            let changed = false;
+            const next = prev.map(p => {
+                if ((p.category === '—' || !p.category) && p.category_id != null && categoryMap[p.category_id]) {
+                    changed = true;
+                    return { ...p, category: categoryMap[p.category_id], category_name: categoryMap[p.category_id] };
+                }
+                return p;
+            });
+            return changed ? next : prev;
+        });
+    }, [categories, categoryMap]);
+
+    // Single reactive product fetch effect (StrictMode-safe via AbortController cleanup)
+    useEffect(() => {
+        fetchProducts();
+        return () => {
+            if (searchAbortRef.current) {
+                searchAbortRef.current.abort();
+            }
+        };
+    }, [page, pageSize, debouncedSearch, statusFilter, selectedCategory, kpiFilter, showSoftDeleted, refreshTick]);
 
     useEffect(() => {
         const trimmed = search.trim();
@@ -3091,38 +3184,41 @@ const Products = () => {
     }, [search]);
 
     useEffect(() => {
-        if (isInitialMount.current) {
-            isInitialMount.current = false;
-            return;
-        }
-        fetchProducts(categoryMap, debouncedSearch);
-    }, [debouncedSearch]);
-
-    useEffect(() => {
         const fetchBackendExpiring = async () => {
             try {
                 const u = JSON.parse(localStorage.getItem('user') || '{}');
-                const storeId = u.store_id || u.storeId || 1;
+                const storeId = u.store_id || u.storeId;
+                if (!storeId) return;
                 const res = await productService.getExpiringSoon(storeId, 30);
-                const list = res?.data ?? res;
-                if (Array.isArray(list) && list.length > 0) {
+                const body = res?.data ?? res;
+                const list = Array.isArray(body) ? body : (Array.isArray(body?.items) ? body.items : []);
+                if (list.length > 0) {
                     setBackendExpiringIds(new Set(list.map(x => x.id)));
                 }
             } catch {
-                // Fall back to client-side date inspection
+                // Fall back to client-side date inspection on expiry_date
             }
         };
         fetchBackendExpiring();
-    }, [kpiFilter]);
+    }, []);
 
     useEffect(() => {
         setPage(1);
-    }, [search, selectedCategory, kpiFilter]);
+    }, [debouncedSearch, selectedCategory, statusFilter, kpiFilter, showSoftDeleted]);
 
     // KPI Metrics calculation
     const kpiStats = useMemo(() => {
         const activeList = products.filter(p => !p.is_soft_deleted);
-        const total = activeList.length;
+        const canUseBackendTotal =
+            backendPagination.isPaginatedEnvelope &&
+            !debouncedSearch &&
+            selectedCategory === 'All' &&
+            statusFilter === 'all' &&
+            kpiFilter === 'all' &&
+            !showSoftDeleted;
+        const total = canUseBackendTotal
+            ? (backendPagination.counts?.total ?? backendPagination.total ?? activeList.length)
+            : activeList.length;
         const featured = activeList.filter(p => Boolean(p.featured)).length;
         const categorySet = new Set(
             activeList.map(p => p.category).filter(c => c && c !== '—')
@@ -3133,7 +3229,7 @@ const Products = () => {
         const expirySoon = activeList.filter(p => !p.is_expired && (backendExpiringIds.has(p.id) || isNearlyExpiry(p))).length;
 
         return { total, featured, categories: categoriesCount, expirySoon };
-    }, [products, categories, backendExpiringIds]);
+    }, [products, categories, backendExpiringIds, backendPagination, debouncedSearch, selectedCategory, statusFilter, kpiFilter, showSoftDeleted]);
 
     const softDeletedCount = useMemo(() => {
         return products.filter(p => Boolean(p.is_soft_deleted)).length;
@@ -3213,15 +3309,15 @@ const Products = () => {
                     (v?.sku || '').toLowerCase().includes(q) ||
                     (v?.variant_name || '').toLowerCase().includes(q)
                 ) || (
-                    !Array.isArray(p.variants) &&
-                    typeof p.variants === 'object' &&
-                    p.variants !== null &&
-                    (
-                        (p.variants.barcode || '').toLowerCase().includes(q) ||
-                        (p.variants.brand || '').toLowerCase().includes(q) ||
-                        (p.variants.sku || '').toLowerCase().includes(q)
-                    )
-                );
+                        !Array.isArray(p.variants) &&
+                        typeof p.variants === 'object' &&
+                        p.variants !== null &&
+                        (
+                            (p.variants.barcode || '').toLowerCase().includes(q) ||
+                            (p.variants.brand || '').toLowerCase().includes(q) ||
+                            (p.variants.sku || '').toLowerCase().includes(q)
+                        )
+                    );
 
                 return (
                     (p.name || '').toLowerCase().includes(q) ||
@@ -3239,10 +3335,18 @@ const Products = () => {
         return list;
     }, [products, search, selectedCategory, statusFilter, kpiFilter, showSoftDeleted]);
 
-    const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-    const start = filtered.length === 0 ? 0 : (page - 1) * pageSize + 1;
-    const end = Math.min(page * pageSize, filtered.length);
-    const paginated = filtered.slice(Math.max(0, start - 1), end);
+    const useBackendPaginationMeta = isServerPaginatedMode && backendPagination.isPaginatedEnvelope;
+    const totalCount = useBackendPaginationMeta ? backendPagination.total : filtered.length;
+    const totalPages = useBackendPaginationMeta
+        ? Math.max(1, backendPagination.totalPages)
+        : Math.max(1, Math.ceil(filtered.length / pageSize));
+    const start = totalCount === 0 ? 0 : (page - 1) * pageSize + 1;
+    const end = useBackendPaginationMeta
+        ? Math.min((page - 1) * pageSize + filtered.length, totalCount)
+        : Math.min(page * pageSize, filtered.length);
+    const paginated = useBackendPaginationMeta
+        ? filtered
+        : filtered.slice(Math.max(0, start - 1), end);
 
     const handleSave = async (payload, id, originalForm, originalProduct) => {
         let savedProduct;
@@ -3337,7 +3441,7 @@ const Products = () => {
             notificationService.success(`Product "${payload.name || originalForm?.name || 'Item'}" created successfully.`);
         }
 
-        await fetchProducts(categoryMap, debouncedSearch);
+        setRefreshTick(t => t + 1);
     };
 
     const handleOpenViewModal = async (p) => {
@@ -3422,7 +3526,7 @@ const Products = () => {
 
             setProducts(prev => prev.filter(p => p.id !== product.id));
             notificationService.success(`Expired product "${product.name}" soft-deleted.`);
-            await fetchProducts(categoryMap, debouncedSearch);
+            setRefreshTick(t => t + 1);
         } catch (err) {
             console.error('Error soft-deleting product:', err);
             const detail = err?.response?.data?.detail || err?.response?.data?.message;
@@ -3505,7 +3609,7 @@ const Products = () => {
             // Immediately remove from active displayed list
             setProducts(prev => prev.filter(p => p.id !== id));
             notificationService.success(`Product "${prodName}" deleted successfully.`);
-            await fetchProducts(categoryMap, debouncedSearch);
+            setRefreshTick(t => t + 1);
         } catch (err) {
             const status = err?.response?.status;
             const detail = err?.response?.data?.detail || err?.response?.data?.message;
@@ -3547,7 +3651,7 @@ const Products = () => {
                     });
                     setProducts(prev => prev.filter(p => p.id !== id));
                     notificationService.success(`Product "${prodName}" soft-deleted successfully.`);
-                    await fetchProducts(categoryMap, debouncedSearch);
+                    setRefreshTick(t => t + 1);
                     return;
                 } catch (softErr) {
                     const softDetail = softErr?.response?.data?.detail || softErr?.response?.data?.message;
@@ -3573,7 +3677,7 @@ const Products = () => {
         try {
             await productService.toggleStatus(p.id);
             notificationService.success(`Product "${p.name}" status updated to ${!p.status ? 'Active' : 'Inactive'}.`);
-            await fetchProducts(categoryMap, debouncedSearch);
+            setRefreshTick(t => t + 1);
         } catch (err) {
             const detail = err?.response?.data?.detail;
             notificationService.error(
@@ -4116,7 +4220,7 @@ const Products = () => {
                         </span>
                     </div>
                     <button
-                        onClick={() => setKpiFilter('all')}
+                        onClick={() => { setKpiFilter('all'); setPage(1); }}
                         style={{
                             background: '#ffffff',
                             border: '1px solid #cbd5e1',
@@ -4199,7 +4303,7 @@ const Products = () => {
                                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
                                             <span>⚠️ {error}</span>
                                             <button
-                                                onClick={() => fetchProducts(categoryMap, debouncedSearch)}
+                                                onClick={() => setRefreshTick(t => t + 1)}
                                                 style={{
                                                     padding: '6px 14px',
                                                     background: '#6366f1',
@@ -4713,7 +4817,7 @@ const Products = () => {
                 </div>
 
                 {/* 6. PAGINATION */}
-                {filtered.length > 0 && (
+                {totalCount > 0 && (
                     <div style={{
                         display: 'flex',
                         alignItems: 'center',
@@ -4728,7 +4832,7 @@ const Products = () => {
                                 fontSize: 12,
                                 color: '#6b7280'
                             }}>
-                                Showing {start}–{end} of {filtered.length}
+                                Showing {start}–{end} of {totalCount}
                                 &nbsp;|&nbsp; Page {page} of {totalPages}
                             </span>
 
@@ -4858,7 +4962,7 @@ const Products = () => {
                     isOpen={showVariantModal}
                     onClose={() => setShowVariantModal(false)}
                     products={products}
-                    onRefresh={() => fetchProducts(categoryMap, debouncedSearch)}
+                    onRefresh={() => setRefreshTick(t => t + 1)}
                 />
             )}
 

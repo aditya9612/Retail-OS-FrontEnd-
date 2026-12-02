@@ -1,6 +1,7 @@
 import axios from "axios";
 import { getAccessToken, getRefreshToken, setTokens, clearTokens } from "../utils/tokenStorage.js";
 import { validateOrderCoupon } from "./couponService.js";
+import { getSelectedStoreId } from "../context/StoreContext.jsx";
 
 const apiClient = axios.create({
     baseURL: "https://api-testing.myretailos.com/api/v1",
@@ -29,6 +30,16 @@ apiClient.interceptors.request.use(
 
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
+        }
+
+        const activeStoreId = getSelectedStoreId();
+        const reqUrl = (config.url || "").split("?")[0];
+        const isStoreExempt = reqUrl.startsWith("/auth") || reqUrl === "/stores" || reqUrl === "/stores/";
+        if (activeStoreId && !isStoreExempt && (config.method || "get").toLowerCase() === "get") {
+            config.params = {
+                ...(config.params || {}),
+                store_id: config.params?.store_id ?? Number(activeStoreId),
+            };
         }
 
         // Validate coupon_code on order creation or update (POST/PATCH /orders or //api/v1/orders)

@@ -1,5 +1,6 @@
 import axios from "axios";
 import { getAccessToken, getRefreshToken, setTokens, clearTokens } from "../utils/tokenStorage";
+import { getSelectedStoreId } from "../context/StoreContext";
 
 const axiosInstance = axios.create({
   baseURL: import.meta.env.VITE_API_URL || "https://api-testing.myretailos.com/api/v1",
@@ -44,6 +45,16 @@ axiosInstance.interceptors.request.use(
 
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
+    }
+
+    const activeStoreId = getSelectedStoreId();
+    const reqUrl = (config.url || "").split("?")[0];
+    const isStoreExempt = reqUrl.startsWith("/auth") || reqUrl === "/stores" || reqUrl === "/stores/";
+    if (activeStoreId && !isStoreExempt && (config.method || "get").toLowerCase() === "get") {
+      config.params = {
+        ...(config.params || {}),
+        store_id: config.params?.store_id ?? Number(activeStoreId),
+      };
     }
 
     return config;

@@ -134,6 +134,20 @@ export const applyDiscount = async ({ discount_type, value, coupon_code = null }
 };
 
 /**
+ * Direct POS Checkout.
+ * POST /api/v1/billing/checkout
+ */
+export const checkoutBilling = async (payload) => {
+    try {
+        const response = await apiClient.post('/billing/checkout', {
+            store_id: Number(payload?.store_id) || STORE_ID,
+            ...payload,
+        });
+        return response.data;
+    } catch (e) { handleApiError(e); }
+};
+
+/**
  * Fetch a single invoice by its order ID.
  * POST /api/v1/billing/invoices/{order_id}
  */
