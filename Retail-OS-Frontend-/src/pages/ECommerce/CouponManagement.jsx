@@ -1,11 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
     BsPlus, BsSearch, BsPencilFill, BsTrashFill, BsCheckCircleFill,
     BsXCircleFill, BsTagFill, BsPercent, BsCurrencyRupee, BsTruck,
     BsPeople, BsClockHistory, BsInfoCircle, BsEye, BsEyeSlash,
     BsDownload, BsLightningFill, BsTicketPerforated, BsClipboard, BsCheck2,
     BsLockFill, BsUnlockFill, BsFileEarmarkSpreadsheet, BsFileEarmarkPdf,
+    BsChevronLeft, BsChevronRight,
 } from 'react-icons/bs';
+import { extractApiError } from '../../services/api';
+import './ECommerce.css';
 import {
     getCoupons, createCoupon, updateCoupon, deleteCoupon,
     getActiveCoupons, getExpiredCoupons, getCouponStats,
@@ -64,120 +67,7 @@ const getReconciledCoupon = (c) => {
     };
 };
 
-const DEFAULT_COUPONS = [
-    {
-        id: 'cpn-25sale',
-        code: '25% SALE',
-        description: '25% SALE - Special storewide discount on eligible orders',
-        type: 'Percentage',
-        value: 25,
-        minOrder: 500,
-        maxDiscount: null,
-        startDate: '2026-01-01',
-        expiry: '2026-12-31',
-        usageLimit: 100,
-        used: 15,
-        eligibility: 'All',
-        freeDelivery: false,
-        status: 'Active',
-    },
-    {
-        id: 'cpn-flat100',
-        code: 'FLAT100',
-        description: 'Flat ₹100 discount on orders above ₹500',
-        type: 'Fixed',
-        value: 100,
-        minOrder: 500,
-        maxDiscount: 100,
-        startDate: '2026-01-01',
-        expiry: '2026-12-31',
-        usageLimit: 100,
-        used: 24,
-        eligibility: 'All',
-        freeDelivery: false,
-        status: 'Active',
-    },
-    {
-        id: 'cpn-welcome10',
-        code: 'WELCOME10',
-        description: '10% off for new customers on orders above ₹300',
-        type: 'Percentage',
-        value: 10,
-        minOrder: 300,
-        maxDiscount: 200,
-        startDate: '2026-01-01',
-        expiry: '2026-12-31',
-        usageLimit: 100,
-        used: 42,
-        eligibility: 'New Customers',
-        freeDelivery: false,
-        status: 'Active',
-    },
-    {
-        id: 'cpn-save20',
-        code: 'SAVE20',
-        description: '20% off on bulk orders above ₹1000',
-        type: 'Percentage',
-        value: 20,
-        minOrder: 1000,
-        maxDiscount: 500,
-        startDate: '2026-01-01',
-        expiry: '2026-12-31',
-        usageLimit: 100,
-        used: 18,
-        eligibility: 'All',
-        freeDelivery: false,
-        status: 'Active',
-    },
-    {
-        id: 'cpn-festive50',
-        code: 'FESTIVE50',
-        description: 'Flat ₹50 festive discount on orders above ₹250',
-        type: 'Fixed',
-        value: 50,
-        minOrder: 250,
-        maxDiscount: 50,
-        startDate: '2026-01-01',
-        expiry: '2026-12-31',
-        usageLimit: 100,
-        used: 65,
-        eligibility: 'All',
-        freeDelivery: false,
-        status: 'Active',
-    },
-    {
-        id: 'cpn-freeship',
-        code: 'FREESHIP',
-        description: 'Free delivery on orders above ₹400',
-        type: 'Free Delivery',
-        value: 0,
-        minOrder: 400,
-        maxDiscount: null,
-        startDate: '2026-01-01',
-        expiry: '2026-12-31',
-        usageLimit: 100,
-        used: 31,
-        eligibility: 'All',
-        freeDelivery: true,
-        status: 'Active',
-    },
-    {
-        id: 'cpn-summer30',
-        code: 'SUMMER30',
-        description: '30% off upcoming seasonal launch discount',
-        type: 'Percentage',
-        value: 30,
-        minOrder: 600,
-        maxDiscount: 300,
-        startDate: '2026-11-15',
-        expiry: '2026-12-31',
-        usageLimit: 100,
-        used: 0,
-        eligibility: 'All',
-        freeDelivery: false,
-        status: 'Scheduled',
-    },
-];
+const PAGE_SIZE = 9;
 
 const mapBackendToFrontend = (b) => {
     if (!b) return { ...EMPTY };
@@ -268,14 +158,14 @@ const mapBackendToFrontend = (b) => {
     return getReconciledCoupon(mapped);
 };
 
-const mapFrontendToBackend = (form) => {
+const mapFrontendToBackend = (form, isUpdate = false) => {
     const isFixed = String(form.type).toLowerCase() === 'fixed';
     const isFree = String(form.type).toLowerCase() === 'free delivery' || String(form.type).toLowerCase() === 'free_delivery';
     const discType = isFixed ? 'fixed' : (isFree ? 'free_delivery' : 'percentage');
     const numVal = Number(form.value) || 0;
 
     return {
-        code: form.code,
+        ...(isUpdate ? {} : { code: form.code }),
         description: form.description || `${form.code} coupon`,
         discount_type: discType,
         discount_value: numVal,
@@ -287,6 +177,31 @@ const mapFrontendToBackend = (form) => {
         start_date: form.startDate || new Date().toISOString().split('T')[0],
         end_date: form.expiry,
         is_active: form.status === 'Active',
+    };
+};
+
+const buildLocalApplicableCoupons = (coupons, orderAmount) => {
+    const num = Number(orderAmount) || 0;
+    const activeList = (coupons || []).filter(c => c.status === 'Active');
+    const applicable = activeList.filter(c => !c.minOrder || num >= Number(c.minOrder));
+    const locked = activeList.filter(c => c.minOrder && num < Number(c.minOrder));
+    return {
+        order_amount: num,
+        applicable_coupons: applicable.map(c => ({
+            code: c.code,
+            description: c.description,
+            discount_type: String(c.type).toLowerCase() === 'fixed' ? 'fixed' : 'percentage',
+            discount_value: c.value,
+            discount_amount: String(c.type).toLowerCase() === 'percentage' ? Math.round((num * Number(c.value)) / 100) : Number(c.value),
+            minimum_order_amount: c.minOrder,
+        })),
+        locked_coupons: locked.map(c => ({
+            code: c.code,
+            description: c.description,
+            discount_type: String(c.type).toLowerCase() === 'fixed' ? 'fixed' : 'percentage',
+            discount_value: c.value,
+            minimum_order_amount: c.minOrder,
+        })),
     };
 };
 
@@ -740,7 +655,7 @@ const ExportCouponsModal = ({ onClose, onExportSuccess }) => {
                             Cancel
                         </button>
                         <button type="button" className="adm-btn-primary" style={{ flex: 1.5, justifyContent: 'center' }} onClick={handleExport} disabled={loading}>
-                            {loading ? 'Exporting…' : `⬇️ Download ${format.toUpperCase()}`}
+                            <BsDownload size={14} /> {loading ? 'Exporting…' : `Download (${format.toUpperCase()})`}
                         </button>
                     </div>
                 </div>
@@ -750,7 +665,7 @@ const ExportCouponsModal = ({ onClose, onExportSuccess }) => {
 };
 
 // ── Modal for Applicable & Locked Recommendations (GET /api/v1/coupons/applicable) ──
-const ApplicableCouponsModal = ({ onClose, onApplyToTest }) => {
+const ApplicableCouponsModal = ({ onClose, onApplyToTest, coupons = [] }) => {
     const [amount, setAmount] = useState('500');
     const [phone, setPhone] = useState('');
     const [loading, setLoading] = useState(false);
@@ -773,8 +688,8 @@ const ApplicableCouponsModal = ({ onClose, onApplyToTest }) => {
             });
             setData(res);
         } catch (err) {
-            console.error('Error fetching applicable coupons:', err);
-            setError(err.message || 'Failed to fetch applicable coupon recommendations.');
+            console.warn('Applicable coupons API unavailable, using local recommendations:', err);
+            setData(buildLocalApplicableCoupons(coupons, numAmt));
         } finally {
             setLoading(false);
         }
@@ -989,28 +904,7 @@ const ApplicableRecommendationsView = ({ onApplyToTest, coupons = [] }) => {
             setData(res);
         } catch (err) {
             console.warn('Backend applicable fetch fallback to local coupons:', err);
-            const num = Number(curAmt);
-            const activeList = coupons.filter(c => c.status === 'Active');
-            const applicable = activeList.filter(c => !c.minOrder || num >= Number(c.minOrder));
-            const locked = activeList.filter(c => c.minOrder && num < Number(c.minOrder));
-            setData({
-                order_amount: num,
-                applicable_coupons: applicable.map(c => ({
-                    code: c.code,
-                    description: c.description,
-                    discount_type: String(c.type).toLowerCase() === 'fixed' ? 'fixed' : 'percentage',
-                    discount_value: c.value,
-                    discount_amount: String(c.type).toLowerCase() === 'percentage' ? Math.round((num * Number(c.value)) / 100) : Number(c.value),
-                    minimum_order_amount: c.minOrder,
-                })),
-                locked_coupons: locked.map(c => ({
-                    code: c.code,
-                    description: c.description,
-                    discount_type: String(c.type).toLowerCase() === 'fixed' ? 'fixed' : 'percentage',
-                    discount_value: c.value,
-                    minimum_order_amount: c.minOrder,
-                })),
-            });
+            setData(buildLocalApplicableCoupons(coupons, curAmt));
         } finally {
             setLoading(false);
         }
@@ -1282,6 +1176,9 @@ const CouponManagement = () => {
     const [showApplicableModal, setShowApplicableModal] = useState(false);
     const [redemptionCoupon, setRedemptionCoupon] = useState(null);
     const [exportSuccessBanner, setExportSuccessBanner] = useState(null);
+    const [page, setPage] = useState(1);
+    const couponsRef = useRef(coupons);
+    couponsRef.current = coupons;
 
     const syncLocalStorage = (list) => {
         try {
@@ -1299,7 +1196,7 @@ const CouponManagement = () => {
                 }
             }
         } catch (_) { }
-        return DEFAULT_COUPONS.map(mapBackendToFrontend);
+        return [];
     };
 
     const fetchCoupons = () => {
@@ -1311,14 +1208,9 @@ const CouponManagement = () => {
                 if (active) {
                     setApiAvailable(true);
                     const arr = Array.isArray(data) ? data : (data.items || data.data || []);
-                    if (arr.length > 0) {
-                        const mappedList = arr.map(mapBackendToFrontend);
-                        setCoupons(mappedList);
-                        syncLocalStorage(mappedList);
-                    } else {
-                        const local = loadLocalCoupons();
-                        setCoupons(local);
-                    }
+                    const mappedList = arr.map(mapBackendToFrontend);
+                    setCoupons(mappedList);
+                    syncLocalStorage(mappedList);
                 }
             })
             .catch(err => {
@@ -1327,12 +1219,11 @@ const CouponManagement = () => {
                     // 404 means the coupon module is not deployed yet on the backend
                     if (err.message && (err.message.includes('404') || err.message.includes('Not Found') || err.message.includes('Request failed (404)'))) {
                         setApiAvailable(false);
-                        setError(''); // don't show red error banner, show the orange notice instead
+                        setError('');
                     } else {
-                        setError(err.message || 'Failed to fetch coupons from server.');
+                        setError(extractApiError(err, 'Failed to fetch coupons from server.'));
                     }
-                    const local = loadLocalCoupons();
-                    setCoupons(local);
+                    setCoupons(loadLocalCoupons());
                 }
             })
             .finally(() => {
@@ -1372,19 +1263,19 @@ const CouponManagement = () => {
                     if (arr.length > 0) {
                         setActiveCoupons(arr.map(mapBackendToFrontend));
                     } else {
-                        setActiveCoupons(coupons.filter(c => c.status === 'Active').map(getReconciledCoupon));
+                        setActiveCoupons(couponsRef.current.filter(c => c.status === 'Active').map(getReconciledCoupon));
                     }
                 }
             })
             .catch(err => {
                 console.error('[CouponManagement] Active coupons error (may be 404 if not deployed):', err);
                 if (alive) {
-                    setActiveCoupons(coupons.filter(c => c.status === 'Active').map(getReconciledCoupon));
+                    setActiveCoupons(couponsRef.current.filter(c => c.status === 'Active').map(getReconciledCoupon));
                 }
             })
             .finally(() => { if (alive) setActiveLoading(false); });
         return () => { alive = false; };
-    }, [activeTab, coupons]);
+    }, [activeTab]);
 
     // Fetch expired coupons from dedicated endpoint
     useEffect(() => {
@@ -1398,26 +1289,30 @@ const CouponManagement = () => {
                     if (arr.length > 0) {
                         setExpiredCoupons(arr.map(mapBackendToFrontend));
                     } else {
-                        setExpiredCoupons(coupons.filter(c => c.status === 'Expired' || (c.expiry && new Date(c.expiry) < new Date())).map(getReconciledCoupon));
+                        setExpiredCoupons(couponsRef.current.filter(c => c.status === 'Expired' || (c.expiry && new Date(c.expiry) < new Date())).map(getReconciledCoupon));
                     }
                 }
             })
             .catch(err => {
                 console.error('[CouponManagement] Expired coupons error (may be 404 if not deployed):', err);
                 if (alive) {
-                    setExpiredCoupons(coupons.filter(c => c.status === 'Expired' || (c.expiry && new Date(c.expiry) < new Date())).map(getReconciledCoupon));
+                    setExpiredCoupons(couponsRef.current.filter(c => c.status === 'Expired' || (c.expiry && new Date(c.expiry) < new Date())).map(getReconciledCoupon));
                 }
             })
             .finally(() => { if (alive) setExpiredLoading(false); });
         return () => { alive = false; };
-    }, [activeTab, coupons]);
+    }, [activeTab]);
 
-    const filtered = coupons.map(getReconciledCoupon).filter(c => {
+    const filtered = useMemo(() => coupons.map(getReconciledCoupon).filter(c => {
         const matchSearch = c.code.toLowerCase().includes(search.toLowerCase());
         const matchType = filterType === 'All Types' || c.type === filterType;
         const matchStatus = filterStatus === 'All' || c.status === filterStatus;
         return matchSearch && matchType && matchStatus;
-    });
+    }), [coupons, search, filterType, filterStatus]);
+
+    const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+    const currentPage = Math.min(page, totalPages);
+    const paginated = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
     const openAdd = () => { setError(''); setEditCoupon(null); setForm(EMPTY); setShowModal(true); };
 
@@ -1478,7 +1373,7 @@ const CouponManagement = () => {
         setLoading(true);
         setError('');
         try {
-            const payload = mapFrontendToBackend(form);
+            const payload = mapFrontendToBackend(form, Boolean(editCoupon));
             if (editCoupon) {
                 try {
                     const response = await updateCoupon(editCoupon.id, payload);
@@ -1538,7 +1433,7 @@ const CouponManagement = () => {
             closeModal();
         } catch (err) {
             console.error('[CouponManagement] Save error:', err);
-            setError(err.message || 'Failed to save coupon.');
+            setError(extractApiError(err, 'Failed to save coupon.'));
         } finally {
             setLoading(false);
         }
@@ -1808,27 +1703,27 @@ const CouponManagement = () => {
     ];
 
     return (
-        <div className="dash-page">
+        <div className="dash-page ec-page">
             <div className="adm-page-header">
                 <div>
                     <h1 className="adm-page-title">🏷️ Coupons</h1>
                     <p className="adm-page-sub">Create and manage discount coupons for your online store</p>
                 </div>
-                <div className="adm-header-actions" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <div className="adm-header-actions">
                     <button className="adm-btn-secondary" onClick={() => setShowApplicableModal(true)} title="Get applicable and locked coupon recommendations for cart amount">
                         🎯 Applicable Finder
                     </button>
-                    <button className="adm-btn-secondary" onClick={() => setShowExportModal(true)} title="Export coupons report to Excel, CSV or PDF">
-                        <BsDownload size={13} /> Export Report
-                    </button>
                     <button className="adm-btn-secondary" style={{ background: '#f5f3ff', color: '#6d28d9', borderColor: '#ddd6fe' }} onClick={() => setShowBulkModal(true)} title="Bulk generate unique single-use coupon codes">
-                        <BsLightningFill size={13} color="#7c3aed" /> ⚡ Bulk Generate
+                        <BsLightningFill size={13} color="#7c3aed" /> Bulk Generate
                     </button>
                     <button className="adm-btn-secondary" onClick={() => { setShowTestModal(true); setTestResult(null); setTestForm({ code: '', amount: '' }); }} title="Validate & Apply coupon">
                         🧪 Test / Validate
                     </button>
-                    <button className="adm-btn-primary" onClick={openAdd}>
-                        <BsPlus size={17} /> New Coupon
+                    <button className="adm-btn-secondary" onClick={() => setShowExportModal(true)} title="Export coupons report">
+                        <BsDownload size={14} /> Export
+                    </button>
+                    <button className="adm-btn-primary" onClick={openAdd} title="Add coupon">
+                        <BsPlus size={16} /> Add
                     </button>
                 </div>
             </div>
@@ -1871,15 +1766,15 @@ const CouponManagement = () => {
             )}
 
             {/* Stats — from /api/v1/coupons/stats */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 14 }}>
+            <div className="ec-kpi-row--compact">
                 {stats.map((s, i) => (
-                    <div key={i} className="adm-kpi-card" style={{ padding: '14px 16px', position: 'relative', overflow: 'hidden' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                            <p style={{ fontSize: 10, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{s.label}</p>
+                    <div key={i} className="ec-kpi-card">
+                        <div className="ec-kpi-top">
+                            <p className="ec-kpi-label">{s.label}</p>
                             <span style={{ fontSize: 16 }}>{s.icon}</span>
                         </div>
-                        <p style={{
-                            fontSize: 28, fontWeight: 800, color: s.color, marginTop: 2,
+                        <p className="ec-kpi-value" style={{
+                            color: s.color,
                             opacity: statsLoading ? 0.4 : 1,
                             transition: 'opacity 0.3s',
                         }}>{s.value}</p>
@@ -1895,13 +1790,13 @@ const CouponManagement = () => {
             </div>
 
             {error && (
-                <div style={{ background: '#fef2f2', color: '#b91c1c', border: '1px solid #fee2e2', padding: '12px 16px', borderRadius: 8, fontSize: 13, fontWeight: 500 }}>
+                <div style={{ background: '#fef2f2', color: '#b91c1c', border: '1px solid #fee2e2', padding: '10px 14px', borderRadius: 8, fontSize: 13, fontWeight: 500 }}>
                     ⚠️ {error}
                 </div>
             )}
 
             {/* Tab bar */}
-            <div className="adm-tab-bar">
+            <div className="adm-tab-bar ec-tabs-scroll">
                 {[
                     { id: 'all', label: '📋 All Coupons' },
                     { id: 'active', label: '✅ Active Coupons' },
@@ -1926,7 +1821,7 @@ const CouponManagement = () => {
                             <p>Loading active coupons...</p>
                         </div>
                     ) : (
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 16 }}>
+                        <div className="ec-cards-grid">
                             {activeCoupons.length === 0 ? (
                                 <div style={{ textAlign: 'center', padding: 60, color: '#9ca3af', fontSize: 14, gridColumn: '1/-1' }}>
                                     <BsTagFill size={40} style={{ marginBottom: 12, opacity: 0.3 }} />
@@ -2051,7 +1946,7 @@ const CouponManagement = () => {
                             <p>Loading expired coupons...</p>
                         </div>
                     ) : (
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 16 }}>
+                        <div className="ec-cards-grid">
                             {expiredCoupons.length === 0 ? (
                                 <div style={{ textAlign: 'center', padding: 60, color: '#9ca3af', fontSize: 14, gridColumn: '1/-1' }}>
                                     <BsClockHistory size={40} style={{ marginBottom: 12, opacity: 0.3 }} />
@@ -2173,19 +2068,19 @@ const CouponManagement = () => {
             {activeTab === 'all' && (
                 <>
                     {/* Filters */}
-                    <div style={{ background: '#fff', border: '1px solid #e8eaf0', borderRadius: 12, padding: '14px 16px', display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <div className="ec-toolbar-card">
                         <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
                             <BsSearch size={13} style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: '#9ca3af' }} />
                             <input className="ec-input" style={{ paddingLeft: 32 }} placeholder="Search coupon code..."
-                                value={search} onChange={e => setSearch(e.target.value)} />
+                                value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} />
                         </div>
-                        <select className="ec-input" value={filterType} onChange={e => setFilterType(e.target.value)} style={{ minWidth: 140 }}>
+                        <select className="ec-input" value={filterType} onChange={e => { setFilterType(e.target.value); setPage(1); }} style={{ width: 'auto', minWidth: 140 }}>
                             <option>All Types</option>
                             <option>Percentage</option>
                             <option>Fixed</option>
                             <option>Free Delivery</option>
                         </select>
-                        <select className="ec-input" value={filterStatus} onChange={e => setFilterStatus(e.target.value)} style={{ minWidth: 120 }}>
+                        <select className="ec-input" value={filterStatus} onChange={e => { setFilterStatus(e.target.value); setPage(1); }} style={{ width: 'auto', minWidth: 120 }}>
                             <option>All</option>
                             <option>Active</option>
                             <option>Scheduled</option>
@@ -2195,8 +2090,8 @@ const CouponManagement = () => {
                     </div>
 
                     {/* Coupons Grid */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 16 }}>
-                        {filtered.map(c => {
+                    <div className="ec-cards-grid">
+                        {paginated.map(c => {
                             const rc = getReconciledCoupon(c);
                             const tc = typeConfig[rc.type] || typeConfig['Percentage'];
                             const usagePct = rc.usageLimit > 0 ? Math.min(100, Math.round((rc.used / rc.usageLimit) * 100)) : 0;
@@ -2229,10 +2124,10 @@ const CouponManagement = () => {
                                             >
                                                 <BsTicketPerforated size={11} />
                                             </button>
-                                            <button onClick={() => openEdit(c)} style={{ background: '#f3f4f6', border: 'none', padding: '5px 8px', borderRadius: 6, cursor: 'pointer', color: '#4b5563', display: 'flex', alignItems: 'center' }}>
+                                            <button onClick={() => openEdit(c)} title="Edit" className="adm-action-btn" style={{ width: 28, height: 28, marginRight: 0 }}>
                                                 <BsPencilFill size={11} />
                                             </button>
-                                            <button onClick={() => handleDelete(c.id)} style={{ background: '#fef2f2', border: 'none', padding: '5px 8px', borderRadius: 6, cursor: 'pointer', color: '#ef4444', display: 'flex', alignItems: 'center' }}>
+                                            <button onClick={() => handleDelete(c.id)} title="Delete" className="adm-action-btn" style={{ width: 28, height: 28, marginRight: 0, borderColor: '#fecaca', background: '#fef2f2', color: '#ef4444' }}>
                                                 <BsTrashFill size={11} />
                                             </button>
                                             <span style={{
@@ -2254,7 +2149,7 @@ const CouponManagement = () => {
                                             { label: 'Min Order', value: rc.minOrder > 0 ? fmt(rc.minOrder) : 'No min' },
                                             { label: 'Max Discount', value: rc.maxDiscount ? fmt(rc.maxDiscount) : 'Unlimited' },
                                             { label: 'Eligibility', value: rc.eligibility },
-                                            { label: 'Expires', value: new Date(rc.expiry).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) },
+                                            { label: 'Expires', value: (rc.expiry && !Number.isNaN(new Date(rc.expiry).getTime())) ? new Date(rc.expiry).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'No expiry' },
                                         ].map((f, i) => (
                                             <div key={i} style={{ background: '#f9fafb', borderRadius: 7, padding: '7px 10px' }}>
                                                 <p style={{ fontSize: 10, color: '#9ca3af', fontWeight: 600, textTransform: 'uppercase' }}>{f.label}</p>
@@ -2335,15 +2230,36 @@ const CouponManagement = () => {
                     </div>
 
                     {loading && coupons.length === 0 ? (
-                        <div style={{ textAlign: 'center', padding: 60, color: '#9ca3af', fontSize: 14 }}>
+                        <div style={{ textAlign: 'center', padding: 48, color: '#9ca3af', fontSize: 13 }}>
                             <p>Loading coupons from server...</p>
                         </div>
                     ) : filtered.length === 0 ? (
-                        <div style={{ textAlign: 'center', padding: 60, color: '#9ca3af', fontSize: 14 }}>
-                            <BsTagFill size={40} style={{ marginBottom: 12, opacity: 0.3 }} />
+                        <div style={{ textAlign: 'center', padding: 48, color: '#9ca3af', fontSize: 13 }}>
+                            <BsTagFill size={36} style={{ marginBottom: 10, opacity: 0.3 }} />
                             <p>No coupons found</p>
                         </div>
-                    ) : null}
+                    ) : (
+                        <div className="ec-pagination ec-pagination--standalone">
+                            <span className="ec-pagination-info">
+                                Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filtered.length)} of {filtered.length} coupons
+                            </span>
+                            {totalPages > 1 && (
+                                <div className="ec-pagination-controls">
+                                    <button className="ec-pg-btn" disabled={currentPage === 1} onClick={() => setPage(p => Math.max(1, p - 1))}>
+                                        <BsChevronLeft size={11} /> Prev
+                                    </button>
+                                    {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
+                                        <button key={p} onClick={() => setPage(p)} className={`ec-pg-btn ${p === currentPage ? 'ec-pg-btn--active' : ''}`}>
+                                            {p}
+                                        </button>
+                                    ))}
+                                    <button className="ec-pg-btn" disabled={currentPage === totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>
+                                        Next <BsChevronRight size={11} />
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    )}
                 </>
             )}
 
@@ -2534,6 +2450,7 @@ const CouponManagement = () => {
             {/* Applicable & Locked Recommendations Modal (GET /api/v1/coupons/applicable) */}
             {showApplicableModal && (
                 <ApplicableCouponsModal
+                    coupons={coupons}
                     onClose={() => setShowApplicableModal(false)}
                     onApplyToTest={(code, amt) => {
                         setShowApplicableModal(false);

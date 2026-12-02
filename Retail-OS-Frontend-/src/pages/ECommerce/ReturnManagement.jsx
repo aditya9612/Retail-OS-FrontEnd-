@@ -6,10 +6,10 @@ import {
     BsPlusLg, BsCheckLg, BsBoxSeam, BsPrinter, BsPencilSquare,
     BsXCircle, BsArrowLeftRight, BsCheck2Circle, BsExclamationTriangleFill
 } from 'react-icons/bs';
-import apiClient from '../../services/api';
+import { extractApiError } from '../../services/api';
+import './ECommerce.css';
 import {
     getOrderReturns,
-    getOrderReturnStats,
     getOrderReturnById,
     createOrderReturn,
     updateOrderReturn,
@@ -715,9 +715,8 @@ const ReturnManagement = () => {
     const allStatuses = ['All', 'Pending', 'Approved', 'Pickup Scheduled', 'Refunded', 'Rejected'];
 
     const allReasons = React.useMemo(() => {
-        const standard = ['All Reasons', 'Incorrect size', 'Defective Product', 'Wrong Product', 'Damaged in transit'];
         const fromData = requests.map(r => r.reason).filter(Boolean);
-        return Array.from(new Set([...standard, ...fromData]));
+        return Array.from(new Set(['All Reasons', ...fromData]));
     }, [requests]);
 
     const normalizeStatus = (raw) => {
@@ -735,20 +734,8 @@ const ReturnManagement = () => {
     const fetchReturns = React.useCallback(async () => {
         setLoading(true);
         try {
-            const [listData, statsData] = await Promise.all([
-                getOrderReturns().catch(err => {
-                    console.warn('[ReturnManagement] getOrderReturns fallback:', err.message);
-                    return apiClient.get('/order-returns').then(res => res?.data || res);
-                }),
-                getOrderReturnStats().catch(err => {
-                    console.warn('[ReturnManagement] getOrderReturnStats fallback:', err.message);
-                    return apiClient.get('/order-returns/stats').then(res => res?.data || res).catch(() => null);
-                })
-            ]);
-
-            if (statsData && typeof statsData === 'object') {
-                setStats(statsData);
-            }
+            const listData = await getOrderReturns();
+            setStats(null);
 
             const raw = listData;
             const list = Array.isArray(raw)
@@ -862,6 +849,7 @@ const ReturnManagement = () => {
             setRequests(mapped);
         } catch (err) {
             console.warn('[ReturnManagement] Failed to fetch returns:', err.message);
+            showToast(extractApiError(err, 'Failed to fetch return requests.'), 'error');
         } finally {
             setLoading(false);
         }
@@ -871,7 +859,7 @@ const ReturnManagement = () => {
         fetchReturns();
     }, [fetchReturns]);
 
-    const filtered = requests.filter(r => {
+    const filtered = useMemo(() => requests.filter(r => {
         const query = search.toLowerCase();
         const matchSearch = String(r.id).toLowerCase().includes(query) ||
             String(r.orderId).toLowerCase().includes(query) ||
@@ -881,7 +869,7 @@ const ReturnManagement = () => {
         const matchStatus = filterStatus === 'All' || r.status === filterStatus;
         const matchReason = filterReason === 'All Reasons' || r.reason === filterReason;
         return matchSearch && matchStatus && matchReason;
-    });
+    }), [requests, search, filterStatus, filterReason]);
 
     const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
     const paginated = filtered.slice((page - 1) * pageSize, page * pageSize);
@@ -892,11 +880,20 @@ const ReturnManagement = () => {
         try {
             if (r.rawId) {
                 const fresh = await getOrderReturnById(r.rawId);
-                if (fresh && typeof fresh === 'object') {
-                    setSelected(prev => ({ ...prev, ...fresh, raw: fresh }));
+                const freshData = fresh?.data || fresh;
+                if (freshData && typeof freshData === 'object') {
+                    setSelected(prev => ({
+                        ...prev,
+                        ...(freshData.status ? { status: normalizeStatus(freshData.status) } : {}),
+                        ...(freshData.refund_amount !== undefined ? { amount: Number(freshData.refund_amount) } : {}),
+                        ...(freshData.remarks ? { description: freshData.remarks } : {}),
+                        raw: freshData,
+                    }));
                 }
             }
-        } catch (_) {}
+        } catch (err) {
+            showToast(extractApiError(err, 'Could not refresh return details from server.'), 'error');
+        }
     };
 
     const handleApprove = async (r) => {
@@ -906,7 +903,7 @@ const ReturnManagement = () => {
             showToast(`Return ${r.id} approved successfully!`);
             await fetchReturns();
         } catch (err) {
-            showToast(err.message || 'Failed to approve return.', 'error');
+            showToast(extractApiError(err, 'Failed to approve return.'), 'error');
         } finally {
             setActionLoading(null);
         }
@@ -919,10 +916,52 @@ const ReturnManagement = () => {
             showToast(`Return ${r.id} completed & inventory restocked!`);
             await fetchReturns();
         } catch (err) {
-            showToast(err.message || 'Failed to complete return.', 'error');
+            showToast(extractApiError(err, 'Failed to complete return.'), 'error');
         } finally {
             setActionLoading(null);
         }
+    };
+
+    const openPrintableReturnSlip = (r) => {
+        const escapeHtml = (val) => String(val ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+        const win = window.open('', '_blank', 'width=720,height=840');
+        if (!win) {
+            showToast('Return slip fallback blocked by browser popup settings.', 'error');
+            return;
+        }
+        win.document.write(`<!doctype html>
+<html>
+<head>
+<title>Return Slip - ${escapeHtml(r.id)}</title>
+<style>
+  body { font-family: Arial, sans-serif; color: #111827; padding: 32px; }
+  h1 { margin: 0 0 4px; font-size: 20px; }
+  .sub { color: #6b7280; font-size: 13px; margin-bottom: 24px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+  th, td { border: 1px solid #e5e7eb; padding: 10px 12px; text-align: left; font-size: 13px; }
+  th { background: #f9fafb; color: #374151; }
+</style>
+</head>
+<body>
+  <h1>Return Authorization Slip</h1>
+  <div class="sub">Return ${escapeHtml(r.id)} · Order ${escapeHtml(r.orderId)} · ${escapeHtml(r.date)}</div>
+  <table>
+    <tr><th>Customer</th><td>${escapeHtml(r.customer)} (${escapeHtml(r.email)})</td></tr>
+    <tr><th>Product</th><td>${escapeHtml(r.product)}${r.sku ? ` (SKU: ${escapeHtml(r.sku)})` : ''}</td></tr>
+    <tr><th>Quantity</th><td>${escapeHtml(r.qty)}</td></tr>
+    <tr><th>Refund Amount</th><td>${escapeHtml(fmt(r.amount))}</td></tr>
+    <tr><th>Reason</th><td>${escapeHtml(r.reason)}</td></tr>
+    <tr><th>Status</th><td>${escapeHtml(r.status)}</td></tr>
+    <tr><th>Notes</th><td>${escapeHtml(r.description)}</td></tr>
+  </table>
+  <script>window.print();</script>
+</body>
+</html>`);
+        win.document.close();
     };
 
     const handlePrintSlip = async (r) => {
@@ -930,19 +969,36 @@ const ReturnManagement = () => {
             showToast(`Generating Return Slip for ${r.id}...`);
             await getOrderReturnSlip(r.rawId, 'view');
         } catch (err) {
-            showToast(err.message || 'Failed to generate return slip.', 'error');
+            const msg = extractApiError(err, 'Failed to generate return slip.');
+            if (msg.includes('404') || msg.toLowerCase().includes('not found')) {
+                openPrintableReturnSlip(r);
+                showToast(`Opened printable return slip for ${r.id}.`);
+            } else {
+                showToast(msg, 'error');
+            }
         }
+    };
+
+    const mapReturnUiStatusToApi = (uiStatus) => {
+        const key = String(uiStatus || '').trim().toLowerCase();
+        if (key === 'pending') return 'requested';
+        if (key === 'approved' || key === 'pickup scheduled') return 'approved';
+        if (key === 'refunded' || key === 'completed') return 'completed';
+        if (key === 'rejected' || key === 'cancelled') return 'rejected';
+        return key || 'requested';
     };
 
     const handleStatusUpdate = async (id, newStatus, remarks = '') => {
         const target = requests.find(r => r.id === id);
         if (target && target.rawId) {
             try {
-                await updateOrderReturnStatus(target.rawId, newStatus.toLowerCase(), remarks);
+                const apiStatus = mapReturnUiStatusToApi(newStatus);
+                const cleanRemarks = String(remarks || '').trim() || `Status updated to ${newStatus}`;
+                await updateOrderReturnStatus(target.rawId, apiStatus, cleanRemarks);
                 showToast(`Return ${id} status updated to ${newStatus}!`);
                 await fetchReturns();
             } catch (err) {
-                showToast(err.message || 'Failed to update status.', 'error');
+                showToast(extractApiError(err, 'Failed to update status.'), 'error');
             }
         }
     };
@@ -1031,51 +1087,35 @@ const ReturnManagement = () => {
     ];
 
     return (
-        <div className="dash-page">
+        <div className="dash-page ec-page">
             {/* Header */}
             <div className="adm-page-header">
                 <div>
-                    <h1 className="adm-page-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <span style={{
-                            width: 32,
-                            height: 32,
-                            borderRadius: 8,
-                            background: '#eef2ff',
-                            color: '#6366f1',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            flexShrink: 0
-                        }}>
-                            <BsArrowRepeat size={17} />
-                        </span>
-                        Return Requests
-                    </h1>
+                    <h1 className="adm-page-title">↩️ Return Requests</h1>
                     <p className="adm-page-sub">Process customer return requests and manage refunds</p>
                 </div>
-                <div className="adm-header-actions" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <div className="adm-header-actions">
                     <button
                         className="adm-btn-secondary"
                         onClick={() => fetchReturns()}
                         disabled={loading}
-                        title="Refresh Return Requests and Metrics from API"
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                        title="Refresh return requests"
                     >
                         <BsArrowRepeat size={14} className={loading ? 'spin' : ''} /> Refresh
                     </button>
                     <button
                         className="adm-btn-secondary"
                         onClick={handleExport}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                        title="Export returns CSV"
                     >
                         <BsDownload size={14} /> Export
                     </button>
                     <button
                         className="adm-btn-primary"
                         onClick={() => setShowCreateModal(true)}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                        title="Add return request"
                     >
-                        <BsPlusLg size={13} /> Create Return
+                        <BsPlusLg size={13} /> Add
                     </button>
                 </div>
             </div>
@@ -1083,8 +1123,7 @@ const ReturnManagement = () => {
             {/* Live Action Notification Toast */}
             {toast && (
                 <div style={{
-                    marginBottom: 14,
-                    padding: '10px 16px',
+                    padding: '10px 14px',
                     borderRadius: 8,
                     fontSize: 13,
                     fontWeight: 600,
@@ -1094,7 +1133,6 @@ const ReturnManagement = () => {
                     background: toast.type === 'error' ? '#fef2f2' : '#f0fdf4',
                     color: toast.type === 'error' ? '#dc2626' : '#15803d',
                     border: `1px solid ${toast.type === 'error' ? '#fca5a5' : '#86efac'}`,
-                    boxShadow: '0 2px 6px rgba(0,0,0,0.05)'
                 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         {toast.type === 'error' ? <BsExclamationTriangleFill size={16} /> : <BsCheckCircleFill size={16} />}
@@ -1111,65 +1149,31 @@ const ReturnManagement = () => {
             )}
 
             {/* KPIs */}
-            <div style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(4, 1fr)',
-                gap: 16,
-                marginBottom: 6
-            }}>
+            <div className="ec-kpi-row">
                 {kpis.map((k, i) => {
                     const isSelected = filterStatus === k.statusFilter && filterStatus !== 'All';
                     return (
                         <div
                             key={i}
-                            className="adm-kpi-card"
+                            className={`ec-kpi-card ${isSelected ? 'ec-kpi-card--active' : ''}`}
                             onClick={() => {
                                 setFilterStatus(k.statusFilter);
                                 setPage(1);
                             }}
                             title={`Click to filter by ${k.label}`}
                             style={{
-                                background: '#ffffff',
-                                border: isSelected ? `2px solid ${k.color}` : '1px solid #e8eaf0',
-                                borderRadius: 14,
-                                padding: '16px 18px',
-                                boxShadow: isSelected
-                                    ? `0 4px 14px ${k.color}30`
-                                    : '0 1px 3px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.03)',
-                                transition: 'all 0.2s ease',
+                                borderColor: isSelected ? k.color : '#e5e7eb',
                                 cursor: 'pointer',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                justifyContent: 'space-between',
-                            }}
-                            onMouseEnter={e => {
-                                e.currentTarget.style.boxShadow = '0 6px 18px rgba(0, 0, 0, 0.08)';
-                                e.currentTarget.style.transform = 'translateY(-2px)';
-                            }}
-                            onMouseLeave={e => {
-                                e.currentTarget.style.boxShadow = isSelected
-                                    ? `0 4px 14px ${k.color}30`
-                                    : '0 1px 3px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.03)';
-                                e.currentTarget.style.transform = 'translateY(0)';
                             }}
                         >
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                                <div style={{
-                                    width: 38,
-                                    height: 38,
-                                    borderRadius: 10,
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    background: k.bg,
-                                    color: k.color,
-                                }}>
+                            <div className="ec-kpi-top">
+                                <div className="ec-kpi-icon" style={{ background: k.bg, color: k.color }}>
                                     {k.icon}
                                 </div>
                                 <span style={{
                                     fontSize: 10,
                                     fontWeight: 700,
-                                    padding: '3px 8px',
+                                    padding: '2px 8px',
                                     borderRadius: 20,
                                     background: k.badgeBg,
                                     color: k.badgeColor,
@@ -1179,90 +1183,50 @@ const ReturnManagement = () => {
                                     {k.badgeText}
                                 </span>
                             </div>
-                            <div>
-                                <p style={{
-                                    fontSize: 11,
-                                    fontWeight: 700,
-                                    color: '#64748b',
-                                    textTransform: 'uppercase',
-                                    letterSpacing: '0.05em',
-                                    margin: '0 0 6px 0'
-                                }}>
-                                    {k.label}
-                                </p>
-                                <p style={{
-                                    fontSize: 26,
-                                    fontWeight: 800,
-                                    color: '#111827',
-                                    margin: '0 0 4px 0',
-                                    lineHeight: 1.15
-                                }}>
-                                    {k.value}
-                                </p>
-                                <p style={{
-                                    fontSize: 11,
-                                    color: '#9ca3af',
-                                    fontWeight: 500,
-                                    margin: 0
-                                }}>
-                                    {k.sub}
-                                </p>
-                            </div>
+                            <p className="ec-kpi-label">{k.label}</p>
+                            <p className="ec-kpi-value">{k.value}</p>
+                            <p className="ec-kpi-sub">{k.sub}</p>
                         </div>
                     );
                 })}
             </div>
 
-            {/* Filters (Arranged in One Line) */}
-            <div style={{
-                background: '#fff',
-                border: '1px solid #e8eaf0',
-                borderRadius: 12,
-                padding: '12px 16px',
-                display: 'flex',
-                gap: 12,
-                alignItems: 'center',
-                flexWrap: 'nowrap',
-                overflowX: 'auto'
-            }}>
-                <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
+            {/* Filters */}
+            <div className="ec-toolbar-card">
+                <div style={{ position: 'relative', flex: '1 1 200px', minWidth: 180 }}>
                     <BsSearch size={13} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#9ca3af' }} />
                     <input
                         className="ec-input"
-                        style={{ paddingLeft: 34, width: '100%', height: 38 }}
+                        style={{ paddingLeft: 34, width: '100%', height: 36 }}
                         placeholder="Search by return ID, customer or product..."
                         value={search}
                         onChange={e => { setSearch(e.target.value); setPage(1); }}
                     />
                 </div>
-                <div style={{ width: 170, flexShrink: 0 }}>
-                    <select
-                        className="ec-input"
-                        style={{ width: '100%', height: 38, cursor: 'pointer' }}
-                        value={filterStatus}
-                        onChange={e => { setFilterStatus(e.target.value); setPage(1); }}
-                    >
-                        {allStatuses.map(s => (
-                            <option key={s} value={s}>{s === 'All' ? 'All Statuses' : s}</option>
-                        ))}
-                    </select>
-                </div>
-                <div style={{ width: 200, flexShrink: 0 }}>
-                    <select
-                        className="ec-input"
-                        style={{ width: '100%', height: 38, cursor: 'pointer' }}
-                        value={filterReason}
-                        onChange={e => { setFilterReason(e.target.value); setPage(1); }}
-                    >
-                        {allReasons.map(r => (
-                            <option key={r} value={r}>{r}</option>
-                        ))}
-                    </select>
-                </div>
+                <select
+                    className="ec-input"
+                    style={{ width: 'auto', minWidth: 150, height: 36, cursor: 'pointer' }}
+                    value={filterStatus}
+                    onChange={e => { setFilterStatus(e.target.value); setPage(1); }}
+                >
+                    {allStatuses.map(s => (
+                        <option key={s} value={s}>{s === 'All' ? 'All Statuses' : s}</option>
+                    ))}
+                </select>
+                <select
+                    className="ec-input"
+                    style={{ width: 'auto', minWidth: 170, height: 36, cursor: 'pointer' }}
+                    value={filterReason}
+                    onChange={e => { setFilterReason(e.target.value); setPage(1); }}
+                >
+                    {allReasons.map(r => (
+                        <option key={r} value={r}>{r}</option>
+                    ))}
+                </select>
                 {(search || filterStatus !== 'All' || filterReason !== 'All Reasons') && (
                     <button
                         className="adm-btn-secondary"
-                        style={{ height: 38, padding: '0 12px', fontSize: 12, flexShrink: 0, whiteSpace: 'nowrap' }}
+                        style={{ fontSize: 12 }}
                         onClick={() => { setSearch(''); setFilterStatus('All'); setFilterReason('All Reasons'); setPage(1); }}
                     >
                         ✕ Reset
@@ -1271,27 +1235,13 @@ const ReturnManagement = () => {
             </div>
 
             {/* Table */}
-            <div className="chart-card" style={{ padding: 0, overflow: 'hidden' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <div className="ec-table-card">
+                <div className="ec-table-scroll">
+                <table className="ec-table">
                     <thead>
-                        <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                        <tr>
                             {['Return ID', 'Customer', 'Product', 'Reason', 'Amount', 'Refund', 'Date', 'Status', 'Actions'].map(h => (
-                                <th
-                                    key={h}
-                                    style={{
-                                        background: '#f8fafc',
-                                        color: '#64748b',
-                                        fontSize: 11,
-                                        fontWeight: 700,
-                                        textTransform: 'uppercase',
-                                        letterSpacing: '0.06em',
-                                        padding: '12px 16px',
-                                        textAlign: 'left',
-                                        whiteSpace: 'nowrap',
-                                        borderBottom: '1px solid #e2e8f0',
-                                        verticalAlign: 'middle',
-                                    }}
-                                >
+                                <th key={h} style={{ textAlign: h === 'Actions' ? 'right' : 'left' }}>
                                     {h}
                                 </th>
                             ))}
@@ -1376,28 +1326,28 @@ const ReturnManagement = () => {
                                             {sc?.icon || <BsClockHistory size={10} />} {r.status}
                                         </span>
                                     </td>
-                                    <td style={{ padding: '8px 12px', minWidth: 200 }}>
-                                        <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
-                                            {/* 1. View / Process (GET /api/v1/order-returns/{return_id}) */}
+                                    <td style={{ textAlign: 'right' }}>
+                                        <div className="ec-row-actions" style={{ flexWrap: 'wrap' }}>
+                                            {/* 1. View */}
                                             <button
                                                 type="button"
-                                                className="adm-btn-secondary"
-                                                style={{ padding: '4px 8px', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                                                className="adm-action-btn"
+                                                style={{ marginRight: 0 }}
                                                 onClick={() => handleView(r)}
-                                                title="View & Process Return Details"
+                                                title="View"
                                             >
-                                                <BsEye size={12} /> Process
+                                                <BsEye size={13} />
                                             </button>
 
                                             {/* 2. Approve Return */}
                                             {r.status !== 'Approved' && r.status !== 'Refunded' && r.status !== 'Rejected' && (
                                                 <button
                                                     type="button"
-                                                    className="adm-btn-secondary"
-                                                    style={{ padding: '4px 7px', fontSize: 11, color: '#16a34a', borderColor: '#bbf7d0', background: '#f0fdf4' }}
+                                                    className="adm-action-btn"
+                                                    style={{ marginRight: 0, color: '#16a34a', borderColor: '#bbf7d0', background: '#f0fdf4' }}
                                                     onClick={() => handleApprove(r)}
                                                     disabled={actionLoading === r.id}
-                                                    title="Approve Return"
+                                                    title="Approve"
                                                 >
                                                     <BsCheckLg size={12} />
                                                 </button>
@@ -1407,11 +1357,11 @@ const ReturnManagement = () => {
                                             {(r.status === 'Approved' || r.status === 'Pickup Scheduled') && (
                                                 <button
                                                     type="button"
-                                                    className="adm-btn-secondary"
-                                                    style={{ padding: '4px 7px', fontSize: 11, color: '#059669', borderColor: '#a7f3d0', background: '#ecfdf5' }}
+                                                    className="adm-action-btn"
+                                                    style={{ marginRight: 0, color: '#059669', borderColor: '#a7f3d0', background: '#ecfdf5' }}
                                                     onClick={() => handleComplete(r)}
                                                     disabled={actionLoading === r.id}
-                                                    title="Complete Return & Restock Inventory"
+                                                    title="Complete Return & Restock"
                                                 >
                                                     <BsBoxSeam size={12} />
                                                 </button>
@@ -1421,45 +1371,45 @@ const ReturnManagement = () => {
                                             {r.status !== 'Refunded' && (
                                                 <button
                                                     type="button"
-                                                    className="adm-btn-secondary"
-                                                    style={{ padding: '4px 7px', fontSize: 11, color: '#8b5cf6', borderColor: '#ddd6fe', background: '#f5f3ff' }}
+                                                    className="adm-action-btn"
+                                                    style={{ marginRight: 0, color: '#8b5cf6', borderColor: '#ddd6fe', background: '#f5f3ff' }}
                                                     onClick={() => setExchangeTarget(r)}
-                                                    title="Create Exchange Order"
+                                                    title="Exchange"
                                                 >
                                                     <BsArrowLeftRight size={12} />
                                                 </button>
                                             )}
 
-                                            {/* 5. Print RMA Slip */}
+                                            {/* 5. Print / Download Slip */}
                                             <button
                                                 type="button"
-                                                className="adm-btn-secondary"
-                                                style={{ padding: '4px 7px', fontSize: 11, color: '#0284c7', borderColor: '#bae6fd', background: '#f0f9ff' }}
+                                                className="adm-action-btn"
+                                                style={{ marginRight: 0, color: '#0284c7', borderColor: '#bae6fd', background: '#f0f9ff' }}
                                                 onClick={() => handlePrintSlip(r)}
-                                                title="Print RMA Return Slip"
+                                                title="Download Slip"
                                             >
                                                 <BsPrinter size={12} />
                                             </button>
 
-                                            {/* 6. Edit Return Details */}
+                                            {/* 6. Edit */}
                                             <button
                                                 type="button"
-                                                className="adm-btn-secondary"
-                                                style={{ padding: '4px 7px', fontSize: 11, color: '#2563eb', borderColor: '#bfdbfe', background: '#eff6ff' }}
+                                                className="adm-action-btn"
+                                                style={{ marginRight: 0, color: '#2563eb', borderColor: '#bfdbfe', background: '#eff6ff' }}
                                                 onClick={() => setEditTarget(r)}
-                                                title="Edit Return Details"
+                                                title="Edit"
                                             >
                                                 <BsPencilSquare size={12} />
                                             </button>
 
-                                            {/* 7. Reject Return */}
+                                            {/* 7. Reject */}
                                             {r.status !== 'Rejected' && r.status !== 'Refunded' && (
                                                 <button
                                                     type="button"
-                                                    className="adm-btn-secondary"
-                                                    style={{ padding: '4px 7px', fontSize: 11, color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }}
+                                                    className="adm-action-btn"
+                                                    style={{ marginRight: 0, color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }}
                                                     onClick={() => setRejectTarget(r)}
-                                                    title="Reject Return"
+                                                    title="Reject"
                                                 >
                                                     <BsXCircle size={12} />
                                                 </button>
@@ -1470,24 +1420,16 @@ const ReturnManagement = () => {
                             );
                         })}
                         {!loading && paginated.length === 0 && (
-                            <tr><td colSpan={9} style={{ padding: 40, textAlign: 'center', color: '#9ca3af', fontSize: 14 }}>No return requests found</td></tr>
+                            <tr><td colSpan={9} style={{ padding: 40, textAlign: 'center', color: '#9ca3af', fontSize: 13 }}>No return requests found</td></tr>
                         )}
                     </tbody>
                 </table>
+                </div>
 
                 {/* Pagination */}
-                <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '12px 18px',
-                    borderTop: '1px solid #e2e8f0',
-                    background: '#ffffff',
-                    flexWrap: 'wrap',
-                    gap: 12
-                }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                        <span style={{ fontSize: 12, color: '#64748b', fontWeight: 500 }}>
+                <div className="ec-pagination">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+                        <span className="ec-pagination-info">
                             {filtered.length === 0
                                 ? 'No return requests'
                                 : <>Showing <strong>{(page - 1) * pageSize + 1}–{Math.min(page * pageSize, filtered.length)}</strong> of <strong>{filtered.length}</strong> entries</>
@@ -1515,66 +1457,36 @@ const ReturnManagement = () => {
                             </select>
                         </div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <button
-                            type="button"
-                            className="adm-btn-secondary"
-                            style={{
-                                padding: '6px 12px',
-                                fontSize: 12,
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 4,
-                                opacity: page === 1 ? 0.5 : 1,
-                                cursor: page === 1 ? 'not-allowed' : 'pointer'
-                            }}
-                            disabled={page === 1}
-                            onClick={() => setPage(p => Math.max(1, p - 1))}
-                        >
-                            <BsChevronLeft size={11} /> Previous
-                        </button>
-                        {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
+                    {totalPages > 1 && (
+                        <div className="ec-pagination-controls">
                             <button
-                                key={p}
                                 type="button"
-                                onClick={() => setPage(p)}
-                                style={{
-                                    width: 32,
-                                    height: 32,
-                                    borderRadius: 6,
-                                    border: `1.5px solid ${p === page ? '#6366f1' : '#e2e8f0'}`,
-                                    background: p === page ? '#6366f1' : '#ffffff',
-                                    color: p === page ? '#ffffff' : '#475569',
-                                    fontSize: 12,
-                                    fontWeight: 700,
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    transition: 'all 0.15s ease'
-                                }}
+                                className="ec-pg-btn"
+                                disabled={page === 1}
+                                onClick={() => setPage(p => Math.max(1, p - 1))}
                             >
-                                {p}
+                                <BsChevronLeft size={11} /> Prev
                             </button>
-                        ))}
-                        <button
-                            type="button"
-                            className="adm-btn-secondary"
-                            style={{
-                                padding: '6px 12px',
-                                fontSize: 12,
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 4,
-                                opacity: page >= totalPages ? 0.5 : 1,
-                                cursor: page >= totalPages ? 'not-allowed' : 'pointer'
-                            }}
-                            disabled={page >= totalPages}
-                            onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                        >
-                            Next <BsChevronRight size={11} />
-                        </button>
-                    </div>
+                            {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
+                                <button
+                                    key={p}
+                                    type="button"
+                                    onClick={() => setPage(p)}
+                                    className={`ec-pg-btn ${p === page ? 'ec-pg-btn--active' : ''}`}
+                                >
+                                    {p}
+                                </button>
+                            ))}
+                            <button
+                                type="button"
+                                className="ec-pg-btn"
+                                disabled={page >= totalPages}
+                                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                            >
+                                Next <BsChevronRight size={11} />
+                            </button>
+                        </div>
+                    )}
                 </div>
             </div>
 
