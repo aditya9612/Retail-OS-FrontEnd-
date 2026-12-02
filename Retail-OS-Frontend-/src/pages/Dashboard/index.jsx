@@ -3308,34 +3308,6 @@ const Dashboard = () => {
     return (
         <PageContainer className="dashboard-page">
             {/* ── Top Header Area with Common Date Filter & Controls ── */}
-            {/* ── Store Selection Dropdown (Dashboard Only) ── */}
-            <div
-                className="dashboard-store-selector-bar"
-                style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'flex-start',
-                    marginBottom: '12px',
-                }}
-            >
-                <div className="dashboard-header-control-item store-selector-wrapper">
-                    <BsShop className="control-icon" />
-                    <select
-                        className="dashboard-header-select"
-                        value={selectedStore}
-                        onChange={(e) => handleStoreChange(e.target.value)}
-                        aria-label="Select Store"
-                    >
-                        <option value="">Select Store</option>
-                        {stores.map((s) => (
-                            <option key={s.id} value={s.id}>
-                                {s.name}
-                            </option>
-                        ))}
-                    </select>
-                </div>
-            </div>
-
             <PageHeader
                 title="Dashboard"
                 subtitle="Overview of your store performance and key metrics"
