@@ -34,7 +34,6 @@ import {
     patchGstRate,
     updateGstRate,
     deleteGstRate,
-    DEFAULT_RETAIL_GST_SLABS,
 } from '../../services/gstService';
 
 import {
@@ -138,14 +137,14 @@ const GSTManagement = () => {
                     setIsServerPaginated(false);
                 }
             } else {
-                setRates(DEFAULT_RETAIL_GST_SLABS);
-                setTotalCount(DEFAULT_RETAIL_GST_SLABS.length);
+                setRates([]);
+                setTotalCount(0);
                 setIsServerPaginated(false);
             }
         } catch (err) {
             setErrorMsg(err.message || 'Failed to load GST Rates.');
-            setRates(DEFAULT_RETAIL_GST_SLABS);
-            setTotalCount(DEFAULT_RETAIL_GST_SLABS.length);
+            setRates([]);
+            setTotalCount(0);
             setIsServerPaginated(false);
         } finally {
             setLoading(false);
@@ -629,7 +628,7 @@ const GSTManagement = () => {
                                             boxSizing: 'border-box',
                                         }}
                                     />
-                                    {searchQuery ? (
+                                    {Boolean(searchQuery) && (
                                         <div style={{ position: 'absolute', right: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
                                             <button
                                                 type="button"
@@ -654,10 +653,6 @@ const GSTManagement = () => {
                                                 <BsX size={16} />
                                             </button>
                                         </div>
-                                    ) : (
-                                        <span style={{ position: 'absolute', right: 10, fontSize: 10, color: '#94a3b8', pointerEvents: 'none', fontWeight: 500, background: '#f8fafc', padding: '2px 6px', borderRadius: 4, border: '1px solid #e2e8f0' }}>
-                                            ↵ Enter to view
-                                        </span>
                                     )}
                                 </div>
                             </div>
