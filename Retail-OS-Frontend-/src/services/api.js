@@ -33,13 +33,10 @@ apiClient.interceptors.request.use(
         }
 
         const activeStoreId = getSelectedStoreId();
-        const reqUrl = (config.url || "").split("?")[0];
-        const isStoreExempt = reqUrl.startsWith("/auth") || reqUrl === "/stores" || reqUrl === "/stores/";
-        if (activeStoreId && !isStoreExempt && (config.method || "get").toLowerCase() === "get") {
-            config.params = {
-                ...(config.params || {}),
-                store_id: config.params?.store_id ?? Number(activeStoreId),
-            };
+        if (activeStoreId) {
+            config.headers["X-Store-Id"] = activeStoreId;
+        } else {
+            delete config.headers["X-Store-Id"];
         }
 
         // Validate coupon_code on order creation or update (POST/PATCH /orders or //api/v1/orders)

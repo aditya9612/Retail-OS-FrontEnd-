@@ -258,16 +258,7 @@ const Sidebar = ({ collapsed, onToggle }) => {
                         <span className="sidebar-pro-pill">PRO</span>
                     </div>
                 )}
-                {!isEffectiveCollapsed && (
-                    <button
-                        type="button"
-                        className="sidebar-toggle"
-                        onClick={onToggle}
-                        title="Collapse sidebar rail"
-                    >
-                        <BsLayoutSidebarInset size={15} />
-                    </button>
-                )}
+
             </div>
 
             {/* Quick Filter Search Bar (when expanded) */}
@@ -421,7 +412,7 @@ const Sidebar = ({ collapsed, onToggle }) => {
             </nav>
 
             {/* Sidebar Footer Info */}
-            {!isEffectiveCollapsed ? (
+            {!isEffectiveCollapsed && (
                 <div className="sidebar-footer">
                     <div className="sidebar-footer-store">
                         <span className="sidebar-footer-store-status">
@@ -429,25 +420,6 @@ const Sidebar = ({ collapsed, onToggle }) => {
                             Register Online
                         </span>
                     </div>
-                </div>
-            ) : (
-                <div style={{ padding: '12px 0', display: 'flex', justifyContent: 'center', borderTop: '1px solid var(--color-border)', background: '#fafafa' }}>
-                    <button
-                        type="button"
-                        onClick={onToggle}
-                        style={{
-                            background: 'transparent',
-                            border: 'none',
-                            color: '#64748b',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                        }}
-                        title="Expand sidebar"
-                    >
-                        <BsLayoutSidebarInset size={16} />
-                    </button>
                 </div>
             )}
         </aside>

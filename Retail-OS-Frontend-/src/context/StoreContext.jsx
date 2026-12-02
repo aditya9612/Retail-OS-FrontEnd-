@@ -2,13 +2,15 @@ import React, { createContext, useContext, useState, useCallback, useEffect, use
 import { getStores } from '../services/dashboard';
 import { isAuthenticated } from '../utils/tokenStorage';
 
-const SELECTED_STORE_KEY = 'selectedStoreId';
+const SELECTED_STORE_KEY = 'selected_store_id';
 
 const StoreContext = createContext(null);
 
 export const getSelectedStoreId = () => {
     try {
-        return sessionStorage.getItem(SELECTED_STORE_KEY) || '';
+        const val = localStorage.getItem(SELECTED_STORE_KEY) || sessionStorage.getItem('selectedStoreId') || '';
+        const num = Number(val);
+        return val && Number.isInteger(num) && num > 0 ? String(num) : '';
     } catch {
         return '';
     }
@@ -16,7 +18,8 @@ export const getSelectedStoreId = () => {
 
 export const clearStoredStoreId = () => {
     try {
-        sessionStorage.removeItem(SELECTED_STORE_KEY);
+        localStorage.removeItem(SELECTED_STORE_KEY);
+        sessionStorage.removeItem('selectedStoreId');
     } catch {
         // ignore storage errors
     }
@@ -29,13 +32,14 @@ export const StoreProvider = ({ children }) => {
     const [storeWarningOpen, setStoreWarningOpen] = useState(false);
 
     const setSelectedStoreId = useCallback((id) => {
-        const nextId = id ? String(id) : '';
+        const num = Number(id);
+        const nextId = id && Number.isInteger(num) && num > 0 ? String(num) : '';
         setSelectedStoreIdState(nextId);
         try {
             if (nextId) {
-                sessionStorage.setItem(SELECTED_STORE_KEY, nextId);
+                localStorage.setItem(SELECTED_STORE_KEY, nextId);
             } else {
-                sessionStorage.removeItem(SELECTED_STORE_KEY);
+                localStorage.removeItem(SELECTED_STORE_KEY);
             }
         } catch {
             // ignore storage errors

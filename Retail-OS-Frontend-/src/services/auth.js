@@ -185,6 +185,7 @@ export const auth = {
 // Keep compatibility with existing imports
 export const logoutUser = async () => {
     try {
+        localStorage.removeItem('selected_store_id');
         sessionStorage.removeItem('selectedStoreId');
     } catch {
         // ignore

@@ -3715,7 +3715,7 @@ const Dashboard = () => {
                                         tick={{ fill: '#64748b', fontSize: 11 }}
                                         ticks={revCostXAxisTicks}
                                         label={{
-                                            value: 'Month / Date',
+                                            value: revCostChartPeriod === 'this_year' || /^\d{4}$/.test(revCostChartPeriod) ? 'Month' : 'Date',
                                             position: 'insideBottom',
                                             offset: -12,
                                             fill: '#64748b',
@@ -4041,12 +4041,16 @@ const Dashboard = () => {
 
                         return (
                             <div className="dashboard-pagination">
-                                <div className="dashboard-pagination-left">
-                                    <div className="entries-per-page-control">
-                                        <label htmlFor="tx-entries-select" className="entries-label">Show</label>
+                                <div className="dashboard-pagination-left" style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+                                    <span style={{ fontSize: 12, color: '#6b7280' }}>
+                                        Showing {txStart}&ndash;{txEnd} of {txTotal}
+                                        &nbsp;|&nbsp; Page {safeTxPage} of {totalTxPages}
+                                    </span>
+
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                        <span style={{ fontSize: 12, color: '#6b7280' }}>Entries per page:</span>
                                         <select
                                             id="tx-entries-select"
-                                            className="entries-select"
                                             value={txPageSize}
                                             disabled={txLoading}
                                             onChange={(e) => {
@@ -4054,18 +4058,24 @@ const Dashboard = () => {
                                                 setTxPage(1);
                                             }}
                                             aria-label="Entries per page"
+                                            style={{
+                                                padding: '3px 8px',
+                                                borderRadius: 6,
+                                                border: '1px solid #d1d5db',
+                                                background: '#fff',
+                                                fontSize: 12,
+                                                color: '#374151',
+                                                cursor: 'pointer',
+                                                outline: 'none',
+                                                fontWeight: 500
+                                            }}
                                         >
                                             <option value={10}>10</option>
                                             <option value={20}>20</option>
                                             <option value={50}>50</option>
                                             <option value={100}>100</option>
                                         </select>
-                                        <span className="entries-label">entries</span>
                                     </div>
-
-                                    <span className="dashboard-pagination-info">
-                                        Showing {txStart}&ndash;{txEnd} of {txTotal} entries &bull; Page {safeTxPage} of {totalTxPages}
-                                    </span>
                                 </div>
 
                                 <div className="dashboard-pagination-controls">
@@ -4177,7 +4187,7 @@ const Dashboard = () => {
                                                 <td style={{ textAlign: 'right', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
                                                     {formatExactCurrency(avgSellingPrice)}
                                                 </td>
-                                                <td style={{ textAlign: 'right', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                                                <td style={{ textAlign: 'right', fontWeight: 400, color: '#0f172a', whiteSpace: 'nowrap' }}>
                                                     {formatExactCurrency(totalRev)}
                                                 </td>
                                             </tr>
