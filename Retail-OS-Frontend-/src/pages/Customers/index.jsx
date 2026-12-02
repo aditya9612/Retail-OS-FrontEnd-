@@ -30,6 +30,7 @@ import {
 } from '../../services/customer';
 import CustomerDetailPanel from '../../components/customers/CustomerDetailPanel';
 import ExportDirectoryModal from '../../components/customers/ExportDirectoryModal';
+import { BillingKpiGrid, BillingKpiCard } from '../../components/BillingGst/BillingGstCommon';
 import {
     fmt,
     normalizeApiList,
@@ -1081,8 +1082,8 @@ const Customers = () => {
                 </div>
             </div>
 
-            {/* KPI Cards Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10, marginBottom: 12 }}>
+            {/* KPI Cards Grid (Matching Invoice Page Standard) */}
+            <BillingKpiGrid style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
                 {loading ? (
                     <>
                         <KpiSkeleton />
@@ -1091,26 +1092,32 @@ const Customers = () => {
                     </>
                 ) : (
                     <>
-                        <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '10px 14px', boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}>
-                            <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', margin: 0 }}>Total Customers</p>
-                            <p style={{ fontSize: 22, fontWeight: 800, color: '#111827', margin: '2px 0 0 0' }}>{totalCustomers}</p>
-                            <span style={{ fontSize: 11, color: '#6366f1', fontWeight: 600 }}></span>
-                        </div>
-
-                        <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '10px 14px', boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}>
-                            <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', margin: 0 }}>Active Customers</p>
-                            <p style={{ fontSize: 22, fontWeight: 800, color: '#10b981', margin: '2px 0 0 0' }}>{activeCustomers}</p>
-                            <span style={{ fontSize: 11, color: '#10b981', fontWeight: 600 }}></span>
-                        </div>
-
-                        <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '10px 14px', boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}>
-                            <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', margin: 0 }}>Inactive Customers</p>
-                            <p style={{ fontSize: 22, fontWeight: 800, color: '#ef4444', margin: '2px 0 0 0' }}>{inactiveCustomers}</p>
-                            <span style={{ fontSize: 11, color: '#6b7280', fontWeight: 500 }}></span>
-                        </div>
+                        <BillingKpiCard
+                            title="Total Customers"
+                            value={totalCustomers}
+                            icon={<BsPeopleFill />}
+                            iconBg="#eef2ff"
+                            iconColor="#4f46e5"
+                        />
+                        <BillingKpiCard
+                            title="Active Customers"
+                            value={activeCustomers}
+                            valueColor="#059669"
+                            icon={<BsCheckCircleFill />}
+                            iconBg="#ecfdf5"
+                            iconColor="#059669"
+                        />
+                        <BillingKpiCard
+                            title="Inactive Customers"
+                            value={inactiveCustomers}
+                            valueColor="#dc2626"
+                            icon={<BsXCircleFill />}
+                            iconBg="#fef2f2"
+                            iconColor="#dc2626"
+                        />
                     </>
                 )}
-            </div>
+            </BillingKpiGrid>
 
             {/* Birthday Reminders Banner */}
             {birthdayCustomers.length > 0 && (
