@@ -158,8 +158,7 @@ export const NO_COLLAPSE_ROUTES = [
     '/categories',
     '/stores',
     '/inventory/store-transfers',
-    // Billing & GST Module
-    '/billing',
+    // Billing & GST Module (/billing supports responsive/user collapse)
     '/invoices',
     '/billing-management',
     '/orders',
@@ -177,14 +176,14 @@ export const NO_COLLAPSE_ROUTES = [
     '/reset-password',
 ];
 
-const Sidebar = ({ collapsed, onToggle }) => {
+const Sidebar = ({ collapsed, onToggle, isMobile = false, mobileOpen = false, onCloseMobile }) => {
     const location = useLocation();
     const currentPath = location.pathname;
 
     const isNoCollapseModule = NO_COLLAPSE_ROUTES.some(r =>
         currentPath === r || currentPath.startsWith(r + '/')
     );
-    const isEffectiveCollapsed = isNoCollapseModule ? false : collapsed;
+    const isEffectiveCollapsed = isMobile ? false : (isNoCollapseModule ? false : collapsed);
 
     const [searchQuery, setSearchQuery] = useState('');
     const [collapsedGroups, setCollapsedGroups] = useState({});
@@ -347,8 +346,9 @@ const Sidebar = ({ collapsed, onToggle }) => {
 
     return (
         <aside
-            className={`sidebar ${isEffectiveCollapsed ? 'sidebar--collapsed' : ''}`}
+            className={`sidebar ${isEffectiveCollapsed ? 'sidebar--collapsed' : ''} ${isMobile ? 'sidebar--mobile' : ''} ${isMobile && mobileOpen ? 'sidebar--mobile-open' : ''}`.trim()}
             style={{ width: isEffectiveCollapsed ? '68px' : '242px' }}
+            aria-hidden={isMobile && !mobileOpen ? true : undefined}
         >
             {/* Sidebar Brand Header */}
             <div
@@ -366,7 +366,18 @@ const Sidebar = ({ collapsed, onToggle }) => {
                         <span className="sidebar-pro-pill">PRO</span>
                     </div>
                 )}
-                {!isEffectiveCollapsed && !isNoCollapseModule && (
+                {isMobile && onCloseMobile && (
+                    <button
+                        type="button"
+                        className="sidebar-mobile-close-btn"
+                        onClick={onCloseMobile}
+                        title="Close navigation menu"
+                        aria-label="Close navigation menu"
+                    >
+                        <BsX size={18} />
+                    </button>
+                )}
+                {!isMobile && !isEffectiveCollapsed && !isNoCollapseModule && (
                     <button
                         type="button"
                         className="sidebar-toggle"
@@ -466,6 +477,11 @@ const Sidebar = ({ collapsed, onToggle }) => {
                                                         to={item.path}
                                                         end={Boolean(item.end || item.path === '/ecommerce' || item.path === '/dashboard' || item.path === '/')}
                                                         className={() => `sidebar-item ${active ? 'sidebar-item--active' : ''}`}
+                                                        onClick={() => {
+                                                            if (isMobile && onCloseMobile) {
+                                                                onCloseMobile();
+                                                            }
+                                                        }}
                                                     >
                                                         <span className="sidebar-item-icon">{item.icon}</span>
 

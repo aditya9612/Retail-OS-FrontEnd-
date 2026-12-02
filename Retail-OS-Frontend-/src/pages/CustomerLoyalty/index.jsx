@@ -28,6 +28,7 @@ import {
 } from '../../services/customer';
 import CustomerDetailPanel from '../../components/customers/CustomerDetailPanel';
 import { EditCustomerModal } from '../Customers';
+import { BillingKpiGrid, BillingKpiCard } from '../../components/BillingGst/BillingGstCommon';
 import {
     fmt,
     normalizeApiList,
@@ -180,10 +181,9 @@ const CustomerStatusToggle = ({ isActive, onToggle, loading = false }) => {
 };
 
 const KpiSkeleton = () => (
-    <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 14, padding: '18px 20px', minHeight: 104, height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-        <div style={{ width: '50%', height: 12, background: '#f3f4f6', borderRadius: 4 }} />
-        <div style={{ width: '40%', height: 26, background: '#eef2ff', borderRadius: 6, margin: '6px 0' }} />
-        <div style={{ width: '60%', height: 11, background: '#f3f4f6', borderRadius: 4 }} />
+    <div style={{ background: '#ffffff', border: '1px solid #f1f5f9', borderRadius: 14, padding: '18px 20px', minHeight: 88, boxShadow: '0 2px 8px -2px rgba(15, 23, 42, 0.04)' }}>
+        <div style={{ width: '50%', height: 12, background: '#f3f4f6', borderRadius: 4, marginBottom: 12 }} />
+        <div style={{ width: '40%', height: 24, background: '#eef2ff', borderRadius: 6 }} />
     </div>
 );
 
@@ -853,8 +853,8 @@ export const CustomerLoyaltyPage = () => {
                 </div>
             </div>
 
-            {/* ── 4 Equal Width & Consistent Height KPI Cards ── */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-5" style={{ width: '100%' }}>
+            {/* ── Standardized KPI Summary Cards (Matching Invoice Page Standard) ── */}
+            <BillingKpiGrid style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
                 {loading ? (
                     <>
                         <KpiSkeleton />
@@ -864,40 +864,40 @@ export const CustomerLoyaltyPage = () => {
                     </>
                 ) : (
                     <>
-                        {/* Card 1: Total Customers */}
-                        <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 14, padding: '18px 20px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minHeight: 104, height: '100%' }}>
-                            <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', margin: 0 }}>Total Customers</p>
-                            <p style={{ fontSize: 26, fontWeight: 800, color: '#111827', margin: '6px 0 0 0' }}>{totalCustomers}</p>
-                            <span style={{ fontSize: 11, color: '#6366f1', fontWeight: 600, marginTop: 4 }}>All registered shoppers</span>
-                        </div>
-
-                        {/* Card 2: Active Customers */}
-                        <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 14, padding: '18px 20px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minHeight: 104, height: '100%' }}>
-                            <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', margin: 0 }}>Active Customers</p>
-                            <p style={{ fontSize: 26, fontWeight: 800, color: '#10b981', margin: '6px 0 0 0' }}>{activeCustomers}</p>
-                            <span style={{ fontSize: 11, color: '#10b981', fontWeight: 600, marginTop: 4 }}>Enrolled in rewards</span>
-                        </div>
-
-                        {/* Card 3: Points In Circulation */}
-                        <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 14, padding: '18px 20px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minHeight: 104, height: '100%' }}>
-                            <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', margin: 0 }}>Points In Circulation</p>
-                            <p style={{ fontSize: 26, fontWeight: 800, color: '#d97706', margin: '6px 0 0 0' }}>
-                                {totalPointsPool.toLocaleString('en-IN')}
-                            </p>
-                            <span style={{ fontSize: 11, color: '#d97706', fontWeight: 600, marginTop: 4 }}>
-                                Liability: ~{fmt(totalPointsPool * POINTS_TO_INR_RATE)}
-                            </span>
-                        </div>
-
-                        {/* Card 4: VIP Segment */}
-                        <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 14, padding: '18px 20px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minHeight: 104, height: '100%' }}>
-                            <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', margin: 0 }}>VIP Segment</p>
-                            <p style={{ fontSize: 26, fontWeight: 800, color: '#8b5cf6', margin: '6px 0 0 0' }}>{vipCustomers}</p>
-                            <span style={{ fontSize: 11, color: '#8b5cf6', fontWeight: 600, marginTop: 4 }}>Platinum tier shoppers</span>
-                        </div>
+                        <BillingKpiCard
+                            title="Total Customers"
+                            value={totalCustomers}
+                            icon={<BsPeopleFill />}
+                            iconBg="#eef2ff"
+                            iconColor="#4f46e5"
+                        />
+                        <BillingKpiCard
+                            title="Active Customers"
+                            value={activeCustomers}
+                            valueColor="#059669"
+                            icon={<BsCheckCircleFill />}
+                            iconBg="#ecfdf5"
+                            iconColor="#059669"
+                        />
+                        <BillingKpiCard
+                            title="Points In Circulation"
+                            value={totalPointsPool.toLocaleString('en-IN')}
+                            valueColor="#d97706"
+                            icon={<BsCoin />}
+                            iconBg="#fffbeb"
+                            iconColor="#d97706"
+                        />
+                        <BillingKpiCard
+                            title="VIP Segment"
+                            value={vipCustomers}
+                            valueColor="#7c3aed"
+                            icon={<BsTrophy />}
+                            iconBg="#f5f3ff"
+                            iconColor="#7c3aed"
+                        />
                     </>
                 )}
-            </div>
+            </BillingKpiGrid>
 
             {/* ── Birthday Reminders Banner (Matching Customer Directory) ── */}
             {birthdayCustomers.length > 0 && (

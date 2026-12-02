@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
     BsSearch,
     BsChevronLeft,
@@ -453,5 +454,130 @@ export const BillingPagination = ({
                 </div>
             </div>
         </div>
+    );
+};
+
+/**
+ * ── 6. Viewport-Safe Floating Table Action Menu ──────────────────────────────
+ * Portals to document.body and flips upward or becomes internally scrollable
+ * whenever there isn't enough space below the row button, preventing clipping
+ * inside overflow tables or at the bottom of the browser viewport.
+ */
+export const BillingActionMenu = ({
+    isOpen,
+    anchorEl,
+    onClose,
+    minWidth = 230,
+    children,
+}) => {
+    const menuRef = useRef(null);
+    const [coords, setCoords] = useState({
+        top: 0,
+        right: 12,
+        maxHeight: undefined,
+        ready: false,
+    });
+
+    useLayoutEffect(() => {
+        if (!isOpen || !anchorEl || !menuRef.current) {
+            setCoords((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+            return;
+        }
+
+        const updatePosition = () => {
+            if (!anchorEl || !menuRef.current) return;
+            const rect = anchorEl.getBoundingClientRect();
+            const menuRect = menuRef.current.getBoundingClientRect();
+            const viewportH = window.innerHeight;
+            const viewportW = window.innerWidth;
+            const margin = 12;
+            const gap = 6;
+
+            const measuredHeight = menuRef.current.scrollHeight || menuRect.height || 300;
+            const measuredWidth = Math.max(minWidth, menuRect.width || minWidth);
+
+            const spaceBelow = viewportH - rect.bottom - margin - gap;
+            const spaceAbove = rect.top - margin - gap;
+
+            const openUpward = measuredHeight > spaceBelow && spaceAbove > spaceBelow;
+            const availableSpace = Math.max(140, openUpward ? spaceAbove : spaceBelow);
+            const renderedHeight = Math.min(measuredHeight, availableSpace);
+
+            const top = openUpward
+                ? Math.max(margin, rect.top - gap - renderedHeight)
+                : Math.min(rect.bottom + gap, viewportH - margin - renderedHeight);
+
+            let right = viewportW - rect.right;
+            right = Math.max(margin, Math.min(right, viewportW - measuredWidth - margin));
+
+            setCoords({
+                top,
+                right,
+                maxHeight: measuredHeight > availableSpace ? availableSpace : undefined,
+                ready: true,
+            });
+        };
+
+        updatePosition();
+        window.addEventListener('resize', updatePosition);
+        return () => window.removeEventListener('resize', updatePosition);
+    }, [isOpen, anchorEl, minWidth, children]);
+
+    useEffect(() => {
+        if (!isOpen) return;
+
+        const handleOutsideClick = (e) => {
+            if (menuRef.current && menuRef.current.contains(e.target)) return;
+            if (anchorEl && anchorEl.contains(e.target)) return;
+            onClose?.();
+        };
+
+        const handleScroll = (e) => {
+            if (menuRef.current && menuRef.current.contains(e.target)) return;
+            onClose?.();
+        };
+
+        const handleKeyDown = (e) => {
+            if (e.key === 'Escape') onClose?.();
+        };
+
+        document.addEventListener('click', handleOutsideClick);
+        window.addEventListener('scroll', handleScroll, true);
+        document.addEventListener('keydown', handleKeyDown);
+        return () => {
+            document.removeEventListener('click', handleOutsideClick);
+            window.removeEventListener('scroll', handleScroll, true);
+            document.removeEventListener('keydown', handleKeyDown);
+        };
+    }, [isOpen, anchorEl, onClose]);
+
+    if (!isOpen || !anchorEl) return null;
+
+    return createPortal(
+        <div
+            ref={menuRef}
+            className="custom-scrollbar"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+                position: 'fixed',
+                top: coords.top,
+                right: coords.right,
+                zIndex: 3000,
+                background: '#ffffff',
+                borderRadius: 10,
+                border: '1px solid #e2e8f0',
+                boxShadow: '0 14px 32px -4px rgba(15, 23, 42, 0.18), 0 4px 12px -2px rgba(15, 23, 42, 0.08)',
+                minWidth,
+                maxWidth: 'calc(100vw - 24px)',
+                maxHeight: coords.maxHeight,
+                overflowY: coords.maxHeight ? 'auto' : 'visible',
+                padding: '6px 0',
+                textAlign: 'left',
+                visibility: coords.ready ? 'visible' : 'hidden',
+            }}
+        >
+            {children}
+        </div>,
+        document.body
     );
 };

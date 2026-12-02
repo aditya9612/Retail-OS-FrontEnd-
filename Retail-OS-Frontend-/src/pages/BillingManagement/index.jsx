@@ -13,6 +13,8 @@ import {
 } from 'react-icons/bs';
 
 import { createPayment, getQrPayload } from '../../services/paymentService';
+import { quickCreateCustomer } from '../../services/billingService';
+import productService from '../../services/product';
 
 import {
     getCart,
@@ -42,6 +44,7 @@ import {
     BillingKpiGrid,
     BillingKpiCard,
     BillingPagination,
+    BillingActionMenu,
 } from '../../components/BillingGst/BillingGstCommon';
 
 /* ── Status badges configuration ── */
@@ -131,42 +134,6 @@ const formatDate = (dateStr) => {
     }
 };
 
-const isLegacyMockInvoice = (inv) => {
-    if (!inv) return true;
-    const idStr = String(inv.id || inv.invoice_number || '');
-    return idStr.includes('869823') || idStr.includes('2024003');
-};
-
-/* ── Fallback/Offline Invoices from Local Storage ── */
-const loadLocalInvoices = () => {
-    try {
-        const stored = localStorage.getItem('gst_invoices');
-        if (stored) {
-            const parsed = JSON.parse(stored);
-            if (Array.isArray(parsed)) {
-                return parsed.filter(inv => !isLegacyMockInvoice(inv)).map((inv) => ({
-                    id: inv.id || inv.invoice_number || `INV-${inv.order_id || Date.now()}`,
-                    order_id: inv.order_id || inv.id || 0,
-                    invoice_number: inv.invoice_number || inv.id || `INV-${Date.now()}`,
-                    customer_name: inv.customer || inv.customer_name || 'Walk-in Customer',
-                    customer_phone: inv.mobile || inv.phone || '—',
-                    created_at: inv.date || inv.created_at || new Date().toISOString(),
-                    subtotal: Number(inv.taxable || inv.taxable_amount || inv.subtotal || 0),
-                    cgst_amount: Number(inv.cgst || inv.cgst_amount || 0),
-                    sgst_amount: Number(inv.sgst || inv.sgst_amount || 0),
-                    igst_amount: Number(inv.igst || inv.igst_amount || 0),
-                    discount_amount: Number(inv.discount || inv.discount_amount || 0),
-                    total_amount: Number(inv.amount || inv.total || inv.grand_total || inv.total_amount || 0),
-                    status: inv.status || 'issued',
-                    payment_mode: inv.mode || inv.payment_mode || 'Cash',
-                    store_id: inv.store_id || 1,
-                }));
-            }
-        }
-    } catch (_) {}
-    return [];
-};
-
 const BillingManagement = () => {
     const navigate = useNavigate();
     // ── Search & Filter State ──────────────────────────────────────────────
@@ -197,20 +164,23 @@ const BillingManagement = () => {
 
     // ── Invoices Data ──────────────────────────────────────────────────────
     const [invoices, setInvoices] = useState([]);
+    const [serverInvoiceCounts, setServerInvoiceCounts] = useState(null);
     const [loadingInvoices, setLoadingInvoices] = useState(true);
     const [fetchError, setFetchError] = useState(null);
 
     // ── Table Row Action Dropdown & Store Filter Dropdown State ───────────
     const [openActionMenuId, setOpenActionMenuId] = useState(null);
+    const [actionMenuAnchor, setActionMenuAnchor] = useState(null);
+    const closeActionMenu = useCallback(() => {
+        setOpenActionMenuId(null);
+        setActionMenuAnchor(null);
+    }, []);
     const [storeDropdownOpen, setStoreDropdownOpen] = useState(false);
     const [activeModalDropdown, setActiveModalDropdown] = useState(null);
 
-    // Close dropdown menus on outside click or escape
+    // Close filter/modal dropdown menus on outside click or escape (row menu handles its own portal events)
     useEffect(() => {
         const handleOutsideClick = (e) => {
-            if (!e.target.closest('.action-dropdown-wrap')) {
-                setOpenActionMenuId(null);
-            }
             if (!e.target.closest('.store-filter-dropdown-wrap')) {
                 setStoreDropdownOpen(false);
             }
@@ -220,7 +190,6 @@ const BillingManagement = () => {
         };
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
-                setOpenActionMenuId(null);
                 setStoreDropdownOpen(false);
                 setActiveModalDropdown(null);
             }
@@ -259,12 +228,65 @@ const BillingManagement = () => {
     const [showCreateModal, setShowCreateModal] = useState(false);
     const [createLoading, setCreateLoading] = useState(false);
     const [createError, setCreateError] = useState('');
+    const [customerSearchTerm, setCustomerSearchTerm] = useState('');
+    const [showQuickAddCustomer, setShowQuickAddCustomer] = useState(false);
+    const [quickCustForm, setQuickCustForm] = useState({ name: '', phone: '', address: 'Store Walk-in' });
+    const [quickCustLoading, setQuickCustLoading] = useState(false);
+    const [quickCustError, setQuickCustError] = useState('');
+    const variantsCacheRef = useRef({});
+    const [variantsByProduct, setVariantsByProduct] = useState({});
+    const [loadingVariantsMap, setLoadingVariantsMap] = useState({});
+
+    const fetchVariantsForProduct = useCallback(async (productId, { force = false } = {}) => {
+        const pid = Number(productId);
+        if (!pid || pid <= 0) return [];
+        if (!force && Array.isArray(variantsCacheRef.current[pid])) {
+            return variantsCacheRef.current[pid];
+        }
+        setLoadingVariantsMap(prev => ({ ...prev, [pid]: true }));
+        try {
+            const res = await productService.getProductVariants(pid);
+            const raw = res?.data ?? res;
+            const list = Array.isArray(raw) ? raw : (raw?.items || raw?.variants || raw?.data || []);
+            const activeList = list.filter(v => v && v.is_active !== false);
+            variantsCacheRef.current[pid] = activeList;
+            setVariantsByProduct(prev => ({ ...prev, [pid]: activeList }));
+            return activeList;
+        } catch (err) {
+            console.warn(`[BillingManagement] Failed to fetch variants for product #${pid}:`, err);
+            if (!variantsCacheRef.current[pid]) {
+                variantsCacheRef.current[pid] = [];
+                setVariantsByProduct(prev => ({ ...prev, [pid]: [] }));
+            }
+            return [];
+        } finally {
+            setLoadingVariantsMap(prev => ({ ...prev, [pid]: false }));
+        }
+    }, []);
+
+    const resolveVariantPrice = (variant, product) => {
+        const candidates = [
+            variant?.effective_selling_price,
+            variant?.selling_price,
+            variant?.price,
+            variant?.mrp,
+            product?.selling_price,
+            product?.price,
+            product?.mrp,
+        ];
+        for (const c of candidates) {
+            if (c !== null && c !== undefined && c !== '' && Number(c) > 0) {
+                return Number(c);
+            }
+        }
+        return 0;
+    };
     const [newInvoiceData, setNewInvoiceData] = useState({
         store_id: 1,
         customer_id: null,
         same_state: true,
         items: [
-            { product_id: 1, quantity: 1, unit_price: 500, discount: 0 },
+            { product_id: 1, variant_id: null, quantity: 1, unit_price: 500, discount: 0 },
         ],
         payments: [
             { payment_mode: 'cash', amount: 500, transaction_reference: '' },
@@ -312,6 +334,33 @@ const BillingManagement = () => {
         return () => { isMounted = false; };
     }, []);
 
+    // Refresh latest products & variants from backend whenever Create Invoice opens
+    useEffect(() => {
+        if (!showCreateModal) return;
+        let cancelled = false;
+        variantsCacheRef.current = {};
+
+        getProducts().then((prods) => {
+            if (!cancelled && Array.isArray(prods) && prods.length > 0) {
+                setAvailableProducts(prods);
+            }
+        }).catch(() => {});
+
+        getCustomers().then((custs) => {
+            if (!cancelled && Array.isArray(custs)) {
+                setAvailableCustomers(custs);
+            }
+        }).catch(() => {});
+
+        const pids = [...new Set(newInvoiceData.items.map(it => Number(it.product_id)).filter(id => id > 0))];
+        pids.forEach(pid => {
+            fetchVariantsForProduct(pid, { force: true });
+        });
+
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showCreateModal, fetchVariantsForProduct]);
+
     // Sync loaded stores into store_id if needed
     useEffect(() => {
         if (availableStores.length > 0) {
@@ -340,6 +389,7 @@ const BillingManagement = () => {
                         items: [
                             {
                                 product_id: firstProd.id,
+                                variant_id: null,
                                 quantity: 1,
                                 unit_price: price,
                                 discount: 0,
@@ -401,26 +451,15 @@ const BillingManagement = () => {
             }
 
             const apiRes = await searchInvoices(queryParams);
-            const list = Array.isArray(apiRes) ? apiRes : (apiRes?.data || apiRes?.items || []);
-            const local = loadLocalInvoices();
+            const list = Array.isArray(apiRes) ? apiRes : (apiRes?.items || apiRes?.data || []);
 
-            // Merge server list with any local mock items not yet on server
-            const merged = [...list];
-            local.forEach((loc) => {
-                const exists = merged.some(
-                    (m) => String(m.id).toLowerCase() === String(loc.id).toLowerCase() ||
-                           String(m.invoice_number).toLowerCase() === String(loc.invoice_number).toLowerCase()
-                );
-                if (!exists) {
-                    merged.push(loc);
-                }
-            });
-
-            setInvoices(merged);
+            setInvoices(list);
+            setServerInvoiceCounts(apiRes?.counts || null);
         } catch (err) {
-            console.warn('[Invoices] API notice:', err.message);
+            console.warn('[Invoices] API error:', err.message);
             setFetchError(err.message || 'Could not load invoices from server.');
-            setInvoices(loadLocalInvoices());
+            setInvoices([]);
+            setServerInvoiceCounts(null);
         } finally {
             setLoadingInvoices(false);
         }
@@ -699,7 +738,7 @@ const BillingManagement = () => {
             // If direct by-number lookup fails, fallback to searchInvoices
             try {
                 const searchRes = await searchInvoices({ invoice_number: query });
-                const list = Array.isArray(searchRes) ? searchRes : (searchRes?.data || []);
+                const list = Array.isArray(searchRes) ? searchRes : (searchRes?.items || searchRes?.data || []);
                 const match = list.find(it => String(it.invoice_number).toLowerCase() === query.toLowerCase());
                 if (match) {
                     setDownloadLookupResult(match);
@@ -975,6 +1014,10 @@ const BillingManagement = () => {
     // Open Create Modal with fresh, perfectly synchronized defaults
     const handleOpenCreateModal = () => {
         setCreateError('');
+        setCustomerSearchTerm('');
+        setShowQuickAddCustomer(false);
+        setQuickCustForm({ name: '', phone: '', address: 'Store Walk-in' });
+        setQuickCustError('');
         const firstStore = availableStores.length > 0 ? availableStores[0].id : 1;
         const firstProd = availableProducts.length > 0 ? availableProducts[0] : null;
         const prodId = firstProd ? firstProd.id : 1;
@@ -990,6 +1033,7 @@ const BillingManagement = () => {
             items: [
                 {
                     product_id: prodId,
+                    variant_id: null,
                     quantity: 1,
                     unit_price: price,
                     discount: 0,
@@ -1006,6 +1050,9 @@ const BillingManagement = () => {
             ]
         });
         setShowCreateModal(true);
+        if (prodId) {
+            fetchVariantsForProduct(prodId, { force: true });
+        }
     };
 
     // Populate create invoice form with items from active POS cart
@@ -1013,10 +1060,13 @@ const BillingManagement = () => {
         if (!liveCart || !liveCart.items || liveCart.items.length === 0) return;
         const cartItems = liveCart.items.map(it => ({
             product_id: it.product_id || 1,
+            variant_id: it.variant_id ?? null,
             quantity: it.quantity || 1,
             unit_price: Number(it.unit_price) || 0,
             discount: Number(it.discount) || 0,
         }));
+        const uniquePids = [...new Set(cartItems.map(it => Number(it.product_id)).filter(id => id > 0))];
+        uniquePids.forEach(pid => fetchVariantsForProduct(pid));
         const grandTotal = Number(liveCart.grand_total) || 0;
         setNewInvoiceData(prev => ({
             ...prev,
@@ -1027,6 +1077,52 @@ const BillingManagement = () => {
             ]
         }));
         showAlert(`Imported ${cartItems.length} item(s) from active POS cart!`, 'info');
+    };
+
+    // Quick-create customer inline inside Create Invoice (POST /api/v1/customers)
+    const handleQuickCreateCustomer = async () => {
+        const cleanName = quickCustForm.name.trim();
+        const cleanPhone = quickCustForm.phone.replace(/\D/g, '').slice(0, 10);
+        const cleanAddress = quickCustForm.address.trim() || 'Store Walk-in';
+
+        if (cleanName.length < 2) {
+            setQuickCustError('Customer name must be at least 2 characters.');
+            return;
+        }
+        if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+            setQuickCustError('Enter a valid 10-digit Indian mobile number (starts with 6–9).');
+            return;
+        }
+        if (cleanAddress.length < 3) {
+            setQuickCustError('Address must be at least 3 characters.');
+            return;
+        }
+
+        setQuickCustLoading(true);
+        setQuickCustError('');
+        try {
+            const created = await quickCreateCustomer({
+                name: cleanName,
+                phone: cleanPhone,
+                address: cleanAddress,
+                credit_limit: 0,
+            });
+            const custObj = created?.data || created;
+            if (custObj && custObj.id) {
+                setAvailableCustomers(prev => [custObj, ...prev.filter(c => Number(c.id) !== Number(custObj.id))]);
+                setNewInvoiceData(prev => ({ ...prev, customer_id: Number(custObj.id) }));
+                setShowQuickAddCustomer(false);
+                setQuickCustForm({ name: '', phone: '', address: 'Store Walk-in' });
+                setCustomerSearchTerm('');
+                showAlert(`Customer "${custObj.name || cleanName}" added and selected!`, 'success');
+            } else {
+                throw new Error('Customer saved, but no Customer ID was returned.');
+            }
+        } catch (err) {
+            setQuickCustError(err?.message || 'Failed to add customer.');
+        } finally {
+            setQuickCustLoading(false);
+        }
     };
 
     // Live Totals Calculations for Create Invoice Form
@@ -1098,6 +1194,9 @@ const BillingManagement = () => {
                 calculatedOrderTotal += lineTaxable + lineTax;
                 return {
                     product_id: Number(it.product_id) || 1,
+                    variant_id: it.variant_id !== null && it.variant_id !== undefined && it.variant_id !== ''
+                        ? Number(it.variant_id)
+                        : null,
                     quantity: q,
                     unit_price: p,
                     discount: d,
@@ -1123,7 +1222,7 @@ const BillingManagement = () => {
             } else {
                 const totalPaid = paymentsPayload.reduce((s, p) => s + p.amount, 0);
                 if (Math.abs(totalPaid - calculatedOrderTotal) > 0.01) {
-                    throw new Error(`Payment total (₹${totalPaid.toFixed(2)}) must match order total (₹${calculatedOrderTotal.toFixed(2)}). Please click "Auto-Match Total" or adjust split amounts.`);
+                    throw new Error(`Payment total (₹${totalPaid.toFixed(2)}) must match order total (₹${calculatedOrderTotal.toFixed(2)}). Please adjust the split payment amounts.`);
                 }
             }
 
@@ -1252,33 +1351,62 @@ const BillingManagement = () => {
     const totalPages = Math.max(1, Math.ceil(filteredInvoices.length / perPage));
     const paginatedInvoices = filteredInvoices.slice((page - 1) * perPage, page * perPage);
 
-    // ── Dashboard Summary Cards (KPIs from Actual API Data) ─────────────────
+    // ── Dashboard Summary Cards (KPIs from Actual API Data & InvoiceCounts) ─
     const kpiSummary = useMemo(() => {
-        const total = invoices.length;
-        const paidCount = invoices.filter((i) => {
-            const st = String(i.status || '').toLowerCase();
-            return st === 'paid' || st === 'completed' || st === 'issued';
-        }).length;
+        const resolveStatusBucket = (inv) => {
+            const rawStatus = String(inv.status || '').toLowerCase().trim();
+            const rawPayStatus = String(inv.payment_status || '').toLowerCase().trim();
 
-        const pendingCount = invoices.filter((i) => {
-            const st = String(i.status || '').toLowerCase();
-            return st === 'pending' || st === 'unpaid' || st === 'partial';
-        }).length;
+            if (rawStatus === 'cancelled' || rawStatus === 'void' || rawPayStatus === 'cancelled' || rawStatus === 'returned') {
+                return 'cancelled';
+            }
+            if (rawPayStatus === 'unpaid' || rawPayStatus === 'pending' || rawPayStatus === 'failed' || rawPayStatus === 'partial') {
+                return rawPayStatus === 'partial' ? 'partial' : 'unpaid';
+            }
+            if (rawStatus === 'unpaid' || rawStatus === 'pending' || rawStatus === 'failed' || rawStatus === 'partial') {
+                return rawStatus === 'partial' ? 'partial' : 'unpaid';
+            }
+            if (rawPayStatus === 'paid' || rawPayStatus === 'completed' || rawStatus === 'paid' || rawStatus === 'completed') {
+                return 'paid';
+            }
+            if (Array.isArray(inv.payments) && inv.payments.length > 0) {
+                return 'paid';
+            }
+            return rawStatus === 'issued' ? 'paid' : 'unpaid';
+        };
 
-        const validBilledInvoices = invoices.filter((i) => {
-            const st = String(i.status || '').toLowerCase();
-            return st !== 'cancelled' && st !== 'returned' && st !== 'failed';
+        let localPaid = 0;
+        let localUnpaid = 0;
+        let localCancelled = 0;
+        let totalBilledAmount = 0;
+
+        invoices.forEach((inv) => {
+            const bucket = resolveStatusBucket(inv);
+            if (bucket === 'cancelled') {
+                localCancelled += 1;
+            } else {
+                if (bucket === 'paid') localPaid += 1;
+                else localUnpaid += 1;
+                totalBilledAmount += Number(inv.total_amount || 0);
+            }
         });
 
-        const totalBilledAmount = validBilledInvoices.reduce((acc, i) => acc + Number(i.total_amount || 0), 0);
+        const hasServerCounts = serverInvoiceCounts && typeof serverInvoiceCounts.total === 'number';
+        const paidCount = hasServerCounts ? Number(serverInvoiceCounts.paid ?? localPaid) : localPaid;
+        const unpaidCount = hasServerCounts
+            ? Number(serverInvoiceCounts.unpaid ?? 0) + Number(serverInvoiceCounts.partial ?? 0)
+            : localUnpaid;
+        const cancelledCount = hasServerCounts ? Number(serverInvoiceCounts.cancelled ?? localCancelled) : localCancelled;
+        const totalCount = hasServerCounts ? Number(serverInvoiceCounts.total ?? invoices.length) : invoices.length;
 
         return {
-            totalInvoices: total,
+            totalInvoices: totalCount,
             paidInvoices: paidCount,
-            pendingPayments: pendingCount,
-            totalBilledAmount: totalBilledAmount,
+            unpaidInvoices: unpaidCount,
+            cancelledInvoices: cancelledCount,
+            totalBilledAmount: Math.round(totalBilledAmount * 100) / 100,
         };
-    }, [invoices]);
+    }, [invoices, serverInvoiceCounts]);
 
     // CSV / Report Export
     const handleExportCsv = async () => {
@@ -1404,7 +1532,7 @@ const BillingManagement = () => {
             />
 
             {/* ── Standardized KPI Summary Cards (Minimal, No subtitles) ── */}
-            <BillingKpiGrid columns={4}>
+            <BillingKpiGrid style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))' }}>
                 <BillingKpiCard
                     title="Total Invoices"
                     value={kpiSummary.totalInvoices}
@@ -1421,12 +1549,20 @@ const BillingManagement = () => {
                     iconColor="#059669"
                 />
                 <BillingKpiCard
-                    title="Pending Payments"
-                    value={kpiSummary.pendingPayments}
+                    title="Unpaid / Partial"
+                    value={kpiSummary.unpaidInvoices}
                     valueColor="#d97706"
                     icon={<BsHourglassSplit />}
                     iconBg="#fffbeb"
                     iconColor="#d97706"
+                />
+                <BillingKpiCard
+                    title="Cancelled / Void"
+                    value={kpiSummary.cancelledInvoices}
+                    valueColor="#dc2626"
+                    icon={<BsXCircleFill />}
+                    iconBg="#fef2f2"
+                    iconColor="#dc2626"
                 />
                 <BillingKpiCard
                     title="Total Billed Amount"
@@ -1518,7 +1654,7 @@ const BillingManagement = () => {
                                         boxSizing: 'border-box',
                                     }}
                                 />
-                                {searchTerm ? (
+                                {Boolean(searchTerm) && (
                                     <div style={{ position: 'absolute', right: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
                                         <button
                                             type="button"
@@ -1545,10 +1681,6 @@ const BillingManagement = () => {
                                             <BsX size={16} />
                                         </button>
                                     </div>
-                                ) : (
-                                    <span style={{ position: 'absolute', right: 10, fontSize: 10, color: '#94a3b8', pointerEvents: 'none', fontWeight: 500, background: '#f8fafc', padding: '2px 6px', borderRadius: 4, border: '1px solid #e2e8f0' }}>
-                                        ↵ Enter to view
-                                    </span>
                                 )}
                             </div>
                         </div>
@@ -2095,7 +2227,12 @@ const BillingManagement = () => {
                                                             type="button"
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
-                                                                setOpenActionMenuId(openActionMenuId === invId ? null : invId);
+                                                                if (openActionMenuId === invId) {
+                                                                    closeActionMenu();
+                                                                } else {
+                                                                    setOpenActionMenuId(invId);
+                                                                    setActionMenuAnchor(e.currentTarget);
+                                                                }
                                                             }}
                                                             title="More Actions"
                                                             style={{
@@ -2117,30 +2254,19 @@ const BillingManagement = () => {
                                                             <BsThreeDotsVertical size={13} />
                                                         </button>
 
-                                                        {openActionMenuId === invId && (
-                                                            <div
-                                                                onClick={(e) => e.stopPropagation()}
-                                                                style={{
-                                                                    position: 'absolute',
-                                                                    right: 0,
-                                                                    top: 'calc(100% + 6px)',
-                                                                    zIndex: 1050,
-                                                                    background: '#ffffff',
-                                                                    borderRadius: 10,
-                                                                    border: '1px solid #e2e8f0',
-                                                                    boxShadow: '0 12px 28px -4px rgba(0, 0, 0, 0.15), 0 4px 10px -2px rgba(0, 0, 0, 0.05)',
-                                                                    minWidth: 230,
-                                                                    padding: '6px 0',
-                                                                    textAlign: 'left',
-                                                                }}
-                                                            >
+                                                        <BillingActionMenu
+                                                            isOpen={openActionMenuId === invId}
+                                                            anchorEl={actionMenuAnchor}
+                                                            onClose={closeActionMenu}
+                                                            minWidth={230}
+                                                        >
                                                                 <div style={{ padding: '6px 14px', fontSize: 10, fontWeight: 700, color: '#94a3b8', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
                                                                     Documents &amp; Prints
                                                                 </div>
 
                                                                 <button
                                                                     id={`btn-download-pdf-${invId}`}
-                                                                    onClick={() => { setOpenActionMenuId(null); handleDownload(invId, 'invoice', invNumber); }}
+                                                                    onClick={() => { closeActionMenu(); handleDownload(invId, 'invoice', invNumber); }}
                                                                     disabled={downloadingId === invId}
                                                                     style={{
                                                                         width: '100%',
@@ -2164,7 +2290,7 @@ const BillingManagement = () => {
 
                                                                 <button
                                                                     id={`btn-download-bill-${invId}`}
-                                                                    onClick={() => { setOpenActionMenuId(null); handleDownload(invId, 'bill', invNumber); }}
+                                                                    onClick={() => { closeActionMenu(); handleDownload(invId, 'bill', invNumber); }}
                                                                     disabled={downloadingId === invId}
                                                                     style={{
                                                                         width: '100%',
@@ -2188,7 +2314,7 @@ const BillingManagement = () => {
 
                                                                 <button
                                                                     id={`btn-thermal-${invId}`}
-                                                                    onClick={() => { setOpenActionMenuId(null); openThermalModal(inv); }}
+                                                                    onClick={() => { closeActionMenu(); openThermalModal(inv); }}
                                                                     style={{
                                                                         width: '100%',
                                                                         display: 'flex',
@@ -2211,7 +2337,7 @@ const BillingManagement = () => {
 
                                                                 <button
                                                                     id={`btn-async-${invId}`}
-                                                                    onClick={() => { setOpenActionMenuId(null); handleGenerateAsync(invId); }}
+                                                                    onClick={() => { closeActionMenu(); handleGenerateAsync(invId); }}
                                                                     disabled={asyncLoadingId === invId}
                                                                     style={{
                                                                         width: '100%',
@@ -2242,7 +2368,7 @@ const BillingManagement = () => {
                                                                 <button
                                                                     id={`btn-return-${invId}`}
                                                                     onClick={() => {
-                                                                        setOpenActionMenuId(null);
+                                                                        closeActionMenu();
                                                                         navigate(`/billing/returns?invoice_id=${inv.id}&invoice_number=${encodeURIComponent(invNumber)}&customer=${encodeURIComponent(inv.customer_name || inv.customer || '')}&amount=${inv.total_amount || 0}&action=return`);
                                                                     }}
                                                                     style={{
@@ -2268,7 +2394,7 @@ const BillingManagement = () => {
                                                                 <button
                                                                     id={`btn-creditnote-${invId}`}
                                                                     onClick={() => {
-                                                                        setOpenActionMenuId(null);
+                                                                        closeActionMenu();
                                                                         navigate(`/billing/credit-notes?invoice_id=${inv.id}&invoice_number=${encodeURIComponent(invNumber)}&customer=${encodeURIComponent(inv.customer_name || inv.customer || '')}&amount=${inv.total_amount || 0}&action=credit_note`);
                                                                     }}
                                                                     style={{
@@ -2300,7 +2426,7 @@ const BillingManagement = () => {
                                                                 <button
                                                                     id={`btn-record-pay-${invId}`}
                                                                     onClick={() => {
-                                                                        setOpenActionMenuId(null);
+                                                                        closeActionMenu();
                                                                         handleOpenPaymentModal(inv);
                                                                     }}
                                                                     style={{
@@ -2326,7 +2452,7 @@ const BillingManagement = () => {
                                                                 <button
                                                                     id={`btn-qr-${invId}`}
                                                                     onClick={() => {
-                                                                        setOpenActionMenuId(null);
+                                                                        closeActionMenu();
                                                                         handleOpenQrModal(inv);
                                                                     }}
                                                                     style={{
@@ -2354,7 +2480,7 @@ const BillingManagement = () => {
                                                                         <div style={{ height: 1, background: '#f1f5f9', margin: '4px 0' }} />
                                                                         <button
                                                                             id={`btn-void-${invId}`}
-                                                                            onClick={() => { setOpenActionMenuId(null); openVoidModal(inv); }}
+                                                                            onClick={() => { closeActionMenu(); openVoidModal(inv); }}
                                                                             style={{
                                                                                 width: '100%',
                                                                                 display: 'flex',
@@ -2377,8 +2503,7 @@ const BillingManagement = () => {
                                                                         </button>
                                                                     </>
                                                                 )}
-                                                            </div>
-                                                        )}
+                                                        </BillingActionMenu>
                                                     </div>
                                                 </div>
                                             </td>
@@ -2434,7 +2559,7 @@ const BillingManagement = () => {
                             background: '#fff',
                             borderRadius: 16,
                             width: '100%',
-                            maxWidth: 820,
+                            maxWidth: 940,
                             maxHeight: '92vh',
                             display: 'flex',
                             flexDirection: 'column',
@@ -2596,19 +2721,45 @@ const BillingManagement = () => {
                                     )}
                                 </div>
 
-                                {/* Customer Selector (Custom bounded dropdown) */}
+                                {/* Customer Selector (Searchable dropdown + Inline Quick Add) */}
                                 <div className="modal-custom-dropdown-wrap" style={{ position: 'relative' }}>
-                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4 }}>
-                                        Customer (Optional)
-                                    </label>
-                                    {availableCustomers.length > 0 ? (
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                                        <label style={{ fontSize: 12, fontWeight: 600, color: '#334155', margin: 0 }}>
+                                            Customer (Optional)
+                                        </label>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setShowQuickAddCustomer(prev => !prev);
+                                                setQuickCustError('');
+                                                setActiveModalDropdown(null);
+                                            }}
+                                            style={{
+                                                background: 'none',
+                                                border: 'none',
+                                                padding: 0,
+                                                fontSize: 11.5,
+                                                fontWeight: 600,
+                                                color: '#4f46e5',
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            {showQuickAddCustomer ? 'Cancel New Customer' : '+ New Customer'}
+                                        </button>
+                                    </div>
+
+                                    {!showQuickAddCustomer ? (
                                         <>
                                             <button
                                                 id="modal-customer-select"
                                                 type="button"
                                                 aria-haspopup="listbox"
                                                 aria-expanded={activeModalDropdown === 'customer'}
-                                                onClick={() => setActiveModalDropdown(prev => prev === 'customer' ? null : 'customer')}
+                                                onClick={() => {
+                                                    const opening = activeModalDropdown !== 'customer';
+                                                    setActiveModalDropdown(opening ? 'customer' : null);
+                                                    if (opening) setCustomerSearchTerm('');
+                                                }}
                                                 style={{
                                                     width: '100%',
                                                     padding: '8px 12px',
@@ -2639,59 +2790,58 @@ const BillingManagement = () => {
                                                     <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                                                 </svg>
                                             </button>
-                                            {activeModalDropdown === 'customer' && (
-                                                <div
-                                                    role="listbox"
-                                                    className="custom-scrollbar"
-                                                    style={{
-                                                        position: 'absolute',
-                                                        top: 'calc(100% + 4px)',
-                                                        left: 0,
-                                                        right: 0,
-                                                        maxHeight: 200,
-                                                        overflowY: 'auto',
-                                                        background: '#ffffff',
-                                                        border: '1px solid #cbd5e1',
-                                                        borderRadius: 8,
-                                                        boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.16)',
-                                                        padding: 4,
-                                                        zIndex: 80,
-                                                    }}
-                                                >
-                                                    <button
-                                                        type="button"
-                                                        role="option"
-                                                        aria-selected={!newInvoiceData.customer_id}
-                                                        onClick={() => {
-                                                            setNewInvoiceData({ ...newInvoiceData, customer_id: null });
-                                                            setActiveModalDropdown(null);
-                                                        }}
+                                            {activeModalDropdown === 'customer' && (() => {
+                                                const q = customerSearchTerm.trim().toLowerCase();
+                                                const filteredCustomers = q
+                                                    ? availableCustomers.filter((c) => {
+                                                        const nm = (c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim()).toLowerCase();
+                                                        const ph = String(c.phone || c.mobile || '').toLowerCase();
+                                                        return nm.includes(q) || ph.includes(q);
+                                                    })
+                                                    : availableCustomers;
+                                                const trimmedRaw = customerSearchTerm.trim();
+                                                const isDigits = /^\d+$/.test(trimmedRaw);
+                                                return (
+                                                    <div
+                                                        role="listbox"
                                                         style={{
-                                                            width: '100%',
-                                                            textAlign: 'left',
-                                                            padding: '7px 10px',
-                                                            borderRadius: 6,
-                                                            border: 'none',
-                                                            background: !newInvoiceData.customer_id ? '#eef2ff' : 'transparent',
-                                                            color: !newInvoiceData.customer_id ? '#4338ca' : '#334155',
-                                                            fontSize: 13,
-                                                            fontWeight: !newInvoiceData.customer_id ? 700 : 500,
-                                                            cursor: 'pointer',
+                                                            position: 'absolute',
+                                                            top: 'calc(100% + 4px)',
+                                                            left: 0,
+                                                            right: 0,
+                                                            background: '#ffffff',
+                                                            border: '1px solid #cbd5e1',
+                                                            borderRadius: 8,
+                                                            boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.16)',
+                                                            padding: 6,
+                                                            zIndex: 80,
                                                         }}
                                                     >
-                                                        Walk-in Customer (None)
-                                                    </button>
-                                                    {availableCustomers.map(c => {
-                                                        const label = `${c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || `Customer #${c.id}`}${c.phone ? ` (${c.phone})` : ''}`;
-                                                        const isSelected = Number(newInvoiceData.customer_id) === Number(c.id);
-                                                        return (
+                                                        <input
+                                                            type="text"
+                                                            autoFocus
+                                                            placeholder="Search customer by name or phone..."
+                                                            value={customerSearchTerm}
+                                                            onChange={(e) => setCustomerSearchTerm(e.target.value)}
+                                                            onClick={(e) => e.stopPropagation()}
+                                                            style={{
+                                                                width: '100%',
+                                                                padding: '6px 10px',
+                                                                fontSize: 12.5,
+                                                                borderRadius: 6,
+                                                                border: '1px solid #cbd5e1',
+                                                                marginBottom: 6,
+                                                                outline: 'none',
+                                                                boxSizing: 'border-box',
+                                                            }}
+                                                        />
+                                                        <div className="custom-scrollbar" style={{ maxHeight: 170, overflowY: 'auto' }}>
                                                             <button
-                                                                key={c.id}
                                                                 type="button"
                                                                 role="option"
-                                                                aria-selected={isSelected}
+                                                                aria-selected={!newInvoiceData.customer_id}
                                                                 onClick={() => {
-                                                                    setNewInvoiceData({ ...newInvoiceData, customer_id: Number(c.id) });
+                                                                    setNewInvoiceData({ ...newInvoiceData, customer_id: null });
                                                                     setActiveModalDropdown(null);
                                                                 }}
                                                                 style={{
@@ -2700,35 +2850,143 @@ const BillingManagement = () => {
                                                                     padding: '7px 10px',
                                                                     borderRadius: 6,
                                                                     border: 'none',
-                                                                    background: isSelected ? '#eef2ff' : 'transparent',
-                                                                    color: isSelected ? '#4338ca' : '#334155',
+                                                                    background: !newInvoiceData.customer_id ? '#eef2ff' : 'transparent',
+                                                                    color: !newInvoiceData.customer_id ? '#4338ca' : '#334155',
                                                                     fontSize: 13,
-                                                                    fontWeight: isSelected ? 700 : 500,
+                                                                    fontWeight: !newInvoiceData.customer_id ? 700 : 500,
                                                                     cursor: 'pointer',
-                                                                    overflow: 'hidden',
-                                                                    textOverflow: 'ellipsis',
-                                                                    whiteSpace: 'nowrap',
                                                                 }}
-                                                                onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
-                                                                onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
                                                             >
-                                                                {label}
+                                                                Walk-in Customer (None)
                                                             </button>
-                                                        );
-                                                    })}
-                                                </div>
-                                            )}
+                                                            {filteredCustomers.length === 0 ? (
+                                                                <div style={{ padding: '8px 10px', fontSize: 12, color: '#64748b' }}>
+                                                                    No matching customer found.
+                                                                </div>
+                                                            ) : (
+                                                                filteredCustomers.map(c => {
+                                                                    const label = `${c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || `Customer #${c.id}`}${c.phone ? ` (${c.phone})` : ''}`;
+                                                                    const isSelected = Number(newInvoiceData.customer_id) === Number(c.id);
+                                                                    return (
+                                                                        <button
+                                                                            key={c.id}
+                                                                            type="button"
+                                                                            role="option"
+                                                                            aria-selected={isSelected}
+                                                                            onClick={() => {
+                                                                                setNewInvoiceData({ ...newInvoiceData, customer_id: Number(c.id) });
+                                                                                setActiveModalDropdown(null);
+                                                                            }}
+                                                                            style={{
+                                                                                width: '100%',
+                                                                                textAlign: 'left',
+                                                                                padding: '7px 10px',
+                                                                                borderRadius: 6,
+                                                                                border: 'none',
+                                                                                background: isSelected ? '#eef2ff' : 'transparent',
+                                                                                color: isSelected ? '#4338ca' : '#334155',
+                                                                                fontSize: 13,
+                                                                                fontWeight: isSelected ? 700 : 500,
+                                                                                cursor: 'pointer',
+                                                                                overflow: 'hidden',
+                                                                                textOverflow: 'ellipsis',
+                                                                                whiteSpace: 'nowrap',
+                                                                            }}
+                                                                            onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
+                                                                            onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
+                                                                        >
+                                                                            {label}
+                                                                        </button>
+                                                                    );
+                                                                })
+                                                            )}
+                                                        </div>
+                                                        <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: 5, marginTop: 4 }}>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setQuickCustForm({
+                                                                        name: !isDigits ? trimmedRaw : '',
+                                                                        phone: isDigits ? trimmedRaw.slice(0, 10) : '',
+                                                                        address: 'Store Walk-in',
+                                                                    });
+                                                                    setQuickCustError('');
+                                                                    setActiveModalDropdown(null);
+                                                                    setShowQuickAddCustomer(true);
+                                                                }}
+                                                                style={{
+                                                                    width: '100%',
+                                                                    textAlign: 'left',
+                                                                    padding: '7px 10px',
+                                                                    borderRadius: 6,
+                                                                    border: 'none',
+                                                                    background: '#eef2ff',
+                                                                    color: '#4338ca',
+                                                                    fontSize: 12.5,
+                                                                    fontWeight: 700,
+                                                                    cursor: 'pointer',
+                                                                }}
+                                                            >
+                                                                + Add New Customer{trimmedRaw ? ` "${trimmedRaw}"` : ''}
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })()}
                                         </>
                                     ) : (
-                                        <input
-                                            id="modal-customer-input"
-                                            type="number"
-                                            min="1"
-                                            value={newInvoiceData.customer_id ?? ''}
-                                            onChange={(e) => setNewInvoiceData({ ...newInvoiceData, customer_id: e.target.value ? Number(e.target.value) : null })}
-                                            placeholder="Customer ID e.g. 7 (or blank for Walk-in)"
-                                            style={{ width: '100%', padding: '8px 12px', fontSize: 13, borderRadius: 8, border: '1px solid #cbd5e1' }}
-                                        />
+                                        <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8, padding: 10 }}>
+                                            {quickCustError && (
+                                                <div style={{ fontSize: 11.5, color: '#dc2626', fontWeight: 600, marginBottom: 6 }}>
+                                                    {quickCustError}
+                                                </div>
+                                            )}
+                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 6 }}>
+                                                <input
+                                                    type="text"
+                                                    placeholder="Customer Name *"
+                                                    value={quickCustForm.name}
+                                                    onChange={(e) => setQuickCustForm(prev => ({ ...prev, name: e.target.value }))}
+                                                    style={{ padding: '6px 8px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1', outline: 'none' }}
+                                                />
+                                                <input
+                                                    type="text"
+                                                    placeholder="10-digit Mobile *"
+                                                    value={quickCustForm.phone}
+                                                    maxLength={10}
+                                                    onChange={(e) => setQuickCustForm(prev => ({ ...prev, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
+                                                    style={{ padding: '6px 8px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1', outline: 'none' }}
+                                                />
+                                            </div>
+                                            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                                <input
+                                                    type="text"
+                                                    placeholder="City / Address *"
+                                                    value={quickCustForm.address}
+                                                    onChange={(e) => setQuickCustForm(prev => ({ ...prev, address: e.target.value }))}
+                                                    style={{ flex: 1, padding: '6px 8px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1', outline: 'none' }}
+                                                />
+                                                <button
+                                                    type="button"
+                                                    disabled={quickCustLoading}
+                                                    onClick={handleQuickCreateCustomer}
+                                                    style={{
+                                                        padding: '6px 12px',
+                                                        borderRadius: 6,
+                                                        border: 'none',
+                                                        background: '#4f46e5',
+                                                        color: '#fff',
+                                                        fontSize: 12,
+                                                        fontWeight: 600,
+                                                        cursor: quickCustLoading ? 'not-allowed' : 'pointer',
+                                                        opacity: quickCustLoading ? 0.7 : 1,
+                                                        whiteSpace: 'nowrap',
+                                                    }}
+                                                >
+                                                    {quickCustLoading ? 'Saving...' : 'Save & Select'}
+                                                </button>
+                                            </div>
+                                        </div>
                                     )}
                                 </div>
                             </div>
@@ -2771,11 +3029,13 @@ const BillingManagement = () => {
                                                 const defaultProd = availableProducts[0];
                                                 const newItem = {
                                                     product_id: defaultProd?.id || 1,
+                                                    variant_id: null,
                                                     quantity: 1,
                                                     unit_price: Number(defaultProd?.price || defaultProd?.selling_price || 100),
                                                     discount: 0
                                                 };
                                                 updateItemsAndAutoSyncPayments([...newInvoiceData.items, newItem]);
+                                                if (defaultProd?.id) fetchVariantsForProduct(defaultProd.id, { force: true });
                                             }}
                                             style={{
                                                 background: '#fff',
@@ -2793,9 +3053,9 @@ const BillingManagement = () => {
                                     </div>
                                 </div>
 
-                                <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 80px 100px 90px 110px 32px', gap: 8, padding: '4px 8px', fontSize: 11, fontWeight: 600, color: '#64748b' }}>
-                                    <span>Product *</span>
-                                    <span>Quantity *</span>
+                                <div style={{ display: 'grid', gridTemplateColumns: '2.25fr 72px 98px 86px 105px 28px', gap: 8, padding: '4px 8px', fontSize: 11, fontWeight: 600, color: '#64748b' }}>
+                                    <span>Product &amp; Variant *</span>
+                                    <span>Qty *</span>
                                     <span>Unit Price (₹)</span>
                                     <span>Discount (₹)</span>
                                     <span>Line Total (₹)</span>
@@ -2809,13 +3069,18 @@ const BillingManagement = () => {
                                         const lineGst = (taxable * rate) / 100;
                                         const lineTotal = taxable + lineGst;
                                         const productDropdownKey = `product-${itIdx}`;
+                                        const variantDropdownKey = `variant-${itIdx}`;
                                         const selectedProd = availableProducts.find(x => Number(x.id) === Number(item.product_id));
+                                        const prodVariants = variantsByProduct[Number(item.product_id)] || [];
+                                        const isLoadingVars = Boolean(loadingVariantsMap[Number(item.product_id)]);
+                                        const selectedVariant = prodVariants.find(v => Number(v.id) === Number(item.variant_id));
+                                        const hasVariants = prodVariants.length > 0;
                                         return (
                                             <div
                                                 key={itIdx}
                                                 style={{
                                                     display: 'grid',
-                                                    gridTemplateColumns: '1.4fr 80px 100px 90px 110px 32px',
+                                                    gridTemplateColumns: '2.25fr 72px 98px 86px 105px 28px',
                                                     gap: 8,
                                                     alignItems: 'center',
                                                     background: '#fff',
@@ -2824,75 +3089,209 @@ const BillingManagement = () => {
                                                     border: '1px solid #e2e8f0',
                                                 }}
                                             >
-                                                {/* Product Selector (Custom bounded dropdown) */}
-                                                {availableProducts.length > 0 ? (
-                                                    <div className="modal-custom-dropdown-wrap" style={{ position: 'relative', minWidth: 0 }}>
-                                                        <button
-                                                            type="button"
-                                                            aria-haspopup="listbox"
-                                                            aria-expanded={activeModalDropdown === productDropdownKey}
-                                                            onClick={() => setActiveModalDropdown(prev => prev === productDropdownKey ? null : productDropdownKey)}
-                                                            style={{
-                                                                width: '100%',
-                                                                fontSize: 12,
-                                                                padding: '6px 8px',
-                                                                borderRadius: 6,
-                                                                border: `1px solid ${activeModalDropdown === productDropdownKey ? '#4f46e5' : '#cbd5e1'}`,
-                                                                background: '#ffffff',
-                                                                color: '#0f172a',
-                                                                display: 'flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'space-between',
-                                                                gap: 6,
-                                                                cursor: 'pointer',
-                                                                textAlign: 'left',
-                                                                boxSizing: 'border-box',
-                                                            }}
-                                                        >
-                                                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                                {selectedProd
-                                                                    ? `${selectedProd.name} (₹${selectedProd.price || selectedProd.selling_price || 0})`
-                                                                    : `Product #${item.product_id}`}
-                                                            </span>
-                                                            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0, color: '#64748b', transform: activeModalDropdown === productDropdownKey ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }}>
-                                                                <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                                                            </svg>
-                                                        </button>
-                                                        {activeModalDropdown === productDropdownKey && (
-                                                            <div
-                                                                role="listbox"
-                                                                className="custom-scrollbar"
-                                                                style={{
-                                                                    position: 'absolute',
-                                                                    top: 'calc(100% + 4px)',
-                                                                    left: 0,
-                                                                    minWidth: 260,
-                                                                    maxWidth: 340,
-                                                                    maxHeight: 200,
-                                                                    overflowY: 'auto',
-                                                                    background: '#ffffff',
-                                                                    border: '1px solid #cbd5e1',
-                                                                    borderRadius: 8,
-                                                                    boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.16)',
-                                                                    padding: 4,
-                                                                    zIndex: 80,
+                                                {/* Product + Conditional Variant (shown ONLY when product has backend variants) */}
+                                                <div style={{ minWidth: 0 }}>
+                                                    <div
+                                                        style={{
+                                                            display: 'grid',
+                                                            gridTemplateColumns: hasVariants ? '1.15fr 1fr' : '1fr',
+                                                            gap: 6,
+                                                            alignItems: 'center',
+                                                            minWidth: 0,
+                                                        }}
+                                                    >
+                                                        {/* Product Selector (Custom bounded dropdown) */}
+                                                        {availableProducts.length > 0 ? (
+                                                            <div className="modal-custom-dropdown-wrap" style={{ position: 'relative', minWidth: 0 }}>
+                                                                <button
+                                                                    type="button"
+                                                                    aria-haspopup="listbox"
+                                                                    aria-expanded={activeModalDropdown === productDropdownKey}
+                                                                    onClick={() => setActiveModalDropdown(prev => prev === productDropdownKey ? null : productDropdownKey)}
+                                                                    style={{
+                                                                        width: '100%',
+                                                                        fontSize: 12,
+                                                                        padding: '6px 8px',
+                                                                        borderRadius: 6,
+                                                                        border: `1px solid ${activeModalDropdown === productDropdownKey ? '#4f46e5' : '#cbd5e1'}`,
+                                                                        background: '#ffffff',
+                                                                        color: '#0f172a',
+                                                                        display: 'flex',
+                                                                        alignItems: 'center',
+                                                                        justifyContent: 'space-between',
+                                                                        gap: 6,
+                                                                        cursor: 'pointer',
+                                                                        textAlign: 'left',
+                                                                        boxSizing: 'border-box',
+                                                                    }}
+                                                                >
+                                                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                                        {selectedProd
+                                                                            ? `${selectedProd.name} (₹${selectedProd.price || selectedProd.selling_price || 0})`
+                                                                            : `Product #${item.product_id}`}
+                                                                    </span>
+                                                                    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0, color: '#64748b', transform: activeModalDropdown === productDropdownKey ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }}>
+                                                                        <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                                                                    </svg>
+                                                                </button>
+                                                                {activeModalDropdown === productDropdownKey && (
+                                                                    <div
+                                                                        role="listbox"
+                                                                        className="custom-scrollbar"
+                                                                        style={{
+                                                                            position: 'absolute',
+                                                                            top: 'calc(100% + 4px)',
+                                                                            left: 0,
+                                                                            minWidth: 260,
+                                                                            maxWidth: 340,
+                                                                            maxHeight: 200,
+                                                                            overflowY: 'auto',
+                                                                            background: '#ffffff',
+                                                                            border: '1px solid #cbd5e1',
+                                                                            borderRadius: 8,
+                                                                            boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.16)',
+                                                                            padding: 4,
+                                                                            zIndex: 80,
+                                                                        }}
+                                                                    >
+                                                                        {availableProducts.map(p => {
+                                                                            const isSelected = Number(item.product_id) === Number(p.id);
+                                                                            const pLabel = `${p.name} (₹${p.price || p.selling_price || 0})`;
+                                                                            return (
+                                                                                <button
+                                                                                    key={p.id}
+                                                                                    type="button"
+                                                                                    role="option"
+                                                                                    aria-selected={isSelected}
+                                                                                    title={pLabel}
+                                                                                    onClick={() => {
+                                                                                        const updated = [...newInvoiceData.items];
+                                                                                        updated[itIdx].product_id = Number(p.id);
+                                                                                        updated[itIdx].variant_id = null;
+                                                                                        if (p.price != null || p.selling_price != null) {
+                                                                                            updated[itIdx].unit_price = Number(p.price || p.selling_price || 0);
+                                                                                        }
+                                                                                        updateItemsAndAutoSyncPayments(updated);
+                                                                                        setActiveModalDropdown(null);
+                                                                                        fetchVariantsForProduct(p.id, { force: true });
+                                                                                    }}
+                                                                                    style={{
+                                                                                        width: '100%',
+                                                                                        textAlign: 'left',
+                                                                                        padding: '6px 9px',
+                                                                                        borderRadius: 6,
+                                                                                        border: 'none',
+                                                                                        background: isSelected ? '#eef2ff' : 'transparent',
+                                                                                        color: isSelected ? '#4338ca' : '#334155',
+                                                                                        fontSize: 12,
+                                                                                        fontWeight: isSelected ? 700 : 500,
+                                                                                        cursor: 'pointer',
+                                                                                        overflow: 'hidden',
+                                                                                        textOverflow: 'ellipsis',
+                                                                                        whiteSpace: 'nowrap',
+                                                                                    }}
+                                                                                    onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
+                                                                                    onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
+                                                                                >
+                                                                                    {pLabel}
+                                                                                </button>
+                                                                            );
+                                                                        })}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        ) : (
+                                                            <input
+                                                                type="number"
+                                                                min="1"
+                                                                required
+                                                                value={item.product_id}
+                                                                onChange={(e) => {
+                                                                    const nextPid = Number(e.target.value);
+                                                                    const updated = [...newInvoiceData.items];
+                                                                    updated[itIdx].product_id = nextPid;
+                                                                    updated[itIdx].variant_id = null;
+                                                                    updateItemsAndAutoSyncPayments(updated);
+                                                                    if (nextPid > 0) fetchVariantsForProduct(nextPid, { force: true });
                                                                 }}
-                                                            >
-                                                                {availableProducts.map(p => {
-                                                                    const isSelected = Number(item.product_id) === Number(p.id);
-                                                                    const pLabel = `${p.name} (₹${p.price || p.selling_price || 0})`;
-                                                                    return (
+                                                                placeholder="Product ID"
+                                                                style={{ fontSize: 12, padding: '6px 8px', borderRadius: 4, border: '1px solid #cbd5e1' }}
+                                                            />
+                                                        )}
+
+                                                        {/* Variant Dropdown: ONLY shown when selected product has live backend variants */}
+                                                        {hasVariants && (
+                                                            <div className="modal-custom-dropdown-wrap" style={{ position: 'relative', minWidth: 0 }}>
+                                                                <button
+                                                                    type="button"
+                                                                    aria-haspopup="listbox"
+                                                                    aria-expanded={activeModalDropdown === variantDropdownKey}
+                                                                    onClick={() => {
+                                                                        const opening = activeModalDropdown !== variantDropdownKey;
+                                                                        setActiveModalDropdown(opening ? variantDropdownKey : null);
+                                                                        if (opening) {
+                                                                            fetchVariantsForProduct(item.product_id, { force: true });
+                                                                        }
+                                                                    }}
+                                                                    title={selectedVariant
+                                                                        ? `${selectedVariant.variant_name || selectedVariant.sku}`
+                                                                        : 'Select Variant'}
+                                                                    style={{
+                                                                        width: '100%',
+                                                                        fontSize: 12,
+                                                                        padding: '6px 8px',
+                                                                        borderRadius: 6,
+                                                                        border: `1px solid ${activeModalDropdown === variantDropdownKey ? '#4f46e5' : '#cbd5e1'}`,
+                                                                        background: '#ffffff',
+                                                                        color: selectedVariant ? '#0f172a' : '#64748b',
+                                                                        display: 'flex',
+                                                                        alignItems: 'center',
+                                                                        justifyContent: 'space-between',
+                                                                        gap: 6,
+                                                                        cursor: 'pointer',
+                                                                        textAlign: 'left',
+                                                                        boxSizing: 'border-box',
+                                                                        fontWeight: selectedVariant ? 500 : 400,
+                                                                    }}
+                                                                >
+                                                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                                        {selectedVariant
+                                                                            ? (selectedVariant.variant_name || selectedVariant.sku || `Variant #${selectedVariant.id}`)
+                                                                            : 'Select Variant'}
+                                                                    </span>
+                                                                    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0, color: '#64748b', transform: activeModalDropdown === variantDropdownKey ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }}>
+                                                                        <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                                                                    </svg>
+                                                                </button>
+                                                                {activeModalDropdown === variantDropdownKey && (
+                                                                    <div
+                                                                        role="listbox"
+                                                                        className="custom-scrollbar"
+                                                                        style={{
+                                                                            position: 'absolute',
+                                                                            top: 'calc(100% + 4px)',
+                                                                            left: 0,
+                                                                            minWidth: 230,
+                                                                            maxWidth: 320,
+                                                                            maxHeight: 210,
+                                                                            overflowY: 'auto',
+                                                                            background: '#ffffff',
+                                                                            border: '1px solid #cbd5e1',
+                                                                            borderRadius: 8,
+                                                                            boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.16)',
+                                                                            padding: 4,
+                                                                            zIndex: 80,
+                                                                        }}
+                                                                    >
                                                                         <button
-                                                                            key={p.id}
                                                                             type="button"
                                                                             role="option"
-                                                                            aria-selected={isSelected}
-                                                                            title={pLabel}
+                                                                            aria-selected={!item.variant_id}
                                                                             onClick={() => {
                                                                                 const updated = [...newInvoiceData.items];
-                                                                                updated[itIdx].product_id = Number(p.id);
-                                                                                if (p.price != null || p.selling_price != null) {
-                                                                                    updated[itIdx].unit_price = Number(p.price || p.selling_price || 0);
+                                                                                updated[itIdx].variant_id = null;
+                                                                                if (selectedProd) {
+                                                                                    updated[itIdx].unit_price = Number(selectedProd.price || selectedProd.selling_price || 0);
                                                                                 }
                                                                                 updateItemsAndAutoSyncPayments(updated);
                                                                                 setActiveModalDropdown(null);
@@ -2903,40 +3302,75 @@ const BillingManagement = () => {
                                                                                 padding: '6px 9px',
                                                                                 borderRadius: 6,
                                                                                 border: 'none',
-                                                                                background: isSelected ? '#eef2ff' : 'transparent',
-                                                                                color: isSelected ? '#4338ca' : '#334155',
+                                                                                background: !item.variant_id ? '#eef2ff' : 'transparent',
+                                                                                color: !item.variant_id ? '#4338ca' : '#64748b',
                                                                                 fontSize: 12,
-                                                                                fontWeight: isSelected ? 700 : 500,
+                                                                                fontWeight: !item.variant_id ? 700 : 500,
                                                                                 cursor: 'pointer',
-                                                                                overflow: 'hidden',
-                                                                                textOverflow: 'ellipsis',
-                                                                                whiteSpace: 'nowrap',
                                                                             }}
-                                                                            onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
-                                                                            onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
+                                                                            onMouseEnter={e => { if (item.variant_id) e.currentTarget.style.background = '#f8fafc'; }}
+                                                                            onMouseLeave={e => { if (item.variant_id) e.currentTarget.style.background = 'transparent'; }}
                                                                         >
-                                                                            {pLabel}
+                                                                            Base Product (No Variant)
                                                                         </button>
-                                                                    );
-                                                                })}
+                                                                        {prodVariants.map(v => {
+                                                                            const isVarSelected = Number(item.variant_id) === Number(v.id);
+                                                                            const vPrice = resolveVariantPrice(v, selectedProd);
+                                                                            const meta = [v.size, v.color, v.sku].filter(Boolean).join(' · ');
+                                                                            const vName = v.variant_name || `Variant #${v.id}`;
+                                                                            return (
+                                                                                <button
+                                                                                    key={v.id}
+                                                                                    type="button"
+                                                                                    role="option"
+                                                                                    aria-selected={isVarSelected}
+                                                                                    title={`${vName}${meta ? ` (${meta})` : ''} — ₹${vPrice}`}
+                                                                                    onClick={() => {
+                                                                                        const updated = [...newInvoiceData.items];
+                                                                                        updated[itIdx].variant_id = Number(v.id);
+                                                                                        updated[itIdx].unit_price = vPrice;
+                                                                                        updateItemsAndAutoSyncPayments(updated);
+                                                                                        setActiveModalDropdown(null);
+                                                                                    }}
+                                                                                    style={{
+                                                                                        width: '100%',
+                                                                                        textAlign: 'left',
+                                                                                        padding: '6px 9px',
+                                                                                        borderRadius: 6,
+                                                                                        border: 'none',
+                                                                                        background: isVarSelected ? '#eef2ff' : 'transparent',
+                                                                                        color: isVarSelected ? '#4338ca' : '#334155',
+                                                                                        fontSize: 12,
+                                                                                        fontWeight: isVarSelected ? 700 : 500,
+                                                                                        cursor: 'pointer',
+                                                                                        display: 'flex',
+                                                                                        alignItems: 'center',
+                                                                                        justifyContent: 'space-between',
+                                                                                        gap: 8,
+                                                                                    }}
+                                                                                    onMouseEnter={e => { if (!isVarSelected) e.currentTarget.style.background = '#f8fafc'; }}
+                                                                                    onMouseLeave={e => { if (!isVarSelected) e.currentTarget.style.background = 'transparent'; }}
+                                                                                >
+                                                                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                                                        {vName}{meta ? ` (${meta})` : ''}
+                                                                                    </span>
+                                                                                    <span style={{ flexShrink: 0, fontWeight: 700, color: '#059669' }}>
+                                                                                        ₹{vPrice}
+                                                                                    </span>
+                                                                                </button>
+                                                                            );
+                                                                        })}
+                                                                    </div>
+                                                                )}
                                                             </div>
                                                         )}
                                                     </div>
-                                                ) : (
-                                                    <input
-                                                        type="number"
-                                                        min="1"
-                                                        required
-                                                        value={item.product_id}
-                                                        onChange={(e) => {
-                                                            const updated = [...newInvoiceData.items];
-                                                            updated[itIdx].product_id = Number(e.target.value);
-                                                            updateItemsAndAutoSyncPayments(updated);
-                                                        }}
-                                                        placeholder="Product ID"
-                                                        style={{ fontSize: 12, padding: '6px 8px', borderRadius: 4, border: '1px solid #cbd5e1' }}
-                                                    />
-                                                )}
+                                                    {isLoadingVars && !hasVariants && (
+                                                        <div style={{ fontSize: 10, color: '#6366f1', marginTop: 2 }}>
+                                                            Checking variants...
+                                                        </div>
+                                                    )}
+                                                </div>
 
                                                 {/* Quantity */}
                                                 <input
@@ -3030,41 +3464,18 @@ const BillingManagement = () => {
                                         </span>
                                     </div>
                                     <div style={{ display: 'flex', gap: 8 }}>
-                                        <button
-                                            type="button"
-                                            id="auto-match-total-btn"
-                                            onClick={() => {
-                                                const grandTotal = Math.round(createTotals.grandTotal * 100) / 100;
-                                                const updated = [...newInvoiceData.payments];
-                                                if (updated.length > 0) {
-                                                    updated[0].amount = grandTotal;
-                                                }
-                                                setNewInvoiceData({ ...newInvoiceData, payments: updated });
-                                                showAlert(`Payment amount matched to grand total: ₹${grandTotal.toFixed(2)}`, 'info');
-                                            }}
-                                            style={{
-                                                background: '#ecfdf5',
-                                                border: '1px solid #a7f3d0',
-                                                borderRadius: 6,
-                                                padding: '4px 10px',
-                                                fontSize: 11,
-                                                fontWeight: 600,
-                                                color: '#059669',
-                                                cursor: 'pointer',
-                                            }}
-                                        >
-                                            Auto-Match Total
-                                        </button>
                                         {newInvoiceData.payments.length < 5 && (
                                             <button
                                                 type="button"
                                                 id="add-payment-split-btn"
                                                 onClick={() => {
+                                                    const paidSoFar = newInvoiceData.payments.reduce((s, p) => s + Number(p.amount || 0), 0);
+                                                    const remainingAmt = Math.max(0, Math.round((createTotals.grandTotal - paidSoFar) * 100) / 100);
                                                     setNewInvoiceData({
                                                         ...newInvoiceData,
                                                         payments: [
                                                             ...newInvoiceData.payments,
-                                                            { payment_mode: 'upi', amount: 0, transaction_reference: '' },
+                                                            { payment_mode: 'upi', amount: remainingAmt, transaction_reference: '' },
                                                         ],
                                                     });
                                                 }}
@@ -3559,89 +3970,46 @@ const BillingManagement = () => {
                                         );
                                     })()}
 
-                                    {/* Action Buttons inside Details */}
-                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', paddingTop: 12, borderTop: '1px solid #e2e8f0' }}>
+                                    {/* Document Actions inside Details (workflow actions live in table menu) */}
+                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', paddingTop: 12, borderTop: '1px solid #e2e8f0', justifyContent: 'space-between', alignItems: 'center' }}>
                                         <button
-                                            onClick={() => handleOpenPaymentModal(selectedInvoice)}
-                                            className="adm-btn-primary"
-                                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, background: '#059669', border: 'none', color: '#ffffff', padding: '6px 12px', borderRadius: 6, fontWeight: 700, cursor: 'pointer' }}
-                                        >
-                                            <BsCreditCard size={13} /> Record Payment
-                                        </button>
-                                        <button
-                                            onClick={() => handleOpenQrModal(selectedInvoice)}
+                                            type="button"
+                                            onClick={() => setShowDetailModal(false)}
                                             className="adm-btn-secondary"
-                                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, background: '#eef2ff', color: '#4f46e5', borderColor: '#c7d2fe', padding: '6px 12px', borderRadius: 6, fontWeight: 700, cursor: 'pointer' }}
+                                            style={{ fontSize: 12 }}
                                         >
-                                            <BsQrCode size={13} /> Payment QR
+                                            Close
                                         </button>
-                                        <button
-                                            onClick={() => openPdfPreviewModal(selectedInvoice, 'invoice')}
-                                            className="adm-btn-primary"
-                                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, background: '#2563eb' }}
-                                        >
-                                            <BsPrinter size={13} /> Preview &amp; Print
-                                        </button>
-                                        <button
-                                            onClick={() => navigate(`/billing/returns?invoice_id=${selectedInvoice.id}&invoice_number=${encodeURIComponent(selectedInvoice.invoice_number || selectedInvoice.id)}&customer=${encodeURIComponent(selectedInvoice.customer_name || selectedInvoice.customer || '')}&amount=${selectedInvoice.total_amount || selectedInvoice.total || 0}&action=return`)}
-                                            className="adm-btn-secondary"
-                                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, background: '#fffbeb', color: '#b45309', borderColor: '#fcd34d' }}
-                                            title="Initiate Return / RMA for this invoice"
-                                        >
-                                            <BsArrowReturnLeft size={13} /> Create Return / RMA
-                                        </button>
-                                        <button
-                                            onClick={() => navigate(`/billing/credit-notes?invoice_id=${selectedInvoice.id}&invoice_number=${encodeURIComponent(selectedInvoice.invoice_number || selectedInvoice.id)}&customer=${encodeURIComponent(selectedInvoice.customer_name || selectedInvoice.customer || '')}&amount=${selectedInvoice.total_amount || selectedInvoice.total || 0}&action=credit_note`)}
-                                            className="adm-btn-secondary"
-                                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, background: '#faf5ff', color: '#7e22ce', borderColor: '#d8b4fe' }}
-                                            title="Issue Statutory Credit Note against this invoice"
-                                        >
-                                            <BsReceiptCutoff size={13} /> Issue Credit Note
-                                        </button>
-                                        <button
-                                            onClick={() => handleDownload(selectedInvoice.id, 'invoice', selectedInvoice.invoice_number)}
-                                            className="adm-btn-secondary"
-                                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, background: '#ecfdf5', color: '#059669', borderColor: '#10b981' }}
-                                        >
-                                            <BsDownload size={13} /> Download Tax Invoice (PDF)
-                                        </button>
-                                        <button
-                                            onClick={() => handleDownload(selectedInvoice.id, 'bill', selectedInvoice.invoice_number)}
-                                            className="adm-btn-secondary"
-                                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}
-                                        >
-                                            <BsReceiptCutoff size={13} /> Download POS Bill
-                                        </button>
-                                        <button
-                                            onClick={() => openThermalModal(selectedInvoice)}
-                                            className="adm-btn-secondary"
-                                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#d97706', borderColor: '#fcd34d' }}
-                                        >
-                                            <BsSliders size={13} /> Thermal Receipt (80mm)
-                                        </button>
-                                        <button
-                                            onClick={() => handleGenerateAsync(selectedInvoice.id)}
-                                            className="adm-btn-secondary"
-                                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}
-                                        >
-                                            <BsLightningChargeFill size={12} /> Generate Async
-                                        </button>
-                                        {selectedInvoice.status !== 'cancelled' && selectedInvoice.status !== 'void' && (
+                                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                                             <button
-                                                onClick={() => openVoidModal(selectedInvoice)}
+                                                onClick={() => openThermalModal(selectedInvoice)}
                                                 className="adm-btn-secondary"
-                                                style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#dc2626', borderColor: '#fca5a5' }}
+                                                style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#d97706', borderColor: '#fcd34d' }}
                                             >
-                                                <BsTrash size={12} /> Void Invoice
+                                                <BsSliders size={13} /> Thermal Receipt
                                             </button>
-                                        )}
-                                        <button
-                                            onClick={() => handleOpenWhatsAppModal(selectedInvoice)}
-                                            className="adm-btn-secondary"
-                                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, background: '#f0fdf4', color: '#16a34a', borderColor: '#86efac' }}
-                                        >
-                                            <BsWhatsapp size={13} /> Send via WhatsApp
-                                        </button>
+                                            <button
+                                                onClick={() => handleDownload(selectedInvoice.id, 'bill', selectedInvoice.invoice_number)}
+                                                className="adm-btn-secondary"
+                                                style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}
+                                            >
+                                                <BsReceiptCutoff size={13} /> POS Bill
+                                            </button>
+                                            <button
+                                                onClick={() => handleDownload(selectedInvoice.id, 'invoice', selectedInvoice.invoice_number)}
+                                                className="adm-btn-secondary"
+                                                style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, background: '#ecfdf5', color: '#059669', borderColor: '#10b981' }}
+                                            >
+                                                <BsDownload size={13} /> Download PDF
+                                            </button>
+                                            <button
+                                                onClick={() => openPdfPreviewModal(selectedInvoice, 'invoice')}
+                                                className="adm-btn-primary"
+                                                style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, background: '#2563eb' }}
+                                            >
+                                                <BsPrinter size={13} /> Preview &amp; Print
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
                             ) : (
