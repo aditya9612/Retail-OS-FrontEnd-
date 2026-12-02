@@ -64,11 +64,13 @@ export const buildDateFilterParams = (period, year) => {
         params.to_date = `${targetYear}-${mm}-${String(days).padStart(2, "0")}`;
     } else if (period === "last_month") {
         const now = new Date();
-        const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-        const targetYear = yr || lastMonthDate.getFullYear();
+        const baseYear = yr || now.getFullYear();
+        const lastMonthDate = new Date(baseYear, now.getMonth() - 1, 1);
+        const targetYear = lastMonthDate.getFullYear();
         const m = lastMonthDate.getMonth();
         const days = new Date(targetYear, m + 1, 0).getDate();
         const mm = String(m + 1).padStart(2, "0");
+        params.year = targetYear;
         params.start_date = `${targetYear}-${mm}-01`;
         params.end_date = `${targetYear}-${mm}-${String(days).padStart(2, "0")}`;
         params.date_from = `${targetYear}-${mm}-01`;
@@ -91,7 +93,7 @@ export const buildDateFilterParams = (period, year) => {
  * Endpoint: GET /api/v1/dashboard
  * @param {string} period - 'this_year' | 'this_month' | 'last_month'
  * @param {number|string|null} storeId - Optional store ID filter
- * @param {number|string|null} year - Optional calendar year filter (e.g. 2026, 2025)
+ * @param {number|string|null} year - Optional calendar year filter (e.g. current year or selected historical year)
  * @returns {Promise<Object>} DashboardResponse: { today_sales, monthly_sales, total_customers, total_revenue, low_stock_products, mode, stores_summary }
  */
 export const getDashboardSummary = async (period = "this_year", storeId = null, year = null) => {
@@ -126,7 +128,7 @@ export const getDashboardSummary = async (period = "this_year", storeId = null, 
  * Endpoint: GET /api/v1/dashboard/overview
  * @param {string} period - 'this_year' | 'this_month' | 'last_month'
  * @param {number|string|null} storeId - Optional store ID filter
- * @param {number|string|null} year - Optional calendar year filter (e.g. 2026, 2025)
+ * @param {number|string|null} year - Optional calendar year filter (e.g. current year or selected historical year)
  * @returns {Promise<Object>} DashboardOverviewResponse: { period, overview: Array<{ month, sales }> }
  */
 export const getDashboardOverview = async (period = "this_year", storeId = null, year = null) => {
@@ -149,7 +151,7 @@ export const getDashboardOverview = async (period = "this_year", storeId = null,
  * Endpoint: GET /api/v1/dashboard/revenue-vs-cost
  * @param {string} period - 'this_month' | 'last_month' | 'this_year'
  * @param {number|string|null} storeId - Optional store ID filter
- * @param {number|string|null} year - Optional calendar year filter (e.g. 2026, 2025)
+ * @param {number|string|null} year - Optional calendar year filter (e.g. current year or selected historical year)
  * @returns {Promise<Object>} RevenueVsCostResponse: { period, revenue, cost }
  */
 export const getRevenueVsCost = async (period = "this_year", storeId = null, year = null) => {
@@ -263,6 +265,22 @@ export const getInventoryValuationBreakdown = async (storeId = null) => {
     return response.data;
 };
 
+/**
+ * Fetch sales list.
+ * Endpoint: GET /api/v1/sales
+ * @param {Object} params - Query parameters (page, page_size, store_id, etc.)
+ * @returns {Promise<Object|Array>} Sales list
+ */
+export const getSales = async (params = {}) => {
+    try {
+        const response = await apiClient.get(resolveUrl("/api/v1/sales"), { params });
+        return response.data;
+    } catch (e) {
+        console.warn("Could not fetch sales:", e?.message || e);
+        return [];
+    }
+};
+
 const dashboardService = {
     getDashboard: getDashboardSummary,
     getDashboardSummary,
@@ -275,6 +293,7 @@ const dashboardService = {
     getStoreSummary,
     getAnalyticsProducts,
     getInventoryValuationBreakdown,
+    getSales,
 };
 
 export default dashboardService;
