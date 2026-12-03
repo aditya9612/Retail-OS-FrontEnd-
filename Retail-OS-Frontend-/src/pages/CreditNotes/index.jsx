@@ -53,12 +53,14 @@ import {
     redeemCreditNote,
     getCreditNoteThermal,
 } from '../../services/creditNoteService.js';
-import { searchInvoices, getStores, getInvoiceById, downloadInvoicePdf } from '../../services/invoiceService.js';
+import { searchInvoices, getInvoiceById, downloadInvoicePdf } from '../../services/invoiceService.js';
+import { useStore } from '../../context/StoreContext';
 import { getRefundById, getRefundReceiptPdf } from '../../services/returnRefundService.js';
 import { createPayment } from '../../services/paymentService.js';
 
 export const CreditNotesPage = () => {
     const [searchParams] = useSearchParams();
+    const { selectedStoreId: globalStoreId } = useStore();
 
     // ── State: Data & Loading ────────────────────────────────────────────────
     const [creditNotes, setCreditNotes] = useState([]);
@@ -187,15 +189,67 @@ export const CreditNotesPage = () => {
     const [invoiceDetailError, setInvoiceDetailError] = useState('');
     const [invoicePdfLoading, setInvoicePdfLoading] = useState(false);
 
-    // ── Load Credit Notes from Backend API ────────────────────────────────────
-    const fetchCreditNotesData = useCallback(async (invoiceIdFilter = null, { silent = false } = {}) => {
+    // ── Load available Invoices for selected store only ───────────────────────
+    const loadInvoicesMetadata = useCallback(async () => {
+        setLoadingInvoices(true);
+        try {
+            const unwrapInvoices = (res) => {
+                if (Array.isArray(res)) return res;
+                if (Array.isArray(res?.items)) return res.items;
+                if (Array.isArray(res?.data)) return res.data;
+                if (Array.isArray(res?.invoices)) return res.invoices;
+                return [];
+            };
+
+            const storeId = Number(globalStoreId);
+            let invList = [];
+            if (Number.isInteger(storeId) && storeId > 0) {
+                const data = await searchInvoices({ store_id: storeId });
+                invList = unwrapInvoices(data);
+            } else {
+                invList = [];
+            }
+
+            setAvailableInvoices(invList);
+
+            const map = {};
+            invList.forEach((inv) => {
+                map[inv.id] = inv;
+                if (inv.invoice_number) map[inv.invoice_number] = inv;
+            });
+            setInvoicesMap(map);
+            return { invList, map, storeId };
+        } catch (err) {
+            console.warn('Could not load invoices metadata:', err);
+            setAvailableInvoices([]);
+            setInvoicesMap({});
+            return { invList: [], map: {}, storeId: Number(globalStoreId) };
+        } finally {
+            setLoadingInvoices(false);
+        }
+    }, [globalStoreId]);
+
+    // ── Load Credit Notes from Backend API (store-scoped via invoice ownership) ─
+    const fetchCreditNotesData = useCallback(async (invoiceIdFilter = null, { silent = false, invoiceLookup = null, storeIdOverride = null } = {}) => {
         if (!silent) {
             setLoading(true);
             setFetchError(null);
         }
         try {
+            const storeId = Number(storeIdOverride ?? globalStoreId);
+            const invMap = invoiceLookup || invoicesMap;
+            const storeInvoiceKeys = new Set(
+                Object.keys(invMap || {}).map((k) => String(k))
+            );
+
             const params = {};
             if (invoiceIdFilter && String(invoiceIdFilter).trim().length > 0) {
+                // Only allow invoice filter for invoices belonging to selected store
+                if (storeInvoiceKeys.size > 0 && !storeInvoiceKeys.has(String(invoiceIdFilter))) {
+                    setCreditNotes([]);
+                    if (!silent) setLoading(false);
+                    return;
+                }
                 params.invoice_id = invoiceIdFilter;
             }
 
@@ -209,22 +263,39 @@ export const CreditNotesPage = () => {
                 throw filteredRes.reason;
             }
 
+            const unwrapNotes = (payload) => (
+                Array.isArray(payload) ? payload : (payload?.items || payload?.data || payload?.credit_notes || [])
+            );
+
+            const filterByStore = (notes) => {
+                if (!Number.isInteger(storeId) || storeId <= 0) return [];
+                return notes.filter((cn) => {
+                    const sid = cn?.store_id ?? cn?.storeId;
+                    if (sid != null) return Number(sid) === storeId;
+                    const invId = cn?.invoice_id;
+                    const invNo = cn?.invoice_number;
+                    if (invId != null && storeInvoiceKeys.has(String(invId))) return true;
+                    if (invNo != null && storeInvoiceKeys.has(String(invNo))) return true;
+                    return false;
+                });
+            };
+
             const data = filteredRes.value;
-            const notes = Array.isArray(data) ? data : (data?.items || data?.data || data?.credit_notes || []);
+            const notes = filterByStore(unwrapNotes(data));
             setCreditNotes(notes);
 
             if (!hasInvoiceScope) {
                 setKpiCreditNotes(notes);
-                setKpiServerMeta(Array.isArray(data) ? { total: notes.length, counts: null } : {
-                    total: Number(data?.counts?.total ?? data?.total ?? notes.length),
+                setKpiServerMeta({
+                    total: notes.length,
                     counts: data?.counts || null,
                 });
             } else if (overviewRes.status === 'fulfilled' && overviewRes.value) {
                 const ov = overviewRes.value;
-                const ovNotes = Array.isArray(ov) ? ov : (ov?.items || ov?.data || ov?.credit_notes || []);
+                const ovNotes = filterByStore(unwrapNotes(ov));
                 setKpiCreditNotes(ovNotes);
-                setKpiServerMeta(Array.isArray(ov) ? { total: ovNotes.length, counts: null } : {
-                    total: Number(ov?.counts?.total ?? ov?.total ?? ovNotes.length),
+                setKpiServerMeta({
+                    total: ovNotes.length,
                     counts: ov?.counts || null,
                 });
             }
@@ -241,64 +312,7 @@ export const CreditNotesPage = () => {
                 setLoading(false);
             }
         }
-    }, []);
-
-    // ── Load available Invoices for reference and selector (Backend API only) ──
-    const loadInvoicesMetadata = useCallback(async () => {
-        setLoadingInvoices(true);
-        try {
-            let storeIds = [];
-            try {
-                const stores = await getStores();
-                if (Array.isArray(stores) && stores.length > 0) {
-                    storeIds = stores.map(s => s?.id).filter(Boolean);
-                }
-            } catch (_) { }
-
-            const unwrapInvoices = (res) => {
-                if (Array.isArray(res)) return res;
-                if (Array.isArray(res?.items)) return res.items;
-                if (Array.isArray(res?.data)) return res.data;
-                if (Array.isArray(res?.invoices)) return res.invoices;
-                return [];
-            };
-
-            let invList = [];
-            if (storeIds.length > 0) {
-                const results = await Promise.all(
-                    storeIds.map(sid => searchInvoices({ store_id: sid }).then(unwrapInvoices).catch(() => []))
-                );
-                const seen = new Set();
-                results.flat().forEach(inv => {
-                    if (!inv) return;
-                    const key = String(inv.id || inv.invoice_number);
-                    if (!seen.has(key)) {
-                        seen.add(key);
-                        invList.push(inv);
-                    }
-                });
-            } else {
-                const data = await searchInvoices({});
-                invList = unwrapInvoices(data);
-            }
-
-            setAvailableInvoices(invList);
-
-            // Build ID to Invoice lookup
-            const map = {};
-            invList.forEach((inv) => {
-                map[inv.id] = inv;
-                if (inv.invoice_number) map[inv.invoice_number] = inv;
-            });
-            setInvoicesMap(map);
-        } catch (err) {
-            console.warn('Could not load invoices metadata:', err);
-            setAvailableInvoices([]);
-            setInvoicesMap({});
-        } finally {
-            setLoadingInvoices(false);
-        }
-    }, []);
+    }, [globalStoreId, invoicesMap]);
 
     // ── Auto Pre-fill from URL Query Params ──────────────────────────────────
     useEffect(() => {
@@ -321,13 +335,24 @@ export const CreditNotesPage = () => {
         }
     }, [searchParams]);
 
+    // Store switch: clear stale data, load store invoices, then credit notes
     useEffect(() => {
-        fetchCreditNotesData(appliedInvoiceFilter);
-    }, [fetchCreditNotesData, appliedInvoiceFilter]);
-
-    useEffect(() => {
-        loadInvoicesMetadata();
-    }, [loadInvoicesMetadata]);
+        let cancelled = false;
+        setCreditNotes([]);
+        setKpiCreditNotes([]);
+        setAvailableInvoices([]);
+        setInvoicesMap({});
+        (async () => {
+            const meta = await loadInvoicesMetadata();
+            if (cancelled) return;
+            await fetchCreditNotesData(appliedInvoiceFilter, {
+                invoiceLookup: meta?.map || {},
+                storeIdOverride: meta?.storeId,
+            });
+        })();
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [globalStoreId, appliedInvoiceFilter, loadInvoicesMetadata]);
 
     // Calculate total already-credited amount and remaining refundable balance for an invoice
     const getInvoiceCreditSummary = useCallback((inv) => {
@@ -924,6 +949,17 @@ export const CreditNotesPage = () => {
         const matchedInv = selectedInvoiceObj || invoicesMap[rawInvId] || availableInvoices.find(
             (i) => String(i.id) === rawInvId || String(i.invoice_number) === rawInvId
         ) || null;
+
+        if (!matchedInv) {
+            setCreateFormError('Selected invoice was not found for the current store. Choose an invoice from this store only.');
+            return;
+        }
+        const invStoreId = matchedInv.store_id ?? matchedInv.storeId;
+        if (invStoreId != null && Number(invStoreId) !== Number(globalStoreId)) {
+            setCreateFormError('Cross-store credit notes are not allowed. Select an invoice belonging to the current store.');
+            return;
+        }
+
         const creditSummary = getInvoiceCreditSummary(matchedInv);
         if (creditSummary) {
             if (creditSummary.remaining <= 0) {

@@ -44,6 +44,7 @@ import {
     BillingSearchBar,
     BillingPagination,
 } from '../../components/BillingGst/BillingGstCommon';
+import { useStore } from '../../context/StoreContext';
 
 /* ── Standard Indian Statutory Retail GST Slabs (OpenAPI Schema Valid Slabs) ── */
 const STATUTORY_GST_SLABS = [
@@ -58,6 +59,10 @@ const STATUTORY_GST_SLABS = [
 ];
 
 const GSTManagement = () => {
+    // GST rates are organization/tenant-wide in the backend (no store_id on gst-rates APIs).
+    // Store context is used only so store switches remount/refresh consistently with Billing & GST.
+    const { selectedStoreId: globalStoreId } = useStore();
+
     // ── Data States ──
     const [rates, setRates] = useState([]);
     const [totalCount, setTotalCount] = useState(0);
@@ -154,6 +159,14 @@ const GSTManagement = () => {
     useEffect(() => {
         fetchRates();
     }, [fetchRates]);
+
+    // Remount/store switch: refresh tenant GST rates (still org-wide, not store-specific)
+    useEffect(() => {
+        if (globalStoreId) {
+            fetchRates();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [globalStoreId]);
 
     // Auto-dismiss alert banners
     useEffect(() => {

@@ -42,6 +42,7 @@ import { inventoryService, listInventory, clearInventoryCache } from '../../serv
 import storeService from '../../services/storeService';
 import { getAvailableStoresForTransfers } from '../../services/storeTransferService';
 import { resolveProductImage, LOCAL_PRODUCT_IMAGES } from '../../utils/productImages';
+import { useStore } from '../../context/StoreContext';
 import {
     BsSearch,
     BsTrash,
@@ -311,6 +312,7 @@ const PosFilterDropdown = ({
 );
 
 const Billing = () => {
+    const { selectedStoreId: globalStoreId, setSelectedStoreId: setGlobalStoreId } = useStore();
     const [customer, setCustomer] = useState({ name: '', phone: '', gstin: '' });
     const [cart, setCart] = useState([]);
     const [serverCart, setServerCart] = useState(null); // last server cart response
@@ -330,9 +332,18 @@ const Billing = () => {
     const [searchQuery, setSearchQuery] = useState('');
     const [stores, setStores] = useState([]);
     const [storesLoading, setStoresLoading] = useState(true);
-    const [selectedStoreId, setSelectedStoreId] = useState(() => getActiveStoreId());
+    const [selectedStoreId, setSelectedStoreId] = useState(() => {
+        const fromGlobal = Number(globalStoreId);
+        if (Number.isInteger(fromGlobal) && fromGlobal > 0) return fromGlobal;
+        return getActiveStoreId();
+    });
     const [storeStockCounts, setStoreStockCounts] = useState({});
     const userSelectedStoreRef = useRef(false);
+    const catalogRequestIdRef = useRef(0);
+    /** After a store switch, skip getCart hydration so Current Order starts empty. */
+    const skipCartHydrateRef = useRef(false);
+    const POS_LAST_STORE_KEY = 'pos_billing_last_store_id';
+    const POS_FORCE_EMPTY_CART_KEY = 'pos_billing_force_empty_cart';
     const [categories, setCategories] = useState([]);
     const [selectedCategory, setSelectedCategory] = useState('all'); // 'all' or String(category_id)
     const [openToolbarDropdown, setOpenToolbarDropdown] = useState(null); // null | 'store' | 'category'
@@ -708,32 +719,125 @@ const Billing = () => {
         return matched?.name || `Store ${selectedStoreId}`;
     }, [stores, selectedStoreId]);
 
+    /** Reset entire Current Order form UI (does not touch held bills). */
+    const resetCurrentOrderFormState = useCallback(() => {
+        setCart([]);
+        setServerCart(null);
+        setOfflineMode(false);
+        setStockValidation({ status: 'idle', message: '', shortages: [] });
+        setCustomer({ name: '', phone: '', gstin: '' });
+        setSelectedCustomer(null);
+        setCustomerSuggestions([]);
+        setShowCustomerDropdown(false);
+        setShowGstinField(false);
+        setCustomerLoyaltyPoints(0);
+        setLoyaltyRedeemApplied(false);
+        setLoyaltyPointsRedeemed(0);
+        setBillingPreview(null);
+        setShowInvoicePreviewModal(false);
+        setShowPreview(false);
+        setCompletedInvoice(null);
+        setCashTendered('');
+        setTenderChangeResult(null);
+        setPaymentMode('Cash');
+        setQrData(null);
+        setQrError('');
+        setShowQrModal(false);
+        setCardLast4('');
+        setCardRrn('');
+        setSelectedGatewayId('');
+        setDiscountType('percentage');
+        setBillDiscount(0);
+        setBillGstRate('auto');
+        setCouponCode('');
+        setDiscountApplied(false);
+        setPromoSectionOpen(false);
+        setActivePromoTab('discount');
+        setCreditNoteInput('');
+        setCreditNoteData(null);
+        setCreditNoteError('');
+        setScannerValue('');
+        setManualBarcodeInput('');
+        setLastScanned(null);
+        setAddingItemId(null);
+        setApiError('');
+        setStockWarning('');
+        setQtyLimitWarning('');
+        setIsOrderPanelOpen(false);
+        setInvoiceNo(`INV-${Date.now().toString().slice(-6)}`);
+    }, []);
+
+    /**
+     * Store-ID change only: clear previous/new store active carts on server,
+     * wipe Current Order form, refresh catalog. Does NOT delete held bills.
+     */
+    const applyStoreSwitch = useCallback(async (nextId, previousId) => {
+        const next = Number(nextId);
+        const prev = previousId != null ? Number(previousId) : null;
+        if (!Number.isFinite(next) || next <= 0) return;
+        if (prev != null && Number.isFinite(prev) && prev === next) return;
+
+        skipCartHydrateRef.current = true;
+        clearInventoryCache();
+
+        // Clear active cart for previous store (held bills untouched)
+        if (prev != null && Number.isFinite(prev) && prev > 0) {
+            try { await clearCart(prev); } catch (_) { /* ignore */ }
+            try { await removeCartCustomer(prev); } catch (_) { /* ignore */ }
+        }
+        // Ensure newly selected store also starts with an empty Current Order
+        try { await clearCart(next); } catch (_) { /* ignore */ }
+        try { await removeCartCustomer(next); } catch (_) { /* ignore */ }
+
+        try {
+            // Survives Outlet remount when header store changes
+            sessionStorage.setItem(POS_FORCE_EMPTY_CART_KEY, '1');
+            sessionStorage.setItem(POS_LAST_STORE_KEY, String(next));
+        } catch (_) { /* ignore */ }
+
+        resetCurrentOrderFormState();
+        setProducts([]);
+        setSelectedStoreId(next);
+    }, [resetCurrentOrderFormState]);
+
+    // Keep POS store in sync with global header store selection
+    useEffect(() => {
+        const nextId = Number(globalStoreId);
+        if (!Number.isInteger(nextId) || nextId <= 0) return;
+        if (nextId === Number(selectedStoreId)) return;
+        userSelectedStoreRef.current = false;
+        applyStoreSwitch(nextId, selectedStoreId);
+    }, [globalStoreId]); // eslint-disable-line react-hooks/exhaustive-deps
+
     const handleStoreChange = useCallback((nextValue) => {
         const nextId = Number(nextValue);
         if (!Number.isFinite(nextId) || nextId <= 0 || nextId === Number(selectedStoreId)) return;
         userSelectedStoreRef.current = true;
-        clearInventoryCache();
-        setSelectedStoreId(nextId);
-        setCart([]);
-        setServerCart(null);
-        setApiError('');
-        setStockWarning('');
-        setQtyLimitWarning('');
-        setStockValidation({ status: 'idle', message: '', shortages: [] });
-    }, [selectedStoreId]);
+        applyStoreSwitch(nextId, selectedStoreId).then(() => {
+            setGlobalStoreId(String(nextId));
+        });
+    }, [selectedStoreId, setGlobalStoreId, applyStoreSwitch]);
 
     const loadProducts = useCallback(async () => {
+        const requestId = ++catalogRequestIdRef.current;
         lastCatalogFetchRef.current = Date.now();
         setProductsLoading(true);
         setProductsError(null);
         try {
-            // Fetch ALL backend product pages, categories, and selected store inventory in parallel
+            // Fetch store inventory + categories; catalog is filtered to store inventory records only
             const activeStoreId = Number(selectedStoreId) || getActiveStoreId();
+            if (!activeStoreId) {
+                setProducts([]);
+                setProductsError('Select a store to load products for this location.');
+                return;
+            }
             const [prodRes, catRes, invRes] = await Promise.allSettled([
-                productService.getAllPages(true),
+                // Active products only — inactive catalog items are excluded from POS
+                productService.getAllPages(false),
                 productService.getCategories(),
                 listInventory(activeStoreId).catch(() => inventoryService.getAll()),
             ]);
+            if (requestId !== catalogRequestIdRef.current) return;
 
             // Build dynamic categories state & lookup map (id -> name) from backend API
             const categoryMap = {};
@@ -855,61 +959,73 @@ const Billing = () => {
             }
 
             if (rawList && rawList.length > 0) {
-                const mapped = rawList.map(p => {
-                    const resolvedCatId = p.category_id != null
-                        ? Number(p.category_id)
-                        : (typeof p.category === 'object' && p.category?.id != null ? Number(p.category.id) : null);
+                const isProductActive = (p) => {
+                    if (!p) return false;
+                    if (p.is_active === false || p.active === false) return false;
+                    const status = String(p.status || '').trim().toLowerCase();
+                    if (status === 'inactive' || status === 'disabled' || status === 'archived') return false;
+                    return true;
+                };
 
-                    let catName = '';
-                    if (resolvedCatId != null && categoryMap[String(resolvedCatId)]) {
-                        catName = categoryMap[String(resolvedCatId)];
-                    } else if (p.category_name && typeof p.category_name === 'string') {
-                        catName = p.category_name.trim();
-                    } else if (typeof p.category === 'object' && p.category?.name) {
-                        catName = String(p.category.name).trim();
-                    } else if (typeof p.category === 'string' && !/^\d+$/.test(p.category.trim()) && p.category.trim()) {
-                        catName = p.category.trim();
-                    } else {
-                        catName = 'Uncategorized';
-                    }
+                const mapped = rawList
+                    .filter(p => isProductActive(p))
+                    .map(p => {
+                        const resolvedCatId = p.category_id != null
+                            ? Number(p.category_id)
+                            : (typeof p.category === 'object' && p.category?.id != null ? Number(p.category.id) : null);
 
-                    const priceVal = Number(p.selling_price ?? p.sale_price ?? p.price ?? p.unit_price ?? 0);
-                    const rawGst = p.gst_rate ?? p.tax_rate ?? p.gstRate ?? p.taxRate ?? p.variants?.gst_rate;
-                    const gstVal = rawGst != null ? Number(rawGst) : 18;
-                    const barcodeVal = p.barcode || p.barcode_number || p.barcodeNumber || p.sku || String(p.id);
+                        let catName = '';
+                        if (resolvedCatId != null && categoryMap[String(resolvedCatId)]) {
+                            catName = categoryMap[String(resolvedCatId)];
+                        } else if (p.category_name && typeof p.category_name === 'string') {
+                            catName = p.category_name.trim();
+                        } else if (typeof p.category === 'object' && p.category?.name) {
+                            catName = String(p.category.name).trim();
+                        } else if (typeof p.category === 'string' && !/^\d+$/.test(p.category.trim()) && p.category.trim()) {
+                            catName = p.category.trim();
+                        } else {
+                            catName = 'Uncategorized';
+                        }
 
-                    const prodKey = String(p.id ?? p.product_id ?? '');
-                    const hasStoreInv = prodKey !== '' && Object.prototype.hasOwnProperty.call(inventoryMap, prodKey);
-                    const stockVal = hasStoreInv
-                        ? inventoryMap[prodKey]
-                        : (invLoaded ? 0 : extractProductStock(p));
-                    const inStock = (hasStoreInv || invLoaded)
-                        ? stockVal > 0
-                        : (p.is_active === false ? false : isProductInStock(p, stockVal));
-                    const finalStock = inStock ? Math.max(stockVal, 1) : stockVal;
-                    const formattedName = formatSystematicProductName(p.name || p.title || p.product_name, p.id);
+                        const priceVal = Number(p.selling_price ?? p.sale_price ?? p.price ?? p.unit_price ?? 0);
+                        const rawGst = p.gst_rate ?? p.tax_rate ?? p.gstRate ?? p.taxRate ?? p.variants?.gst_rate;
+                        // Use product GST from backend when present; do not invent a rate
+                        const gstVal = rawGst != null && rawGst !== '' ? Number(rawGst) : null;
+                        const barcodeVal = p.barcode || p.barcode_number || p.barcodeNumber || p.sku || String(p.id);
 
-                    return {
-                        id: p.id,
-                        name: formattedName,
-                        sku: p.sku || '',
-                        price: isNaN(priceVal) ? 0 : priceVal,
-                        hsn: p.hsn_code || p.hsnCode || p.hsn || '',
-                        gstRate: isNaN(gstVal) ? 0 : gstVal,
-                        category_id: resolvedCatId,
-                        category: catName,
-                        barcode: String(barcodeVal),
-                        image: resolveProductImage({
-                            ...p,
+                        const prodKey = String(p.id ?? p.product_id ?? '');
+                        const hasStoreInv = prodKey !== '' && Object.prototype.hasOwnProperty.call(inventoryMap, prodKey);
+                        // Stock comes only from this store's inventory record — never invent positive stock
+                        const stockVal = hasStoreInv ? inventoryMap[prodKey] : 0;
+                        const inStock = hasStoreInv && stockVal > 0;
+                        const formattedName = formatSystematicProductName(p.name || p.title || p.product_name, p.id);
+
+                        return {
+                            id: p.id,
                             name: formattedName,
+                            sku: p.sku || '',
+                            price: isNaN(priceVal) ? 0 : priceVal,
+                            hsn: p.hsn_code || p.hsnCode || p.hsn || '',
+                            gstRate: gstVal != null && !isNaN(gstVal) ? gstVal : 0,
+                            category_id: resolvedCatId,
                             category: catName,
-                        }),
-                        discount: Number(p.discount || p.discount_amount || 0),
-                        stock: finalStock,
-                        isInStock: inStock,
-                        status: inStock ? 'In Stock' : 'Out of Stock',
-                    };
-                });
+                            barcode: String(barcodeVal),
+                            image: resolveProductImage({
+                                ...p,
+                                name: formattedName,
+                                category: catName,
+                            }),
+                            discount: Number(p.discount || p.discount_amount || 0),
+                            stock: stockVal,
+                            isInStock: inStock,
+                            hasStoreInventory: hasStoreInv,
+                            status: inStock ? 'In Stock' : 'Out of Stock',
+                        };
+                    })
+                    // Only show products that have an inventory record in the selected store
+                    .filter(p => invLoaded ? p.hasStoreInventory : true);
+
+                if (requestId !== catalogRequestIdRef.current) return;
                 console.info('[Billing Stock]', {
                     activeStoreId,
                     invLoaded,
@@ -919,15 +1035,19 @@ const Billing = () => {
                 });
                 setProducts(mapped);
             } else {
+                if (requestId !== catalogRequestIdRef.current) return;
                 setProducts([]);
             }
         } catch (err) {
+            if (requestId !== catalogRequestIdRef.current) return;
             console.error('[Billing] Live products API error:', err);
             const errMsg = err?.response?.data?.detail || err?.response?.data?.message || err?.message || 'Error connecting to live product catalog';
             setProductsError(errMsg);
             setProducts([]);
         } finally {
-            setProductsLoading(false);
+            if (requestId === catalogRequestIdRef.current) {
+                setProductsLoading(false);
+            }
         }
     }, [selectedStoreId]);
 
@@ -1075,10 +1195,44 @@ const Billing = () => {
         }
     }, [lastScanned]);
 
-    // ── Fetch cart from server on mount and store switch ─────────────────────
+    // ── Fetch cart from server on mount; skip hydrate after store switch ─────
     useEffect(() => {
         let cancelled = false;
         const fetchCart = async () => {
+            const currentStore = selectedStoreId != null ? String(selectedStoreId) : '';
+            let lastStore = '';
+            let forceEmpty = false;
+            try {
+                lastStore = sessionStorage.getItem(POS_LAST_STORE_KEY) || '';
+                forceEmpty = sessionStorage.getItem(POS_FORCE_EMPTY_CART_KEY) === '1';
+                if (forceEmpty) sessionStorage.removeItem(POS_FORCE_EMPTY_CART_KEY);
+            } catch (_) { /* ignore */ }
+
+            // Detect store switch across remounts (header store change remounts Outlet)
+            const storeChangedAcrossRemount = Boolean(
+                currentStore
+                && lastStore
+                && lastStore !== currentStore
+            );
+
+            if (skipCartHydrateRef.current || forceEmpty || storeChangedAcrossRemount) {
+                skipCartHydrateRef.current = false;
+                if ((forceEmpty || storeChangedAcrossRemount) && currentStore) {
+                    try { await clearCart(Number(currentStore)); } catch (_) { /* ignore */ }
+                    try { await removeCartCustomer(Number(currentStore)); } catch (_) { /* ignore */ }
+                    if (!cancelled) resetCurrentOrderFormState();
+                }
+                try {
+                    if (currentStore) sessionStorage.setItem(POS_LAST_STORE_KEY, currentStore);
+                } catch (_) { /* ignore */ }
+                if (!cancelled) {
+                    setCart([]);
+                    setServerCart(null);
+                    setCartLoading(false);
+                }
+                return;
+            }
+
             setCartLoading(true);
             try {
                 const data = await getCart(selectedStoreId);
@@ -1088,6 +1242,9 @@ const Billing = () => {
                 if (data?.items && data.items.length > 0) {
                     syncCartWithServer(data.items);
                 }
+                try {
+                    if (currentStore) sessionStorage.setItem(POS_LAST_STORE_KEY, currentStore);
+                } catch (_) { /* ignore */ }
             } catch (err) {
                 if (cancelled) return;
                 console.warn('[Billing] getCart failed — retaining local cart:', err.message);
@@ -2164,30 +2321,7 @@ const Billing = () => {
         try {
             await removeCartCustomer(selectedStoreId);
         } catch (_) { }
-        setCart([]);
-        setServerCart(null);
-        setOfflineMode(false);
-        setStockValidation({ status: 'idle', message: '', shortages: [] });
-        setCustomer({ name: '', phone: '', gstin: '' });
-        setBillingPreview(null);
-        setShowInvoicePreviewModal(false);
-        setSelectedCustomer(null);
-        setCustomerLoyaltyPoints(0);
-        setLoyaltyRedeemApplied(false);
-        setLoyaltyPointsRedeemed(0);
-        setCashTendered('');
-        setQrData(null);
-        setCardLast4('');
-        setCardRrn('');
-        setShowQrModal(false);
-        setBillDiscount(0);
-        setCouponCode('');
-        setCreditNoteInput('');
-        setCreditNoteData(null);
-        setDiscountApplied(false);
-        setShowPreview(false);
-        setIsOrderPanelOpen(false);
-        setInvoiceNo(`INV-${Date.now().toString().slice(-6)}`);
+        resetCurrentOrderFormState();
     };
 
     // ── Safe & Reliable Receipt Printing ──────────────────────────────────
@@ -2640,10 +2774,14 @@ const Billing = () => {
                         <div className="pos-empty-state" style={{ gridColumn: '1 / -1', padding: '50px 20px', textAlign: 'center' }}>
                             <BsBoxSeam size={40} color="#9ca3af" />
                             <p style={{ marginTop: 12, fontWeight: 600, color: '#4b5563', fontSize: 14 }}>
-                                {searchQuery || selectedCategory !== 'all' ? 'No matching products found' : 'No products found in backend catalog'}
+                                {searchQuery || selectedCategory !== 'all'
+                                    ? 'No matching products found'
+                                    : 'No products available for this store'}
                             </p>
                             <span style={{ fontSize: 12, color: '#9ca3af' }}>
-                                {searchQuery || selectedCategory !== 'all' ? 'Try adjusting your search or category filter' : 'Add products via Product Master to see them here'}
+                                {searchQuery || selectedCategory !== 'all'
+                                    ? 'Try adjusting your search or category filter'
+                                    : 'Only products with inventory in the selected store are listed. Switch store or stock inventory for this location.'}
                             </span>
                         </div>
                     ) : (
