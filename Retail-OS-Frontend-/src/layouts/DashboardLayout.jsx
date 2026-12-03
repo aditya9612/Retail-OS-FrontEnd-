@@ -98,7 +98,7 @@ const DashboardLayout = () => {
                     }}
                     className="custom-scrollbar"
                 >
-                    {isBlockedByMissingStore ? <Navigate to="/dashboard" replace /> : <Outlet />}
+                    {isBlockedByMissingStore ? <Navigate to="/dashboard" replace /> : <Outlet key={selectedStoreId || 'all'} />}
                 </main>
             </div>
 
