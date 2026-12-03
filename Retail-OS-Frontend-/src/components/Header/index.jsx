@@ -294,7 +294,9 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
         }
     }, [location.pathname, stores.length, refreshStores]);
     const isDashboardRoute = location.pathname === '/dashboard' || location.pathname === '/';
-    const canEditStore = isDashboardRoute && !user?.store_id;
+    const normalizedRole = String(user?.role?.name || user?.role || '').toLowerCase();
+    const hasWildcardPerm = Array.isArray(user?.permissions) && user.permissions.includes('*');
+    const canEditStore = !user?.store_id || ['admin', 'owner', 'superadmin'].includes(normalizedRole) || hasWildcardPerm;
     const handleLogoutConfirm = async () => {
         setLogoutLoading(true);
         try {
@@ -920,7 +922,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                         >
                             <BsShop size={14} color="#64748b" />
                             <span style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {selectedStore?.name || 'No Store Selected'}
+                                {selectedStore?.name || 'All Stores'}
                             </span>
                         </div>
                     )}
