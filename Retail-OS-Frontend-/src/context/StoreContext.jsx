@@ -64,8 +64,9 @@ export const StoreProvider = ({ children }) => {
         setStoresLoading(true);
         const promise = (async () => {
             try {
-                const list = await getStores();
-                const normalized = Array.isArray(list) ? list : (list?.items ?? list?.data ?? []);
+                const list = await getStores({ include_inactive: false });
+                const rawList = Array.isArray(list) ? list : (list?.items ?? list?.data ?? []);
+                const normalized = rawList.filter((s) => s && s.is_active === true);
                 setStores(normalized);
                 return normalized;
             } catch {

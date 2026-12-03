@@ -1106,9 +1106,11 @@ const Dashboard = () => {
     // Load Authorized Stores
     const fetchStoreList = useCallback(async (signal, config = {}) => {
         try {
-            const storeList = await getStores({}, { ...(signal ? { signal } : {}), ...config });
+            const storeList = await getStores({ include_inactive: false }, { ...(signal ? { signal } : {}), ...config });
             if (Array.isArray(storeList)) {
-                setStores(storeList);
+                const activeStores = storeList.filter((s) => s && s.is_active === true);
+                setStores(activeStores);
+                setContextStores(activeStores);
             }
             return storeList;
         } catch (err) {
