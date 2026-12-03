@@ -16,7 +16,12 @@ import {
     BsCheckCircleFill,
     BsExclamationCircleFill,
     BsArrowRight,
+    BsCheck2All,
+    BsCheck,
+    BsShop,
 } from 'react-icons/bs';
+import { useNotifications } from '../../context/NotificationContext';
+import { useStore } from '../../context/StoreContext';
 import { getDashboardSummary } from '../../services/dashboard';
 import { logoutUser } from '../../services/auth';
 import LogoutConfirmModal from '../LogoutConfirmModal';
@@ -92,65 +97,30 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     const hideHeaderSearch = shouldHideSearchBar;
     const [showProfileMenu, setShowProfileMenu] = useState(false);
 
-    // ── Notifications Popup State ──
+    // ── Global Notifications Context ──
+    const {
+        notifications,
+        unreadCount,
+        markAsRead,
+        markAllAsRead,
+        clearReadNotifications,
+        syncBackendAlerts
+    } = useNotifications();
+
     const [isNotificationOpen, setIsNotificationOpen] = useState(false);
-    const [notificationSummary, setNotificationSummary] = useState(null);
-    const [systemNotifications, setSystemNotifications] = useState([]);
+    const [notificationTab, setNotificationTab] = useState('all'); // 'all' | 'unread'
     const bellButtonRef = useRef(null);
     const notificationDropdownRef = useRef(null);
 
-    // Listen for global real-time notifications & dashboard summary updates across modules
-    useEffect(() => {
-        const handleSystemNotif = (e) => {
-            if (e.detail) {
-                setSystemNotifications((prev) => [e.detail, ...prev.slice(0, 19)]);
-            }
-        };
-        const handleDashboardSummary = (e) => {
-            if (e.detail) {
-                setNotificationSummary(e.detail);
-            }
-        };
-        window.addEventListener('retail-os:notification', handleSystemNotif);
-        window.addEventListener('retail-os:dashboard-summary', handleDashboardSummary);
-        return () => {
-            window.removeEventListener('retail-os:notification', handleSystemNotif);
-            window.removeEventListener('retail-os:dashboard-summary', handleDashboardSummary);
-        };
-    }, []);
+    // Refresh notifications / alerts handled by NotificationContext polling
 
-    // Fetch dashboard summary for real inventory alerts (skip on Inventory Stock & Dashboard pages)
-    useEffect(() => {
-        if (isInventoryStock || isDashboard) return;
-        let isMounted = true;
-        getDashboardSummary()
-            .then((data) => {
-                if (isMounted && data) {
-                    setNotificationSummary(data);
-                }
-            })
-            .catch(() => {});
-        return () => {
-            isMounted = false;
-        };
-    }, [location.pathname, isInventoryStock, isDashboard]);
-
-    // Notification items derived from summary & real-time system notifications
-    const notificationItems = useMemo(() => {
-        const items = [...systemNotifications];
-        if (notificationSummary && notificationSummary.low_stock_products > 0) {
-            items.push({
-                id: 'low-stock-alert',
-                type: 'warning',
-                title: 'Low Stock Alert',
-                message: `${notificationSummary.low_stock_products} ${notificationSummary.low_stock_products === 1 ? 'product is' : 'products are'} running low on inventory and need attention.`,
-                time: 'Requires Action',
-                link: '/inventory',
-                linkText: 'View Inventory',
-            });
+    // Filter items based on active tab
+    const displayNotificationItems = useMemo(() => {
+        if (notificationTab === 'unread') {
+            return notifications.filter(n => !n.isRead);
         }
-        return items;
-    }, [notificationSummary, systemNotifications]);
+        return notifications;
+    }, [notifications, notificationTab]);
 
     // Automatically close notification popup on navigation between pages
     useEffect(() => {
@@ -189,12 +159,25 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
         };
     }, [isNotificationOpen]);
 
-    // Handle clicking a notification item: close popup and navigate
+    // Handle clicking a notification item: mark as read, close popup and navigate
     const handleNotificationItemClick = (item) => {
+        markAsRead(item.id);
         setIsNotificationOpen(false);
         if (item.link) {
             navigate(item.link);
         }
+    };
+
+    // Handle inline mark as read
+    const handleInlineMarkRead = (e, item) => {
+        e.stopPropagation();
+        markAsRead(item.id);
+    };
+
+    // Handle mark all as read
+    const handleMarkAllAsRead = (e) => {
+        e.stopPropagation();
+        markAllAsRead();
     };
     const [showLogoutModal, setShowLogoutModal] = useState(false);
     const [logoutLoading, setLogoutLoading] = useState(false);
@@ -296,6 +279,22 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
         [user]
     );
 
+    const {
+        selectedStoreId,
+        setSelectedStoreId,
+        stores,
+        selectedStore,
+        clearSelectedStore,
+        refreshStores,
+    } = useStore();
+
+    useEffect(() => {
+        if (stores.length === 0 && typeof refreshStores === 'function') {
+            refreshStores();
+        }
+    }, [location.pathname, stores.length, refreshStores]);
+    const isDashboardRoute = location.pathname === '/dashboard' || location.pathname === '/';
+    const canEditStore = isDashboardRoute && !user?.store_id;
     const handleLogoutConfirm = async () => {
         setLogoutLoading(true);
         try {
@@ -303,6 +302,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
         } catch (err) {
             console.error('Logout error:', err);
         } finally {
+            clearSelectedStore();
             setLogoutLoading(false);
             setShowLogoutModal(false);
             navigate('/login', { replace: true });
@@ -566,43 +566,42 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     }, [searchQuery, searchModules]);
 
     return (
-        <header className="pos-header">
-            {/* Sidebar toggle button — always visible in header */}
-            <button
-                type="button"
-                id="header-sidebar-toggle"
-                onClick={onToggleSidebar}
-                title={sidebarCollapsed ? 'Open sidebar' : 'Collapse sidebar'}
-                style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    width: 36,
-                    height: 36,
-                    border: 'none',
-                    borderRadius: 8,
-                    background: sidebarCollapsed ? '#eef2ff' : 'transparent',
-                    color: sidebarCollapsed ? '#6366f1' : '#6b7280',
-                    cursor: 'pointer',
-                    flexShrink: 0,
-                    transition: 'background 0.2s ease, color 0.2s ease',
-                }}
-                onMouseEnter={e => {
-                    e.currentTarget.style.background = '#eef2ff';
-                    e.currentTarget.style.color = '#6366f1';
-                }}
-                onMouseLeave={e => {
-                    e.currentTarget.style.background = sidebarCollapsed ? '#eef2ff' : 'transparent';
-                    e.currentTarget.style.color = sidebarCollapsed ? '#6366f1' : '#6b7280';
-                }}
-            >
-                <BsList size={20} />
-            </button>
-
-            {/* Global Search Bar - Hidden on Customer, Billing/GST, Dashboard, Store Transfers, Products, Categories, Stores, Order Returns */}
-            {!shouldHideSearchBar ? (
-                <div className="header-search-wrap" ref={searchWrapRef} style={{ flex: 1, position: 'relative' }}>
-                    <BsSearch className="header-search-icon" size={14} />
+        <header
+            className="pos-header"
+            style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr auto 1fr',
+                alignItems: 'center',
+                gap: '16px',
+            }}
+        >
+            {/* Left Column: Hamburger Toggle + Search Bar */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', justifySelf: 'start', width: '100%' }}>
+                <button
+                    type="button"
+                    id="header-sidebar-toggle"
+                    onClick={onToggleSidebar}
+                    aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                    title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                    style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: '36px',
+                        height: '36px',
+                        borderRadius: '8px',
+                        border: '1px solid #e2e8f0',
+                        backgroundColor: '#ffffff',
+                        color: '#475569',
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                    }}
+                >
+                    <BsList size={20} />
+                </button>
+                {!shouldHideSearchBar && (
+                    <div className="header-search-wrap" ref={searchWrapRef} style={{ position: 'relative', flex: 1, maxWidth: '400px' }}>
+                <BsSearch className="header-search-icon" size={14} />
                 <input
                     ref={searchInputRef}
                     className="header-search"
@@ -845,19 +844,98 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                     </div>
                 )}
             </div>
-            ) : (
-                <div style={{ flex: 1 }} />
+                )}
+            </div>
+
+            {/* Center: Global Store Selector (Editable ONLY on Dashboard for Admin, read-only elsewhere) */}
+            {stores.length > 0 && (
+                <div
+                    className="header-store-selector-center"
+                    style={{
+                        flex: '0 0 auto',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '0 12px',
+                    }}
+                >
+                    {canEditStore ? (
+                        <div
+                            className="dashboard-header-control-item store-selector-wrapper"
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 8,
+                                padding: '6px 12px',
+                                borderRadius: 10,
+                                border: '1px solid #cbd5e1',
+                                background: '#ffffff',
+                                boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
+                            }}
+                        >
+                            <BsShop className="control-icon" size={14} color="#4f46e5" />
+                            <select
+                                className="dashboard-header-select"
+                                value={selectedStoreId}
+                                onChange={(e) => setSelectedStoreId(e.target.value)}
+                                aria-label="Select Store"
+                                style={{
+                                    border: 'none',
+                                    background: 'transparent',
+                                    outline: 'none',
+                                    fontSize: 13,
+                                    fontWeight: 600,
+                                    color: '#0f172a',
+                                    cursor: 'pointer',
+                                    minWidth: 140,
+                                    maxWidth: 220,
+                                }}
+                            >
+                                <option value="">Select Store</option>
+                                {stores.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                        {s.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    ) : (
+                        <div
+                            className="header-store-readonly"
+                            title="Store selection can only be changed on the Dashboard"
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 8,
+                                padding: '6px 14px',
+                                borderRadius: 10,
+                                border: '1px solid #e2e8f0',
+                                background: '#f8fafc',
+                                color: '#334155',
+                                fontSize: 13,
+                                fontWeight: 600,
+                                userSelect: 'none',
+                                cursor: 'default',
+                            }}
+                        >
+                            <BsShop size={14} color="#64748b" />
+                            <span style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {selectedStore?.name || 'No Store Selected'}
+                            </span>
+                        </div>
+                    )}
+                </div>
             )}
 
             {/* Right side controls */}
-            <div className="header-right" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <div className="header-right" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 14 }}>
                 {/* [Notifications] Bell Icon Button with Count Badge */}
                 <div style={{ position: 'relative' }}>
                     <button
                         ref={bellButtonRef}
                         type="button"
                         className={`header-icon-btn header-icon-btn--bell ${isNotificationOpen ? 'active' : ''}`}
-                        title="Notifications"
+                        title={unreadCount > 0 ? `${unreadCount} unread notification${unreadCount === 1 ? '' : 's'}` : "Notifications (All caught up)"}
                         aria-haspopup="dialog"
                         aria-expanded={isNotificationOpen ? 'true' : 'false'}
                         aria-controls="dashboard-notification-panel"
@@ -881,8 +959,9 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                         }}
                     >
                         <BsBell size={17} color="#6366f1" />
-                        {notificationItems.length > 0 && (
+                        {unreadCount > 0 && (
                             <span
+                                className="dashboard-notification-counter-badge"
                                 style={{
                                     position: 'absolute',
                                     top: -3,
@@ -891,16 +970,18 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                                     color: '#ffffff',
                                     fontSize: 10,
                                     fontWeight: 800,
-                                    width: 16,
-                                    height: 16,
+                                    width: 17,
+                                    height: 17,
                                     borderRadius: '50%',
                                     display: 'flex',
                                     alignItems: 'center',
                                     justifyContent: 'center',
                                     border: '2px solid #ffffff',
+                                    boxShadow: '0 2px 4px rgba(239, 68, 68, 0.35)',
+                                    lineHeight: 1,
                                 }}
                             >
-                                {notificationItems.length}
+                                {unreadCount > 9 ? '9+' : unreadCount}
                             </span>
                         )}
                     </button>
@@ -926,43 +1007,136 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                                 <div className="dashboard-notification-title-wrap">
                                     <BsBell className="dashboard-notification-header-icon" />
                                     <h3 className="dashboard-notification-title">Notifications</h3>
-                                    <span className="dashboard-notification-badge">
-                                        {notificationItems.length > 0 ? `${notificationItems.length} New` : '0 New'}
+                                    <span
+                                        className="dashboard-notification-badge"
+                                        style={{
+                                            background: unreadCount > 0 ? '#ef4444' : '#10b981',
+                                            color: '#ffffff',
+                                            fontSize: 10,
+                                            fontWeight: 700,
+                                            padding: '2px 8px',
+                                            borderRadius: 10,
+                                        }}
+                                    >
+                                        {unreadCount > 0 ? `${unreadCount} New` : 'All Caught Up'}
                                     </span>
                                 </div>
-                                <button
-                                    type="button"
-                                    className="dashboard-notification-close-btn"
-                                    onClick={() => {
-                                        setIsNotificationOpen(false);
-                                        if (bellButtonRef.current) bellButtonRef.current.focus();
-                                    }}
-                                    title="Close notifications"
-                                    aria-label="Close notifications"
-                                >
-                                    <BsX size={18} />
-                                </button>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    {unreadCount > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={handleMarkAllAsRead}
+                                            title="Mark all notifications as read"
+                                            style={{
+                                                background: '#e0e7ff',
+                                                border: 'none',
+                                                color: '#4338ca',
+                                                fontSize: 11,
+                                                fontWeight: 700,
+                                                padding: '4px 8px',
+                                                borderRadius: 6,
+                                                cursor: 'pointer',
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: 4,
+                                                transition: 'background 0.15s ease'
+                                            }}
+                                        >
+                                            <BsCheck2All size={14} />
+                                            <span>Mark read</span>
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        className="dashboard-notification-close-btn"
+                                        onClick={() => {
+                                            setIsNotificationOpen(false);
+                                            if (bellButtonRef.current) bellButtonRef.current.focus();
+                                        }}
+                                        title="Close notifications"
+                                        aria-label="Close notifications"
+                                    >
+                                        <BsX size={18} />
+                                    </button>
+                                </div>
                             </div>
+
+                            {/* Filter Tabs: All vs Unread */}
+                            {notifications.length > 0 && (
+                                <div style={{
+                                    display: 'flex',
+                                    borderBottom: '1px solid #f1f5f9',
+                                    background: '#f8fafc',
+                                    padding: '4px 8px',
+                                    gap: 4
+                                }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setNotificationTab('all')}
+                                        style={{
+                                            flex: 1,
+                                            padding: '5px 8px',
+                                            fontSize: 11.5,
+                                            fontWeight: notificationTab === 'all' ? 700 : 500,
+                                            color: notificationTab === 'all' ? '#1e293b' : '#64748b',
+                                            background: notificationTab === 'all' ? '#ffffff' : 'transparent',
+                                            border: notificationTab === 'all' ? '1px solid #e2e8f0' : '1px solid transparent',
+                                            borderRadius: 6,
+                                            cursor: 'pointer',
+                                            boxShadow: notificationTab === 'all' ? '0 1px 2px rgba(0,0,0,0.04)' : 'none'
+                                        }}
+                                    >
+                                        All ({notifications.length})
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setNotificationTab('unread')}
+                                        style={{
+                                            flex: 1,
+                                            padding: '5px 8px',
+                                            fontSize: 11.5,
+                                            fontWeight: notificationTab === 'unread' ? 700 : 500,
+                                            color: notificationTab === 'unread' ? '#1e293b' : '#64748b',
+                                            background: notificationTab === 'unread' ? '#ffffff' : 'transparent',
+                                            border: notificationTab === 'unread' ? '1px solid #e2e8f0' : '1px solid transparent',
+                                            borderRadius: 6,
+                                            cursor: 'pointer',
+                                            boxShadow: notificationTab === 'unread' ? '0 1px 2px rgba(0,0,0,0.04)' : 'none'
+                                        }}
+                                    >
+                                        Unread ({unreadCount})
+                                    </button>
+                                </div>
+                            )}
 
                             {/* Notifications List */}
                             <div className="dashboard-notification-list">
-                                {notificationItems.length === 0 ? (
+                                {displayNotificationItems.length === 0 ? (
                                     <div className="dashboard-notification-empty">
                                         <div className="dashboard-notification-empty-icon-wrap">
                                             <BsCheckCircleFill size={22} color="#10b981" />
                                         </div>
-                                        <p className="dashboard-notification-empty-title">All caught up!</p>
+                                        <p className="dashboard-notification-empty-title">
+                                            {notificationTab === 'unread' ? 'No unread notifications' : 'All caught up!'}
+                                        </p>
                                         <p className="dashboard-notification-empty-desc">
-                                            No active inventory alerts or urgent notifications.
+                                            {notificationTab === 'unread'
+                                                ? 'All alerts have been reviewed.'
+                                                : 'No active inventory alerts or urgent notifications.'}
                                         </p>
                                     </div>
                                 ) : (
-                                    notificationItems.map((item) => (
+                                    displayNotificationItems.map((item) => (
                                         <div
                                             key={item.id}
-                                            className={`dashboard-notification-card ${item.type}`}
+                                            className={`dashboard-notification-card ${item.type} ${item.isRead ? 'read' : 'unread'}`}
                                             onClick={() => handleNotificationItemClick(item)}
-                                            style={{ cursor: item.link ? 'pointer' : 'default' }}
+                                            style={{
+                                                cursor: 'pointer',
+                                                background: item.isRead ? '#ffffff' : '#f8fafc',
+                                                borderColor: item.isRead ? '#f1f5f9' : '#cbd5e1',
+                                                position: 'relative'
+                                            }}
                                         >
                                             <div className="dashboard-notification-card-icon">
                                                 {item.type === 'error' ? (
@@ -973,20 +1147,71 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                                             </div>
                                             <div className="dashboard-notification-card-body">
                                                 <div className="dashboard-notification-card-header">
-                                                    <span className="dashboard-notification-card-title">{item.title}</span>
-                                                    <span className="dashboard-notification-card-time">{item.time}</span>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
+                                                        {!item.isRead && (
+                                                            <span
+                                                                title="Unread notification"
+                                                                style={{
+                                                                    width: 7,
+                                                                    height: 7,
+                                                                    borderRadius: '50%',
+                                                                    background: '#ef4444',
+                                                                    display: 'inline-block',
+                                                                    flexShrink: 0
+                                                                }}
+                                                            />
+                                                        )}
+                                                        <span
+                                                            className="dashboard-notification-card-title"
+                                                            style={{
+                                                                fontWeight: item.isRead ? 600 : 800,
+                                                                color: item.isRead ? '#475569' : '#0f172a'
+                                                            }}
+                                                        >
+                                                            {item.title}
+                                                        </span>
+                                                    </div>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                                                        <span className="dashboard-notification-card-time">{item.time}</span>
+                                                        {!item.isRead && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => handleInlineMarkRead(e, item)}
+                                                                title="Mark as read"
+                                                                style={{
+                                                                    background: 'none',
+                                                                    border: 'none',
+                                                                    cursor: 'pointer',
+                                                                    padding: 0,
+                                                                    color: '#94a3b8',
+                                                                    display: 'flex',
+                                                                    alignItems: 'center'
+                                                                }}
+                                                                onMouseEnter={e => e.currentTarget.style.color = '#10b981'}
+                                                                onMouseLeave={e => e.currentTarget.style.color = '#94a3b8'}
+                                                            >
+                                                                <BsCheck size={18} />
+                                                            </button>
+                                                        )}
+                                                    </div>
                                                 </div>
-                                                <p className="dashboard-notification-card-msg">{item.message}</p>
+                                                <p
+                                                    className="dashboard-notification-card-msg"
+                                                    style={{ color: item.isRead ? '#64748b' : '#334155' }}
+                                                >
+                                                    {item.message}
+                                                </p>
                                                 {item.link && (
                                                     <Link
                                                         to={item.link}
                                                         className="dashboard-notification-card-link"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
+                                                            markAsRead(item.id);
                                                             setIsNotificationOpen(false);
                                                         }}
                                                     >
-                                                        <span>{item.linkText}</span>
+                                                        <span>{item.linkText || 'View Details'}</span>
                                                         <BsArrowRight size={12} />
                                                     </Link>
                                                 )}
@@ -997,15 +1222,42 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                             </div>
 
                             {/* Footer */}
-                            {notificationItems.length > 0 && (
-                                <div className="dashboard-notification-footer">
+                            {notifications.length > 0 && (
+                                <div
+                                    className="dashboard-notification-footer"
+                                    style={{
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                        padding: '10px 16px'
+                                    }}
+                                >
                                     <Link
                                         to="/inventory"
                                         className="dashboard-notification-footer-link"
                                         onClick={() => setIsNotificationOpen(false)}
                                     >
-                                        View inventory items &amp; alerts
+                                        View inventory alerts
                                     </Link>
+                                    {notifications.some(n => n.isRead) && (
+                                        <button
+                                            type="button"
+                                            onClick={clearReadNotifications}
+                                            style={{
+                                                background: 'none',
+                                                border: 'none',
+                                                color: '#94a3b8',
+                                                fontSize: 11,
+                                                fontWeight: 600,
+                                                cursor: 'pointer',
+                                                padding: 0
+                                            }}
+                                            onMouseEnter={e => e.currentTarget.style.color = '#ef4444'}
+                                            onMouseLeave={e => e.currentTarget.style.color = '#94a3b8'}
+                                        >
+                                            Clear read
+                                        </button>
+                                    )}
                                 </div>
                             )}
                         </div>

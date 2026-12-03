@@ -1,4 +1,6 @@
-import apiClient from './api.js';
+import apiClient, { extractApiError } from './api.js';
+
+const inFlightReturnGets = new Map();
 
 /**
  * Extract meaningful error message from backend error responses
@@ -10,32 +12,14 @@ export const handleApiError = async (error) => {
         try {
             const text = await error.response.data.text();
             const json = JSON.parse(text);
-            if (json.message) message = json.message;
-            else if (json.detail) {
-                message = typeof json.detail === 'string' ? json.detail : (json.detail.message || JSON.stringify(json.detail));
-            }
+            message = extractApiError({ response: { data: json } }, null);
         } catch (_) {
             // Not JSON blob, ignore
         }
     }
 
-    const data = error?.response?.data;
-    if (!message && data) {
-        if (typeof data.message === 'string' && data.message) {
-            message = data.message;
-        } else if (typeof data.detail === 'string' && data.detail) {
-            message = data.detail;
-        } else if (Array.isArray(data.detail) && data.detail.length > 0) {
-            message = data.detail.map(d => d.msg || `${d.loc?.join('.')}: ${d.type}`).join('; ');
-        } else if (Array.isArray(data.errors) && data.errors.length > 0) {
-            message = data.errors.map(e => e.message || e.msg).join('; ');
-        } else if (data.detail && typeof data.detail === 'object') {
-            message = data.detail.message || JSON.stringify(data.detail);
-        }
-    }
-
     if (!message) {
-        message = error?.message || 'An unexpected error occurred with the Return & Refund API.';
+        message = extractApiError(error, 'An unexpected error occurred with the Return & Refund API.');
     }
 
     throw new Error(message);
@@ -66,11 +50,23 @@ export const getOrderReturns = async (params = {}) => {
         if (params.store_id) cleanParams.store_id = Number(params.store_id);
         if (params.customer_id) cleanParams.customer_id = Number(params.customer_id);
         if (params.order_id) cleanParams.order_id = Number(params.order_id);
-        if (typeof params.skip === 'number') cleanParams.skip = params.skip;
-        if (typeof params.limit === 'number') cleanParams.limit = params.limit;
+        cleanParams.skip = typeof params.skip === 'number' ? params.skip : 0;
+        cleanParams.limit = typeof params.limit === 'number' ? Math.min(100, Math.max(1, params.limit)) : 100;
 
-        const response = await apiClient.get('/order-returns', { params: cleanParams });
-        return Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.items || []);
+        const key = `order-returns:${JSON.stringify(cleanParams)}`;
+        if (inFlightReturnGets.has(key)) {
+            return await inFlightReturnGets.get(key);
+        }
+
+        const promise = apiClient
+            .get('/order-returns', { params: cleanParams })
+            .then((response) => (Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.items || [])))
+            .finally(() => {
+                inFlightReturnGets.delete(key);
+            });
+
+        inFlightReturnGets.set(key, promise);
+        return await promise;
     } catch (e) {
         return await handleApiError(e);
     }
@@ -193,8 +189,9 @@ export const approveOrderReturn = async (returnId) => {
 export const rejectOrderReturn = async (returnId, rejectionReason = 'Return policy terms not met') => {
     try {
         if (!returnId) throw new Error('Return ID is required');
+        const remarks = String(rejectionReason || 'Return policy terms not met').trim();
         const response = await apiClient.post(`/order-returns/${encodeURIComponent(returnId)}/reject`, {
-            rejection_reason: rejectionReason,
+            remarks,
         });
         return response.data;
     } catch (e) {

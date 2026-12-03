@@ -8,6 +8,8 @@ import {
     Navigate,
 } from 'react-router-dom';
 
+import { NotificationProvider } from './context/NotificationContext';
+import { StoreProvider } from './context/StoreContext';
 import DashboardLayout from './layouts/DashboardLayout';
 
 // Core Pages
@@ -22,7 +24,6 @@ import Inventory from './pages/Inventory';
 import CategoryManagement from './pages/Categories/CategoryManagement';
 import Purchases from './pages/Purchases';
 import Customers from './pages/Customers';
-import Employees from './pages/Employees';
 import Stores from './pages/Stores';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
@@ -69,7 +70,9 @@ function App() {
     return (
         <ErrorBoundary>
             <Router>
-                <Routes>
+                <StoreProvider>
+                <NotificationProvider>
+                    <Routes>
 
                 {/* Login page */}
                 <Route
@@ -107,6 +110,7 @@ function App() {
                         <Route path="/orders/:id" element={<BillingManagement />} />
                         <Route path="/billing/returns" element={<ReturnsRefundsPage />} />
                         <Route path="/billing/credit-notes" element={<CreditNotesPage />} />
+                        <Route path="/credit-notes" element={<CreditNotesPage />} />
                         <Route path="/gst-management" element={<GSTManagement />} />
                         <Route path="/billing/payments" element={<BillingPaymentsPage />} />
 
@@ -143,10 +147,6 @@ function App() {
                         <Route path="/ecommerce/delivery" element={<DeliveryManagement />} />
                         <Route path="/ecommerce/reviews" element={<ReviewManagement />} />
                         <Route path="/ecommerce/returns" element={<ReturnManagement />} />
-
-                        {/* 7. PEOPLE */}
-                        <Route path="/employees" element={<Employees />} />
-                        <Route path="/roles-permissions" element={<RolesPermissionsPage />} />
 
                         {/* 8. MULTI-STORE */}
                         <Route path="/stores" element={<Stores />} />
@@ -202,16 +202,18 @@ function App() {
                     }
                 />
 
-            </Routes>
-            <ToastContainer
-                position="top-right"
-                autoClose={3000}
-                hideProgressBar={false}
-                newestOnTop
-                closeOnClick
-                pauseOnHover
-                theme="colored"
-            />
+                </Routes>
+                <ToastContainer
+                    position="top-right"
+                    autoClose={3000}
+                    hideProgressBar={false}
+                    newestOnTop
+                    closeOnClick
+                    pauseOnHover
+                    theme="colored"
+                />
+            </NotificationProvider>
+            </StoreProvider>
         </Router>
         </ErrorBoundary>
     );

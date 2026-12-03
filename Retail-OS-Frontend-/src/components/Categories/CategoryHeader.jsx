@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { BsDownload, BsChevronDown, BsFileEarmarkSpreadsheet, BsFileEarmarkText } from "react-icons/bs";
+import { BsDownload, BsChevronDown, BsFileEarmarkSpreadsheet, BsFileEarmarkText, BsFileEarmarkPdf, BsTagFill } from "react-icons/bs";
 import { PageHeader } from "../Common/PageComponents";
 import "./CategoryHeader.css";
 
@@ -37,9 +37,10 @@ const CategoryHeader = ({
       className="category-header"
       title="Category Management"
       subtitle="Organize products into hierarchical categories and track catalog metrics"
+      icon={<BsTagFill />}
       actions={
         <div className="category-header-right" style={{ display: "flex", gap: 10, alignItems: "center" }}>
-          {/* Export Dropdown (CSV / Excel) */}
+          {/* Export Dropdown (CSV / Excel / PDF) */}
           <div ref={dropdownRef} className="export-dropdown-container" style={{ position: "relative", display: "inline-block" }}>
             <button
               className="category-btn secondary-btn adm-btn-secondary"
@@ -120,6 +121,31 @@ const CategoryHeader = ({
                 >
                   <BsFileEarmarkSpreadsheet size={15} color="#16a34a" />
                   <span>Export Excel (.xlsx)</span>
+                </button>
+                <button
+                  type="button"
+                  className="export-menu-item"
+                  onClick={() => handleExportClick("pdf")}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    width: "100%",
+                    padding: "9px 14px",
+                    background: "transparent",
+                    border: "none",
+                    textAlign: "left",
+                    fontSize: 13,
+                    fontWeight: 500,
+                    color: "#1e293b",
+                    cursor: "pointer",
+                    borderTop: "1px solid #f1f5f9",
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#f1f5f9")}
+                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
+                >
+                  <BsFileEarmarkPdf size={15} color="#dc2626" />
+                  <span>Export PDF (.pdf)</span>
                 </button>
               </div>
             )}

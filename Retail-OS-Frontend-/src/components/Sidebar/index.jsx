@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink, Link, useLocation } from 'react-router-dom';
+import { resolveUserInfo } from '../../utils/userHelpers';
+import { useStore } from '../../context/StoreContext';
 import {
     BsGrid1X2Fill,
     BsCartCheck,
@@ -82,7 +84,7 @@ export const menuGroups = [
             { name: 'Suppliers', icon: <BsTruck />, path: '/suppliers' },
             { name: 'GRN', icon: <BsClipboardCheck />, path: '/inventory/grn' },
             { name: 'Purchase Returns', icon: <BsArrowCounterclockwise />, path: '/inventory/purchase-returns', aliasPaths: ['/returns', '/purchase-order-returns'] },
-            { name: 'Store Transfers', icon: <BsArrowLeftRight />, path: '/inventory/store-transfers' },
+            { name: 'Store Transfer', icon: <BsArrowLeftRight />, path: '/inventory/store-transfers' },
         ],
     },
     {
@@ -108,18 +110,10 @@ export const menuGroups = [
         ],
     },
     {
-        id: 'people',
-        label: 'PEOPLE',
-        items: [
-            { name: 'Staff', icon: <BsPersonBadge />, path: '/employees' },
-            { name: 'Roles & Permissions', icon: <BsShieldLock />, path: '/roles-permissions' },
-        ],
-    },
-    {
         id: 'multi_store',
         label: 'MULTI-STORE',
         items: [
-            { name: 'Stores Directory', icon: <BsShop />, path: '/stores' },
+            { name: 'Store', icon: <BsShop />, path: '/stores' },
             { name: 'Store Targets', icon: <BsBullseye />, path: '/stores/targets' },
         ],
     },
@@ -150,27 +144,74 @@ export const menuGroups = [
     },
 ];
 
-const NO_COLLAPSE_ROUTES = [
+export const NO_COLLAPSE_ROUTES = [
     '/dashboard',
     '/products',
     '/products/barcode',
     '/categories',
     '/stores',
-    '/inventory/store-transfers'
+    '/inventory/store-transfers',
+    // Billing & GST Module (/billing supports responsive/user collapse)
+    '/invoices',
+    '/billing-management',
+    '/orders',
+    '/gst-management',
+    '/credit-notes',
+    '/payments',
+    // Customer Module
+    '/customers',
+    '/customer-loyalty',
+    // Profile & Authentication Pages
+    '/profile',
+    '/login',
+    '/register',
+    '/forgot-password',
+    '/reset-password',
 ];
 
-const Sidebar = ({ collapsed, onToggle }) => {
+const Sidebar = ({ collapsed, onToggle, isMobile = false, mobileOpen = false, onCloseMobile }) => {
     const location = useLocation();
     const currentPath = location.pathname;
+    const { selectedStoreId, openStoreWarning } = useStore();
 
-    const isNoCollapseModule = NO_COLLAPSE_ROUTES.some(r =>
-        currentPath === r || currentPath.startsWith(r + '/')
-    );
-    const isEffectiveCollapsed = isNoCollapseModule ? false : collapsed;
+    const isEffectiveCollapsed = isMobile ? false : collapsed;
 
     const [searchQuery, setSearchQuery] = useState('');
     const [collapsedGroups, setCollapsedGroups] = useState({});
     const [hoveredItem, setHoveredItem] = useState(null);
+
+    // ── Logged-in Admin / User Info ──
+    const [user, setUser] = useState(() => {
+        try {
+            return JSON.parse(localStorage.getItem('user')) || {};
+        } catch {
+            return {};
+        }
+    });
+
+    useEffect(() => {
+        const handleUserUpdate = (e) => {
+            try {
+                const updated = e?.detail || JSON.parse(localStorage.getItem('user')) || {};
+                setUser(updated);
+            } catch {
+                setUser({});
+            }
+        };
+
+        window.addEventListener('storage', handleUserUpdate);
+        window.addEventListener('userProfileUpdated', handleUserUpdate);
+        window.addEventListener('retail-os:auth-change', handleUserUpdate);
+        return () => {
+            window.removeEventListener('storage', handleUserUpdate);
+            window.removeEventListener('userProfileUpdated', handleUserUpdate);
+            window.removeEventListener('retail-os:auth-change', handleUserUpdate);
+        };
+    }, []);
+
+    const userInfo = useMemo(() => {
+        return resolveUserInfo(user);
+    }, [user]);
 
     // Compute the single active item based on current route
     const activeItemPath = useMemo(() => {
@@ -296,8 +337,9 @@ const Sidebar = ({ collapsed, onToggle }) => {
 
     return (
         <aside
-            className={`sidebar ${isEffectiveCollapsed ? 'sidebar--collapsed' : ''}`}
+            className={`sidebar ${isEffectiveCollapsed ? 'sidebar--collapsed' : ''} ${isMobile ? 'sidebar--mobile' : ''} ${isMobile && mobileOpen ? 'sidebar--mobile-open' : ''}`.trim()}
             style={{ width: isEffectiveCollapsed ? '68px' : '242px' }}
+            aria-hidden={isMobile && !mobileOpen ? true : undefined}
         >
             {/* Sidebar Brand Header */}
             <div
@@ -315,14 +357,15 @@ const Sidebar = ({ collapsed, onToggle }) => {
                         <span className="sidebar-pro-pill">PRO</span>
                     </div>
                 )}
-                {!isEffectiveCollapsed && !isNoCollapseModule && (
+                {isMobile && onCloseMobile && (
                     <button
                         type="button"
-                        className="sidebar-toggle"
-                        onClick={onToggle}
-                        title="Collapse sidebar rail"
+                        className="sidebar-mobile-close-btn"
+                        onClick={onCloseMobile}
+                        title="Close navigation menu"
+                        aria-label="Close navigation menu"
                     >
-                        <BsLayoutSidebarInset size={15} />
+                        <BsX size={18} />
                     </button>
                 )}
             </div>
@@ -415,6 +458,16 @@ const Sidebar = ({ collapsed, onToggle }) => {
                                                         to={item.path}
                                                         end={Boolean(item.end || item.path === '/ecommerce' || item.path === '/dashboard' || item.path === '/')}
                                                         className={() => `sidebar-item ${active ? 'sidebar-item--active' : ''}`}
+                                                        onClick={(e) => {
+                                                            if (!selectedStoreId && item.path !== '/dashboard') {
+                                                                e.preventDefault();
+                                                                openStoreWarning();
+                                                                return;
+                                                            }
+                                                            if (isMobile && onCloseMobile) {
+                                                                onCloseMobile();
+                                                            }
+                                                        }}
                                                     >
                                                         <span className="sidebar-item-icon">{item.icon}</span>
 
@@ -475,49 +528,94 @@ const Sidebar = ({ collapsed, onToggle }) => {
             {/* Sidebar Footer Info */}
             {!isEffectiveCollapsed ? (
                 <div className="sidebar-footer">
-                    <div className="sidebar-footer-store">
-                        <span className="sidebar-footer-store-name">Store: Main Outlet</span>
-                        <span className="sidebar-footer-store-status">
-                            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
-                            Register Online
-                        </span>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={onToggle}
+                    <Link
+                        to="/profile"
+                        className="sidebar-footer-admin"
+                        title="View Admin Profile"
                         style={{
-                            background: '#f1f5f9',
-                            border: 'none',
-                            color: '#64748b',
-                            borderRadius: 6,
-                            padding: '4px 6px',
-                            cursor: 'pointer',
                             display: 'flex',
                             alignItems: 'center',
+                            gap: 9,
+                            textDecoration: 'none',
+                            overflow: 'hidden',
+                            minWidth: 0,
+                            flex: 1,
                         }}
-                        title="Collapse sidebar rail"
                     >
-                        <BsLayoutSidebarInset size={14} />
-                    </button>
+                        <div
+                            className="sidebar-footer-avatar"
+                            style={{
+                                width: 32,
+                                height: 32,
+                                borderRadius: '50%',
+                                background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
+                                color: '#ffffff',
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                                boxShadow: '0 2px 4px rgba(79, 70, 229, 0.25)',
+                            }}
+                        >
+                            {userInfo.initials}
+                        </div>
+                        <div className="sidebar-footer-admin-details" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
+                            <span
+                                className="sidebar-footer-admin-name"
+                                style={{
+                                    fontSize: 12,
+                                    fontWeight: 700,
+                                    color: '#0f172a',
+                                    whiteSpace: 'nowrap',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    lineHeight: 1.3,
+                                }}
+                            >
+                                {userInfo.name}
+                            </span>
+                            <span
+                                className="sidebar-footer-admin-role"
+                                style={{
+                                    fontSize: 10.5,
+                                    color: '#059669',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    fontWeight: 600,
+                                    lineHeight: 1.2,
+                                }}
+                            >
+                                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
+                                {userInfo.role || 'Admin'}
+                            </span>
+                        </div>
+                    </Link>
                 </div>
             ) : (
-                <div style={{ padding: '12px 0', display: 'flex', justifyContent: 'center', borderTop: '1px solid var(--color-border)', background: '#fafafa' }}>
-                    <button
-                        type="button"
-                        onClick={onToggle}
+                <div style={{ padding: '12px 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, borderTop: '1px solid var(--color-border)', background: '#fafafa' }}>
+                    <Link
+                        to="/profile"
                         style={{
-                            background: 'transparent',
-                            border: 'none',
-                            color: '#64748b',
-                            cursor: 'pointer',
+                            width: 32,
+                            height: 32,
+                            borderRadius: '50%',
+                            background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
+                            color: '#ffffff',
+                            fontSize: 11.5,
+                            fontWeight: 700,
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
+                            textDecoration: 'none',
+                            boxShadow: '0 2px 4px rgba(79, 70, 229, 0.25)',
                         }}
-                        title="Expand sidebar"
+                        title={`${userInfo.name} (${userInfo.role || 'Admin'})`}
                     >
-                        <BsLayoutSidebarInset size={16} />
-                    </button>
+                        {userInfo.initials}
+                    </Link>
                 </div>
             )}
         </aside>

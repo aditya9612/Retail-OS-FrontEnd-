@@ -1,6 +1,34 @@
 import axios from "axios";
 import { getAccessToken, getRefreshToken, setTokens, clearTokens } from "../utils/tokenStorage.js";
 import { validateOrderCoupon } from "./couponService.js";
+import { getSelectedStoreId } from "../context/StoreContext.jsx";
+
+export const extractApiError = (err, fallback = "Request failed. Please try again.") => {
+    if (!err) return fallback;
+    const data = err?.response?.data;
+    if (data) {
+        if (typeof data.detail === "string" && data.detail.trim()) return data.detail;
+        if (Array.isArray(data.detail) && data.detail.length > 0) {
+            return data.detail
+                .map((d) => {
+                    if (typeof d === "string") return d;
+                    const field = Array.isArray(d?.loc) && d.loc.length > 0 ? d.loc[d.loc.length - 1] : "";
+                    const msg = d?.msg || d?.message || JSON.stringify(d);
+                    return field ? `${field}: ${msg}` : msg;
+                })
+                .join("; ");
+        }
+        if (data.detail && typeof data.detail === "object") {
+            return data.detail.message || data.detail.msg || JSON.stringify(data.detail);
+        }
+        if (typeof data.message === "string" && data.message.trim()) return data.message;
+        if (Array.isArray(data.errors) && data.errors.length > 0) {
+            return data.errors.map((e) => e.message || e.msg || String(e)).join("; ");
+        }
+    }
+    if (typeof err.message === "string" && err.message.trim()) return err.message;
+    return fallback;
+};
 
 const rawBaseURL = import.meta.env.VITE_API_URL || "https://api-testing.myretailos.com/api/v1";
 const normalizedBaseURL = rawBaseURL.endsWith("/api/v1")
@@ -50,6 +78,13 @@ apiClient.interceptors.request.use(
                 config.headers = config.headers || {};
                 config.headers.Authorization = `Bearer ${token}`;
             }
+        }
+
+        const activeStoreId = getSelectedStoreId();
+        if (activeStoreId) {
+            config.headers["X-Store-Id"] = activeStoreId;
+        } else {
+            delete config.headers["X-Store-Id"];
         }
 
         // Validate coupon_code on order creation or update (POST/PATCH /orders or //api/v1/orders)

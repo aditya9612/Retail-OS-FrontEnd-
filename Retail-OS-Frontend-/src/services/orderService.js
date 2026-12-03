@@ -1,13 +1,27 @@
 import apiClient from './api.js';
 import { validateOrderCoupon } from './couponService.js';
 
+const inFlightOrderGets = new Map();
+
 export const getOrders = async (params = {}) => {
-    try {
-        const response = await apiClient.get('/orders', { params });
-        return response.data;
-    } catch (error) {
-        throw error;
+    const cleanParams = {};
+    if (params && typeof params === 'object') {
+        Object.entries(params).forEach(([k, v]) => {
+            if (v !== undefined && v !== null && v !== '') cleanParams[k] = v;
+        });
     }
+    const key = JSON.stringify(cleanParams);
+    if (inFlightOrderGets.has(key)) {
+        return inFlightOrderGets.get(key);
+    }
+    const promise = apiClient
+        .get('/orders', { params: cleanParams })
+        .then((response) => response.data)
+        .finally(() => {
+            inFlightOrderGets.delete(key);
+        });
+    inFlightOrderGets.set(key, promise);
+    return promise;
 };
 
 export const getOrderStats = async () => {

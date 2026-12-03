@@ -120,20 +120,36 @@ export const BarcodePage = () => {
     const [isGenerating, setIsGenerating] = useState(false);
     const [isPreviewing, setIsPreviewing] = useState(false);
     const [isDownloading, setIsDownloading] = useState(false);
+    const [isDownloadingBarcode, setIsDownloadingBarcode] = useState(false);
+    const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
     const [isPrinting, setIsPrinting] = useState(false);
     const [statusMessage, setStatusMessage] = useState(null);
 
     const searchRef = useRef(null);
+    const downloadMenuRef = useRef(null);
 
-    // Close search dropdown on outside click
+    // Close search & download dropdowns on outside click or Escape key
     useEffect(() => {
         const handleClickOutside = (e) => {
             if (searchRef.current && !searchRef.current.contains(e.target)) {
                 setShowDropdown(false);
             }
+            if (downloadMenuRef.current && !downloadMenuRef.current.contains(e.target)) {
+                setDownloadMenuOpen(false);
+            }
+        };
+        const handleKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                setShowDropdown(false);
+                setDownloadMenuOpen(false);
+            }
         };
         document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
+        document.addEventListener('keydown', handleKeyDown);
+        return () => {
+            document.removeEventListener('mousedown', handleClickOutside);
+            document.removeEventListener('keydown', handleKeyDown);
+        };
     }, []);
 
     // Helper to fetch latest product details and existing label from backend
@@ -337,90 +353,144 @@ export const BarcodePage = () => {
         }
     };
 
-    // 2. Download Barcode standalone image (PNG / Server binary)
+    // 2. Download Barcode standalone image (PNG via backend endpoint or canvas fallback)
     const handleDownloadBarcode = async () => {
+        setDownloadMenuOpen(false);
         if (!selectedProduct) {
-            setStatusMessage({ type: 'error', text: 'Please select a product first.' });
+            const msg = 'Please select a product first.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
             return;
         }
         if (!previewBarcodeNumber) {
-            setStatusMessage({ type: 'error', text: 'No barcode has been generated for this product yet. Click "Generate & Preview Labels" first.' });
+            const msg = 'No barcode has been generated for this product yet. Click "Generate & Preview Labels" first.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
             return;
         }
 
         const fileId = selectedProduct.sku ? String(selectedProduct.sku).replace(/[^a-zA-Z0-9_-]/g, '_') : selectedProduct.id;
         const filename = `barcode-${fileId}-${previewBarcodeNumber}.png`;
 
-        // Attempt server binary download first via GET /api/v1/products/{id}/barcode-label?mode=download
+        setIsDownloadingBarcode(true);
         try {
-            const blobRes = await productService.getBarcodeLabel(selectedProduct.id, 'download');
-            const blobData = blobRes?.data || blobRes;
-            if (blobData instanceof Blob && blobData.size > 0) {
-                downloadBlob(blobData, filename);
-                setStatusMessage({ type: 'success', text: `Downloaded server barcode image: ${filename}` });
-                return;
+            // Use backend standalone barcode PNG endpoint for EAN-13 (GET /api/v1/products/{id}/barcode/download)
+            if (!isCode128 && !isQR) {
+                try {
+                    const blobRes = await productService.downloadBarcodePng(selectedProduct.id);
+                    const blobData = blobRes?.data || blobRes;
+                    if (blobData instanceof Blob && blobData.size > 0) {
+                        downloadBlob(blobData, filename);
+                        const okText = `Downloaded barcode PNG: ${filename}`;
+                        setStatusMessage({ type: 'success', text: okText });
+                        notificationService.success(okText);
+                        return;
+                    }
+                } catch (serverErr) {
+                    console.warn('Server barcode PNG download fallback to rendered barcode graphic:', serverErr);
+                }
             }
-        } catch (serverErr) {
-            console.warn('Server download endpoint fallback to rendered barcode graphic:', serverErr);
-        }
 
-        if (previewBarcodeImg) {
-            const success = downloadBarcodeImage(previewBarcodeImg, filename);
-            if (success) {
-                setStatusMessage({
-                    type: 'success',
-                    text: `Downloaded barcode image: ${filename}`
-                });
+            if (previewBarcodeImg) {
+                const success = downloadBarcodeImage(previewBarcodeImg, filename);
+                if (success) {
+                    const okText = `Downloaded barcode PNG: ${filename}`;
+                    setStatusMessage({ type: 'success', text: okText });
+                    notificationService.success(okText);
+                } else {
+                    throw new Error('Failed to trigger PNG download.');
+                }
+            } else {
+                throw new Error('No barcode graphic available to download.');
             }
-        } else {
-            setStatusMessage({ type: 'error', text: 'No barcode graphic available to download.' });
+        } catch (err) {
+            const errMsg = err?.message || 'Failed to download barcode PNG.';
+            setStatusMessage({ type: 'error', text: errMsg });
+            notificationService.error(errMsg);
+        } finally {
+            setIsDownloadingBarcode(false);
         }
     };
 
     // Download standalone barcode vector SVG
     const handleDownloadBarcodeSVG = () => {
+        setDownloadMenuOpen(false);
         if (!selectedProduct) {
-            setStatusMessage({ type: 'error', text: 'Please select a product first.' });
+            const msg = 'Please select a product first.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
             return;
         }
         if (!previewBarcodeNumber) {
-            setStatusMessage({ type: 'error', text: 'No barcode has been generated for this product yet. Click "Generate & Preview Labels" first.' });
+            const msg = 'No barcode has been generated for this product yet. Click "Generate & Preview Labels" first.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
             return;
         }
-        const fileId = selectedProduct.sku ? String(selectedProduct.sku).replace(/[^a-zA-Z0-9_-]/g, '_') : selectedProduct.id;
-        const filename = `barcode-${fileId}-${previewBarcodeNumber}.svg`;
-        const svgString = generateBarcodeSVG(previewBarcodeNumber, barcodeStandard);
-        downloadBarcodeSVG(svgString, filename);
-        setStatusMessage({
-            type: 'success',
-            text: `Downloaded vector barcode SVG: ${filename}`
-        });
+
+        setIsDownloadingBarcode(true);
+        try {
+            const fileId = selectedProduct.sku ? String(selectedProduct.sku).replace(/[^a-zA-Z0-9_-]/g, '_') : selectedProduct.id;
+            const filename = `barcode-${fileId}-${previewBarcodeNumber}.svg`;
+            const svgString = generateBarcodeSVG(previewBarcodeNumber, barcodeStandard);
+            const ok = downloadBarcodeSVG(svgString, filename);
+            if (!ok) throw new Error('Failed to download barcode SVG.');
+            const okText = `Downloaded vector barcode SVG: ${filename}`;
+            setStatusMessage({ type: 'success', text: okText });
+            notificationService.success(okText);
+        } catch (err) {
+            const errMsg = err?.message || 'Failed to generate barcode SVG.';
+            setStatusMessage({ type: 'error', text: errMsg });
+            notificationService.error(errMsg);
+        } finally {
+            setIsDownloadingBarcode(false);
+        }
     };
 
     // Download complete label vector SVG
     const handleDownloadLabelSVG = () => {
+        setDownloadMenuOpen(false);
         if (!selectedProduct) {
-            setStatusMessage({ type: 'error', text: 'Please select a product first.' });
+            const msg = 'Please select a product first.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
             return;
         }
         if (!previewBarcodeNumber) {
-            setStatusMessage({ type: 'error', text: 'No barcode has been generated for this product yet. Click "Generate & Preview Labels" first.' });
+            const msg = 'No barcode has been generated for this product yet. Click "Generate & Preview Labels" first.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
             return;
         }
-        const fileId = selectedProduct.sku ? String(selectedProduct.sku).replace(/[^a-zA-Z0-9_-]/g, '_') : selectedProduct.id;
-        const filename = `barcode-label-${fileId}-${previewBarcodeNumber}.svg`;
-        const svgString = generateLabelSVG({
-            product: selectedProduct,
-            barcode: previewBarcodeNumber,
-            storeName: backendLabel?.store_name || 'RetailOS Store',
-            mrp: backendLabel?.mrp ?? selectedProduct.mrp ?? selectedProduct.selling_price ?? selectedProduct.price ?? 0,
-            barcodeStandard
-        });
-        downloadLabelSVG(svgString, filename);
-        setStatusMessage({
-            type: 'success',
-            text: `Downloaded vector barcode label sticker SVG: ${filename}`
-        });
+
+        setIsDownloadingBarcode(true);
+        try {
+            const fileId = selectedProduct.sku ? String(selectedProduct.sku).replace(/[^a-zA-Z0-9_-]/g, '_') : selectedProduct.id;
+            const filename = `barcode-label-${fileId}-${previewBarcodeNumber}.svg`;
+            const svgString = generateLabelSVG({
+                product: {
+                    ...selectedProduct,
+                    name: previewProductName,
+                    sku: cleanSku
+                },
+                barcode: previewBarcodeNumber,
+                storeName: previewStore,
+                mrp: rawPrice,
+                priceLabel,
+                barcodeStandard
+            });
+            const ok = downloadLabelSVG(svgString, filename);
+            if (!ok) throw new Error('Failed to download barcode label SVG.');
+            const okText = `Downloaded vector barcode label sticker SVG: ${filename}`;
+            setStatusMessage({ type: 'success', text: okText });
+            notificationService.success(okText);
+        } catch (err) {
+            const errMsg = err?.message || 'Failed to generate label SVG.';
+            setStatusMessage({ type: 'error', text: errMsg });
+            notificationService.error(errMsg);
+        } finally {
+            setIsDownloadingBarcode(false);
+        }
     };
 
     // 3. Download Barcode Labels as PDF
@@ -603,28 +673,148 @@ export const BarcodePage = () => {
             icon={<BsUpcScan />}
             actionBtn={
                 <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <button
-                        type="button"
-                        onClick={handleDownloadBarcode}
-                        disabled={!previewBarcodeNumber || !selectedProduct}
-                        title="Download barcode graphic as PNG"
-                        style={{
-                            background: '#fff',
-                            color: '#374151',
-                            border: '1px solid #d1d5db',
-                            padding: '10px 14px',
-                            borderRadius: 8,
-                            fontWeight: 600,
-                            fontSize: 13,
-                            cursor: !previewBarcodeNumber || !selectedProduct ? 'not-allowed' : 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            opacity: !previewBarcodeNumber || !selectedProduct ? 0.6 : 1
-                        }}
-                    >
-                        <BsDownload size={15} /> Download Barcode
-                    </button>
+                    <div ref={downloadMenuRef} style={{ position: 'relative', display: 'inline-block' }}>
+                        <button
+                            type="button"
+                            onClick={() => setDownloadMenuOpen((prev) => !prev)}
+                            disabled={isDownloadingBarcode || !previewBarcodeNumber || !selectedProduct}
+                            aria-haspopup="menu"
+                            aria-expanded={downloadMenuOpen}
+                            title="Download Barcode Options (PNG, SVG, Label SVG)"
+                            style={{
+                                background: '#fff',
+                                color: '#374151',
+                                border: `1px solid ${downloadMenuOpen ? '#6366f1' : '#d1d5db'}`,
+                                padding: '10px 14px',
+                                borderRadius: 8,
+                                fontWeight: 600,
+                                fontSize: 13,
+                                cursor: isDownloadingBarcode || !previewBarcodeNumber || !selectedProduct ? 'not-allowed' : 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                opacity: isDownloadingBarcode || !previewBarcodeNumber || !selectedProduct ? 0.6 : 1,
+                                boxShadow: downloadMenuOpen ? '0 0 0 3px rgba(99, 102, 241, 0.12)' : 'none',
+                                transition: 'all 0.15s ease'
+                            }}
+                        >
+                            <BsDownload size={15} />
+                            <span>{isDownloadingBarcode ? 'Downloading...' : 'Download Barcode'}</span>
+                            <BsChevronDown
+                                size={12}
+                                style={{
+                                    marginLeft: 2,
+                                    transform: downloadMenuOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                                    transition: 'transform 0.15s ease'
+                                }}
+                            />
+                        </button>
+
+                        {downloadMenuOpen && (
+                            <div
+                                role="menu"
+                                aria-label="Barcode Download Options"
+                                style={{
+                                    position: 'absolute',
+                                    top: 'calc(100% + 6px)',
+                                    left: 0,
+                                    minWidth: 215,
+                                    maxWidth: 'calc(100vw - 32px)',
+                                    background: '#ffffff',
+                                    border: '1px solid #e2e8f0',
+                                    borderRadius: 10,
+                                    boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.14), 0 4px 10px -4px rgba(15, 23, 42, 0.08)',
+                                    padding: 6,
+                                    zIndex: 1000,
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: 2
+                                }}
+                            >
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={isDownloadingBarcode}
+                                    onClick={handleDownloadBarcode}
+                                    style={{
+                                        width: '100%',
+                                        textAlign: 'left',
+                                        background: 'transparent',
+                                        color: '#1e293b',
+                                        border: 'none',
+                                        padding: '9px 12px',
+                                        borderRadius: 7,
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        cursor: isDownloadingBarcode ? 'wait' : 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 8,
+                                        whiteSpace: 'nowrap'
+                                    }}
+                                    onMouseEnter={(e) => { e.currentTarget.style.background = '#eef2ff'; e.currentTarget.style.color = '#4f46e5'; }}
+                                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#1e293b'; }}
+                                >
+                                    <BsDownload size={13} />
+                                    <span>Download Barcode (PNG)</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={isDownloadingBarcode}
+                                    onClick={handleDownloadBarcodeSVG}
+                                    style={{
+                                        width: '100%',
+                                        textAlign: 'left',
+                                        background: 'transparent',
+                                        color: '#1e293b',
+                                        border: 'none',
+                                        padding: '9px 12px',
+                                        borderRadius: 7,
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        cursor: isDownloadingBarcode ? 'wait' : 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 8,
+                                        whiteSpace: 'nowrap'
+                                    }}
+                                    onMouseEnter={(e) => { e.currentTarget.style.background = '#eef2ff'; e.currentTarget.style.color = '#4f46e5'; }}
+                                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#1e293b'; }}
+                                >
+                                    <BsDownload size={13} />
+                                    <span>Download Barcode (SVG)</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={isDownloadingBarcode}
+                                    onClick={handleDownloadLabelSVG}
+                                    style={{
+                                        width: '100%',
+                                        textAlign: 'left',
+                                        background: 'transparent',
+                                        color: '#1e293b',
+                                        border: 'none',
+                                        padding: '9px 12px',
+                                        borderRadius: 7,
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        cursor: isDownloadingBarcode ? 'wait' : 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 8,
+                                        whiteSpace: 'nowrap'
+                                    }}
+                                    onMouseEnter={(e) => { e.currentTarget.style.background = '#eef2ff'; e.currentTarget.style.color = '#4f46e5'; }}
+                                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#1e293b'; }}
+                                >
+                                    <BsDownload size={13} />
+                                    <span>Download Label (SVG)</span>
+                                </button>
+                            </div>
+                        )}
+                    </div>
                     <button
                         type="button"
                         onClick={handleDownloadLabel}
@@ -949,66 +1139,6 @@ export const BarcodePage = () => {
                                     }}
                                 >
                                     <BsPrinter size={13} /> Print Single Label
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={handleDownloadBarcode}
-                                    title="Download barcode graphic as PNG"
-                                    style={{
-                                        background: '#f8fafc',
-                                        color: '#334155',
-                                        border: '1px solid #cbd5e1',
-                                        padding: '6px 12px',
-                                        borderRadius: 6,
-                                        fontSize: 12,
-                                        fontWeight: 600,
-                                        cursor: 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 5
-                                    }}
-                                >
-                                    <BsDownload size={13} /> Download Barcode (PNG)
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={handleDownloadBarcodeSVG}
-                                    title="Download standalone barcode vector SVG"
-                                    style={{
-                                        background: '#f8fafc',
-                                        color: '#334155',
-                                        border: '1px solid #cbd5e1',
-                                        padding: '6px 12px',
-                                        borderRadius: 6,
-                                        fontSize: 12,
-                                        fontWeight: 600,
-                                        cursor: 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 5
-                                    }}
-                                >
-                                    <BsDownload size={13} /> Download Barcode (SVG)
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={handleDownloadLabelSVG}
-                                    title="Download complete label sticker vector SVG"
-                                    style={{
-                                        background: '#f8fafc',
-                                        color: '#334155',
-                                        border: '1px solid #cbd5e1',
-                                        padding: '6px 12px',
-                                        borderRadius: 6,
-                                        fontSize: 12,
-                                        fontWeight: 600,
-                                        cursor: 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 5
-                                    }}
-                                >
-                                    <BsDownload size={13} /> Download Label (SVG)
                                 </button>
                             </div>
                         )}
@@ -11953,7 +12083,7 @@ export const StoreTransfersPage = () => {
     return (
         <div className="store-transfers-page-root" style={{ width: '100%', minHeight: '100%' }}>
             <ModuleContainer
-            title="Inter-Store Stock Transfers"
+            title="Store Transfer"
             subtitle="Transfer products between retail outlets, generate gate passes and track in-transit stock"
             icon={<BsArrowLeftRight />}
             actionBtn={

@@ -3,8 +3,17 @@ import {
     addCartItem,
     updateCartItem,
     removeCartItem,
+    clearCart,
     getCart,
     applyDiscount,
+    holdCart,
+    getHeldCarts,
+    recallHeldCart,
+    cancelHeldCart,
+    validateCartStock,
+    scanCartItem,
+    setCartCustomer,
+    removeCartCustomer,
     searchCustomers,
     quickCreateCustomer,
     getActiveStoreId,
@@ -12,7 +21,13 @@ import {
 import { createInvoice, downloadInvoicePdf } from '../../services/invoiceService';
 import { getEffectiveBranding, normalizeLogoUrl } from '../../services/documentSettingsService';
 import { exportReport, getTopSellingProducts } from '../../services/reportService';
-import { validateCreditNote } from '../../services/creditNoteService';
+import { validateCreditNote, redeemCreditNote } from '../../services/creditNoteService';
+import {
+    getQrPayload,
+    createPayment,
+    createPaymentSplit,
+    getPaymentGateways,
+} from '../../services/paymentService';
 import {
     getCustomerLoyalty,
     earnLoyalty,
@@ -20,7 +35,7 @@ import {
     sendCustomerWhatsapp
 } from '../../services/customer';
 import productService from '../../services/product';
-import { listInventory, clearInventoryCache } from '../../services/inventoryService';
+import { inventoryService, clearInventoryCache } from '../../services/inventoryService';
 import { resolveProductImage, LOCAL_PRODUCT_IMAGES } from '../../utils/productImages';
 import {
     BsSearch,
@@ -43,6 +58,9 @@ import {
     BsX,
     BsPercent,
     BsTagFill,
+    BsPauseCircleFill,
+    BsPlayCircleFill,
+    BsClockHistory,
     BsCheckLg,
     BsTelephoneFill,
     BsCalculator,
@@ -50,6 +68,7 @@ import {
     BsDownload,
     BsExclamationTriangle,
 } from 'react-icons/bs';
+import '../../components/BillingGst/billingGst.css';
 
 const MAX_QTY = 50; // Maximum quantity allowed per item in cart
 
@@ -178,10 +197,12 @@ const Billing = () => {
         };
     }, []);
     const [searchQuery, setSearchQuery] = useState('');
-    const [selectedCategory, setSelectedCategory] = useState('All');
+    const [categories, setCategories] = useState([]);
+    const [selectedCategory, setSelectedCategory] = useState('all'); // 'all' or String(category_id)
+    const lastCatalogFetchRef = useRef(0);
     const [discountType, setDiscountType] = useState('percentage');
     const [billDiscount, setBillDiscount] = useState(0);
-    const [billGstRate, setBillGstRate] = useState(18);
+    const [billGstRate, setBillGstRate] = useState('auto');
     const [paymentMode, setPaymentMode] = useState('Cash');
     const [invoiceNo, setInvoiceNo] = useState(`INV-${Date.now().toString().slice(-6)}`);
     const [showPreview, setShowPreview] = useState(false);
@@ -191,6 +212,16 @@ const Billing = () => {
     const [apiError, setApiError] = useState('');
     // ── Cash tendered & change calculation ─────────────────────────────────
     const [cashTendered, setCashTendered] = useState('');
+    // ── UPI Dynamic QR state ───────────────────────────────────────────────
+    const [qrData, setQrData] = useState(null);
+    const [qrLoading, setQrLoading] = useState(false);
+    const [qrError, setQrError] = useState('');
+    const [showQrModal, setShowQrModal] = useState(false);
+    // ── Card Payment & Gateway state (/api/v1/payments/payment-gateways) ───
+    const [cardLast4, setCardLast4] = useState('');
+    const [cardRrn, setCardRrn] = useState('');
+    const [availableGateways, setAvailableGateways] = useState([]);
+    const [selectedGatewayId, setSelectedGatewayId] = useState('');
     // ── POS Numeric Keypad state ───────────────────────────────────────────
     const [showNumpad, setShowNumpad] = useState(false);
     const [numpadTarget, setNumpadTarget] = useState('barcode'); // 'barcode' | 'cash' | 'discount'
@@ -207,10 +238,84 @@ const Billing = () => {
     // ── Quantity limit warning ─────────────────────────────────────────────
     const [qtyLimitWarning, setQtyLimitWarning] = useState('');
     const [stockWarning, setStockWarning] = useState('');
-    const showStockWarning = useCallback((productName) => {
-        setStockWarning(`"${productName}" is currently Out of Stock.`);
+    const showStockWarning = useCallback((productName, availableStock) => {
+        if (typeof availableStock === 'number' && availableStock > 0) {
+            setStockWarning(`Only ${availableStock} unit${availableStock === 1 ? '' : 's'} of "${productName}" available in stock.`);
+        } else {
+            setStockWarning(`"${productName}" is currently Out of Stock.`);
+        }
         setTimeout(() => setStockWarning(''), 3000);
     }, []);
+
+    // ── Hold & Recall (Parked Bills) State ─────────────────────────────────
+    const [heldCarts, setHeldCarts] = useState([]);
+    const [heldLoading, setHeldLoading] = useState(false);
+    const [showHeldModal, setShowHeldModal] = useState(false);
+
+    // Load held carts on mount
+    const loadHeldCarts = useCallback(async () => {
+        setHeldLoading(true);
+        try {
+            const data = await getHeldCarts();
+            const list = Array.isArray(data) ? data : (data?.items || data?.data || []);
+            setHeldCarts(list);
+        } catch (_) {
+            setHeldCarts([]);
+        } finally {
+            setHeldLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        loadHeldCarts();
+    }, [loadHeldCarts]);
+
+    const handleHoldBill = async () => {
+        if (cart.length === 0) return;
+        setApiError('');
+        try {
+            await holdCart({
+                notes: `Parked at POS - Bill #${invoiceNo}`,
+                customer_name: customer.name.trim() || selectedCustomer?.name || 'Walk-in Customer',
+                customer_phone: customer.phone.trim() || selectedCustomer?.phone || null,
+                customer_id: selectedCustomer?.id || null,
+            });
+            await handleReset();
+            loadHeldCarts();
+        } catch (err) {
+            setApiError(err?.message || 'Failed to hold bill');
+        }
+    };
+
+    const handleRecallBill = async (holdId) => {
+        setApiError('');
+        try {
+            const recalled = await recallHeldCart(holdId);
+            if (recalled?.items && recalled.items.length > 0) {
+                syncCartWithServer(recalled.items);
+                if (recalled.customer_name || recalled.customer_phone) {
+                    setCustomer({
+                        name: recalled.customer_name || '',
+                        phone: recalled.customer_phone || '',
+                        gstin: '',
+                    });
+                }
+            }
+            setShowHeldModal(false);
+            loadHeldCarts();
+        } catch (err) {
+            setApiError(err?.message || 'Failed to recall held bill');
+        }
+    };
+
+    const handleCancelHeldBill = async (holdId) => {
+        try {
+            await cancelHeldCart(holdId);
+            loadHeldCarts();
+        } catch (err) {
+            console.warn('[Billing] Cancel held cart error:', err);
+        }
+    };
 
     // ─────────────────────────────────────────────────────────────────────
     const scanInputRef = useRef(null);
@@ -291,54 +396,23 @@ const Billing = () => {
     const [productsError, setProductsError] = useState(null);
 
     const loadProducts = useCallback(async () => {
+        lastCatalogFetchRef.current = Date.now();
         setProductsLoading(true);
         setProductsError(null);
         try {
-            const activeStoreId = getActiveStoreId();
             clearInventoryCache();
 
-            // Fetch products, categories, and store-specific inventory in parallel
+            // Fetch ALL backend product pages, categories, and store inventory in parallel
             const [prodRes, catRes, invRes] = await Promise.allSettled([
-                productService.getAll(1, 100, true),
+                productService.getAllPages(true),
                 productService.getCategories(),
-                listInventory(activeStoreId),
+                inventoryService.getAll(),
             ]);
 
-            // Build store-specific inventory map (product_id -> available quantity in activeStoreId)
-            const storeStockMap = new Map();
-            let hasStoreInventory = false;
-            if (invRes.status === 'fulfilled') {
-                const invBody = invRes.value?.data ?? invRes.value;
-                const invList = Array.isArray(invBody)
-                    ? invBody
-                    : Array.isArray(invBody?.items)
-                        ? invBody.items
-                        : Array.isArray(invBody?.data)
-                            ? invBody.data
-                            : Array.isArray(invBody?.results)
-                                ? invBody.results
-                                : [];
-                hasStoreInventory = true;
-                invList.forEach((inv) => {
-                    const pid = Number(inv?.product_id ?? inv?.productId ?? inv?.product?.id);
-                    const invStoreId = inv?.store_id ?? inv?.storeId ?? inv?.store?.id;
-                    if (!Number.isFinite(pid) || pid <= 0) return;
-                    if (invStoreId != null && Number(invStoreId) !== Number(activeStoreId)) return;
-                    const qty = Number(
-                        inv?.quantity ??
-                        inv?.available_quantity ??
-                        inv?.available_stock ??
-                        inv?.current_stock ??
-                        inv?.stock ??
-                        0
-                    );
-                    const safeQty = Number.isFinite(qty) ? Math.max(0, qty) : 0;
-                    storeStockMap.set(pid, (storeStockMap.get(pid) || 0) + safeQty);
-                });
-            }
-
-            // Build category lookup map (id -> name)
+            // Build dynamic categories state & lookup map (id -> name) from backend API
             const categoryMap = {};
+            const normalizedCategories = [];
+            const seenCatIds = new Set();
             if (catRes.status === 'fulfilled') {
                 const catBody = catRes.value?.data ?? catRes.value;
                 const catList = Array.isArray(catBody)
@@ -349,10 +423,49 @@ const Billing = () => {
                             ? catBody.data
                             : [];
                 catList.forEach(c => {
-                    const id = c.id ?? c.category_id;
-                    const name = c.name ?? c.category_name;
-                    if (id != null && name) {
-                        categoryMap[String(id)] = String(name).trim();
+                    const rawId = c.id ?? c.category_id;
+                    const rawName = c.name ?? c.category_name;
+                    if (rawId != null && rawName) {
+                        const cleanId = Number(rawId);
+                        const cleanName = String(rawName).trim();
+                        categoryMap[String(cleanId)] = cleanName;
+                        if (!seenCatIds.has(cleanId)) {
+                            seenCatIds.add(cleanId);
+                            normalizedCategories.push({
+                                id: cleanId,
+                                name: cleanName,
+                                parent_id: c.parent_id ?? null,
+                            });
+                        }
+                    }
+                });
+            }
+            setCategories(normalizedCategories);
+            setSelectedCategory(prev => {
+                if (!prev || prev === 'all') return 'all';
+                return normalizedCategories.some(c => String(c.id) === String(prev)) ? prev : 'all';
+            });
+
+            // Build store inventory stock map (product_id -> summed quantity for active store)
+            const activeStoreId = getActiveStoreId();
+            const inventoryMap = {};
+            if (invRes.status === 'fulfilled') {
+                const invBody = invRes.value?.data ?? invRes.value;
+                const invList = Array.isArray(invBody)
+                    ? invBody
+                    : Array.isArray(invBody?.items)
+                        ? invBody.items
+                        : Array.isArray(invBody?.data)
+                            ? invBody.data
+                            : [];
+                invList.forEach(row => {
+                    const pid = row?.product_id;
+                    const sid = row?.store_id;
+                    if (pid != null && (sid == null || Number(sid) === Number(activeStoreId))) {
+                        const qty = Number(row.quantity ?? row.stock ?? row.available_stock ?? 0);
+                        if (!isNaN(qty)) {
+                            inventoryMap[String(pid)] = (inventoryMap[String(pid)] ?? 0) + Math.max(0, qty);
+                        }
                     }
                 });
             }
@@ -380,45 +493,41 @@ const Billing = () => {
             if (rawList && rawList.length > 0) {
                 const mapped = rawList.map(p => {
                     const resolvedCatId = p.category_id != null
-                        ? String(p.category_id)
-                        : (typeof p.category === 'object' && p.category?.id != null ? String(p.category.id) : null);
+                        ? Number(p.category_id)
+                        : (typeof p.category === 'object' && p.category?.id != null ? Number(p.category.id) : null);
 
                     let catName = '';
-                    if (p.category_name && typeof p.category_name === 'string') {
+                    if (resolvedCatId != null && categoryMap[String(resolvedCatId)]) {
+                        catName = categoryMap[String(resolvedCatId)];
+                    } else if (p.category_name && typeof p.category_name === 'string') {
                         catName = p.category_name.trim();
                     } else if (typeof p.category === 'object' && p.category?.name) {
                         catName = String(p.category.name).trim();
                     } else if (typeof p.category === 'string' && !/^\d+$/.test(p.category.trim()) && p.category.trim()) {
                         catName = p.category.trim();
-                    } else if (resolvedCatId && categoryMap[resolvedCatId]) {
-                        catName = categoryMap[resolvedCatId];
                     } else {
-                        catName = 'General';
+                        catName = 'Uncategorized';
                     }
 
                     const priceVal = Number(p.selling_price ?? p.sale_price ?? p.price ?? p.unit_price ?? 0);
-                    const gstVal = Number(p.gst_rate ?? p.tax_rate ?? p.gstRate ?? p.taxRate ?? (p.variants?.gst_rate || 0));
+                    const rawGst = p.gst_rate ?? p.tax_rate ?? p.gstRate ?? p.taxRate ?? p.variants?.gst_rate;
+                    const gstVal = rawGst != null ? Number(rawGst) : 18;
                     const barcodeVal = p.barcode || p.barcode_number || p.barcodeNumber || p.sku || String(p.id);
 
-                    const fallbackStockVal = extractProductStock(p);
-                    const hasStoreEntry = hasStoreInventory && storeStockMap.has(Number(p.id));
-                    const stockVal = hasStoreInventory
-                        ? (hasStoreEntry ? storeStockMap.get(Number(p.id)) : 0)
-                        : fallbackStockVal;
-                    const inStock = hasStoreInventory
-                        ? stockVal > 0
-                        : isProductInStock(p, fallbackStockVal);
-                    const finalStock = hasStoreInventory
-                        ? stockVal
-                        : (inStock ? Math.max(fallbackStockVal, 1) : fallbackStockVal);
+                    const hasStoreInv = Object.prototype.hasOwnProperty.call(inventoryMap, String(p.id));
+                    const stockVal = hasStoreInv ? inventoryMap[String(p.id)] : extractProductStock(p);
+                    const inStock = p.is_active === false ? false : (hasStoreInv ? stockVal > 0 : isProductInStock(p, stockVal));
+                    const finalStock = inStock ? Math.max(stockVal, 1) : stockVal;
                     const formattedName = formatSystematicProductName(p.name || p.title || p.product_name, p.id);
 
                     return {
                         id: p.id,
                         name: formattedName,
+                        sku: p.sku || '',
                         price: isNaN(priceVal) ? 0 : priceVal,
                         hsn: p.hsn_code || p.hsnCode || p.hsn || '',
                         gstRate: isNaN(gstVal) ? 0 : gstVal,
+                        category_id: resolvedCatId,
                         category: catName,
                         barcode: String(barcodeVal),
                         image: resolveProductImage({
@@ -450,26 +559,39 @@ const Billing = () => {
         loadProducts();
     }, [loadProducts]);
 
+    // Automatically reflect category and product changes from backend when window/tab regains focus
+    useEffect(() => {
+        const handleRefreshOnFocus = () => {
+            if (document.visibilityState === 'visible' && Date.now() - lastCatalogFetchRef.current > 3000) {
+                loadProducts();
+            }
+        };
+        window.addEventListener('focus', handleRefreshOnFocus);
+        document.addEventListener('visibilitychange', handleRefreshOnFocus);
+        return () => {
+            window.removeEventListener('focus', handleRefreshOnFocus);
+            document.removeEventListener('visibilitychange', handleRefreshOnFocus);
+        };
+    }, [loadProducts]);
+
     const dynamicCategories = useMemo(() => {
-        const cats = new Set(
-            products
-                .map(p => p.category)
-                .filter(Boolean)
-                .map(c => c.trim())
-        );
-        return ['All', ...Array.from(cats)];
-    }, [products]);
+        return [
+            { id: 'all', name: 'All Categories' },
+            ...categories.map(c => ({ id: String(c.id), name: c.name })),
+        ];
+    }, [categories]);
 
     const filteredProducts = useMemo(() => {
         const query = (searchQuery || '').trim().toLowerCase();
-        const selCat = (selectedCategory || 'All').trim().toLowerCase();
+        const isAll = !selectedCategory || selectedCategory === 'all';
 
         return products.filter(p => {
-            const catMatches = selCat === 'all' || (p.category && p.category.trim().toLowerCase() === selCat);
+            const catMatches = isAll || (p.category_id != null && Number(p.category_id) === Number(selectedCategory));
             const nameMatches = p.name && p.name.toLowerCase().includes(query);
             const barcodeMatches = p.barcode && String(p.barcode).toLowerCase().includes(query);
+            const skuMatches = p.sku && String(p.sku).toLowerCase().includes(query);
             const idMatches = p.id && String(p.id).includes(query);
-            return catMatches && (!query || nameMatches || barcodeMatches || idMatches);
+            return catMatches && (!query || nameMatches || barcodeMatches || skuMatches || idMatches);
         });
     }, [products, selectedCategory, searchQuery]);
 
@@ -489,9 +611,25 @@ const Billing = () => {
         }
     };
 
-    const handleScanSubmit = (codeToScan) => {
+    const handleScanSubmit = async (codeToScan) => {
         const val = (codeToScan !== undefined ? codeToScan : scannerValue).trim().toLowerCase();
         if (!val) return;
+        setApiError('');
+
+        // 1. First attempt backend Swagger barcode scanning endpoint
+        try {
+            const serverRes = await scanCartItem({ barcode: val, quantity: 1 });
+            if (serverRes?.items && serverRes.items.length > 0) {
+                syncCartWithServer(serverRes.items);
+                setScannerValue('');
+                setManualBarcodeInput('');
+                const lastItem = serverRes.items[serverRes.items.length - 1];
+                setLastScanned({ barcode: val, name: lastItem?.product_name || val, success: true });
+                return;
+            }
+        } catch (_) { }
+
+        // 2. Fallback to local catalog resolution
         const product = products.find(p =>
             String(p.barcode).toLowerCase() === val ||
             String(p.id).toLowerCase() === val ||
@@ -503,7 +641,7 @@ const Billing = () => {
             setManualBarcodeInput('');
             setLastScanned({ barcode: product.barcode, name: product.name, success: true });
         } else {
-            setLastScanned({ barcode: val, error: 'Product with this barcode not found', success: false });
+            setLastScanned({ barcode: val, error: 'Product with this barcode not found in catalog', success: false });
         }
     };
 
@@ -566,14 +704,18 @@ const Billing = () => {
                     qty: parseInt(serverItem.quantity, 10),
                     price: parseFloat(serverItem.unit_price),
                     discountPerItem: parseFloat(serverItem.discount || 0),
-                    gstRate: parseFloat(serverItem.gst_rate || existing?.gstRate || 5),
+                    gstRate: (serverItem.gst_rate ?? serverItem.tax_rate) != null
+                        ? parseFloat(serverItem.gst_rate ?? serverItem.tax_rate)
+                        : (existing?.gstRate != null ? Number(existing.gstRate) : 18),
                     gstAmount: parseFloat(serverItem.gst_amount || 0),
                     cgstAmount: parseFloat(serverItem.cgst_amount || 0),
                     sgstAmount: parseFloat(serverItem.sgst_amount || 0),
                     igstAmount: parseFloat(serverItem.igst_amount || 0),
                     totalAmount: parseFloat(serverItem.total_amount || 0),
                     image: resolvedImage,
-                    category: existing?.category || 'General',
+                    category: existing?.category || 'Uncategorized',
+                    stock: existing?.stock,
+                    isInStock: existing?.isInStock,
                 };
             });
         });
@@ -588,23 +730,21 @@ const Billing = () => {
     const addToCart = useCallback(async (product) => {
         // Automatically open Current Order panel on the right
         setIsOrderPanelOpen(true);
-        setApiError('');
+        setApiError(''); // Clear any previous error banner
 
-        const activeStoreId = getActiveStoreId();
-        const availableStock = Number(product.stock ?? 0);
-        if (!product.isInStock || availableStock <= 0) {
-            setApiError(`"${product.name}" is not stocked in Store #${activeStoreId} yet. Please add stock in Inventory → Stock In before billing.`);
+        // ── Enforce backend stock & per-item quantity limits ─────────────────
+        const availableStock = product.stock != null ? Number(product.stock) : MAX_QTY;
+        if (isProductOutOfStock(product) || availableStock <= 0) {
+            showStockWarning(product.name);
             return;
         }
-
-        // ── Enforce per-item quantity limit & available store stock ───────────
         const existingItem = cart.find(i => i.id === product.id);
-        const nextQty = (existingItem?.qty ?? 0) + 1;
-        if (nextQty > availableStock) {
-            setApiError(`Only ${availableStock} units of "${product.name}" available in Store #${activeStoreId}.`);
+        const currentQty = existingItem?.qty ?? 0;
+        if (currentQty >= availableStock) {
+            showStockWarning(product.name, availableStock);
             return;
         }
-        if (existingItem && existingItem.qty >= MAX_QTY) {
+        if (currentQty >= MAX_QTY) {
             showQtyLimitWarning(product.name);
             return; // Block add — already at limit
         }
@@ -613,17 +753,20 @@ const Billing = () => {
         // Optimistic local update first — instant UI feedback regardless of API status
         setCart(prev => {
             const existing = prev.find(i => i.id === product.id);
-            if (existing) return prev.map(i => i.id === product.id ? { ...i, qty: i.qty + 1, unsynced: true } : i);
+            if (existing) {
+                const maxAllowed = Math.min(availableStock, MAX_QTY);
+                if (existing.qty >= maxAllowed) return prev;
+                return prev.map(i => i.id === product.id ? { ...i, qty: i.qty + 1, stock: availableStock, unsynced: true } : i);
+            }
             const formattedName = formatSystematicProductName(product.name, product.id);
             const resolvedImg = resolveProductImage({ ...product, name: formattedName });
-            return [...prev, { ...product, name: formattedName, image: resolvedImg, qty: 1, discountPerItem: product.discount || 0, unsynced: true }];
+            return [...prev, { ...product, name: formattedName, image: resolvedImg, qty: 1, stock: availableStock, discountPerItem: product.discount || 0, unsynced: true }];
         });
 
         setAddingItemId(product.id);
 
         // Always try the API — offlineMode doesn't block calls, it's just a display hint
         try {
-            const currentQty = existingItem?.qty ?? 0;
             const payload = {
                 product_id: product.id,
                 quantity: currentQty + 1,
@@ -665,9 +808,10 @@ const Billing = () => {
         }
 
         setAddingItemId(null);
-    }, [cart, syncCartWithServer, showQtyLimitWarning]);
+    }, [cart, syncCartWithServer, showQtyLimitWarning, showStockWarning]);
 
     const removeFromCart = useCallback(async (id) => {
+        setApiError(''); // Clear error banner on cart modification
         // Optimistic local removal — instant UI feedback
         setCart(prev => prev.filter(i => i.id !== id));
 
@@ -692,6 +836,7 @@ const Billing = () => {
     }, [syncCartWithServer]);
 
     const updateQty = useCallback(async (id, delta) => {
+        setApiError(''); // Clear error banner on quantity change
         const item = cart.find(i => i.id === id);
         if (!item) return;
         const newQty = item.qty + delta;
@@ -699,21 +844,30 @@ const Billing = () => {
             return removeFromCart(id);
         }
 
-        // ── Enforce per-item quantity limit & store stock on increment ───────
-        if (delta > 0 && newQty > MAX_QTY) {
-            showQtyLimitWarning(item.name);
-            return; // Block increment — already at limit
-        }
-        const catalogProd = products.find(p => Number(p.id) === Number(id));
-        if (delta > 0 && catalogProd && newQty > Number(catalogProd.stock ?? 0)) {
-            setApiError(`Only ${Number(catalogProd.stock ?? 0)} units of "${item.name}" available in Store #${getActiveStoreId()}.`);
-            return;
+        // ── Enforce backend stock & per-item quantity limits on increment ────
+        const catalogProduct = products.find(p => Number(p.id) === Number(id));
+        const availableStock = catalogProduct?.stock != null
+            ? Number(catalogProduct.stock)
+            : (item.stock != null ? Number(item.stock) : MAX_QTY);
+        if (delta > 0) {
+            if (availableStock <= 0 || (catalogProduct && isProductOutOfStock(catalogProduct))) {
+                showStockWarning(item.name);
+                return;
+            }
+            if (newQty > availableStock) {
+                showStockWarning(item.name, availableStock);
+                return;
+            }
+            if (newQty > MAX_QTY) {
+                showQtyLimitWarning(item.name);
+                return; // Block increment — already at limit
+            }
         }
         setApiError('');
         // ─────────────────────────────────────────────────────────────────────
 
         // Optimistic local update
-        setCart(prev => prev.map(i => i.id === id ? { ...i, qty: newQty, unsynced: true } : i));
+        setCart(prev => prev.map(i => i.id === id ? { ...i, qty: newQty, stock: availableStock, unsynced: true } : i));
 
         // Always try the API
         try {
@@ -745,7 +899,7 @@ const Billing = () => {
                 setApiError(err?.message || `Failed to update quantity for "${item.name}".`);
             }
         }
-    }, [cart, products, removeFromCart, syncCartWithServer, showQtyLimitWarning]);
+    }, [cart, products, removeFromCart, syncCartWithServer, showQtyLimitWarning, showStockWarning]);
 
     const totals = useMemo(() => {
         // Compute subtotal from cart items directly (pure taxable amount, no GST added per item)
@@ -772,11 +926,6 @@ const Billing = () => {
         }
         const finalTaxable = Math.max(0, discountedTaxable - loyaltyDiscountVal);
 
-        // GST is counted on all bill based on the statutory bill GST rate
-        const effectiveRate = billGstRate != null
-            ? billGstRate
-            : (cart.length > 0 ? (cart[0].gstRate || 18) : 18);
-
         // Inter-State vs Intra-State detection based on store & customer GSTIN
         const storeGstin = String(effectiveBranding?.gstin || '').trim().toUpperCase();
         const custGstin = String(customer.gstin || selectedCustomer?.gstin || '').trim().toUpperCase();
@@ -788,10 +937,44 @@ const Billing = () => {
             storeGstin.slice(0, 2) !== custGstin.slice(0, 2)
         );
 
-        const totalGST = Math.round(((finalTaxable * effectiveRate) / 100) * 100) / 100;
+        // Statutory GST calculation:
+        // Apportion bill-level discount proportionally across line items to obtain line taxable,
+        // then calculate item statutory GST per line (or apply billGstRate override if manually set).
+        const discountRatio = subtotal > 0 ? (finalTaxable / subtotal) : 1;
+        let totalGST = 0;
+        const lineTaxDetails = cart.map(item => {
+            const lineBase = (item.price - (item.discountPerItem || 0)) * item.qty;
+            const lineEffectiveTaxable = Math.round(lineBase * discountRatio * 100) / 100;
+            const itemStatutoryRate = Number(item.gstRate ?? (item.tax_rate ?? (item.gst_rate ?? 18)));
+            const appliedRate = (billGstRate !== null && billGstRate !== undefined && billGstRate !== 'auto')
+                ? Number(billGstRate)
+                : itemStatutoryRate;
+            const lineGst = Math.round(((lineEffectiveTaxable * appliedRate) / 100) * 100) / 100;
+            totalGST += lineGst;
+            return {
+                id: item.id,
+                name: item.name,
+                appliedRate,
+                taxable: lineEffectiveTaxable,
+                gst: lineGst,
+            };
+        });
+
+        totalGST = Math.round(totalGST * 100) / 100;
         const cgstAmount = isInterState ? 0 : Math.round((totalGST / 2) * 100) / 100;
         const sgstAmount = isInterState ? 0 : Math.round((totalGST - cgstAmount) * 100) / 100;
         const igstAmount = isInterState ? totalGST : 0;
+
+        const effectiveRate = finalTaxable > 0
+            ? Math.round(((totalGST / finalTaxable) * 100) * 10) / 10
+            : (billGstRate !== 'auto' && billGstRate != null ? Number(billGstRate) : 18);
+        const grossTotal = Math.round((finalTaxable + totalGST) * 100) / 100;
+
+        // Credit note tender (payment instrument - reduces amount payable without distorting GST)
+        const creditNoteAmount = creditNoteData
+            ? Math.min(Number(creditNoteData.applicable_amount || creditNoteData.amount || 0), grossTotal)
+            : 0;
+        const netPayable = Math.max(0, Math.round((grossTotal - creditNoteAmount) * 100) / 100);
 
         return {
             subtotal,
@@ -805,16 +988,70 @@ const Billing = () => {
             discountAmount,
             loyaltyDiscount: loyaltyDiscountVal,
             gstRate: effectiveRate,
-            grandTotal: Math.round((finalTaxable + totalGST) * 100) / 100
+            isItemWiseGst: billGstRate === null || billGstRate === 'auto' || billGstRate === undefined,
+            grandTotal: grossTotal,
+            creditNoteApplied: creditNoteAmount,
+            netPayable,
+            lineTaxDetails,
         };
-    }, [cart, billDiscount, discountType, billGstRate, effectiveBranding?.gstin, customer.gstin, selectedCustomer?.gstin, loyaltyRedeemApplied, loyaltyPointsRedeemed]);
+    }, [cart, billDiscount, discountType, billGstRate, effectiveBranding?.gstin, customer.gstin, selectedCustomer?.gstin, loyaltyRedeemApplied, loyaltyPointsRedeemed, creditNoteData]);
 
     // Change Due calculation when cash is tendered
     const changeDue = useMemo(() => {
         const tendered = parseFloat(cashTendered);
         if (isNaN(tendered) || tendered <= 0) return 0;
-        return Math.max(0, Math.round((tendered - totals.grandTotal) * 100) / 100);
-    }, [cashTendered, totals.grandTotal]);
+        const targetDue = totals.netPayable != null ? totals.netPayable : totals.grandTotal;
+        return Math.max(0, Math.round((tendered - targetDue) * 100) / 100);
+    }, [cashTendered, totals.netPayable, totals.grandTotal]);
+
+    // ── Dynamic UPI QR Code fetch handler ──────────────────────────────────
+    const activePayableAmount = totals.netPayable != null ? totals.netPayable : totals.grandTotal;
+
+    const fetchUpiQr = useCallback(async () => {
+        if (activePayableAmount <= 0) {
+            setQrData(null);
+            return;
+        }
+        setQrLoading(true);
+        setQrError('');
+        try {
+            const data = await getQrPayload(1, {
+                amount: activePayableAmount,
+                mode: 'json'
+            });
+            setQrData(data);
+        } catch (err) {
+            console.warn('[Billing] Error fetching UPI QR:', err);
+            setQrError(err?.message || 'Failed to generate QR code');
+        } finally {
+            setQrLoading(false);
+        }
+    }, [activePayableAmount]);
+
+    useEffect(() => {
+        if (paymentMode === 'UPI' && activePayableAmount > 0) {
+            fetchUpiQr();
+        }
+    }, [paymentMode, activePayableAmount, fetchUpiQr]);
+
+    // Fetch active Payment Gateways / EDC Terminals (GET /api/v1/payments/payment-gateways)
+    useEffect(() => {
+        let mounted = true;
+        const loadPaymentGateways = async () => {
+            try {
+                const list = await getPaymentGateways();
+                if (mounted && Array.isArray(list) && list.length > 0) {
+                    setAvailableGateways(list);
+                    const active = list.find(g => g.status === 'ACTIVE') || list[0];
+                    if (active) setSelectedGatewayId(active.id);
+                }
+            } catch (err) {
+                console.warn('[Billing] Note loading payment gateways:', err?.message || err);
+            }
+        };
+        loadPaymentGateways();
+        return () => { mounted = false; };
+    }, []);
 
     // Numeric keypad press handler
     const handleNumpadPress = (val) => {
@@ -895,6 +1132,9 @@ const Billing = () => {
 
         const custId = cust.id || cust.backendId;
         if (custId) {
+            try {
+                await setCartCustomer({ customer_id: custId });
+            } catch (_) { }
             setLoyaltyLoading(true);
             try {
                 const loyRes = await getCustomerLoyalty(custId);
@@ -933,9 +1173,7 @@ const Billing = () => {
             const res = await validateCreditNote(creditNoteInput.trim(), totals.grandTotal);
             if (res && res.valid) {
                 setCreditNoteData(res);
-                const discountVal = Number(res.applicable_amount || res.amount || 0);
-                setBillDiscount(discountVal);
-                setDiscountType('flat');
+                setCreditNoteError('');
             } else {
                 setCreditNoteError(res?.message || 'Invalid or expired credit note');
             }
@@ -952,9 +1190,19 @@ const Billing = () => {
         setApiError('');
 
         const finalGrandTotal = totals.grandTotal;
-        const tenderVal = paymentMode === 'Cash' && cashTendered ? Number(cashTendered) : finalGrandTotal;
-        const changeVal = paymentMode === 'Cash' ? Math.max(0, tenderVal - finalGrandTotal) : 0;
-        const txnRef = paymentMode !== 'Cash' ? `POS-${paymentMode.toUpperCase()}-${Date.now().toString().slice(-6)}` : null;
+        const targetPayable = totals.netPayable != null ? totals.netPayable : finalGrandTotal;
+        const tenderVal = paymentMode === 'Cash' && cashTendered ? Number(cashTendered) : targetPayable;
+        const changeVal = paymentMode === 'Cash' ? Math.max(0, tenderVal - targetPayable) : 0;
+
+        const selectedGw = availableGateways.find(g => String(g.id) === String(selectedGatewayId));
+        const gwPrefix = selectedGw?.gateway_name ? `${selectedGw.gateway_name.toUpperCase().replace(/\s+/g, '-')}-` : '';
+
+        const cardRef = [cardLast4 ? `x${cardLast4}` : '', cardRrn ? `RRN:${cardRrn}` : ''].filter(Boolean).join('-');
+        const txnRef = paymentMode === 'Card'
+            ? (cardRef ? `POS-${gwPrefix}CARD-${cardRef}` : `POS-${gwPrefix}CARD-${Date.now().toString().slice(-6)}`)
+            : paymentMode === 'UPI'
+                ? `POS-UPI-${Date.now().toString().slice(-6)}`
+                : null;
 
         // Auto-register or link customer into CRM if 10-digit mobile number provided
         let activeCustomerId = selectedCustomer?.id || null;
@@ -975,7 +1223,6 @@ const Billing = () => {
             }
         }
 
-        const activeStoreId = getActiveStoreId();
         for (const cartItem of cart) {
             const catalogProd = products.find(p => Number(p.id) === Number(cartItem.id));
             if (catalogProd) {
@@ -993,25 +1240,72 @@ const Billing = () => {
             }
         }
 
+        // Prepare payment splits (including credit note tender if applied)
+        const paymentSplits = [];
+        const creditNoteDeduction = Number(totals.creditNoteApplied || 0);
+        if (creditNoteDeduction > 0 && creditNoteData) {
+            paymentSplits.push({
+                payment_mode: 'wallet',
+                amount: creditNoteDeduction,
+                transaction_reference: `CN-${creditNoteData.credit_note_number || creditNoteData.note_number || creditNoteInput.trim()}`,
+            });
+        }
+        if (targetPayable > 0 || paymentSplits.length === 0) {
+            paymentSplits.push({
+                payment_mode: (paymentMode || 'cash').toLowerCase(),
+                amount: Number(targetPayable),
+                amount_tendered: Number(tenderVal),
+                change_due: Number(changeVal),
+                transaction_reference: txnRef,
+            });
+        }
+
+        // Distribute any bill-level / coupon / loyalty discount across line items
+        // so backend order_total matches the discounted paymentSplits exactly
+        const extraBillDiscount = Math.round(((totals.discountAmount || 0) + (totals.loyaltyDiscount || 0)) * 100) / 100;
+        const cartLineBases = cart.map(item => Math.max(0, (Number(item.price) - Number(item.discountPerItem || 0)) * Number(item.qty)));
+        const totalLineBase = cartLineBases.reduce((s, v) => s + v, 0);
+        let remainingExtraDiscount = extraBillDiscount;
         // Prepare live backend InvoiceCreate payload
         const invoicePayload = {
             store_id: activeStoreId,
             customer_id: activeCustomerId,
             same_state: totals.sameState !== false,
-            items: cart.map(item => ({
-                product_id: Number(item.id),
-                quantity: Number(item.qty),
-                unit_price: Number(item.price),
-                discount: Number(item.discountPerItem || 0),
-            })),
-            payments: [{
-                payment_mode: (paymentMode || 'cash').toLowerCase(),
-                amount: Number(finalGrandTotal),
-                amount_tendered: Number(tenderVal),
-                change_due: Number(changeVal),
-                transaction_reference: txnRef,
-            }],
+            items: cart.map((item, idx) => {
+                const qty = Number(item.qty) || 1;
+                const itemBaseDisc = Number(item.discountPerItem || 0) * qty;
+                let extraShare = 0;
+                if (extraBillDiscount > 0 && totalLineBase > 0) {
+                    if (idx === cart.length - 1) {
+                        extraShare = remainingExtraDiscount;
+                    } else {
+                        extraShare = Math.round(((cartLineBases[idx] / totalLineBase) * extraBillDiscount) * 100) / 100;
+                        remainingExtraDiscount = Math.round((remainingExtraDiscount - extraShare) * 100) / 100;
+                    }
+                }
+                return {
+                    product_id: Number(item.id),
+                    quantity: qty,
+                    unit_price: Number(item.price),
+                    discount: Math.round((itemBaseDisc + extraShare) * 100) / 100,
+                };
+            }),
+            payments: paymentSplits,
         };
+
+        // Pre-validate stock availability via Swagger stock validator
+        try {
+            const stockCheck = await validateCartStock();
+            if (stockCheck && (stockCheck.has_insufficient_stock || stockCheck.valid === false)) {
+                const shortages = stockCheck.items?.filter(i => !i.in_stock || (i.available_stock != null && i.available_stock < i.quantity)) || [];
+                if (shortages.length > 0) {
+                    const desc = shortages.map(s => s.product_name || `Product #${s.product_id}`).join(', ');
+                    setApiError(`Insufficient stock in Store for: ${desc}. Please adjust quantities.`);
+                    setSaleLoading(false);
+                    return;
+                }
+            }
+        } catch (_) { }
 
         let serverRes = null;
         try {
@@ -1019,25 +1313,26 @@ const Billing = () => {
             clearInventoryCache();
             loadProducts();
         } catch (err) {
-            const isRealNetworkDrop = !err?.response && (
-                (typeof navigator !== 'undefined' && !navigator.onLine) ||
-                err?.message?.includes('Network Error') ||
-                err?.message?.includes('Failed to fetch') ||
-                err?.code === 'ERR_NETWORK'
-            );
-            if (!isRealNetworkDrop) {
-                setApiError(err?.message || 'Failed to complete sale. Please verify stock availability.');
-                setSaleLoading(false);
-                return;
+            console.error('[Billing] Live createInvoice API error:', err);
+            let errDetail = err?.response?.data?.detail
+                || (typeof err?.response?.data === 'string' ? err.response.data : null)
+                || err?.message
+                || 'Invoice creation failed on server. Please check order details and try again.';
+
+            // Format friendly store messages for stock/inventory constraints
+            if (typeof errDetail === 'string') {
+                const invMatch = errDetail.match(/inventory record for product with ID (\d+) in store with ID (\d+) not found/i);
+                if (invMatch) {
+                    const prodName = cart.find(i => String(i.id) === String(invMatch[1]))?.name || `Product #${invMatch[1]}`;
+                    errDetail = `"${prodName}" is not stocked in Store #${invMatch[2]} yet. Please add stock in Inventory → Stock In before billing.`;
+                } else if (/insufficient stock/i.test(errDetail)) {
+                    errDetail = 'Insufficient stock available in this store to fulfill the order.';
+                }
             }
-            console.warn('[Billing] Live createInvoice API offline, using resilient fallback:', err?.message || err);
-            serverRes = {
-                id: Date.now(),
-                invoice_number: invoiceNo,
-                total_amount: finalGrandTotal,
-                created_at: new Date().toISOString(),
-                status: 'paid',
-            };
+
+            setApiError(errDetail);
+            setSaleLoading(false);
+            return;
         }
 
         const resolvedInvoiceId = serverRes?.invoice_number || (serverRes?.id ? `INV-${serverRes.id}` : invoiceNo);
@@ -1061,18 +1356,25 @@ const Billing = () => {
             total: finalGrandTotal,
             rate: totals.gstRate,
             gst: totals.totalGST,
-            items: cart.map((item, idx) => ({
-                itemNo: idx + 1,
-                id: item.id,
-                name: item.name,
-                qty: item.qty,
-                price: item.price,
-                discount: item.discountPerItem || 0,
-                taxable: (item.price - (item.discountPerItem || 0)) * item.qty,
-                rate: totals.gstRate,
-                hsn: item.hsn || '',
-                barcode: item.barcode || '',
-            })),
+            items: cart.map((item, idx) => {
+                const itemRate = (billGstRate !== null && billGstRate !== undefined && billGstRate !== 'auto')
+                    ? Number(billGstRate)
+                    : Number(item.gstRate ?? (item.tax_rate ?? (item.gst_rate ?? 18)));
+                const lineTaxable = (item.price - (item.discountPerItem || 0)) * item.qty;
+                return {
+                    itemNo: idx + 1,
+                    id: item.id,
+                    name: item.name,
+                    qty: item.qty,
+                    price: item.price,
+                    discount: item.discountPerItem || 0,
+                    taxable: lineTaxable,
+                    rate: itemRate,
+                    gst: Math.round(((lineTaxable * itemRate) / 100) * 100) / 100,
+                    hsn: item.hsn || '',
+                    barcode: item.barcode || '',
+                };
+            }),
         };
 
         try {
@@ -1095,12 +1397,61 @@ const Billing = () => {
                 amount: finalGrandTotal,
                 status: 'completed',
                 transaction_id: txnRef || `POS-CASH-${Date.now().toString().slice(-6)}`,
-                gateway_name: paymentMode === 'Card' ? 'Pine Labs EDC #01' : paymentMode === 'UPI' ? 'PhonePe Counter QR' : 'Counter Drawer 1',
+                gateway_name: paymentMode === 'Card'
+                    ? (cardRrn ? `EDC Slip RRN #${cardRrn}` : 'Pine Labs / Card EDC')
+                    : paymentMode === 'UPI'
+                        ? (qrData?.upi_id ? `Dynamic UPI QR (${qrData.upi_id})` : 'PhonePe Counter QR')
+                        : 'Counter Drawer 1',
                 created_at: new Date().toISOString(),
             });
             localStorage.setItem('retail_pos_payments', JSON.stringify(paymentsList));
         } catch (e) {
             console.error('Error saving invoice/payment to localStorage:', e);
+        }
+
+        // ── Live Backend Payments Module Sync (/api/v1/payments & /payment-splits) ──
+        // Note: POST /api/v1/invoices already records all tenders in paymentSplits atomically.
+        // Only post to /payments if invoice did not record payments (e.g. unpaid/zero-split checkout),
+        // preventing duplicate-payment 400 Bad Request errors.
+        const resolvedOrderId = serverRes?.order_id || serverRes?.id || 1;
+        const invoiceAlreadyRecordedPayments =
+            (Array.isArray(serverRes?.payments) && serverRes.payments.length > 0) ||
+            (Boolean(serverRes?.id) && paymentSplits.length > 0);
+        try {
+            if (paymentSplits.length > 1) {
+                // Record multi-tender splits in backend split ledger
+                for (const split of paymentSplits) {
+                    await createPaymentSplit({
+                        transaction_id: resolvedOrderId,
+                        payment_method: split.payment_mode,
+                        amount: split.amount,
+                    });
+                }
+            }
+            if (!invoiceAlreadyRecordedPayments) {
+                await createPayment({
+                    order_id: resolvedOrderId,
+                    payment_method: (paymentMode || 'cash').toLowerCase(),
+                    amount: Math.max(1, Number(targetPayable > 0 ? targetPayable : finalGrandTotal)),
+                    transaction_id: txnRef || undefined,
+                });
+            }
+        } catch (paySyncErr) {
+            console.warn('[Billing] Note during live payment sync to payments module:', paySyncErr?.message || paySyncErr);
+        }
+
+        // ── Credit Note Redemption on Backend ──
+        if (creditNoteDeduction > 0 && creditNoteData) {
+            try {
+                await redeemCreditNote({
+                    credit_note_no: String(creditNoteData.credit_note_number || creditNoteData.note_number || creditNoteInput.trim()),
+                    amount_to_redeem: creditNoteDeduction,
+                    invoice_id: serverRes?.id || null,
+                    notes: `Redeemed at POS for Invoice #${resolvedInvoiceId}`
+                });
+            } catch (cnErr) {
+                console.warn('[Billing] Credit note redemption warning:', cnErr?.message || cnErr);
+            }
         }
 
         // ── Loyalty Earn & Redeem Execution + WhatsApp Alert ──
@@ -1133,15 +1484,16 @@ const Billing = () => {
             }
 
             // 3. Send WhatsApp receipt alert
-            const cleanPhone = (customer.phone || selectedCustomer?.phone || '').replace(/\D/g, '');
-            if (cleanPhone.length === 10) {
+            const cleanCustPhone = (customer.phone || selectedCustomer?.phone || '').replace(/\D/g, '');
+            if (cleanCustPhone.length === 10) {
                 try {
+                    const storeDisplayName = effectiveBranding?.store_name || effectiveBranding?.company_name || 'RetailOS';
                     const remainingBalance = Math.max(0, customerLoyaltyPoints - (loyaltyRedeemApplied ? loyaltyPointsRedeemed : 0) + earnedPts);
                     await sendCustomerWhatsapp({
                         customer_id: activeCustomerId,
                         channel: 'whatsapp',
                         communication_type: 'WHATSAPP',
-                        message: `Dear ${customer.name || 'Shopper'}, your tax invoice #${resolvedInvoiceId} of ₹${finalGrandTotal.toLocaleString('en-IN')} has been successfully generated at Shekru Retail. You earned ${earnedPts} loyalty points on this order! Your total loyalty balance is ${remainingBalance} pts (Worth ₹${(remainingBalance * 0.10).toFixed(2)} store credit). Thank you for shopping with us! 🙏`
+                        message: `Dear ${customer.name || 'Shopper'}, your tax invoice #${resolvedInvoiceId} of ₹${finalGrandTotal.toLocaleString('en-IN')} has been successfully generated at ${storeDisplayName}. You earned ${earnedPts} loyalty points on this order! Your total loyalty balance is ${remainingBalance} pts (Worth ₹${(remainingBalance * 0.10).toFixed(2)} store credit). Thank you for shopping with us! 🙏`
                     });
                 } catch (wErr) {
                     console.warn('[Billing] WhatsApp receipt error:', wErr?.message || wErr);
@@ -1151,6 +1503,9 @@ const Billing = () => {
 
         setSaleLoading(false);
         setShowPreview(true);
+        // Refresh backend inventory quantities after completing checkout
+        clearInventoryCache();
+        loadProducts();
     };
 
     const handleDownloadReceiptPdf = async () => {
@@ -1166,10 +1521,14 @@ const Billing = () => {
         }
     };
 
-    const handleReset = () => {
-        cart.forEach(item => {
-            removeCartItem(item.id).catch(() => { });
-        });
+    const handleReset = async () => {
+        setApiError('');
+        try {
+            await clearCart();
+        } catch (_) { }
+        try {
+            await removeCartCustomer();
+        } catch (_) { }
         setCart([]);
         setServerCart(null);
         setOfflineMode(false);
@@ -1179,6 +1538,10 @@ const Billing = () => {
         setLoyaltyRedeemApplied(false);
         setLoyaltyPointsRedeemed(0);
         setCashTendered('');
+        setQrData(null);
+        setCardLast4('');
+        setCardRrn('');
+        setShowQrModal(false);
         setBillDiscount(0);
         setCouponCode('');
         setCreditNoteInput('');
@@ -1284,46 +1647,11 @@ const Billing = () => {
 
     const totalUnits = cart.reduce((s, i) => s + i.qty, 0);
 
-    // ── Apply discount via API with resilient local fallback ──────────────
+    // ── Apply discount via API ───────────────────────────────────────────
     const handleApplyDiscount = useCallback(async () => {
         const trimmedCoupon = couponCode.trim().toUpperCase();
-        let discVal = Number(billDiscount);
-        let discType = discountType;
-
-        // Support demo discount coupons
-        if (trimmedCoupon) {
-            if (trimmedCoupon === 'SAVE10') {
-                discVal = 10;
-                discType = 'percentage';
-                setDiscountType('percentage');
-                setBillDiscount(10);
-            } else if (trimmedCoupon === 'SAVE20') {
-                discVal = 20;
-                discType = 'percentage';
-                setDiscountType('percentage');
-                setBillDiscount(20);
-            } else if (trimmedCoupon === 'FLAT50') {
-                discVal = 50;
-                discType = 'fixed';
-                setDiscountType('fixed');
-                setBillDiscount(50);
-            } else if (trimmedCoupon === 'FLAT100') {
-                discVal = 100;
-                discType = 'fixed';
-                setDiscountType('fixed');
-                setBillDiscount(100);
-            } else if (trimmedCoupon === 'WELCOME15') {
-                discVal = 15;
-                discType = 'percentage';
-                setDiscountType('percentage');
-                setBillDiscount(15);
-            } else if (discVal <= 0) {
-                discVal = 10;
-                discType = 'percentage';
-                setDiscountType('percentage');
-                setBillDiscount(10);
-            }
-        }
+        const discVal = Number(billDiscount);
+        const discType = discountType;
 
         if (discVal <= 0 && !trimmedCoupon) {
             setApiError('Enter a discount value or coupon code to apply.');
@@ -1334,8 +1662,8 @@ const Billing = () => {
         setApiError('');
         try {
             const payload = {
-                discount_type: discType,   // 'percentage' | 'fixed'
-                value: Number(discVal),
+                discount_type: activePromoTab === 'coupon' ? 'coupon' : (discType === 'percentage' ? 'percentage' : 'fixed'),
+                value: Number(discVal) || 0,
                 coupon_code: trimmedCoupon || null,
             };
             const response = await applyDiscount(payload);
@@ -1347,13 +1675,18 @@ const Billing = () => {
             }
             setDiscountApplied(true);
         } catch (err) {
-            console.warn('[Billing] applyDiscount API error, falling back to local calculation:', err?.message || err);
-            // Cashier is never blocked — apply discount locally
-            setDiscountApplied(true);
+            console.error('[Billing] applyDiscount API error:', err);
+            const errMsg = err?.response?.data?.detail
+                || (typeof err?.response?.data === 'string' ? err.response.data : null)
+                || err?.message
+                || 'Failed to apply coupon or discount';
+            setApiError(errMsg);
+            setDiscountApplied(false);
+            setTimeout(() => setApiError(''), 4000);
         } finally {
             setDiscountLoading(false);
         }
-    }, [billDiscount, couponCode, discountType, syncCartWithServer]);
+    }, [activePromoTab, billDiscount, couponCode, discountType, syncCartWithServer]);
 
     const handleClearDiscount = useCallback(() => {
         setBillDiscount(0);
@@ -1408,37 +1741,134 @@ const Billing = () => {
 
                 {/* Top bar */}
                 <div className="pos-left-header">
-                    <div>
-                        <h2 className="pos-terminal-title" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <BsLightningChargeFill size={18} color="#6366f1" />
-                                POS Billing
-                            </span>
-                            <span style={{
-                                fontSize: 11,
-                                fontWeight: 800,
-                                fontFamily: 'monospace',
-                                color: '#4338ca',
-                                background: '#eef2ff',
-                                border: '1px solid #c7d2fe',
-                                padding: '2px 8px',
-                                borderRadius: 6,
-                                letterSpacing: '0.04em',
-                            }}>
-                                Bill #{invoiceNo}
-                            </span>
-                        </h2>
-                        <div className="pos-terminal-status">
-                            <span className="pos-status-dot" />
-                            Active Terminal • Ready for Scanning & Billing
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                        <div
+                            style={{
+                                width: 40,
+                                height: 40,
+                                borderRadius: 12,
+                                background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                color: '#ffffff',
+                                fontSize: 20,
+                                boxShadow: '0 4px 10px rgba(79, 70, 229, 0.25)',
+                                flexShrink: 0,
+                            }}
+                        >
+                            <BsReceiptCutoff />
+                        </div>
+                        <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                                <h1
+                                    style={{
+                                        fontSize: 22,
+                                        fontWeight: 800,
+                                        color: '#0f172a',
+                                        margin: 0,
+                                        letterSpacing: '-0.02em',
+                                        lineHeight: 1.25,
+                                    }}
+                                >
+                                    POS Billing
+                                </h1>
+                            </div>
+                            <div
+                                style={{
+                                    fontSize: 13,
+                                    color: '#64748b',
+                                    margin: '3px 0 0',
+                                    fontWeight: 500,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                }}
+                            >
+                                <span className="pos-status-dot" style={{ display: 'inline-block' }} />
+                                Active Terminal • {productsLoading ? 'Loading Catalog…' : `${products.length} Products Available`}
+                            </div>
                         </div>
                     </div>
-                    <div className="pos-search-row" style={{ alignItems: 'center' }}>
+                    <div className="pos-search-row" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                        <select
+                            id="pos-category-dropdown"
+                            aria-label="Filter products by category"
+                            value={selectedCategory}
+                            onChange={(e) => setSelectedCategory(e.target.value)}
+                            style={{
+                                height: 40,
+                                minWidth: 165,
+                                padding: '0 12px',
+                                borderRadius: 10,
+                                border: '1.5px solid #cbd5e1',
+                                background: '#ffffff',
+                                color: '#0f172a',
+                                fontSize: 13,
+                                fontWeight: 600,
+                                fontFamily: 'inherit',
+                                cursor: 'pointer',
+                                outline: 'none',
+                                flexShrink: 0,
+                                boxSizing: 'border-box',
+                            }}
+                        >
+                            {dynamicCategories.map(cat => (
+                                <option key={cat.id} value={cat.id}>
+                                    {cat.name}
+                                </option>
+                            ))}
+                        </select>
+                        <button
+                            type="button"
+                            onClick={() => setShowHeldModal(true)}
+                            style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                height: 40,
+                                padding: '0 14px',
+                                background: heldCarts.length > 0 ? '#fffbeb' : '#fff',
+                                border: `1px solid ${heldCarts.length > 0 ? '#f59e0b' : '#cbd5e1'}`,
+                                color: heldCarts.length > 0 ? '#b45309' : '#334155',
+                                borderRadius: 10,
+                                fontSize: 13,
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
+                                whiteSpace: 'nowrap',
+                                boxSizing: 'border-box',
+                            }}
+                            title="View and recall parked bills"
+                        >
+                            <BsClockHistory size={14} color={heldCarts.length > 0 ? '#f59e0b' : '#64748b'} />
+                            <span>Held Bills</span>
+                            {heldCarts.length > 0 && (
+                                <span style={{
+                                    background: '#f59e0b',
+                                    color: '#fff',
+                                    borderRadius: 10,
+                                    fontSize: 10,
+                                    padding: '1px 6px',
+                                    fontWeight: 800
+                                }}>
+                                    {heldCarts.length}
+                                </span>
+                            )}
+                        </button>
                         {!isOrderPanelOpen && (
                             <button
                                 type="button"
                                 className="pos-open-order-btn"
                                 onClick={() => setIsOrderPanelOpen(true)}
+                                style={{
+                                    height: 40,
+                                    padding: '0 16px',
+                                    borderRadius: 10,
+                                    fontSize: 13,
+                                    fontWeight: 700,
+                                    boxSizing: 'border-box',
+                                }}
                                 title="Open Current Order Panel"
                             >
                                 <BsReceiptCutoff size={15} />
@@ -1455,7 +1885,7 @@ const Billing = () => {
                             <input
                                 type="text"
                                 className="pos-search-input"
-                                placeholder="Search products by name or barcode…"
+                                placeholder="Search products by name"
                                 value={searchQuery}
                                 onChange={e => setSearchQuery(e.target.value)}
                             />
@@ -1476,7 +1906,7 @@ const Billing = () => {
                                 ref={scanInputRef}
                                 type="text"
                                 className="pos-search-input"
-                                placeholder="Scan barcode (e.g. 1001)…"
+                                placeholder="Scan barcode"
                                 value={scannerValue}
                                 onChange={handleScanner}
                                 onKeyDown={e => e.key === 'Enter' && handleScanSubmit()}
@@ -1522,19 +1952,6 @@ const Billing = () => {
                     )}
                 </div>
 
-                {/* Category pills */}
-                <div className="pos-category-bar">
-                    {dynamicCategories.map(cat => (
-                        <button
-                            key={cat}
-                            onClick={() => setSelectedCategory(cat)}
-                            className={`pos-cat-pill${selectedCategory.toLowerCase() === cat.toLowerCase() ? ' pos-cat-pill--active' : ''}`}
-                        >
-                            {cat}
-                        </button>
-                    ))}
-                </div>
-
                 {/* Product grid */}
                 <div className="pos-product-grid custom-scrollbar">
                     {productsLoading ? (
@@ -1563,91 +1980,46 @@ const Billing = () => {
                         <div className="pos-empty-state" style={{ gridColumn: '1 / -1', padding: '50px 20px', textAlign: 'center' }}>
                             <BsBoxSeam size={40} color="#9ca3af" />
                             <p style={{ marginTop: 12, fontWeight: 600, color: '#4b5563', fontSize: 14 }}>
-                                {searchQuery || selectedCategory !== 'All' ? 'No matching products found' : 'No products found in backend catalog'}
+                                {searchQuery || selectedCategory !== 'all' ? 'No matching products found' : 'No products found in backend catalog'}
                             </p>
                             <span style={{ fontSize: 12, color: '#9ca3af' }}>
-                                {searchQuery || selectedCategory !== 'All' ? 'Try adjusting your search or category filter' : 'Add products via Product Master to see them here'}
+                                {searchQuery || selectedCategory !== 'all' ? 'Try adjusting your search or category filter' : 'Add products via Product Master to see them here'}
                             </span>
                         </div>
                     ) : (
                         filteredProducts.map(product => {
                             const inCart = cart.find(i => i.id === product.id);
-                            const isOutOfStock = isProductOutOfStock(product);
+                            const currentQty = inCart?.qty || 0;
+                            const availableStock = product.stock != null ? Number(product.stock) : MAX_QTY;
+                            const isOutOfStock = isProductOutOfStock(product) || availableStock <= 0;
+                            const maxAllowedQty = Math.min(availableStock, MAX_QTY);
+                            const isAtMaxLimit = isOutOfStock || currentQty >= maxAllowedQty;
                             return (
                                 <div
                                     key={product.id}
-                                    className={`pos-product-card${inCart ? ' pos-product-card--in-cart' : ''}${isOutOfStock ? ' pos-product-card--out-of-stock' : ''}`}
+                                    className={`pos-product-card${inCart ? ' pos-product-card--in-cart' : ''}`}
                                     style={{
                                         position: 'relative',
                                         display: 'flex',
                                         flexDirection: 'column',
-                                        height: '100%',
-                                        minHeight: 295,
                                         background: inCart ? '#fafafe' : '#ffffff',
                                         border: inCart ? '1.5px solid #818cf8' : '1.5px solid #e2e8f0',
-                                        borderRadius: 14,
-                                        padding: '12px',
                                         cursor: isOutOfStock ? 'not-allowed' : 'pointer',
                                         transition: 'all 0.2s ease',
-                                        ...(isOutOfStock ? {
-                                            opacity: 0.72,
-                                            borderColor: '#fca5a5',
-                                            background: '#fffaf9',
-                                        } : {}),
                                     }}
                                     onClick={() => {
-                                        if (isOutOfStock) {
-                                            showStockWarning(product.name);
+                                        if (isAtMaxLimit) {
+                                            showStockWarning(product.name, isOutOfStock ? 0 : availableStock);
                                         } else {
                                             addToCart(product);
                                         }
                                     }}
                                 >
-                                    {isOutOfStock ? (
-                                        <div style={{
-                                            position: 'absolute',
-                                            top: 8,
-                                            left: 8,
-                                            background: '#ef4444',
-                                            color: '#ffffff',
-                                            fontSize: 10,
-                                            fontWeight: 800,
-                                            padding: '3px 8px',
-                                            borderRadius: 6,
-                                            textTransform: 'uppercase',
-                                            letterSpacing: '0.04em',
-                                            boxShadow: '0 2px 6px rgba(239, 68, 68, 0.35)',
-                                            zIndex: 3,
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 4,
-                                        }}>
-                                            <BsExclamationTriangle size={10} /> Out of Stock
-                                        </div>
-                                    ) : inCart ? (
-                                        <div className="pos-product-qty-badge" style={{
-                                            position: 'absolute',
-                                            top: 8,
-                                            right: 8,
-                                            background: '#4f46e5',
-                                            color: '#fff',
-                                            fontSize: 11,
-                                            fontWeight: 800,
-                                            width: 22,
-                                            height: 22,
-                                            borderRadius: '50%',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            boxShadow: '0 2px 6px rgba(79, 70, 229, 0.4)',
-                                            zIndex: 3,
-                                        }}>{inCart.qty}</div>
-                                    ) : null}
                                     <div
                                         className="pos-product-image"
                                         style={{
                                             width: '100%',
-                                            height: 96,
+                                            height: 86,
                                             borderRadius: 10,
                                             overflow: 'hidden',
                                             background: '#f8fafc',
@@ -1655,7 +2027,7 @@ const Billing = () => {
                                             display: 'flex',
                                             alignItems: 'center',
                                             justifyContent: 'center',
-                                            marginBottom: 8,
+                                            marginBottom: 6,
                                             flexShrink: 0,
                                         }}
                                     >
@@ -1671,11 +2043,11 @@ const Billing = () => {
                                             }}
                                         />
                                     </div>
-                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 2, flexShrink: 0 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 1, flexShrink: 0 }}>
                                         <span
                                             className="pos-product-cat"
                                             style={{
-                                                fontSize: 9.5,
+                                                fontSize: 10,
                                                 fontWeight: 800,
                                                 color: '#6366f1',
                                                 textTransform: 'uppercase',
@@ -1706,13 +2078,13 @@ const Billing = () => {
                                         className="pos-product-name"
                                         title={product.name}
                                         style={{
-                                            fontSize: 13,
+                                            fontSize: 13.5,
                                             fontWeight: 700,
                                             color: '#0f172a',
                                             lineHeight: 1.35,
-                                            height: 35,
-                                            minHeight: 35,
-                                            margin: '2px 0 4px',
+                                            minHeight: 18,
+                                            margin: '4px 0 4px',
+                                            flexShrink: 0,
                                             display: '-webkit-box',
                                             WebkitLineClamp: 2,
                                             WebkitBoxOrient: 'vertical',
@@ -1723,111 +2095,79 @@ const Billing = () => {
                                     >
                                         {product.name}
                                     </h3>
-                                    {/* Display Item ID and Barcode on product card */}
-                                    <div style={{
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: 4,
-                                        fontSize: 9.5,
-                                        fontFamily: 'monospace',
-                                        fontWeight: 700,
-                                        color: '#4f46e5',
-                                        background: '#eef2ff',
-                                        padding: '2px 6px',
-                                        borderRadius: 4,
-                                        width: 'fit-content',
-                                        marginBottom: 4,
-                                        whiteSpace: 'nowrap',
-                                        overflow: 'hidden',
-                                        textOverflow: 'ellipsis',
-                                        maxWidth: '100%',
-                                    }}>
-                                        <span>Item #{product.id}</span>
-                                        <span>•</span>
-                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                                            <BsUpcScan size={9} /> {product.barcode}
-                                        </span>
-                                    </div>
-                                    {/* Stock status badge on product card */}
-                                    <div
-                                        className={`pos-product-stock-badge ${product.isInStock !== false && (product.stock > 0 || product.isInStock) ? 'in-stock' : 'out-of-stock'}`}
-                                        style={{
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: 4,
-                                            fontSize: 9.5,
-                                            fontWeight: 700,
-                                            color: (product.isInStock !== false && (product.stock > 0 || product.isInStock)) ? '#059669' : '#dc2626',
-                                            background: (product.isInStock !== false && (product.stock > 0 || product.isInStock)) ? '#ecfdf5' : '#fef2f2',
-                                            border: `1px solid ${(product.isInStock !== false && (product.stock > 0 || product.isInStock)) ? '#a7f3d0' : '#fecaca'}`,
-                                            padding: '2px 6px',
-                                            borderRadius: 4,
-                                            width: 'fit-content',
-                                            marginBottom: 6,
-                                        }}
-                                    >
-                                        <span style={{
-                                            width: 5,
-                                            height: 5,
-                                            borderRadius: '50%',
-                                            background: (product.isInStock !== false && (product.stock > 0 || product.isInStock)) ? '#10b981' : '#ef4444',
-                                            display: 'inline-block',
-                                        }} />
-                                        <span>
-                                            {(product.isInStock !== false && (product.stock > 0 || product.isInStock))
-                                                ? `In Stock (${product.stock ?? 50})`
-                                                : 'Out of Stock'}
-                                        </span>
-                                    </div>
-                                    <div className="pos-product-footer" style={{ marginTop: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 6, borderTop: '1px solid #f1f5f9' }}>
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                                            {product.discount > 0 ? (
-                                                <>
-                                                    <span style={{ fontSize: 9.5, color: '#9ca3af', textDecoration: 'line-through' }}>
-                                                        ₹{product.price.toLocaleString()}
-                                                    </span>
-                                                    <span className="pos-product-price" style={{ color: '#10b981', fontSize: 14, fontWeight: 800 }}>
-                                                        ₹{(product.price - product.discount).toLocaleString()}
-                                                    </span>
-                                                </>
-                                            ) : (
-                                                <span className="pos-product-price" style={{ fontSize: 14, fontWeight: 800, color: '#0f172a' }}>₹{product.price.toLocaleString()}</span>
-                                            )}
-                                            <span style={{ fontSize: 9, color: isOutOfStock ? '#ef4444' : '#9ca3af', fontWeight: isOutOfStock ? 700 : 500 }}>
-                                                {isOutOfStock ? 'Out of Stock' : `GST ${product.gstRate}% excl.`}
+                                    <div className="pos-product-price-row">
+                                        {product.discount > 0 ? (
+                                            <>
+                                                <span className="pos-product-price" style={{ color: '#10b981', fontSize: 14.5, fontWeight: 800, whiteSpace: 'nowrap' }}>
+                                                    ₹{(product.price - product.discount).toLocaleString()}
+                                                </span>
+                                                <span style={{ fontSize: 10.5, color: '#9ca3af', textDecoration: 'line-through', whiteSpace: 'nowrap' }}>
+                                                    ₹{product.price.toLocaleString()}
+                                                </span>
+                                            </>
+                                        ) : (
+                                            <span className="pos-product-price" style={{ fontSize: 14.5, fontWeight: 800, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                                                ₹{product.price.toLocaleString()}
                                             </span>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            className="pos-product-add-btn"
-                                            disabled={isOutOfStock}
-                                            title={isOutOfStock ? `${product.name} is Out of Stock` : `Add ${product.name} to cart`}
-                                            style={{
-                                                border: 'none',
-                                                outline: 'none',
-                                                cursor: isOutOfStock ? 'not-allowed' : 'pointer',
-                                                background: isOutOfStock ? '#fee2e2' : undefined,
-                                                color: isOutOfStock ? '#ef4444' : undefined,
-                                                ...(isOutOfStock ? { opacity: 0.5 } : {}),
-                                                ...(addingItemId === product.id ? { opacity: 0.6 } : {})
-                                            }}
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                if (isOutOfStock) {
-                                                    showStockWarning(product.name);
-                                                } else {
-                                                    addToCart(product);
-                                                }
-                                            }}
+                                        )}
+                                    </div>
+                                    <div className="pos-product-actions-row">
+                                        <div
+                                            className="pos-card-qty-ctrl"
+                                            onClick={(e) => e.stopPropagation()}
                                         >
-                                            {isOutOfStock ? (
-                                                <span style={{ fontSize: 9, fontWeight: 700, padding: '0 2px' }}>OOS</span>
-                                            ) : addingItemId === product.id ? (
-                                                <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: 0 }}>…</span>
-                                            ) : (
-                                                <BsPlus size={18} />
-                                            )}
-                                        </button>
+                                            <button
+                                                type="button"
+                                                className="pos-card-qty-btn pos-card-qty-btn--minus"
+                                                aria-label={`Decrease ${product.name} quantity`}
+                                                disabled={currentQty <= 0}
+                                                title={currentQty <= 0 ? 'Quantity is 0' : (currentQty === 1 ? 'Remove from current order' : 'Decrease quantity')}
+                                                style={{
+                                                    cursor: currentQty <= 0 ? 'not-allowed' : 'pointer',
+                                                    opacity: currentQty <= 0 ? 0.65 : 1,
+                                                }}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    if (currentQty > 0) {
+                                                        updateQty(product.id, -1);
+                                                    }
+                                                }}
+                                            >
+                                                <BsDash size={13} />
+                                            </button>
+                                            <span className="pos-qty-val">
+                                                {currentQty}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                className="pos-card-qty-btn pos-card-qty-btn--plus"
+                                                aria-label={`Increase ${product.name} quantity`}
+                                                disabled={isAtMaxLimit || addingItemId === product.id}
+                                                title={
+                                                    isOutOfStock
+                                                        ? `${product.name} is unavailable`
+                                                        : currentQty >= maxAllowedQty
+                                                            ? `Max stock limit (${maxAllowedQty}) reached`
+                                                            : `Increase ${product.name} quantity`
+                                                }
+                                                style={{
+                                                    cursor: isAtMaxLimit ? 'not-allowed' : 'pointer',
+                                                    opacity: isAtMaxLimit ? 0.45 : (addingItemId === product.id ? 0.7 : 1),
+                                                }}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    if (isAtMaxLimit) {
+                                                        showStockWarning(product.name, isOutOfStock ? 0 : availableStock);
+                                                    } else if (inCart) {
+                                                        updateQty(product.id, 1);
+                                                    } else {
+                                                        addToCart(product);
+                                                    }
+                                                }}
+                                            >
+                                                <BsPlus size={15} />
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
                             );
@@ -1847,24 +2187,23 @@ const Billing = () => {
                                     <BsReceiptCutoff size={16} color="#6366f1" />
                                     <h3 className="pos-right-title">Current Order</h3>
                                 </div>
-                                <span style={{
-                                    background: '#eef2ff',
-                                    color: '#4338ca',
-                                    padding: '2px 8px',
-                                    borderRadius: 6,
-                                    fontSize: 11,
-                                    fontWeight: 800,
-                                    fontFamily: 'monospace',
-                                    border: '1px solid #c7d2fe',
-                                    letterSpacing: '0.03em',
-                                }}>
-                                    Bill #{invoiceNo}
-                                </span>
+                                {completedInvoice && (
+                                    <span style={{
+                                        background: '#eef2ff',
+                                        color: '#4338ca',
+                                        padding: '2px 8px',
+                                        borderRadius: 6,
+                                        fontSize: 11,
+                                        fontWeight: 800,
+                                        fontFamily: 'monospace',
+                                        border: '1px solid #c7d2fe',
+                                        letterSpacing: '0.03em',
+                                    }}>
+                                        Bill #{invoiceNo}
+                                    </span>
+                                )}
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <span className="pos-units-badge">
-                                    {cart.length} {cart.length === 1 ? 'item' : 'items'} • {totalUnits} {totalUnits === 1 ? 'unit' : 'units'}
-                                </span>
                                 <button
                                     type="button"
                                     className="pos-order-panel-close-btn"
@@ -2055,28 +2394,30 @@ const Billing = () => {
                             <span style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                                 Cart Items ({cart.length})
                             </span>
-                            {cart.length > 0 && (
-                                <button
-                                    type="button"
-                                    onClick={handleReset}
-                                    style={{
-                                        background: 'none',
-                                        border: 'none',
-                                        fontSize: 11,
-                                        color: '#ef4444',
-                                        fontWeight: 600,
-                                        cursor: 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 4,
-                                        padding: '2px 6px',
-                                        borderRadius: 4
-                                    }}
-                                    title="Clear all items in cart"
-                                >
-                                    <BsTrash size={11} /> Clear Cart
-                                </button>
-                            )}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                {cart.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={handleHoldBill}
+                                        style={{
+                                            background: '#fef3c7',
+                                            border: '1px solid #fde68a',
+                                            fontSize: 11,
+                                            color: '#92400e',
+                                            fontWeight: 700,
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 4,
+                                            padding: '3px 8px',
+                                            borderRadius: 5
+                                        }}
+                                        title="Park / Hold this bill to attend next customer"
+                                    >
+                                        <BsPauseCircleFill size={11} color="#b45309" /> Hold Bill
+                                    </button>
+                                )}
+                            </div>
                         </div>
 
                         {/* Cart items list */}
@@ -2168,20 +2509,18 @@ const Billing = () => {
                                                         )}
                                                     </h4>
                                                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3, flexWrap: 'wrap', fontSize: 10.5, color: '#64748b' }}>
-                                                        <span style={{ fontFamily: 'monospace', color: '#4f46e5', fontWeight: 700 }}>#{item.id}</span>
                                                         {item.barcode && (
                                                             <>
-                                                                <span>•</span>
                                                                 <span style={{ fontFamily: 'monospace' }}>BC: {item.barcode}</span>
+                                                                <span>•</span>
                                                             </>
                                                         )}
                                                         {item.hsn && (
                                                             <>
-                                                                <span>•</span>
                                                                 <span>HSN: {item.hsn}</span>
+                                                                <span>•</span>
                                                             </>
                                                         )}
-                                                        <span>•</span>
                                                         <span style={{ color: '#059669', fontWeight: 600 }}>GST {item.gstRate || totals.gstRate}%</span>
                                                     </div>
                                                 </div>
@@ -2235,58 +2574,68 @@ const Billing = () => {
                                                 </div>
 
                                                 {/* Stepper + Line Total */}
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                                                    {/* Quantity Stepper */}
-                                                    <div className="pos-qty-ctrl" style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8 }}>
-                                                        <button
-                                                            type="button"
-                                                            className="pos-qty-btn"
-                                                            onClick={() => updateQty(item.id, -1)}
-                                                            title="Decrease quantity"
-                                                            style={{ width: 26, height: 26, cursor: 'pointer' }}
-                                                        >
-                                                            <BsDash size={12} />
-                                                        </button>
-                                                        <span
-                                                            className="pos-qty-val"
-                                                            style={{
-                                                                width: 28,
-                                                                textAlign: 'center',
-                                                                fontSize: 12,
-                                                                fontWeight: 800,
-                                                                color: item.qty >= MAX_QTY ? '#d97706' : '#0f172a'
-                                                            }}
-                                                        >
-                                                            {item.qty}
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            className="pos-qty-btn"
-                                                            onClick={() => updateQty(item.id, 1)}
-                                                            disabled={item.qty >= MAX_QTY}
-                                                            title={item.qty >= MAX_QTY ? `Max ${MAX_QTY} units` : 'Increase quantity'}
-                                                            style={{
-                                                                width: 26,
-                                                                height: 26,
-                                                                cursor: item.qty >= MAX_QTY ? 'not-allowed' : 'pointer',
-                                                                opacity: item.qty >= MAX_QTY ? 0.35 : 1
-                                                            }}
-                                                        >
-                                                            <BsPlus size={12} />
-                                                        </button>
-                                                    </div>
+                                                {(() => {
+                                                    const catalogItem = products.find(p => Number(p.id) === Number(item.id));
+                                                    const itemStock = catalogItem?.stock != null
+                                                        ? Number(catalogItem.stock)
+                                                        : (item.stock != null ? Number(item.stock) : MAX_QTY);
+                                                    const itemMaxAllowed = Math.min(itemStock, MAX_QTY);
+                                                    const atMax = item.qty >= itemMaxAllowed;
+                                                    return (
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                                                            {/* Quantity Stepper */}
+                                                            <div className="pos-qty-ctrl" style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8 }}>
+                                                                <button
+                                                                    type="button"
+                                                                    className="pos-qty-btn"
+                                                                    onClick={() => updateQty(item.id, -1)}
+                                                                    title="Decrease quantity"
+                                                                    style={{ width: 26, height: 26, cursor: 'pointer' }}
+                                                                >
+                                                                    <BsDash size={12} />
+                                                                </button>
+                                                                <span
+                                                                    className="pos-qty-val"
+                                                                    style={{
+                                                                        width: 28,
+                                                                        textAlign: 'center',
+                                                                        fontSize: 12,
+                                                                        fontWeight: 800,
+                                                                        color: atMax ? '#d97706' : '#0f172a'
+                                                                    }}
+                                                                >
+                                                                    {item.qty}
+                                                                </span>
+                                                                <button
+                                                                    type="button"
+                                                                    className="pos-qty-btn"
+                                                                    onClick={() => updateQty(item.id, 1)}
+                                                                    disabled={atMax}
+                                                                    title={atMax ? `Max ${itemMaxAllowed} units` : 'Increase quantity'}
+                                                                    style={{
+                                                                        width: 26,
+                                                                        height: 26,
+                                                                        cursor: atMax ? 'not-allowed' : 'pointer',
+                                                                        opacity: atMax ? 0.35 : 1
+                                                                    }}
+                                                                >
+                                                                    <BsPlus size={12} />
+                                                                </button>
+                                                            </div>
 
-                                                    {/* Line Item Total */}
-                                                    <span style={{
-                                                        fontSize: 14,
-                                                        fontWeight: 800,
-                                                        color: '#0f172a',
-                                                        minWidth: 70,
-                                                        textAlign: 'right'
-                                                    }}>
-                                                        ₹{lineTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                                    </span>
-                                                </div>
+                                                            {/* Line Item Total */}
+                                                            <span style={{
+                                                                fontSize: 14,
+                                                                fontWeight: 800,
+                                                                color: '#0f172a',
+                                                                minWidth: 70,
+                                                                textAlign: 'right'
+                                                            }}>
+                                                                ₹{lineTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                            </span>
+                                                        </div>
+                                                    );
+                                                })()}
                                             </div>
                                         </div>
                                     );
@@ -2533,9 +2882,9 @@ const Billing = () => {
                                 </div>
                                 <div className="pos-summary-row" style={{ alignItems: 'center' }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                        <span>GST ({totals.gstRate}%)</span>
+                                        <span>GST ({billGstRate === 'auto' ? `Item-wise (${totals.gstRate}%)` : `${totals.gstRate}%`})</span>
                                         <div style={{ display: 'inline-flex', gap: 3, background: '#f1f5f9', padding: '2px 4px', borderRadius: 6 }}>
-                                            {[0, 5, 12, 18, 28].map(r => (
+                                            {['auto', 0, 5, 12, 18, 28].map(r => (
                                                 <button
                                                     key={r}
                                                     type="button"
@@ -2551,9 +2900,9 @@ const Billing = () => {
                                                         cursor: 'pointer',
                                                         transition: 'all .15s',
                                                     }}
-                                                    title={`Set Bill GST to ${r}%`}
+                                                    title={r === 'auto' ? 'Statutory Item-wise GST (HSN)' : `Override Bill GST to ${r}%`}
                                                 >
-                                                    {r}%
+                                                    {r === 'auto' ? 'Item-wise' : `${r}%`}
                                                 </button>
                                             ))}
                                         </div>
@@ -2562,14 +2911,20 @@ const Billing = () => {
                                 </div>
                                 {totals.totalGST > 0 && (
                                     <div style={{ fontSize: '11px', color: '#64748b', display: 'flex', justifyContent: 'space-between', paddingLeft: 8, paddingRight: 4, marginBottom: 6 }}>
-                                        <span>CGST ({totals.gstRate / 2}%): ₹{totals.cgstAmount?.toFixed(2)} | SGST ({totals.gstRate / 2}%): ₹{totals.sgstAmount?.toFixed(2)}</span>
+                                        <span>CGST: ₹{totals.cgstAmount?.toFixed(2)} | SGST: ₹{totals.sgstAmount?.toFixed(2)}</span>
                                         {totals.igstAmount > 0 && <span>IGST: ₹{totals.igstAmount.toFixed(2)}</span>}
+                                    </div>
+                                )}
+                                {totals.creditNoteApplied > 0 && (
+                                    <div className="pos-summary-row" style={{ color: '#059669', fontWeight: 600 }}>
+                                        <span>Credit Note Applied</span>
+                                        <span>−₹{totals.creditNoteApplied.toFixed(2)}</span>
                                     </div>
                                 )}
                                 <div className="pos-summary-divider" />
                                 <div className="pos-summary-total">
-                                    <span>Grand Total</span>
-                                    <span className="pos-grand-amount">₹{totals.grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                    <span>{totals.creditNoteApplied > 0 ? 'Net Payable' : 'Grand Total'}</span>
+                                    <span className="pos-grand-amount">₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                 </div>
                             </div>
 
@@ -2679,27 +3034,212 @@ const Billing = () => {
                                 </div>
                             )}
 
-                            {/* UPI QR Display Section */}
+                            {/* UPI Dynamic QR Display Section */}
                             {paymentMode === 'UPI' && (
                                 <div style={{
-                                    background: '#eef2ff',
-                                    border: '1.5px solid #c7d2fe',
-                                    borderRadius: 10,
-                                    padding: '10px 14px',
+                                    background: '#f8fafc',
+                                    border: '1.5px solid #cbd5e1',
+                                    borderRadius: 12,
+                                    padding: '12px',
                                     marginTop: 8,
                                     marginBottom: 8,
                                     display: 'flex',
+                                    flexDirection: 'column',
                                     alignItems: 'center',
-                                    justifyContent: 'space-between',
+                                    gap: 10,
+                                    textAlign: 'center',
                                 }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                        <BsQrCode size={20} color="#4f46e5" />
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                            <BsQrCode size={16} color="#4f46e5" />
+                                            <span style={{ fontSize: 12, fontWeight: 700, color: '#1e293b' }}>
+                                                UPI Dynamic QR
+                                            </span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={fetchUpiQr}
+                                            disabled={qrLoading}
+                                            style={{
+                                                background: '#f1f5f9', border: '1px solid #cbd5e1',
+                                                borderRadius: 6, padding: '2px 8px', fontSize: 10.5,
+                                                fontWeight: 600, color: '#475569', cursor: 'pointer',
+                                                display: 'flex', alignItems: 'center', gap: 4
+                                            }}
+                                            title="Regenerate QR"
+                                        >
+                                            <BsArrowCounterclockwise size={11} className={qrLoading ? 'animate-spin' : ''} />
+                                            {qrLoading ? 'Loading…' : 'Regenerate'}
+                                        </button>
+                                    </div>
+
+                                    {/* QR Code Canvas / Base64 Display (click to enlarge) */}
+                                    <div
+                                        role="button"
+                                        tabIndex={!qrLoading && (qrData?.qr_code_base64 || qrData?.qr_payload) ? 0 : -1}
+                                        aria-label="Enlarge UPI QR code"
+                                        title={!qrLoading && (qrData?.qr_code_base64 || qrData?.qr_payload) ? 'Click to enlarge QR code' : undefined}
+                                        onClick={() => {
+                                            if (!qrLoading && (qrData?.qr_code_base64 || qrData?.qr_payload)) {
+                                                setShowQrModal(true);
+                                            }
+                                        }}
+                                        onKeyDown={(e) => {
+                                            if ((e.key === 'Enter' || e.key === ' ') && !qrLoading && (qrData?.qr_code_base64 || qrData?.qr_payload)) {
+                                                e.preventDefault();
+                                                setShowQrModal(true);
+                                            }
+                                        }}
+                                        style={{
+                                            width: 170,
+                                            height: 170,
+                                            background: '#fff',
+                                            border: '1px solid #e2e8f0',
+                                            borderRadius: 10,
+                                            padding: 8,
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
+                                            position: 'relative',
+                                            cursor: !qrLoading && (qrData?.qr_code_base64 || qrData?.qr_payload) ? 'pointer' : 'default',
+                                        }}
+                                    >
+                                        {qrLoading ? (
+                                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                                                <span style={{ fontSize: 11, color: '#64748b' }}>Generating QR…</span>
+                                            </div>
+                                        ) : qrData?.qr_code_base64 ? (
+                                            <img
+                                                src={`data:image/png;base64,${qrData.qr_code_base64}`}
+                                                alt="UPI QR Code"
+                                                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                                            />
+                                        ) : qrData?.qr_payload ? (
+                                            <img
+                                                src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(qrData.qr_payload)}`}
+                                                alt="UPI QR Code"
+                                                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                                                onError={(e) => {
+                                                    e.target.style.display = 'none';
+                                                }}
+                                            />
+                                        ) : (
+                                            <div style={{ textAlign: 'center', color: '#94a3b8' }}>
+                                                <BsQrCode size={48} />
+                                                <p style={{ margin: '4px 0 0', fontSize: 10 }}>Add items to generate QR</p>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div style={{ width: '100%' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#475569', marginBottom: 2 }}>
+                                            <span>Scan to pay exact:</span>
+                                            <span style={{ fontWeight: 800, color: '#059669', fontSize: 13 }}>
+                                                ₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toFixed(2)}
+                                            </span>
+                                        </div>
+                                        <div style={{ fontSize: 10, color: '#64748b', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                            <span>Payee: <strong style={{ color: '#334155' }}>{qrData?.upi_id || 'Store UPI'}</strong></span>
+                                        </div>
+                                        <p style={{ margin: '6px 0 0', fontSize: 9.5, color: '#94a3b8' }}>
+                                            Supports Google Pay • PhonePe • Paytm • BHIM • Cred
+                                        </p>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Card Details Section */}
+                            {paymentMode === 'Card' && (
+                                <div style={{
+                                    background: '#f8fafc',
+                                    border: '1.5px solid #e2e8f0',
+                                    borderRadius: 10,
+                                    padding: '10px 12px',
+                                    marginTop: 8,
+                                    marginBottom: 8,
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: 8,
+                                }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                            <BsCreditCard2Front size={16} color="#4f46e5" />
+                                            <span style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>
+                                                Card / EDC Settlement Details
+                                            </span>
+                                        </div>
+                                        {availableGateways.length > 0 && (
+                                            <span style={{ fontSize: 10, fontWeight: 700, color: '#059669', background: '#ecfdf5', padding: '1px 6px', borderRadius: 4 }}>
+                                                {availableGateways.length} Terminal{availableGateways.length > 1 ? 's' : ''} Online
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    {/* EDC Terminal / Gateway Selector (GET /api/v1/payments/payment-gateways) */}
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: 10.5, fontWeight: 600, color: '#64748b', marginBottom: 2 }}>
+                                            EDC Terminal / Gateway
+                                        </label>
+                                        <select
+                                            value={selectedGatewayId}
+                                            onChange={e => setSelectedGatewayId(e.target.value)}
+                                            style={{
+                                                width: '100%',
+                                                border: '1px solid #cbd5e1',
+                                                borderRadius: 6,
+                                                padding: '5px 8px',
+                                                fontSize: 11.5,
+                                                fontWeight: 600,
+                                                outline: 'none',
+                                                background: '#ffffff',
+                                                color: '#1e293b'
+                                            }}
+                                        >
+                                            <option value="">Default Counter EDC (Pine Labs / Card Swipe)</option>
+                                            {availableGateways.map(gw => (
+                                                <option key={gw.id} value={gw.id}>
+                                                    {gw.gateway_name} ({gw.environment || 'LIVE'}) - ID #{gw.id}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                                         <div>
-                                            <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: '#312e81' }}>UPI Dynamic QR Stand Ready</p>
-                                            <p style={{ margin: 0, fontSize: 11, color: '#6366f1' }}>Customer scans on counter screen to pay</p>
+                                            <label style={{ display: 'block', fontSize: 10.5, fontWeight: 600, color: '#64748b', marginBottom: 2 }}>
+                                                Card Last 4 Digits
+                                            </label>
+                                            <input
+                                                type="text"
+                                                maxLength={4}
+                                                placeholder="e.g. 4242"
+                                                value={cardLast4}
+                                                onChange={e => setCardLast4(e.target.value.replace(/\D/g, ''))}
+                                                style={{
+                                                    width: '100%', border: '1px solid #cbd5e1', borderRadius: 6,
+                                                    padding: '4px 8px', fontSize: 12, fontWeight: 600, outline: 'none'
+                                                }}
+                                            />
+                                        </div>
+                                        <div>
+                                            <label style={{ display: 'block', fontSize: 10.5, fontWeight: 600, color: '#64748b', marginBottom: 2 }}>
+                                                EDC Slip RRN / Auth
+                                            </label>
+                                            <input
+                                                type="text"
+                                                placeholder="e.g. 982341"
+                                                value={cardRrn}
+                                                onChange={e => setCardRrn(e.target.value.trim())}
+                                                style={{
+                                                    width: '100%', border: '1px solid #cbd5e1', borderRadius: 6,
+                                                    padding: '4px 8px', fontSize: 12, fontWeight: 600, outline: 'none'
+                                                }}
+                                            />
                                         </div>
                                     </div>
-                                    <span style={{ fontSize: 13, fontWeight: 800, color: '#4f46e5' }}>₹{totals.grandTotal.toFixed(2)}</span>
+                                    <span style={{ fontSize: 10, color: '#64748b' }}>
+                                        Amount to swipe on terminal: <strong style={{ color: '#0f172a' }}>₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toFixed(2)}</strong>
+                                    </span>
                                 </div>
                             )}
 
@@ -2715,26 +3255,50 @@ const Billing = () => {
                                 <span className="pos-checkout-items-count">({cart.length} {cart.length === 1 ? 'item' : 'items'})</span>
                             </div>
                             <div className="pos-checkout-grand-total">
-                                ₹{totals.grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                ₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </div>
                         </div>
 
                         {apiError && (
                             <div style={{
                                 background: '#fef3c7', color: '#92400e',
-                                borderRadius: 8, padding: '6px 10px',
-                                fontSize: 11,
+                                borderRadius: 8, padding: '7px 10px',
+                                fontSize: 11, lineHeight: 1.4,
                                 border: '1px solid #fcd34d',
+                                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
                             }}>
-                                ⚠️ {apiError}
+                                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, flex: 1 }}>
+                                    <span style={{ fontSize: 13, flexShrink: 0 }}>⚠️</span>
+                                    <span>{apiError}</span>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setApiError('')}
+                                    style={{
+                                        background: 'none', border: 'none', color: '#92400e',
+                                        cursor: 'pointer', fontSize: 13, fontWeight: 700, padding: 0,
+                                        lineHeight: 1, opacity: 0.7,
+                                    }}
+                                    title="Dismiss"
+                                >
+                                    ✕
+                                </button>
                             </div>
                         )}
 
                         <div className="pos-action-row">
-                            <button className="pos-btn-reset" onClick={handleReset} title="Clear cart">
-                                <BsArrowCounterclockwise size={15} />
+                            <button
+                                type="button"
+                                className="pos-btn-reset"
+                                onClick={handleReset}
+                                disabled={cart.length === 0 || saleLoading}
+                                title="Clear all items in cart"
+                            >
+                                <BsTrash size={15} />
+                                <span>Clear</span>
                             </button>
                             <button
+                                type="button"
                                 className="pos-btn-checkout"
                                 disabled={cart.length === 0 || saleLoading}
                                 onClick={handleFinishSale}
@@ -2812,16 +3376,14 @@ const Billing = () => {
                                         <p className="pos-receipt-meta-value" style={{ fontFamily: 'monospace', fontSize: 11 }}>{customer.gstin}</p>
                                     </div>
                                 )}
-                                <div style={{ textAlign: customer.gstin && customer.gstin !== '—' ? 'right' : 'left' }}>
+                                <div>
                                     <p className="pos-receipt-meta-label">Payment Mode</p>
-                                    <p className="pos-receipt-meta-value">{paymentMode} {paymentMode === 'Cash' && cashTendered ? `(Paid: ₹${Number(cashTendered).toLocaleString()})` : ''}</p>
+                                    <p className="pos-receipt-meta-value" style={{ fontWeight: 700 }}>{paymentMode}</p>
                                 </div>
-                                {paymentMode === 'Cash' && changeDue > 0 && (
-                                    <div style={{ gridColumn: '1 / -1', background: '#ecfdf5', padding: '4px 8px', borderRadius: 4, display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 700, color: '#065f46' }}>
-                                        <span>Change Returned:</span>
-                                        <span>₹{changeDue.toFixed(2)}</span>
-                                    </div>
-                                )}
+                                <div style={{ textAlign: 'right' }}>
+                                    <p className="pos-receipt-meta-label">Payment Status</p>
+                                    <p className="pos-receipt-meta-value" style={{ fontWeight: 800, color: '#059669' }}>Paid</p>
+                                </div>
                             </div>
 
                             <div className="pos-receipt-divider-dots" />
@@ -2847,7 +3409,7 @@ const Billing = () => {
                                             </span>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: '#6b7280', paddingLeft: 32 }}>
-                                            <span>HSN: {item.hsn || '—'} {item.barcode ? `• Barcode: ${item.barcode}` : ''}</span>
+                                            <span>HSN: {item.hsn || '—'} {item.barcode ? `• Barcode: ${item.barcode}` : ''} • GST: {item.gstRate ?? 18}%</span>
                                             <span>Taxable: ₹{((item.price - (item.discountPerItem || 0)) * item.qty).toFixed(2)}</span>
                                         </div>
                                     </div>
@@ -2879,26 +3441,88 @@ const Billing = () => {
                                     <span>₹{totals.taxable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                 </div>
                                 <div className="pos-receipt-sum-row">
-                                    <span>GST Total ({totals.gstRate}%)</span>
+                                    <span>GST Total ({totals.isItemWiseGst ? `Item-wise (~${totals.gstRate}%)` : `${totals.gstRate}%`})</span>
                                     <span>₹{totals.totalGST.toFixed(2)}</span>
                                 </div>
                                 {totals.totalGST > 0 && (
                                     <div className="pos-receipt-sum-row" style={{ fontSize: 10, color: '#6b7280', marginTop: -4 }}>
-                                        <span>CGST ({totals.gstRate / 2}%) / SGST ({totals.gstRate / 2}%)</span>
-                                        <span>₹{totals.cgstAmount.toFixed(2)} / ₹{totals.sgstAmount.toFixed(2)}</span>
+                                        <span>CGST: ₹{totals.cgstAmount.toFixed(2)} | SGST: ₹{totals.sgstAmount.toFixed(2)}</span>
                                     </div>
                                 )}
                                 {totals.igstAmount > 0 && (
                                     <div className="pos-receipt-sum-row" style={{ fontSize: 10, color: '#6b7280', marginTop: -4 }}>
-                                        <span>IGST</span>
-                                        <span>₹{totals.igstAmount.toFixed(2)}</span>
+                                        <span>IGST: ₹{totals.igstAmount.toFixed(2)}</span>
+                                    </div>
+                                )}
+                                {totals.creditNoteApplied > 0 && (
+                                    <div className="pos-receipt-sum-row" style={{ color: '#059669', fontWeight: 600 }}>
+                                        <span>Credit Note Applied</span>
+                                        <span>−₹{totals.creditNoteApplied.toFixed(2)}</span>
                                     </div>
                                 )}
                             </div>
 
                             <div className="pos-receipt-total-box">
-                                <span>TOTAL PAID</span>
-                                <span className="pos-receipt-total-amount">₹{totals.grandTotal.toLocaleString('en-IN')}</span>
+                                <span>{totals.creditNoteApplied > 0 ? 'NET PAYABLE' : 'TOTAL PAYABLE'}</span>
+                                <span className="pos-receipt-total-amount">
+                                    ₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </span>
+                            </div>
+
+                            {/* ── Separate Payment Details Breakdown (Receipt & Print) ── */}
+                            <div className="pos-receipt-payment-breakdown" style={{
+                                marginTop: 10,
+                                padding: '10px 14px',
+                                background: '#f8fafc',
+                                border: '1px solid #e2e8f0',
+                                borderRadius: 8,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 6,
+                            }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px dashed #cbd5e1', paddingBottom: 5, marginBottom: 2 }}>
+                                    <span style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Payment Details</span>
+                                    <span style={{ fontSize: 10, fontWeight: 800, color: '#059669', background: '#dcfce7', padding: '1px 6px', borderRadius: 4 }}>PAID</span>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#334155' }}>
+                                    <span style={{ color: '#64748b' }}>Payment Mode:</span>
+                                    <span style={{ fontWeight: 700 }}>{paymentMode}</span>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#334155' }}>
+                                    <span style={{ color: '#64748b' }}>Total Payable:</span>
+                                    <span style={{ fontWeight: 800, color: '#0f172a' }}>
+                                        ₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                </div>
+                                {paymentMode === 'Cash' ? (
+                                    <>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#1e40af' }}>
+                                            <span style={{ color: '#64748b' }}>Cash Received:</span>
+                                            <span style={{ fontWeight: 800 }}>
+                                                ₹{(cashTendered ? Number(cashTendered) : (totals.netPayable != null ? totals.netPayable : totals.grandTotal)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            </span>
+                                        </div>
+                                        <div style={{
+                                            display: 'flex',
+                                            justifyContent: 'space-between',
+                                            fontSize: 12,
+                                            color: '#065f46',
+                                            background: '#ecfdf5',
+                                            padding: '4px 8px',
+                                            borderRadius: 4,
+                                            fontWeight: 700,
+                                            marginTop: 2
+                                        }}>
+                                            <span>Change Returned:</span>
+                                            <span>₹{(Number(changeDue) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#065f46', fontWeight: 700 }}>
+                                        <span style={{ color: '#64748b' }}>Amount Tendered:</span>
+                                        <span>₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                    </div>
+                                )}
                             </div>
 
                             {selectedCustomer && Math.floor(totals.grandTotal / 100) > 0 && (
@@ -3298,6 +3922,196 @@ const Billing = () => {
                                 {numpadTarget === 'barcode' ? 'Scan' : 'Apply'}
                             </button>
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ── Customer Counter UPI QR Fullscreen/Popup Modal ── */}
+            {showQrModal && (
+                <div
+                    onClick={() => setShowQrModal(false)}
+                    style={{
+                        position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.75)',
+                        backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center',
+                        justifyContent: 'center', zIndex: 9999, padding: 16
+                    }}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                            background: '#fff', borderRadius: 20, width: '100%', maxWidth: 360,
+                            padding: 24, boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+                            textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center'
+                        }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', marginBottom: 12 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <BsQrCode size={20} color="#4f46e5" />
+                                <h4 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#1e293b' }}>
+                                    Customer UPI Screen
+                                </h4>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowQrModal(false)}
+                                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}
+                            >
+                                <BsX size={24} />
+                            </button>
+                        </div>
+
+                        <p style={{ margin: '0 0 16px', fontSize: 12, color: '#64748b' }}>
+                            Scan with Google Pay, PhonePe, Paytm or any UPI app
+                        </p>
+
+                        <div style={{
+                            width: 240, height: 240, background: '#fff',
+                            border: '2px solid #e2e8f0', borderRadius: 16, padding: 12,
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.08)',
+                            marginBottom: 16
+                        }}>
+                            {qrLoading ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                                    <span style={{ fontSize: 12, color: '#64748b' }}>Generating Dynamic QR…</span>
+                                </div>
+                            ) : qrData?.qr_code_base64 ? (
+                                <img
+                                    src={`data:image/png;base64,${qrData.qr_code_base64}`}
+                                    alt="UPI QR Code"
+                                    style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                                />
+                            ) : qrData?.qr_payload ? (
+                                <img
+                                    src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(qrData.qr_payload)}`}
+                                    alt="UPI QR Code"
+                                    style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                                />
+                            ) : (
+                                <BsQrCode size={120} color="#cbd5e1" />
+                            )}
+                        </div>
+
+                        <div style={{ width: '100%', background: '#f8fafc', padding: '12px 16px', borderRadius: 12, marginBottom: 16 }}>
+                            <span style={{ fontSize: 12, color: '#64748b', display: 'block' }}>Amount to Pay</span>
+                            <span style={{ fontSize: 26, fontWeight: 900, color: '#059669' }}>
+                                ₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                            <span style={{ fontSize: 11, color: '#475569', display: 'block', marginTop: 4 }}>
+                                Payee: <strong>{qrData?.upi_id || 'Store Merchant'}</strong>
+                            </span>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={() => setShowQrModal(false)}
+                            style={{
+                                width: '100%', background: '#4f46e5', color: '#fff',
+                                border: 'none', borderRadius: 10, padding: '10px 16px',
+                                fontSize: 13, fontWeight: 700, cursor: 'pointer'
+                            }}
+                        >
+                            Done / Return to Billing
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {/* ── Held Bills (Parked Sales) Modal ── */}
+            {showHeldModal && (
+                <div className="ec-modal-overlay" onClick={() => setShowHeldModal(false)}>
+                    <div
+                        className="pos-receipt-modal"
+                        onClick={e => e.stopPropagation()}
+                        style={{ maxWidth: 540, width: '100%', padding: 24, borderRadius: 16 }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <BsClockHistory size={20} color="#b45309" />
+                                <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#1e293b' }}>
+                                    Held / Parked Bills ({heldCarts.length})
+                                </h3>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowHeldModal(false)}
+                                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}
+                            >
+                                <BsX size={22} />
+                            </button>
+                        </div>
+
+                        {heldLoading ? (
+                            <div style={{ padding: '30px 0', textAlign: 'center', color: '#64748b' }}>
+                                Loading held bills…
+                            </div>
+                        ) : heldCarts.length === 0 ? (
+                            <div style={{ padding: '40px 0', textAlign: 'center', color: '#94a3b8' }}>
+                                <BsClockHistory size={36} color="#cbd5e1" style={{ display: 'block', margin: '0 auto 12px' }} />
+                                <p style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>No bills currently on hold</p>
+                                <p style={{ margin: '4px 0 0', fontSize: 12 }}>Click "Hold Bill" in the cart to park a sale temporarily.</p>
+                            </div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 380, overflowY: 'auto' }}>
+                                {heldCarts.map((h, idx) => (
+                                    <div
+                                        key={h.id || idx}
+                                        style={{
+                                            border: '1.5px solid #e2e8f0', borderRadius: 12, padding: 14,
+                                            display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12,
+                                            background: '#f8fafc'
+                                        }}
+                                    >
+                                        <div>
+                                            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>
+                                                {h.customer_name || 'Walk-in Customer'}
+                                                {h.customer_phone && <span style={{ fontSize: 11, color: '#64748b', marginLeft: 6 }}>({h.customer_phone})</span>}
+                                            </div>
+                                            <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                                                Hold #{h.id || idx + 1} • {h.items?.length || h.item_count || 1} items
+                                                {h.total_amount != null && (
+                                                    <strong style={{ color: '#059669', marginLeft: 6 }}>
+                                                        ₹{Number(h.total_amount).toFixed(2)}
+                                                    </strong>
+                                                )}
+                                            </div>
+                                            {h.notes && (
+                                                <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }}>
+                                                    {h.notes}
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleRecallBill(h.id)}
+                                                style={{
+                                                    background: '#4f46e5', color: '#fff', border: 'none',
+                                                    borderRadius: 8, padding: '7px 12px', fontSize: 12, fontWeight: 700,
+                                                    cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4
+                                                }}
+                                            >
+                                                <BsPlayCircleFill size={13} />
+                                                Recall
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleCancelHeldBill(h.id)}
+                                                style={{
+                                                    background: '#fff', color: '#ef4444', border: '1px solid #fecaca',
+                                                    borderRadius: 8, padding: '7px 10px', fontSize: 12, fontWeight: 700,
+                                                    cursor: 'pointer'
+                                                }}
+                                                title="Discard this held cart"
+                                            >
+                                                <BsTrash size={13} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 </div>
             )}
