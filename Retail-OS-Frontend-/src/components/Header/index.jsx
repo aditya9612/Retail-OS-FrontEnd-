@@ -296,7 +296,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     const isDashboardRoute = location.pathname === '/dashboard' || location.pathname === '/';
     const normalizedRole = String(user?.role?.name || user?.role || '').toLowerCase();
     const hasWildcardPerm = Array.isArray(user?.permissions) && user.permissions.includes('*');
-    const canEditStore = !user?.store_id || ['admin', 'owner', 'superadmin'].includes(normalizedRole) || hasWildcardPerm;
+    const canEditStore = isDashboardRoute && (!user?.store_id || ['admin', 'owner', 'superadmin'].includes(normalizedRole) || hasWildcardPerm);
     const handleLogoutConfirm = async () => {
         setLogoutLoading(true);
         try {
