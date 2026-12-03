@@ -276,7 +276,7 @@
 
 .store-transfers-page-root .store-transfers-table {
     width: 100%;
-    min-width: 1180px;
+    min-width: 1240px;
     border-collapse: separate;
     border-spacing: 0;
     text-align: left;
@@ -350,8 +350,8 @@
 
 /* ── Optimized Column Widths (100% Proportional Grid) ── */
 .store-transfers-page-root .st-col-tr-num {
-    width: 10%;
-    min-width: 120px;
+    width: 14%;
+    min-width: 165px;
     text-align: left;
 }
 
@@ -362,26 +362,26 @@
 }
 
 .store-transfers-page-root .st-col-dst-store {
-    width: 11%;
-    min-width: 130px;
+    width: 12%;
+    min-width: 135px;
     text-align: left;
 }
 
 .store-transfers-page-root .st-col-product {
-    width: 17%;
+    width: 16%;
     min-width: 170px;
     text-align: left;
 }
 
 .store-transfers-page-root .st-col-items {
     width: 6%;
-    min-width: 65px;
+    min-width: 75px;
     text-align: center;
 }
 
 .store-transfers-page-root .st-col-qty {
-    width: 7%;
-    min-width: 80px;
+    width: 6%;
+    min-width: 75px;
     text-align: center;
 }
 
@@ -392,20 +392,20 @@
 }
 
 .store-transfers-page-root .st-col-date {
-    width: 11%;
-    min-width: 120px;
+    width: 10%;
+    min-width: 135px;
     text-align: center;
 }
 
 .store-transfers-page-root .st-col-approver {
-    width: 9%;
-    min-width: 100px;
+    width: 8%;
+    min-width: 105px;
     text-align: left;
 }
 
 .store-transfers-page-root .st-col-actions {
-    width: 9%;
-    min-width: 110px;
+    width: 8%;
+    min-width: 115px;
     text-align: center;
 }
 
@@ -422,16 +422,19 @@
 .store-transfers-page-root .st-code-badge {
     display: inline-flex;
     align-items: center;
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 700;
     color: #4338ca;
     background: #eef2ff;
     border: 1px solid #c7d2fe;
-    padding: 2.5px 8px;
+    padding: 3px 8px;
     border-radius: 6px;
     width: fit-content;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.015em;
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
@@ -444,12 +447,12 @@
 
 /* 2. Store Cells */
 .store-transfers-page-root .st-store-cell {
-    display: inline-flex;
+    display: flex;
     align-items: center;
     gap: 6px;
     max-width: 100%;
     min-width: 0;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
 }
 
 .store-transfers-page-root .st-store-icon {
@@ -1451,5 +1454,89 @@
     .store-transfers-page-root .st-analytics-grid-4 {
         grid-template-columns: 1fr;
         gap: 10px;
+    }
+}
+
+
+/* ==========================================================================
+   RESPONSIVE ENHANCEMENTS — STORE TRANSFERS PAGE
+   ========================================================================== */
+main:has(.store-transfers-page-root) {
+    overflow-x: hidden !important;
+    min-width: 0 !important;
+}
+
+.store-transfers-page-root {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: hidden;
+    box-sizing: border-box;
+}
+
+@media (max-width: 1024px) {
+    .store-transfers-page-root .st-toolbar,
+    .store-transfers-page-root .st-filters-row {
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .store-transfers-page-root .st-search-wrap {
+        width: 100%;
+        max-width: 100%;
+    }
+}
+
+@media (max-width: 768px) {
+    .store-transfers-page-root {
+        padding: 12px !important;
+    }
+
+    .store-transfers-page-root .st-header,
+    .store-transfers-page-root .page-header {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 12px;
+    }
+
+    .store-transfers-page-root .st-header-actions,
+    .store-transfers-page-root .page-header-actions {
+        width: 100%;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .store-transfers-page-root .st-table-wrap,
+    .store-transfers-page-root .dashboard-table-wrap {
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .store-transfers-page-root .st-modal {
+        width: 96vw !important;
+        max-width: 96vw !important;
+        max-height: 92vh !important;
+    }
+
+    .store-transfers-page-root .st-form-grid {
+        grid-template-columns: 1fr !important;
+    }
+}
+
+@media (max-width: 480px) {
+    .store-transfers-page-root {
+        padding: 10px 8px 18px !important;
+    }
+
+    .store-transfers-page-root .page-title,
+    .store-transfers-page-root .st-title {
+        font-size: 20px !important;
+    }
+
+    .store-transfers-page-root .st-header-actions > button,
+    .store-transfers-page-root .page-header-actions > button {
+        width: 100%;
+        justify-content: center;
     }
 }

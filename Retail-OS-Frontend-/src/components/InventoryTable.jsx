@@ -225,7 +225,6 @@ const InventoryTable = ({
             <th>SKU</th>
             <th>Category</th>
             <th>Supplier</th>
-            <th>Store Name</th>
             <th>Store ID</th>
             <th>Available Qty</th>
             <th>Reorder Level</th>
@@ -564,15 +563,6 @@ const isMissingRequiredExpiry =
                     >
                       {name}
                     </div>
-
-                    <div
-                      style={{
-                        fontSize: 12,
-                        color: "#6b7280",
-                      }}
-                    >
-                      {brand} • {storeName}
-                    </div>
                   </div>
                 </td>
 
@@ -618,10 +608,9 @@ const isMissingRequiredExpiry =
                 </td>
 
                 {/* =================================================
-                   STORE NAME / STORE ID
+                   STORE ID
                 ================================================= */}
 
-                <td>{storeName}</td>
                 <td>{storeId}</td>
 
                 {/* =================================================
@@ -793,26 +782,6 @@ const isMissingRequiredExpiry =
                       }}
                     >
                       <Eye size={15} />
-                    </button>
-
-                    {/* 1. Add Inventory */}
-                    <button
-                      type="button"
-                      className="inventory-action-btn inventory-action-add"
-                      title="Add Inventory"
-                      aria-label="Add Inventory"
-                      style={{ cursor: "pointer" }}
-                      onClick={() => {
-                        if (typeof setStockModal === "function") {
-                          setStockModal({
-                            ...item,
-                            name: "Add Inventory",
-                            action: "add",
-                          });
-                        }
-                      }}
-                    >
-                      <PackagePlus size={15} />
                     </button>
 
                     {/* 2. Stock In */}

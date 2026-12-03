@@ -20,15 +20,17 @@ const DashboardLayout = () => {
         currentPath === r || currentPath.startsWith(r + '/')
     );
 
-    const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+    const [sidebarCollapsed, setSidebarCollapsed] = useState(() => (
+        typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+    ));
     const effectiveCollapsed = isNoCollapseModule ? false : sidebarCollapsed;
 
     return (
-        <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--color-bg)' }}>
+        <div style={{ display: 'flex', minHeight: '100vh', width: '100%', maxWidth: '100vw', overflow: 'hidden', background: 'var(--color-bg)' }}>
             <Sidebar collapsed={effectiveCollapsed} onToggle={() => !isNoCollapseModule && setSidebarCollapsed(prev => !prev)} />
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
+            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
                 <Header sidebarCollapsed={effectiveCollapsed} onToggleSidebar={() => !isNoCollapseModule && setSidebarCollapsed(prev => !prev)} />
-                <main style={{ flex: 1, overflowY: 'auto' }} className="custom-scrollbar">
+                <main style={{ flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden' }} className="custom-scrollbar">
                     <Outlet />
                 </main>
             </div>

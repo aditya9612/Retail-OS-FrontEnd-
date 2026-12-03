@@ -15,10 +15,8 @@ import {
   getPurchaseOrders,
   getAllPurchaseOrders,
   getPurchaseOrder,
-  createPurchaseOrder,
   updatePurchaseOrder,
   updatePurchaseOrderStatus,
-  receivePurchaseOrder,
   approvePurchaseOrder,
   cancelPurchaseOrder,
   getPurchaseOrderStats,
@@ -26,6 +24,13 @@ import {
   deletePurchaseOrder,
   extractPurchaseOrdersList,
 } from "../../api/purchaseOrdersApi";
+import {
+  createPurchaseOrder,
+  getPurchaseOrderById,
+  getPurchaseOrderGRNs,
+  receivePurchaseOrder,
+} from "../../api/purchaseApi";
+import notificationService from "../../utils/notificationService";
 
 
 import { getSuppliers, createSupplier } from "../../api/supplierApi";
@@ -862,7 +867,7 @@ const PurchaseDetailsModal = ({
                 color: "#111827",
               }}
             >
-              Purchase Order {purchase.id}
+              Purchase Order
             </h3>
 
             <p
@@ -886,6 +891,16 @@ const PurchaseDetailsModal = ({
         </div>
 
         {/* DETAILS */}
+        {purchase.loading && (
+          <div style={{ padding: "10px 12px", background: "#eff6ff", color: "#1d4ed8", borderRadius: 8, fontSize: 12, marginBottom: 12 }}>
+            Loading purchase order details...
+          </div>
+        )}
+        {purchase.error && (
+          <div style={{ padding: "10px 12px", background: "#fef2f2", color: "#dc2626", borderRadius: 8, fontSize: 12, marginBottom: 12 }}>
+            {purchase.error}
+          </div>
+        )}
 
         <div
           style={{
@@ -895,61 +910,33 @@ const PurchaseDetailsModal = ({
           }}
         >
           {[
-            [
-              "Purchase Order Number",
-              purchase.id,
-            ],
-            [
-              "Purchase Order ID",
-              purchase.backendId,
-            ],
-            [
-              "Supplier Name",
-              purchase.supplier,
-            ],
-            [
-              "Supplier ID",
-              purchase.supplierId ?? "-",
-            ],
-            [
-              "Destination / Store",
-              purchase.storeName ||
-                (purchase.storeId
-                  ? `Store #${purchase.storeId}`
-                  : (purchase.warehouseId
-                      ? `Warehouse #${purchase.warehouseId}`
-                      : "-")),
-            ],
-            [
-              "Destination ID",
-              purchase.storeId
-                ? `Store ID: ${purchase.storeId}`
-                : (purchase.warehouseId
-                    ? `Warehouse ID: ${purchase.warehouseId}`
-                    : "-"),
-            ],
-            [
-              "Purchase Date",
-              formatDisplayDate(
-                purchase.purchaseDate
-              ),
-            ],
-            [
-              "Items",
-              `${purchase.items} items`,
-            ],
-            [
-              "Payment",
-              purchase.paymentStatus,
-            ],
-            [
-              "Status",
-              purchase.status,
-            ],
-            [
-              "Invoice",
-              purchase.invoiceNumber,
-            ],
+            ["Order ID", purchase?.rawData?.id ?? purchase.backendId ?? "-"],
+            ["Order Number", purchase?.rawData?.order_number ?? purchase.order_number ?? purchase.id ?? "-"],
+            ["PO Number", purchase?.rawData?.po_number ?? purchase.po_number ?? purchase.id ?? "-"],
+            ["Invoice Number", purchase?.rawData?.invoice_number ?? purchase.invoiceNumber ?? "-"],
+            ["Status", purchase?.rawData?.status ?? purchase.status ?? "-"],
+            ["Supplier Name", purchase?.rawData?.supplier_name ?? purchase.supplier ?? "-"],
+            ["Supplier Email", purchase?.rawData?.supplier_email ?? purchase.supplier_email ?? "-"],
+            ["Supplier Phone", purchase?.rawData?.supplier_phone ?? purchase.supplier_phone ?? "-"],
+            ["Supplier GSTIN", purchase?.rawData?.supplier_gstin ?? purchase.supplier_gstin ?? "-"],
+            ["Store Name", purchase?.rawData?.store_name ?? purchase.storeName ?? (purchase.storeId ? `Store #${purchase.storeId}` : "-")],
+            ["Warehouse Name", purchase?.rawData?.warehouse_name ?? purchase.warehouse_name ?? (purchase.warehouseId ? `Warehouse #${purchase.warehouseId}` : "-")],
+            ["Subtotal", formatINR(purchase?.rawData?.subtotal ?? purchase.subtotal ?? 0)],
+            ["Tax Amount", formatINR(purchase?.rawData?.tax_amount ?? purchase.tax_amount ?? 0)],
+            ["Discount Amount", formatINR(purchase?.rawData?.discount_amount ?? purchase.discount_amount ?? 0)],
+            ["Shipping Charges", formatINR(purchase?.rawData?.shipping_charges ?? purchase.shipping_charges ?? 0)],
+            ["Total Amount", formatINR(purchase?.rawData?.total_amount ?? purchase.total_amount ?? purchase.total ?? 0)],
+            ["Expected Delivery", (purchase?.rawData?.expected_delivery_date ?? purchase.expected_delivery_date) ? formatDisplayDate(purchase?.rawData?.expected_delivery_date ?? purchase.expected_delivery_date) : "-"],
+            ["Created By", purchase?.rawData?.created_by_name ?? purchase.created_by_name ?? "-"],
+            ["Created Date", formatDisplayDate(purchase?.rawData?.created_at ?? purchase.purchaseDate)],
+            ["Approved By", purchase?.rawData?.approved_by_name ?? purchase.approved_by_name ?? "-"],
+            ["Approved Date", (purchase?.rawData?.approved_at ?? purchase.approved_at) ? formatDisplayDate(purchase?.rawData?.approved_at ?? purchase.approved_at) : "-"],
+            ...((purchase?.rawData?.cancelled_at ?? purchase.cancelled_at) ? [["Cancellation Date", formatDisplayDate(purchase?.rawData?.cancelled_at ?? purchase.cancelled_at)]] : []),
+            ...((purchase?.rawData?.cancellation_reason ?? purchase.cancellation_reason) ? [["Cancellation Reason", purchase?.rawData?.cancellation_reason ?? purchase.cancellation_reason]] : []),
+            ["Total Quantity", purchase?.rawData?.total_quantity ?? purchase.total_quantity ?? purchase.items ?? 0],
+            ["Total Received Quantity", purchase?.rawData?.total_received_quantity ?? purchase.total_received_quantity ?? 0],
+            ["Remaining Quantity", purchase?.rawData?.remaining_quantity ?? purchase?.rawData?.remaining ?? purchase.remaining_quantity ?? purchase.remaining ?? 0],
+            ["Notes", purchase?.rawData?.notes ?? purchase.notes ?? "-"],
           ].map(([label, value]) => (
             <div
               key={label}
@@ -1182,6 +1169,89 @@ const PurchaseDetailsModal = ({
           </div>
         )}
 
+        {/* LINKED GRNs (GET /api/v1/purchase-orders/{id}/grns) */}
+        <div style={{ marginTop: 16 }}>
+          <p
+            style={{
+              fontSize: 12,
+              fontWeight: 700,
+              color: "#374151",
+              marginBottom: 8,
+            }}
+          >
+            Goods Receipt Notes (GRNs)
+          </p>
+          {purchase.grnsLoading ? (
+            <div style={{ padding: "10px 12px", background: "#eff6ff", color: "#1d4ed8", borderRadius: 8, fontSize: 12 }}>
+              Loading GRNs...
+            </div>
+          ) : purchase.grnsError ? (
+            <div style={{ padding: "10px 12px", background: "#fef2f2", color: "#dc2626", borderRadius: 8, fontSize: 12 }}>
+              {purchase.grnsError}
+            </div>
+          ) : !Array.isArray(purchase.poGrns) || purchase.poGrns.length === 0 ? (
+            <div style={{ padding: "10px 12px", background: "#f9fafb", color: "#6b7280", borderRadius: 8, fontSize: 12 }}>
+              No GRNs recorded for this purchase order.
+            </div>
+          ) : (
+            <div style={{ border: "1px solid #f3f4f6", borderRadius: 8, overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead>
+                  <tr style={{ background: "#f9fafb" }}>
+                    {["GRN #", "Warehouse", "Status", "Received At", "Items", "Received", "Accepted", "Rejected", "Total Cost"].map((h) => (
+                      <th
+                        key={h}
+                        style={{
+                          padding: "8px 10px",
+                          textAlign: ["Items", "Received", "Accepted", "Rejected", "Total Cost"].includes(h) ? "right" : "left",
+                          fontSize: 10,
+                          color: "#6b7280",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {purchase.poGrns.map((grn, idx) => (
+                    <tr key={grn.id ?? idx} style={{ borderTop: "1px solid #f3f4f6" }}>
+                      <td style={{ padding: "8px 10px", fontSize: 11, fontWeight: 600, color: "#4f46e5" }}>
+                        {grn.grn_number || (grn.id ? `GRN-${grn.id}` : "-")}
+                      </td>
+                      <td style={{ padding: "8px 10px", fontSize: 11, color: "#374151" }}>
+                        {grn.warehouse_name || (grn.warehouse_id ? `Warehouse #${grn.warehouse_id}` : "-")}
+                      </td>
+                      <td style={{ padding: "8px 10px", fontSize: 11, color: "#374151", textTransform: "capitalize" }}>
+                        {grn.status || "-"}
+                      </td>
+                      <td style={{ padding: "8px 10px", fontSize: 11, color: "#6b7280" }}>
+                        {grn.received_at ? formatDisplayDate(grn.received_at) : "-"}
+                      </td>
+                      <td style={{ padding: "8px 10px", textAlign: "right", fontSize: 11, color: "#374151" }}>
+                        {grn.total_items_count ?? (Array.isArray(grn.items) ? grn.items.length : 0)}
+                      </td>
+                      <td style={{ padding: "8px 10px", textAlign: "right", fontSize: 11, color: "#059669", fontWeight: 600 }}>
+                        {grn.total_received_quantity ?? 0}
+                      </td>
+                      <td style={{ padding: "8px 10px", textAlign: "right", fontSize: 11, color: "#374151" }}>
+                        {grn.total_accepted_quantity ?? 0}
+                      </td>
+                      <td style={{ padding: "8px 10px", textAlign: "right", fontSize: 11, color: Number(grn.total_rejected_quantity) > 0 ? "#dc2626" : "#374151" }}>
+                        {grn.total_rejected_quantity ?? 0}
+                      </td>
+                      <td style={{ padding: "8px 10px", textAlign: "right", fontSize: 11, fontWeight: 600, color: "#111827" }}>
+                        {fmt(Number(grn.total_cost_value ?? 0))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
         {/* REMARKS */}
 
         {purchase.remarks && (
@@ -1358,6 +1428,12 @@ const Purchases = () => {
     useState(null);
   const [receiveInvoiceNo, setReceiveInvoiceNo] =
     useState("");
+  const [receiveNotes, setReceiveNotes] =
+    useState("");
+  const [receiveItems, setReceiveItems] =
+    useState([]);
+  const [receiveLoadingItems, setReceiveLoadingItems] =
+    useState(false);
   const [receiveError, setReceiveError] =
     useState("");
 
@@ -1371,9 +1447,21 @@ const Purchases = () => {
   const [cancelError, setCancelError] =
     useState("");
 
-  // DOWNLOAD PDF STATE
+  // DOWNLOAD & PREVIEW PDF STATE
   const [downloadingId, setDownloadingId] =
     useState(null);
+  const [previewingId, setPreviewingId] =
+    useState(null);
+  const [pdfPreview, setPdfPreview] =
+    useState(null);
+
+  useEffect(() => {
+    return () => {
+      if (pdfPreview?.url) {
+        window.URL.revokeObjectURL(pdfPreview.url);
+      }
+    };
+  }, [pdfPreview?.url]);
 
   /* =====================================================
      NORMALIZE SINGLE PURCHASE RESPONSE
@@ -1416,16 +1504,39 @@ const Purchases = () => {
       type: "view",
       purchase: {
         ...purchase,
+        loading: true,
+        error: "",
+        grnsLoading: true,
+        grnsError: "",
+        poGrns: [],
         rawData:
           purchase.rawData || {},
       },
     });
 
     try {
-      const response =
-        await getPurchaseOrder(
-          purchase.backendId
-        );
+      const [poRes, grnsRes] = await Promise.allSettled([
+        getPurchaseOrderById(purchase.backendId),
+        getPurchaseOrderGRNs(purchase.backendId),
+      ]);
+
+      if (poRes.status === "rejected") {
+        throw poRes.reason;
+      }
+
+      const response = poRes.value;
+      const grnPayload = grnsRes.status === "fulfilled" ? grnsRes.value : null;
+      const grnList = Array.isArray(grnPayload)
+        ? grnPayload
+        : Array.isArray(grnPayload?.data)
+          ? grnPayload.data
+          : Array.isArray(grnPayload?.items)
+            ? grnPayload.items
+            : [];
+      const grnsErrMsg =
+        grnsRes.status === "rejected"
+          ? extractErrorMessage(grnsRes.reason, "Failed to load GRNs for this purchase order.")
+          : "";
 
       console.log(
         "SINGLE PURCHASE API:",
@@ -1466,6 +1577,11 @@ const Purchases = () => {
           purchase: {
             ...currentModal.purchase,
             ...(details || {}),
+            loading: false,
+            error: "",
+            grnsLoading: false,
+            grnsError: grnsErrMsg,
+            poGrns: grnList,
 
             backendId:
               details?.id ??
@@ -1603,6 +1719,30 @@ const Purchases = () => {
         "Response:",
         err?.response?.data
       );
+
+      const errMsg =
+        err?.response?.data?.detail ||
+        err?.response?.data?.message ||
+        err?.message ||
+        "Failed to load purchase order details.";
+
+      setModal((currentModal) => {
+        if (
+          currentModal?.type !== "view" ||
+          currentModal?.purchase?.backendId !== purchase.backendId
+        ) {
+          return currentModal;
+        }
+        return {
+          ...currentModal,
+          purchase: {
+            ...currentModal.purchase,
+            loading: false,
+            grnsLoading: false,
+            error: typeof errMsg === "string" ? errMsg : JSON.stringify(errMsg),
+          },
+        };
+      });
     }
   };
 
@@ -1614,6 +1754,23 @@ const Purchases = () => {
      APPROVE PURCHASE ORDER
   ===================================================== */
   const handleApproveClick = (purchase) => {
+    const currentStatus = String(
+      purchase?.backendStatus ||
+        purchase?.rawData?.status ||
+        purchase?.status ||
+        ""
+    )
+      .trim()
+      .toLowerCase();
+    const poLabel = purchase?.poNumber || purchase?.id || `#${purchase?.backendId || ""}`;
+
+    if (currentStatus !== "draft") {
+      const msg = `Cannot approve purchase order '${poLabel}': current status is '${currentStatus || "unknown"}' (must be 'draft').`;
+      setError(msg);
+      notificationService.error(msg);
+      return;
+    }
+
     setApproveError("");
     setPurchaseToApprove(purchase);
   };
@@ -1625,7 +1782,7 @@ const Purchases = () => {
   };
 
   const handleConfirmApprove = async () => {
-    if (!purchaseToApprove) return;
+    if (!purchaseToApprove || approvingId !== null) return;
     const actualId =
       purchaseToApprove.backendId ??
       purchaseToApprove?.rawData?.id ??
@@ -1636,23 +1793,70 @@ const Purchases = () => {
       return;
     }
 
+    const currentStatus = String(
+      purchaseToApprove?.backendStatus ||
+        purchaseToApprove?.rawData?.status ||
+        purchaseToApprove?.status ||
+        ""
+    )
+      .trim()
+      .toLowerCase();
+    const poLabel = purchaseToApprove?.poNumber || purchaseToApprove?.id || `#${actualId}`;
+
+    if (currentStatus !== "draft") {
+      const msg = `Cannot approve purchase order '${poLabel}': current status is '${currentStatus || "unknown"}' (must be 'draft').`;
+      setApproveError(msg);
+      notificationService.error(msg);
+      return;
+    }
+
     try {
       setApprovingId(actualId);
       setApproveError("");
       const response = await approvePurchaseOrder(actualId);
+      const approvedObj = response?.data ?? response;
       const successMsg =
         response?.message ||
         response?.data?.message ||
-        `Purchase order ${purchaseToApprove.id || actualId} approved successfully.`;
+        `Purchase order ${poLabel} approved successfully.`;
       setSuccess(successMsg);
+      notificationService.success(successMsg);
       setError("");
       setPurchaseToApprove(null);
+
+      if (modal?.type === "view" && modal?.purchase?.backendId === actualId) {
+        setModal((curr) =>
+          curr?.type === "view"
+            ? {
+                ...curr,
+                purchase: {
+                  ...curr.purchase,
+                  ...(approvedObj && typeof approvedObj === "object" ? approvedObj : {}),
+                  backendStatus: approvedObj?.status || "approved",
+                  status: approvedObj?.status || "approved",
+                  rawData: {
+                    ...(curr.purchase.rawData || {}),
+                    ...(approvedObj && typeof approvedObj === "object" ? approvedObj : {}),
+                    status: approvedObj?.status || "approved",
+                  },
+                },
+              }
+            : curr
+        );
+      }
+
       await fetchPurchases();
     } catch (err) {
       console.error("Approve Purchase Error:", err);
-      setApproveError(
-        extractErrorMessage(err, "Failed to approve purchase order.")
-      );
+      let errMsg = extractErrorMessage(err, "Failed to approve purchase order.");
+      if (err?.response?.status === 401) {
+        errMsg =
+          err?.response?.data?.message ||
+          err?.response?.data?.detail?.message ||
+          "Invalid or expired token (401). Please log in again.";
+      }
+      setApproveError(errMsg);
+      notificationService.error(errMsg);
     } finally {
       setApprovingId(null);
     }
@@ -1661,24 +1865,61 @@ const Purchases = () => {
   /* =====================================================
      RECEIVE PURCHASE ORDER
   ===================================================== */
-  const handleReceiveClick = (purchase) => {
+  const handleReceiveClick = async (purchase) => {
     setReceiveError("");
     setReceiveInvoiceNo(
       purchase.invoiceNumber && purchase.invoiceNumber !== "-"
         ? purchase.invoiceNumber
         : ""
     );
+    setReceiveNotes("");
     setPurchaseToReceive(purchase);
+
+    const mapItems = (raw) =>
+      getPurchaseItems(raw).map((it) => ({
+        product_id: Number(it?.product_id ?? it?.productId ?? it?.product?.id ?? 0),
+        product_name: it?.product_name || it?.productName || it?.product?.name || `Product #${it?.product_id ?? it?.id ?? ""}`,
+        quantity: Number(it?.remaining_quantity ?? it?.quantity ?? 1) || 1,
+        batch_number: it?.batch_number || "",
+        expiry_date: it?.expiry_date ? String(it.expiry_date).split("T")[0] : "",
+      })).filter((it) => it.product_id > 0);
+
+    let initialItems = mapItems({ items: purchase?.itemDetails?.length ? purchase.itemDetails : getPurchaseItems(purchase?.rawData || purchase) });
+    setReceiveItems(initialItems);
+
+    const actualId = purchase?.backendId ?? purchase?.rawData?.id ?? purchase?.id;
+    if (initialItems.length === 0 && actualId) {
+      setReceiveLoadingItems(true);
+      try {
+        const res = await getPurchaseOrderById(actualId);
+        const details = normalizePurchaseDetails(res);
+        if (details) {
+          setReceiveItems(mapItems(details));
+        }
+      } catch (err) {
+        console.warn("Could not pre-load PO items for receive:", err);
+      } finally {
+        setReceiveLoadingItems(false);
+      }
+    }
   };
 
   const handleCancelReceive = () => {
     if (receivingId !== null) return;
     setPurchaseToReceive(null);
     setReceiveError("");
+    setReceiveNotes("");
+    setReceiveItems([]);
+  };
+
+  const handleReceiveItemChange = (index, field, value) => {
+    setReceiveItems((prev) =>
+      prev.map((it, idx) => (idx === index ? { ...it, [field]: value } : it))
+    );
   };
 
   const handleConfirmReceive = async () => {
-    if (!purchaseToReceive) return;
+    if (!purchaseToReceive || receivingId !== null) return;
     const actualId =
       purchaseToReceive.backendId ??
       purchaseToReceive?.rawData?.id ??
@@ -1689,26 +1930,58 @@ const Purchases = () => {
       return;
     }
 
+    const todayStr = new Date().toISOString().split("T")[0];
+    for (const it of receiveItems) {
+      if (!Number.isFinite(Number(it.quantity)) || Number(it.quantity) <= 0) {
+        setReceiveError(`Quantity for "${it.product_name}" must be greater than 0.`);
+        return;
+      }
+      if (it.expiry_date && String(it.expiry_date).trim() !== "" && String(it.expiry_date).trim() < todayStr) {
+        setReceiveError(`Expiry date for "${it.product_name}" cannot be in the past.`);
+        return;
+      }
+    }
+
     try {
       setReceivingId(actualId);
       setReceiveError("");
-      const payload = receiveInvoiceNo.trim()
-        ? { invoice_number: receiveInvoiceNo.trim() }
-        : {};
+      const payload = {
+        invoice_number: receiveInvoiceNo.trim() ? receiveInvoiceNo.trim() : null,
+        notes: receiveNotes.trim() ? receiveNotes.trim() : null,
+        ...(receiveItems.length > 0
+          ? {
+              items: receiveItems.map((it) => ({
+                product_id: Number(it.product_id),
+                quantity: Number(it.quantity),
+                batch_number: it.batch_number && it.batch_number.trim() ? it.batch_number.trim() : null,
+                expiry_date: it.expiry_date && it.expiry_date.trim() ? it.expiry_date.trim() : null,
+              })),
+            }
+          : {}),
+      };
       const response = await receivePurchaseOrder(actualId, payload);
       const successMsg =
         response?.message ||
         response?.data?.message ||
         `Purchase order ${purchaseToReceive.id || actualId} received successfully.`;
       setSuccess(successMsg);
+      notificationService.success(successMsg);
       setError("");
       setPurchaseToReceive(null);
+      setReceiveNotes("");
+      setReceiveItems([]);
       await fetchPurchases();
     } catch (err) {
       console.error("Receive Purchase Error:", err);
-      setReceiveError(
-        extractErrorMessage(err, "Failed to receive purchase order.")
-      );
+      let errMsg = extractErrorMessage(err, "Failed to receive purchase order.");
+      if (err?.response?.status === 401) {
+        errMsg =
+          err?.response?.data?.message ||
+          err?.response?.data?.detail?.message ||
+          "Invalid or expired token (401). Please log in again.";
+      }
+      setReceiveError(errMsg);
+      notificationService.error(errMsg);
     } finally {
       setReceivingId(null);
     }
@@ -1722,6 +1995,39 @@ const Purchases = () => {
      CANCEL PURCHASE ORDER
   ===================================================== */
   const handleCancelClick = (purchase) => {
+    const currentStatus = String(
+      purchase?.backendStatus ||
+        purchase?.rawData?.status ||
+        purchase?.status ||
+        ""
+    )
+      .trim()
+      .toLowerCase();
+    const poLabel =
+      purchase?.poNumber || purchase?.id || `#${purchase?.backendId || ""}`;
+
+    if (currentStatus === "received") {
+      const msg =
+        "Cannot cancel purchase order in 'received' status because stock has already been inwarded.";
+      setError(msg);
+      notificationService.error(msg);
+      return;
+    }
+
+    if (currentStatus === "cancelled") {
+      const msg = `Purchase order '${poLabel}' is already cancelled.`;
+      setError(msg);
+      notificationService.error(msg);
+      return;
+    }
+
+    if (currentStatus !== "draft" && currentStatus !== "approved") {
+      const msg = `Cannot cancel purchase order '${poLabel}': current status is '${currentStatus || "unknown"}' (must be 'draft' or 'approved').`;
+      setError(msg);
+      notificationService.error(msg);
+      return;
+    }
+
     setCancelError("");
     setCancelReason("");
     setPurchaseToCancel(purchase);
@@ -1735,7 +2041,7 @@ const Purchases = () => {
   };
 
   const handleConfirmCancel = async () => {
-    if (!purchaseToCancel) return;
+    if (!purchaseToCancel || cancellingId !== null) return;
     const actualId =
       purchaseToCancel.backendId ??
       purchaseToCancel?.rawData?.id ??
@@ -1746,28 +2052,222 @@ const Purchases = () => {
       return;
     }
 
+    const currentStatus = String(
+      purchaseToCancel?.backendStatus ||
+        purchaseToCancel?.rawData?.status ||
+        purchaseToCancel?.status ||
+        ""
+    )
+      .trim()
+      .toLowerCase();
+    const poLabel =
+      purchaseToCancel?.poNumber || purchaseToCancel?.id || `#${actualId}`;
+
+    if (currentStatus === "received") {
+      const msg =
+        "Cannot cancel purchase order in 'received' status because stock has already been inwarded.";
+      setCancelError(msg);
+      notificationService.error(msg);
+      return;
+    }
+
+    if (currentStatus === "cancelled") {
+      const msg = `Purchase order '${poLabel}' is already cancelled.`;
+      setCancelError(msg);
+      notificationService.error(msg);
+      return;
+    }
+
+    if (currentStatus !== "draft" && currentStatus !== "approved") {
+      const msg = `Cannot cancel purchase order '${poLabel}': current status is '${currentStatus || "unknown"}' (must be 'draft' or 'approved').`;
+      setCancelError(msg);
+      notificationService.error(msg);
+      return;
+    }
+
+    const trimmedReason = cancelReason.trim();
+    if (trimmedReason.length > 0 && trimmedReason.length < 3) {
+      setCancelError("Cancellation reason must be at least 3 characters.");
+      return;
+    }
+    if (trimmedReason.length > 500) {
+      setCancelError("Cancellation reason must not exceed 500 characters.");
+      return;
+    }
+
+    const reason = trimmedReason || "Cancelled by procurement manager";
+
     try {
       setCancellingId(actualId);
       setCancelError("");
-      const reason = cancelReason.trim() || "Cancelled by procurement manager";
-      const response = await cancelPurchaseOrder(actualId, {
-        cancellation_reason: reason,
-      });
+      const response = await cancelPurchaseOrder(actualId, { reason });
+      const cancelledObj = response?.data ?? response;
       const successMsg =
         response?.message ||
         response?.data?.message ||
-        `Purchase order ${purchaseToCancel.id || actualId} cancelled successfully.`;
+        `Purchase order ${poLabel} cancelled successfully.`;
       setSuccess(successMsg);
+      notificationService.success(successMsg);
       setError("");
       setPurchaseToCancel(null);
+      setCancelReason("");
+
+      if (modal?.type === "view" && modal?.purchase?.backendId === actualId) {
+        setModal((curr) =>
+          curr?.type === "view"
+            ? {
+                ...curr,
+                purchase: {
+                  ...curr.purchase,
+                  ...(cancelledObj && typeof cancelledObj === "object"
+                    ? cancelledObj
+                    : {}),
+                  backendStatus: cancelledObj?.status || "cancelled",
+                  status: cancelledObj?.status || "cancelled",
+                  rawData: {
+                    ...(curr.purchase.rawData || {}),
+                    ...(cancelledObj && typeof cancelledObj === "object"
+                      ? cancelledObj
+                      : {}),
+                    status: cancelledObj?.status || "cancelled",
+                  },
+                },
+              }
+            : curr
+        );
+      }
+
       await fetchPurchases();
     } catch (err) {
       console.error("Cancel Purchase Error:", err);
-      setCancelError(
-        extractErrorMessage(err, "Failed to cancel purchase order.")
-      );
+      let errMsg = extractErrorMessage(err, "Failed to cancel purchase order.");
+      if (err?.response?.status === 401) {
+        errMsg =
+          err?.response?.data?.message ||
+          err?.response?.data?.detail?.message ||
+          "Invalid or expired token (401). Please log in again.";
+      }
+      setCancelError(errMsg);
+      notificationService.error(errMsg);
     } finally {
       setCancellingId(null);
+    }
+  };
+
+  /* =====================================================
+     PREVIEW PURCHASE ORDER PDF
+  ===================================================== */
+  const handleClosePdfPreview = () => {
+    if (pdfPreview?.url) {
+      window.URL.revokeObjectURL(pdfPreview.url);
+    }
+    setPdfPreview(null);
+  };
+
+  const handlePreviewPdf = async (purchase) => {
+    const actualId =
+      purchase?.backendId ??
+      purchase?.rawData?.id ??
+      purchase?.id;
+
+    if (!actualId) {
+      notificationService.error("Purchase order ID not found.");
+      return;
+    }
+
+    if (previewingId === actualId) return;
+
+    if (pdfPreview?.url) {
+      window.URL.revokeObjectURL(pdfPreview.url);
+    }
+
+    setPreviewingId(actualId);
+    setPdfPreview({
+      purchase,
+      url: "",
+      loading: true,
+      error: "",
+    });
+
+    try {
+      // GET /api/v1/purchase-orders/{id}/pdf?format=pdf&mode=preview
+      const response = await getPurchaseOrderPdf(actualId, "pdf", "preview");
+
+      const contentType =
+        response.headers?.["content-type"] ||
+        response.headers?.get?.("content-type") ||
+        "";
+      const blobData = response.data;
+
+      if (
+        blobData instanceof Blob &&
+        (contentType.includes("application/json") ||
+          blobData.type === "application/json")
+      ) {
+        const text = await blobData.text();
+        let errMsg = "Failed to load purchase order PDF preview.";
+        try {
+          const json = JSON.parse(text);
+          errMsg = json.detail || json.message || errMsg;
+        } catch (_) {
+          errMsg = text || errMsg;
+        }
+        throw new Error(errMsg);
+      }
+
+      const blob =
+        blobData instanceof Blob
+          ? (blobData.type === "application/pdf"
+              ? blobData
+              : new Blob([blobData], { type: "application/pdf" }))
+          : new Blob([blobData], { type: "application/pdf" });
+
+      if (blob.size === 0) {
+        throw new Error("Received empty PDF response from server.");
+      }
+
+      const blobUrl = window.URL.createObjectURL(blob);
+      setPdfPreview({
+        purchase,
+        url: blobUrl,
+        loading: false,
+        error: "",
+      });
+    } catch (err) {
+      console.error("Preview PDF Error:", err);
+      let errorMsg = "Failed to load purchase order PDF preview.";
+      if (err?.response) {
+        const status = err.response.status;
+        if (err.response.data instanceof Blob) {
+          try {
+            const text = await err.response.data.text();
+            const json = JSON.parse(text);
+            errorMsg = json.detail || json.message || errorMsg;
+          } catch {
+            // fallback
+          }
+        }
+        if (status === 401) {
+          errorMsg = "Session expired or unauthorized. Please log in again.";
+        } else if (status === 403) {
+          errorMsg = "Forbidden (403): You do not have permission to preview this PDF.";
+        } else if (status === 404) {
+          errorMsg = `Purchase order #${actualId} PDF was not found (404).`;
+        } else if (status >= 500) {
+          errorMsg = `Server error (${status}): Failed to generate PDF preview.`;
+        }
+      } else if (err?.message) {
+        errorMsg = err.message;
+      }
+      setPdfPreview({
+        purchase,
+        url: "",
+        loading: false,
+        error: errorMsg,
+      });
+      notificationService.error(errorMsg);
+    } finally {
+      setPreviewingId(null);
     }
   };
 
@@ -1997,40 +2497,59 @@ const Purchases = () => {
       purchase,
       newStatus
     ) => {
+      const actualId =
+        purchase?.backendId ??
+        purchase?.rawData?.id ??
+        purchase?.id;
+      if (!actualId) {
+        notificationService.error("Purchase order ID is required.");
+        return;
+      }
+
+      const normalizedStatus = String(newStatus || "").trim().toLowerCase();
+
       try {
-        const updatedStatus =
-          await updatePurchaseOrderStatus(
-            purchase.backendId,
-            {
-              status: newStatus,
-            }
+        let updatedStatus;
+        if (normalizedStatus === "draft") {
+          updatedStatus = await updatePurchaseOrderStatus(actualId, {
+            status: "draft",
+          });
+        } else if (normalizedStatus === "approved") {
+          updatedStatus = await approvePurchaseOrder(actualId);
+        } else if (normalizedStatus === "received") {
+          updatedStatus = await receivePurchaseOrder(actualId, {});
+        } else if (normalizedStatus === "cancelled" || normalizedStatus === "canceled") {
+          updatedStatus = await cancelPurchaseOrder(actualId, {
+            cancellation_reason: "Cancelled by procurement manager",
+          });
+        } else {
+          throw new Error(
+            "Status must be 'draft'. Use /approve, /receive, or /cancel for other transitions."
           );
+        }
 
         console.log(
           "UPDATE PURCHASE STATUS API:",
           updatedStatus
         );
 
-        alert(
-          "Purchase status updated successfully."
-        );
+        const successMsg =
+          updatedStatus?.message ||
+          `Purchase order ${purchase.id || actualId} status updated to ${normalizedStatus}.`;
+        setSuccess(successMsg);
+        notificationService.success(successMsg);
         await fetchPurchases();
       } catch (err) {
         console.error(
           "Update Purchase Status Error:",
           err
         );
-
-        console.error(
-          "Response:",
-          err?.response?.data
-        );
-
-        const errorMsg = extractErrorMessage(
+        const errMsg = extractErrorMessage(
           err,
-          "Failed to update purchase status."
+          "Failed to update purchase order status."
         );
-        alert(errorMsg);
+        setError(errMsg);
+        notificationService.error(errMsg);
       }
     };
   /* =====================================================
@@ -2246,6 +2765,7 @@ const Purchases = () => {
         "Purchase order deleted successfully";
 
       setSuccess(successMsg);
+      notificationService.success(successMsg);
       setError("");
 
       // Remove the deleted order from the UI only after successful API confirmation
@@ -2271,13 +2791,12 @@ const Purchases = () => {
       );
 
       // 409 Conflict / 422 / other API errors:
-      // - Display exact backend error message in UI
+      // - Display exact backend error message in Delete modal & toast
+      // - Do not treat as a GET API failure
       // - Do not remove purchase order from table
       // - Do not show success notification
-      // - Keep inventory records unchanged
-      // - Prevent repeated requests while deletion is in progress
       setDeleteError(errorMsg);
-      setError(errorMsg);
+      notificationService.error(errorMsg);
       setSuccess("");
     } finally {
       setDeletingId(null);
@@ -2316,6 +2835,7 @@ const Purchases = () => {
         }
 
         const storeId = Number(form.storeId) || undefined;
+        const warehouseId = Number(form.warehouseId) || undefined;
         const productId =
           Number(form.productId) ||
           (products && products[0]?.id ? Number(products[0].id) : 1);
@@ -2323,6 +2843,7 @@ const Purchases = () => {
         const payload = {
           supplier_id: supplierId,
           ...(storeId ? { store_id: storeId } : {}),
+          ...(warehouseId ? { warehouse_id: warehouseId } : {}),
           notes: form.remarks || form.notes || "Purchase created from RetailOS",
           ...(form.invoiceNumber && form.invoiceNumber !== "-"
             ? { invoice_number: form.invoiceNumber.trim() }
@@ -2331,6 +2852,7 @@ const Purchases = () => {
             ? { expected_delivery_date: `${form.purchaseDate}T00:00:00` }
             : {}),
           discount_amount: Number(form.discount) || 0,
+          shipping_charges: Number(form.shippingCharges ?? form.shipping_charges) || 0,
           items: [
             {
               product_id: productId,
@@ -2348,6 +2870,7 @@ const Purchases = () => {
 
         setError("");
         setModal(null);
+        notificationService.success("Purchase order created successfully!");
         alert("Purchase created successfully!");
         await fetchPurchases();
         return;
@@ -2471,14 +2994,21 @@ const Purchases = () => {
 
           // Only invoke status transition API if status actually changed
           if (backendStatus && backendStatus !== currentStatusLower) {
-            const updatedStatusResponse =
-              await updatePurchaseOrderStatus(
+            let updatedStatusResponse;
+            if (backendStatus === "draft") {
+              updatedStatusResponse = await updatePurchaseOrderStatus(
                 purchaseOrderId,
-                {
-                  status:
-                    backendStatus,
-                }
+                { status: "draft" }
               );
+            } else if (backendStatus === "approved") {
+              updatedStatusResponse = await approvePurchaseOrder(purchaseOrderId);
+            } else if (backendStatus === "received") {
+              updatedStatusResponse = await receivePurchaseOrder(purchaseOrderId, {});
+            } else if (backendStatus === "cancelled" || backendStatus === "canceled") {
+              updatedStatusResponse = await cancelPurchaseOrder(purchaseOrderId, {
+                cancellation_reason: "Cancelled by procurement manager",
+              });
+            }
 
             updatedStatus =
               updatedStatusResponse?.data ??
@@ -2885,7 +3415,7 @@ const Purchases = () => {
   ===================================================== */
 
   return (
-    <PageContainer className="purchase-page-wrapper">
+    <PageContainer className="purchase-page-wrapper purchase-page-content">
       {/* HEADER */}
       <PageHeader
         title="Purchases"
@@ -2893,18 +3423,6 @@ const Purchases = () => {
         icon={<BsCart3 />}
         actions={
           <>
-            <button
-              type="button"
-              className="adm-btn-secondary"
-              onClick={fetchPurchases}
-              disabled={loading}
-              title="Refresh purchases"
-              aria-label="Refresh purchases"
-            >
-              <BsArrowRepeat size={15} className={loading ? "animate-spin" : ""} />
-              <span>Refresh</span>
-            </button>
-
             <button
               type="button"
               className="adm-btn-primary"
@@ -3119,7 +3637,6 @@ const Purchases = () => {
                 {[
                   { label: "Purchase Order #", align: "left", minWidth: "180px" },
                   { label: "Supplier", align: "left", minWidth: "170px" },
-                  { label: "Store / Dest", align: "left", minWidth: "150px" },
                   { label: "Invoice #", align: "left", minWidth: "110px" },
                   { label: "Date", align: "left", minWidth: "110px" },
                   { label: "Items", align: "left", minWidth: "90px" },
@@ -3180,16 +3697,6 @@ const Purchases = () => {
                         >
                           {purchase.id}
                         </span>
-                        <div
-                          style={{
-                            fontSize: 10.5,
-                            color: "#94a3b8",
-                            marginTop: 4,
-                            fontWeight: 500,
-                          }}
-                        >
-                          PO ID: #{purchase.backendId ?? "-"}
-                        </div>
                       </td>
 
                       {/* SUPPLIER */}
@@ -3203,42 +3710,6 @@ const Purchases = () => {
                           }}
                         >
                           {purchase.supplier}
-                        </div>
-                        <div
-                          style={{
-                            fontSize: 11,
-                            color: "#94a3b8",
-                            marginTop: 3,
-                          }}
-                        >
-                          Supplier ID: {purchase.supplierId ?? "-"}
-                        </div>
-                      </td>
-
-                      {/* STORE / DESTINATION */}
-                      <td style={{ padding: "14px 16px", verticalAlign: "middle" }}>
-                        <div
-                          style={{
-                            fontSize: 13,
-                            fontWeight: 500,
-                            color: "#1e293b",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {purchase.storeName || (purchase.storeId ? `Store #${purchase.storeId}` : (purchase.warehouseId ? `Warehouse #${purchase.warehouseId}` : "-"))}
-                        </div>
-                        <div
-                          style={{
-                            fontSize: 10.5,
-                            color: "#94a3b8",
-                            marginTop: 3,
-                          }}
-                        >
-                          {purchase.storeId
-                            ? `Store ID: ${purchase.storeId}`
-                            : (purchase.warehouseId
-                                ? `Warehouse ID: ${purchase.warehouseId}`
-                                : "Destination")}
                         </div>
                       </td>
 
@@ -3342,33 +3813,24 @@ const Purchases = () => {
                       <td
                         style={{
                           padding: "14px 16px",
-                          minWidth: "260px",
+                          minWidth: "290px",
                           textAlign: "right",
                           verticalAlign: "middle",
                         }}
                       >
                         {(() => {
                           const pStatus = getPurchaseStatus(purchase);
-                          const isDraft =
-                            pStatus === "draft" || pStatus === "pending";
                           const isApproved = pStatus === "approved";
-                          const isReceived = pStatus === "received";
-                          const isCancelled =
-                            pStatus === "cancelled" || pStatus === "canceled";
 
-                          // Status-based action rules:
-                          // - Draft / Pending: View, Edit, Delete, Approve, Cancel, Download / PDF
-                          // - Approved: View, Receive, Cancel, Download / PDF
-                          // - Received: View, Download / PDF
-                          // - Cancelled: View, Download / PDF
-                          // - Unknown: View, Download / PDF
+                          // Keep all primary action buttons visible on every row
+                          // (click handlers enforce status validation and show clear feedback)
                           const showView = true;
-                          const showEdit = isDraft;
-                          const showApprove = isDraft;
-                          const showReceive = isApproved;
-                          const showCancel = isDraft || isApproved;
+                          const showEdit = true;
+                          const showApprove = true;
+                          const showReceive = true;
+                          const showCancel = true;
                           const showDownload = true;
-                          const showDelete = isDraft;
+                          const showDelete = true;
 
                           const pKey =
                             purchase.backendId ??
@@ -3391,6 +3853,7 @@ const Purchases = () => {
                                   type="button"
                                   className="adm-btn-action adm-btn-view"
                                   data-tooltip="View Purchase Order"
+                                  title="View Purchase Order"
                                   aria-label="View Purchase Order"
                                   onClick={() =>
                                     handleViewPurchase(purchase)
@@ -3406,6 +3869,7 @@ const Purchases = () => {
                                   type="button"
                                   className="adm-btn-action adm-btn-edit"
                                   data-tooltip="Edit Purchase Order"
+                                  title="Edit Purchase Order"
                                   aria-label="Edit Purchase Order"
                                   onClick={() =>
                                     handleEditPurchase(purchase)
@@ -3421,6 +3885,7 @@ const Purchases = () => {
                                   type="button"
                                   className="adm-btn-action adm-btn-approve"
                                   data-tooltip="Approve Purchase Order"
+                                  title="Approve Purchase Order"
                                   aria-label="Approve Purchase Order"
                                   disabled={approvingId === pKey}
                                   onClick={() =>
@@ -3438,12 +3903,29 @@ const Purchases = () => {
                                 </button>
                               )}
 
+                              {/* REOPEN TO DRAFT (PATCH /purchase-orders/{id}/status with { status: 'draft' }) */}
+                              {isApproved && (
+                                <button
+                                  type="button"
+                                  className="adm-btn-action adm-btn-edit"
+                                  data-tooltip="Reopen as Draft"
+                                  title="Reopen as Draft"
+                                  aria-label="Reopen as Draft"
+                                  onClick={() =>
+                                    handleUpdatePurchaseStatus(purchase, "draft")
+                                  }
+                                >
+                                  <BsArrowRepeat size={13} />
+                                </button>
+                              )}
+
                               {/* RECEIVE */}
                               {showReceive && (
                                 <button
                                   type="button"
                                   className="adm-btn-action adm-btn-receive"
                                   data-tooltip="Receive Purchase Order"
+                                  title="Receive Purchase Order"
                                   aria-label="Receive Purchase Order"
                                   disabled={receivingId === pKey}
                                   onClick={() =>
@@ -3467,6 +3949,7 @@ const Purchases = () => {
                                   type="button"
                                   className="adm-btn-action adm-btn-cancel"
                                   data-tooltip="Cancel Purchase Order"
+                                  title="Cancel Purchase Order"
                                   aria-label="Cancel Purchase Order"
                                   disabled={cancellingId === pKey}
                                   onClick={() =>
@@ -3484,12 +3967,37 @@ const Purchases = () => {
                                 </button>
                               )}
 
+                              {/* PREVIEW PDF */}
+                              {showDownload && (
+                                <button
+                                  type="button"
+                                  className="adm-btn-action adm-btn-view"
+                                  data-tooltip="Preview Purchase Order PDF"
+                                  title="Preview Purchase Order PDF"
+                                  aria-label="Preview Purchase Order PDF"
+                                  disabled={previewingId === pKey}
+                                  onClick={() =>
+                                    handlePreviewPdf(purchase)
+                                  }
+                                >
+                                  {previewingId === pKey ? (
+                                    <BsArrowRepeat
+                                      className="animate-spin"
+                                      size={14}
+                                    />
+                                  ) : (
+                                    <BsEye size={14} />
+                                  )}
+                                </button>
+                              )}
+
                               {/* DOWNLOAD / PDF */}
                               {showDownload && (
                                 <button
                                   type="button"
                                   className="adm-btn-action adm-btn-pdf"
                                   data-tooltip="Download Purchase Order PDF"
+                                  title="Download Purchase Order PDF"
                                   aria-label="Download Purchase Order PDF"
                                   disabled={downloadingId === pKey}
                                   onClick={() =>
@@ -3513,6 +4021,7 @@ const Purchases = () => {
                                   type="button"
                                   className="adm-btn-action adm-btn-delete"
                                   data-tooltip="Delete Purchase Order"
+                                  title="Delete Purchase Order"
                                   aria-label="Delete Purchase Order"
                                   disabled={deletingId === pKey}
                                   onClick={() =>
@@ -3659,6 +4168,91 @@ const Purchases = () => {
           />
         )}
 
+        {/* PDF PREVIEW MODAL */}
+        {pdfPreview && (
+          <div
+            className="ec-modal-overlay"
+            onClick={handleClosePdfPreview}
+            style={{ zIndex: 1300 }}
+          >
+            <div
+              className="ec-modal"
+              style={{
+                width: "96vw",
+                maxWidth: 960,
+                height: "90vh",
+                maxHeight: "90vh",
+                display: "flex",
+                flexDirection: "column",
+                overflow: "hidden",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="ec-modal-header" style={{ flexShrink: 0 }}>
+                <div>
+                  <h3 style={{ fontWeight: 700, fontSize: 16, color: "#111827", margin: 0 }}>
+                    Purchase Order PDF Preview {pdfPreview.purchase?.poNumber || pdfPreview.purchase?.id || ""}
+                  </h3>
+                  <p style={{ fontSize: 12, color: "#6b7280", margin: "2px 0 0 0" }}>
+                    GET /api/v1/purchase-orders/{pdfPreview.purchase?.backendId ?? pdfPreview.purchase?.id}/pdf?format=pdf&mode=preview
+                  </p>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="adm-btn-secondary"
+                    disabled={downloadingId === (pdfPreview.purchase?.backendId ?? pdfPreview.purchase?.id)}
+                    onClick={() => handleDownloadPdf(pdfPreview.purchase)}
+                  >
+                    <BsFileEarmarkPdf size={14} />
+                    <span>
+                      {downloadingId === (pdfPreview.purchase?.backendId ?? pdfPreview.purchase?.id)
+                        ? "Downloading..."
+                        : "Download PDF"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ec-modal-close"
+                    onClick={handleClosePdfPreview}
+                    aria-label="Close PDF preview"
+                  >
+                    <BsXCircleFill size={16} />
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", background: "#f8fafc" }}>
+                {pdfPreview.loading ? (
+                  <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#475569", fontSize: 14, gap: 8 }}>
+                    <BsArrowRepeat className="animate-spin" size={18} />
+                    <span>Loading PDF preview...</span>
+                  </div>
+                ) : pdfPreview.error ? (
+                  <div style={{ padding: 24, textAlign: "center" }}>
+                    <div style={{ padding: "12px 16px", background: "#fef2f2", color: "#dc2626", borderRadius: 8, fontSize: 13, marginBottom: 12 }}>
+                      {pdfPreview.error}
+                    </div>
+                    <button
+                      type="button"
+                      className="adm-btn-primary"
+                      onClick={() => handlePreviewPdf(pdfPreview.purchase)}
+                    >
+                      Retry Preview
+                    </button>
+                  </div>
+                ) : pdfPreview.url ? (
+                  <iframe
+                    src={pdfPreview.url}
+                    title={`Purchase Order PDF ${pdfPreview.purchase?.poNumber || pdfPreview.purchase?.id || ""}`}
+                    style={{ width: "100%", height: "100%", border: "none", flex: 1 }}
+                  />
+                ) : null}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* APPROVE CONFIRMATION MODAL */}
         {purchaseToApprove && (
           <div
@@ -3681,8 +4275,10 @@ const Purchases = () => {
               style={{
                 background: "#ffffff",
                 borderRadius: 12,
-                maxWidth: 440,
+                maxWidth: 680,
                 width: "100%",
+                maxHeight: "90vh",
+                overflowY: "auto",
                 padding: "24px",
                 boxShadow:
                   "0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)",
@@ -3804,8 +4400,10 @@ const Purchases = () => {
               style={{
                 background: "#ffffff",
                 borderRadius: 12,
-                maxWidth: 440,
+                maxWidth: 680,
                 width: "100%",
+                maxHeight: "90vh",
+                overflowY: "auto",
                 padding: "24px",
                 boxShadow:
                   "0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)",
@@ -3871,6 +4469,88 @@ const Purchases = () => {
                   }}
                 />
               </div>
+
+              <div style={{ marginBottom: 14 }}>
+                <label
+                  style={{
+                    display: "block",
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: "#374151",
+                    marginBottom: 6,
+                  }}
+                >
+                  Notes (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={receiveNotes}
+                  onChange={(e) => setReceiveNotes(e.target.value)}
+                  placeholder="e.g. Goods received in good condition. All items verified."
+                  style={{
+                    width: "100%",
+                    padding: "8px 12px",
+                    borderRadius: 8,
+                    border: "1px solid #d1d5db",
+                    fontSize: 13,
+                    outline: "none",
+                    boxSizing: "border-box",
+                    resize: "vertical",
+                  }}
+                />
+              </div>
+
+              {receiveLoadingItems ? (
+                <div style={{ fontSize: 12.5, color: "#64748b", marginBottom: 14 }}>
+                  Loading purchase order items...
+                </div>
+              ) : receiveItems.length > 0 && (
+                <div style={{ marginBottom: 16, border: "1px solid #e5e7eb", borderRadius: 8, overflowX: "auto" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                    <thead>
+                      <tr style={{ background: "#f9fafb", borderBottom: "1px solid #e5e7eb", textAlign: "left", color: "#4b5563" }}>
+                        <th style={{ padding: "8px 10px" }}>Product</th>
+                        <th style={{ padding: "8px 10px" }}>Qty</th>
+                        <th style={{ padding: "8px 10px" }}>Batch #</th>
+                        <th style={{ padding: "8px 10px" }}>Expiry Date</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {receiveItems.map((it, idx) => (
+                        <tr key={it.product_id || idx} style={{ borderBottom: "1px solid #f3f4f6" }}>
+                          <td style={{ padding: "8px 10px", fontWeight: 600, color: "#111827" }}>{it.product_name}</td>
+                          <td style={{ padding: "8px 10px" }}>
+                            <input
+                              type="number"
+                              min={1}
+                              value={it.quantity}
+                              onChange={(e) => handleReceiveItemChange(idx, "quantity", e.target.value)}
+                              style={{ width: 64, padding: "4px 6px", border: "1px solid #d1d5db", borderRadius: 6 }}
+                            />
+                          </td>
+                          <td style={{ padding: "8px 10px" }}>
+                            <input
+                              type="text"
+                              value={it.batch_number}
+                              placeholder="BATCH-..."
+                              onChange={(e) => handleReceiveItemChange(idx, "batch_number", e.target.value)}
+                              style={{ width: 120, padding: "4px 6px", border: "1px solid #d1d5db", borderRadius: 6 }}
+                            />
+                          </td>
+                          <td style={{ padding: "8px 10px" }}>
+                            <input
+                              type="date"
+                              value={it.expiry_date}
+                              onChange={(e) => handleReceiveItemChange(idx, "expiry_date", e.target.value)}
+                              style={{ width: 125, padding: "4px 6px", border: "1px solid #d1d5db", borderRadius: 6 }}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
               {receiveError && (
                 <div
@@ -3957,8 +4637,10 @@ const Purchases = () => {
               style={{
                 background: "#ffffff",
                 borderRadius: 12,
-                maxWidth: 440,
+                maxWidth: 680,
                 width: "100%",
+                maxHeight: "90vh",
+                overflowY: "auto",
                 padding: "24px",
                 boxShadow:
                   "0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)",

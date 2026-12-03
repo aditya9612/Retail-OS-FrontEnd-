@@ -6,6 +6,7 @@ import {
   stockOut as serviceStockOut,
   transferStock as serviceTransferStock,
   getProductMultiStoreStock as serviceGetProductMultiStoreStock,
+  getNearExpiryInventory as serviceGetNearExpiryInventory,
 } from "../services/inventoryService";
 
 /**
@@ -68,6 +69,17 @@ export const transferStock = async (data) => {
  */
 export const getProductMultiStoreStock = async (productId) => {
   return await serviceGetProductMultiStoreStock(productId);
+};
+
+/**
+ * Near Expiry Inventory
+ * GET /inventory/near-expiry
+ */
+export const getNearExpiry = async (params = {}) => {
+  const days = params?.days ?? 30;
+  const storeId = params?.store_id ?? params?.storeId ?? null;
+  const bypassCache = Boolean(params?.bypassCache);
+  return await serviceGetNearExpiryInventory(days, storeId, bypassCache);
 };
 
 export {

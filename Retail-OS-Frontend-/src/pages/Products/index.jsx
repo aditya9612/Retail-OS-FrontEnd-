@@ -2657,6 +2657,9 @@ const Products = () => {
             return;
         }
         fetchProducts(categoryMap, debouncedSearch);
+        return () => {
+            isInitialMount.current = true;
+        };
     }, [debouncedSearch]);
 
     useEffect(() => {

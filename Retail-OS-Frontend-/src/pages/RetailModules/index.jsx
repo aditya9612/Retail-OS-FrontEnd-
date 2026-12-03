@@ -1,14 +1,14 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+﻿import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import apiClient from '../../services/api';
 import { getInvoices } from '../../services/billingService';
 import productService from '../../services/product';
 import { generateBarcodeDataUrl, generateBarcodeLabelsPDF, downloadBarcodeImage, generateBarcodeSVG, generateLabelSVG, downloadBarcodeSVG, downloadLabelSVG, downloadBlob } from './barcodeUtils';
-import { getWarehouses, getWarehouseDashboard, getWarehouseById, createWarehouse, updateWarehouse, deleteWarehouse, getWarehouseTransfers } from '../../api/warehouseApi';
+import { getWarehouses, getWarehouseDashboard, getWarehouseById, createWarehouse, updateWarehouse, getWarehouseStatus, updateWarehouseStatus, deleteWarehouse, getWarehouseTransfers, getWarehouseStock, getWarehouseBlockingProducts } from '../../api/warehouseApi';
 import { warehouseService } from '../../services/warehouseService';
 import userService from '../../services/userService';
-import { listStores } from '../../services/inventoryService';
-import grnService, { createGRN, getGRNs, getGRNById, getGRNStats, getGRNByNumber, exportGRNs, deleteGRN, qualityCheckGRN, receiveGRN, rejectGRN, getGRNHistory, downloadGRNPdf, previewGRNPdf, downloadGRNCsv, getGRNPrintSlip } from '../../services/grnService';
+import { listStores, transferStock } from '../../services/inventoryService';
+import grnService, { createGRN, getGRNs, getGRNList, getGRNById, getGRNDetails, getGRNStats, getGRNByNumber, exportGRNs, exportGRN, updateGRN, deleteGRN, qualityCheckGRN, submitGRNQualityCheck, performGRNQualityCheck, receiveGRN, rejectGRN, getGRNHistory, downloadGRNPdf, previewGRNPdf, downloadGRNCsv, getGRNPrintSlip } from '../../services/grnService';
 import { getPurchaseOrders, getPurchaseOrder } from '../../api/purchaseOrdersApi';
 import { listSuppliers } from '../../api/supplierApi';
 import PurchaseOrderReturns from '../PurchaseOrderReturns';
@@ -41,9 +41,9 @@ import {
 } from 'react-icons/bs';
 
 
-/* ─────────────────────────────────────────────────────────────
-   Shared Module Header & Wrapper — Standardized against Dashboard
-───────────────────────────────────────────────────────────── */
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+   Shared Module Header & Wrapper Ã¢â‚¬â€ Standardized against Dashboard
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
 
 
 const ModuleContainer = ({ title, subtitle, icon, actionBtn, children }) => (
@@ -75,31 +75,31 @@ const StatCard = ({ label, value, sub, color = '#6366f1' }) => {
     );
 };
 
-/* ─────────────────────────────────────────────────────────────
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
    1. BILLING & GST: Returns & Refunds
-───────────────────────────────────────────────────────────── */
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
 
 
-/* ─────────────────────────────────────────────────────────────
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
    1. BILLING & GST: Returns & Refunds
-───────────────────────────────────────────────────────────── */
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
 
 
 export { ReturnsRefundsPage } from '../ReturnsRefunds';
 
-/* ─────────────────────────────────────────────────────────────
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
    2. BILLING & GST: Credit Notes
-───────────────────────────────────────────────────────────── */
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
 export { CreditNotesPage } from '../CreditNotes';
 
-/* ─────────────────────────────────────────────────────────────
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
    3. BILLING & GST: Payments
-───────────────────────────────────────────────────────────── */
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
 export { BillingPaymentsPage } from '../Payments';
 
-/* ─────────────────────────────────────────────────────────────
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
    4. PRODUCTS: Barcode
-───────────────────────────────────────────────────────────── */
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
 export const BarcodePage = () => {
     // Product data & search state
     const [products, setProducts] = useState([]);
@@ -692,7 +692,7 @@ export const BarcodePage = () => {
                         onClick={() => setStatusMessage(null)}
                         style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 700 }}
                     >
-                        ✕
+                        Ã¢Å“â€¢
                     </button>
                 </div>
             )}
@@ -752,7 +752,7 @@ export const BarcodePage = () => {
                                             <div>
                                                 <div style={{ fontWeight: 600, color: '#111827' }}>{p.name}</div>
                                                 <div style={{ fontSize: 11, color: '#6b7280' }}>
-                                                    SKU: {p.sku || 'N/A'} {p.barcode ? `• Barcode: ${p.barcode}` : '• No barcode'}
+                                                    SKU: {p.sku || 'N/A'} {p.barcode ? `Ã¢â‚¬Â¢ Barcode: ${p.barcode}` : 'Ã¢â‚¬Â¢ No barcode'}
                                                 </div>
                                             </div>
                                             <div style={{ fontWeight: 700, color: '#4f46e5', fontSize: 12 }}>
@@ -914,13 +914,13 @@ export const BarcodePage = () => {
                                         textAlign: 'center',
                                         border: '1px dashed #cbd5e1'
                                     }}>
-                                        {selectedProduct ? 'Barcode not generated yet • Click "Generate & Preview Labels"' : 'Select a product to view barcode'}
+                                        {selectedProduct ? 'Barcode not generated yet Ã¢â‚¬Â¢ Click "Generate & Preview Labels"' : 'Select a product to view barcode'}
                                     </div>
                                 )}
                             </div>
 
                             <p style={{ fontSize: 11, fontFamily: 'monospace', fontWeight: 600, color: '#334155', margin: '4px 0 0 0' }}>
-                                {previewBarcodeNumber || (selectedProduct ? 'Pending Generation' : '—')}
+                                {previewBarcodeNumber || (selectedProduct ? 'Pending Generation' : 'Ã¢â‚¬â€')}
                             </p>
                             <p style={{ fontSize: 15, fontWeight: 900, color: '#111827', margin: '6px 0 0 0' }}>
                                 {priceLabel}: ₹{previewPriceFormatted} <span style={{ fontSize: 10, fontWeight: 500, color: '#64748b' }}>(Incl. of GST)</span>
@@ -1019,9 +1019,9 @@ export const BarcodePage = () => {
     );
 };
 
-/* ─────────────────────────────────────────────────────────────
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
    5. INVENTORY: Warehouses
-───────────────────────────────────────────────────────────── */
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
 const extractWarehouses = (data) => {
     if (!data) return [];
     if (Array.isArray(data)) return data;
@@ -1053,19 +1053,19 @@ const formatWarehouseCount = (val) => {
 };
 
 const formatWarehouseStockUnits = (val) => {
-    if (val === null || val === undefined || val === "" || isNaN(Number(val))) return "0";
+    if (val === null || val === undefined || val === "" || isNaN(Number(val))) return "--";
     return Number(val).toLocaleString("en-IN");
 };
 
 const formatWarehouseStockValue = (val) => {
-    if (val === null || val === undefined || val === "" || isNaN(Number(val))) return "₹0.00";
+    if (val === null || val === undefined || val === "" || isNaN(Number(val))) return "--";
     return `₹${Number(val).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
 
 
-/* ─────────────────────────────────────────────────────────────
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
    5. INVENTORY: Warehouses
-───────────────────────────────────────────────────────────── */
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
 
 
 export const WarehousesPage = () => {
@@ -1084,13 +1084,25 @@ export const WarehousesPage = () => {
     const [selectedWarehouseError, setSelectedWarehouseError] = useState(null);
 
     const [warehouseTransfers, setWarehouseTransfers] = useState([]);
+    const [warehouseTransfersMeta, setWarehouseTransfersMeta] = useState(null);
     const [transfersLoading, setTransfersLoading] = useState(false);
     const [transfersError, setTransfersError] = useState(null);
+
+    const [warehouseStockData, setWarehouseStockData] = useState(null);
+    const [warehouseStockLoading, setWarehouseStockLoading] = useState(false);
+    const [warehouseStockError, setWarehouseStockError] = useState(null);
 
     const [deletingId, setDeletingId] = useState(null);
     const [warehouseToDelete, setWarehouseToDelete] = useState(null);
     const [modalError, setModalError] = useState(null);
     const [deleteFeedback, setDeleteFeedback] = useState(null);
+    const [blockingProducts, setBlockingProducts] = useState([]);
+    const [blockingLoading, setBlockingLoading] = useState(false);
+    const [blockingError, setBlockingError] = useState(null);
+    const [transferTargetStoreId, setTransferTargetStoreId] = useState("");
+    const [transferringStock, setTransferringStock] = useState(false);
+    const [transferStockError, setTransferStockError] = useState(null);
+    const [transferStockSuccess, setTransferStockSuccess] = useState(null);
 
     const [rawWarehouses, setRawWarehouses] = useState([]);
     const allWarehousesRef = useRef([]);
@@ -1098,6 +1110,7 @@ export const WarehousesPage = () => {
     // Add Warehouse Modal State
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
     const [isSubmittingWarehouse, setIsSubmittingWarehouse] = useState(false);
+    const submittingWarehouseRef = useRef(false);
     const [addFormError, setAddFormError] = useState(null);
     const [addFormSuccess, setAddFormSuccess] = useState(null);
     const [availableStores, setAvailableStores] = useState([]);
@@ -1132,7 +1145,10 @@ export const WarehousesPage = () => {
     const [statusFilter, setStatusFilter] = useState("all");
     const [storeFilter, setStoreFilter] = useState("all");
     const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(8);
+    const [pageSize, setPageSize] = useState(50);
+    const [warehouseCounts, setWarehouseCounts] = useState(null);
+    const [serverTotal, setServerTotal] = useState(null);
+    const [serverTotalPages, setServerTotalPages] = useState(null);
     const [viewMode, setViewMode] = useState("table");
     const [togglingStatusId, setTogglingStatusId] = useState(null);
     const [statusToast, setStatusToast] = useState(null);
@@ -1174,10 +1190,24 @@ export const WarehousesPage = () => {
                 params.store_id = Number(activeStore);
             }
 
-            params.page_size = 100;
+            params.page = Number(activePage) > 0 ? Number(activePage) : 1;
+            params.page_size = Number(activePageSize) > 0 ? Number(activePageSize) : 50;
 
             const data = await getWarehouses(params);
             const list = extractWarehouses(data);
+
+            const countsObj = data?.counts ?? data?.data?.counts;
+            if (countsObj && typeof countsObj === "object") {
+                setWarehouseCounts({
+                    total: countsObj.total ?? data?.total ?? list.length,
+                    active: countsObj.active ?? 0,
+                    inactive: countsObj.inactive ?? 0,
+                });
+            }
+            const resTotal = data?.total ?? data?.data?.total;
+            const resTotalPages = data?.total_pages ?? data?.data?.total_pages;
+            setServerTotal(resTotal !== undefined && resTotal !== null ? Number(resTotal) : null);
+            setServerTotalPages(resTotalPages !== undefined && resTotalPages !== null ? Number(resTotalPages) : null);
 
             if (!activeSearch || String(activeSearch).trim() === "") {
                 allWarehousesRef.current = list;
@@ -1224,7 +1254,7 @@ export const WarehousesPage = () => {
             // Search filter: Warehouse Name, Code, Location / City / Address, ID, Store Name
             if (!q) return true;
 
-            const name = String(wh.name || "").toLowerCase();
+            const name = String(wh.warehouse_name || wh.name || "").toLowerCase();
             const rawCode = wh.code ?? wh.warehouse_code ?? wh.warehouseCode ?? wh.wh_code ?? "";
             const code = String(rawCode).toLowerCase();
             const address = String(wh.address || "").toLowerCase();
@@ -1261,11 +1291,16 @@ export const WarehousesPage = () => {
         }
     }, []);
 
-    const totalPages = Math.max(1, Math.ceil(filteredWarehouses.length / pageSize));
+    const hasLocalSearch = Boolean(search && search.trim() !== "");
+    const effectiveTotalItems = !hasLocalSearch && serverTotal !== null ? serverTotal : filteredWarehouses.length;
+    const totalPages = Math.max(1, !hasLocalSearch && serverTotalPages !== null ? serverTotalPages : Math.ceil(filteredWarehouses.length / pageSize));
     const paginatedWarehouses = useMemo(() => {
+        if (!hasLocalSearch && serverTotalPages !== null && filteredWarehouses.length <= pageSize) {
+            return filteredWarehouses;
+        }
         const startIndex = (page - 1) * pageSize;
         return filteredWarehouses.slice(startIndex, startIndex + pageSize);
-    }, [filteredWarehouses, page, pageSize]);
+    }, [filteredWarehouses, page, pageSize, hasLocalSearch, serverTotalPages]);
 
     const hasActiveFilters = Boolean(
         (search && search.trim() !== '') ||
@@ -1354,7 +1389,12 @@ export const WarehousesPage = () => {
             setTransfersLoading(true);
             setTransfersError(null);
             const data = await getWarehouseTransfers(whId, { limit: 50 });
-            setWarehouseTransfers(extractTransfers(data));
+            const list = extractTransfers(data);
+            setWarehouseTransfers(list);
+            setWarehouseTransfersMeta({
+                warehouse_name: data?.warehouse_name || data?.data?.warehouse_name || null,
+                total_transfers: data?.total_transfers ?? data?.data?.total_transfers ?? list.length,
+            });
         } catch (err) {
             console.error(`Failed to fetch transfers for warehouse #${whId}:`, err);
             const errorDetail =
@@ -1365,8 +1405,41 @@ export const WarehousesPage = () => {
                 "Failed to load warehouse transfers";
             setTransfersError(errorDetail);
             setWarehouseTransfers([]);
+            setWarehouseTransfersMeta(null);
         } finally {
             setTransfersLoading(false);
+        }
+    };
+
+    const fetchStockForWarehouse = async (whId, pageNum = 1) => {
+        if (!whId) return;
+        try {
+            setWarehouseStockLoading(true);
+            setWarehouseStockError(null);
+            const data = await getWarehouseStock(whId, { page: pageNum, page_size: 50 });
+            setWarehouseStockData(data || null);
+        } catch (err) {
+            console.error(`Failed to fetch stock for warehouse #${whId}:`, err);
+            const status = err?.response?.status;
+            const resData = err?.response?.data;
+            let errMsg =
+                resData?.message ||
+                (typeof resData?.detail === "string" ? resData.detail : null) ||
+                resData?.detail?.message ||
+                (Array.isArray(resData?.detail)
+                    ? resData.detail.map((d) => d?.msg || JSON.stringify(d)).join(" | ")
+                    : null) ||
+                err?.message ||
+                "Failed to load warehouse stock details.";
+            if (status === 404 && !resData?.message && !resData?.detail) {
+                errMsg = "Warehouse not found";
+            } else if (status === 401) {
+                errMsg = resData?.detail || resData?.message || "Authentication required. Please log in again.";
+            }
+            setWarehouseStockData(null);
+            setWarehouseStockError(errMsg);
+        } finally {
+            setWarehouseStockLoading(false);
         }
     };
 
@@ -1378,20 +1451,46 @@ export const WarehousesPage = () => {
         setSelectedWarehouseError(null);
         setSelectedWarehouse(null);
         setWarehouseTransfers([]);
+        setWarehouseTransfersMeta(null);
         setTransfersError(null);
+        setWarehouseStockData(null);
+        setWarehouseStockError(null);
         fetchTransfersForWarehouse(normalizedId);
+        fetchStockForWarehouse(normalizedId, 1);
+
         try {
-            const data = await getWarehouseById(normalizedId);
-            const resolved = data?.data ?? data?.warehouse ?? data;
-            setSelectedWarehouse(Array.isArray(resolved) ? resolved[0] : resolved);
+            const [detailRes, statusRes] = await Promise.allSettled([
+                getWarehouseById(normalizedId),
+                getWarehouseStatus(normalizedId),
+            ]);
+            const rawDetail =
+                detailRes.status === "fulfilled"
+                    ? (detailRes.value?.data && typeof detailRes.value.data === "object" && !Array.isArray(detailRes.value.data)
+                        ? detailRes.value.data
+                        : detailRes.value)
+                    : null;
+            const rawStatus =
+                statusRes.status === "fulfilled"
+                    ? (statusRes.value?.data && typeof statusRes.value.data === "object" && !Array.isArray(statusRes.value.data)
+                        ? statusRes.value.data
+                        : statusRes.value)
+                    : null;
+            if (!rawDetail && !rawStatus) {
+                throw (detailRes.status === "rejected" ? detailRes.reason : statusRes.reason);
+            }
+            const resolved = {
+                ...(rawDetail || {}),
+                ...(rawStatus || {}),
+            };
+            setSelectedWarehouse(resolved || null);
         } catch (err) {
-            console.error(`Failed to fetch warehouse #${id}:`, err);
+            console.error(`Failed to fetch warehouse #${normalizedId}:`, err);
             const errorDetail =
                 err?.response?.data?.detail?.message ||
                 (typeof err?.response?.data?.detail === "string" ? err.response.data.detail : null) ||
                 err?.response?.data?.message ||
                 err?.message ||
-                "Failed to load warehouse details";
+                "Failed to load warehouse details.";
             setSelectedWarehouseError(errorDetail);
         } finally {
             setSelectedWarehouseLoading(false);
@@ -1404,22 +1503,111 @@ export const WarehousesPage = () => {
         setSelectedWarehouseError(null);
         setWarehouseTransfers([]);
         setTransfersError(null);
+        setWarehouseStockData(null);
+        setWarehouseStockError(null);
+        setWarehouseStockLoading(false);
+    };
+
+    const loadBlockingProducts = async (wh) => {
+        if (!wh || !wh.id) return;
+        try {
+            setBlockingLoading(true);
+            setBlockingError(null);
+            const result = await getWarehouseBlockingProducts(wh);
+            setBlockingProducts(Array.isArray(result?.products) ? result.products : []);
+        } catch (err) {
+            console.error(`Failed to check blocking stock for warehouse #${wh.id}:`, err);
+            setBlockingProducts([]);
+            setBlockingError(
+                err?.response?.data?.detail ||
+                err?.response?.data?.message ||
+                err?.message ||
+                "Failed to fetch warehouse stock details."
+            );
+        } finally {
+            setBlockingLoading(false);
+        }
     };
 
     const handleRequestDelete = (wh) => {
         if (!wh || !wh.id) return;
         setModalError(null);
+        setBlockingProducts([]);
+        setBlockingError(null);
+        setTransferTargetStoreId("");
+        setTransferStockError(null);
+        setTransferStockSuccess(null);
         setWarehouseToDelete(wh);
+        loadBlockingProducts(wh);
     };
 
     const handleCancelDelete = () => {
-        if (deletingId) return;
+        if (deletingId || transferringStock) return;
         setWarehouseToDelete(null);
         setModalError(null);
+        setBlockingProducts([]);
+        setBlockingError(null);
+        setBlockingLoading(false);
+        setTransferTargetStoreId("");
+        setTransferStockError(null);
+        setTransferStockSuccess(null);
+    };
+
+    const handleTransferBlockingStock = async () => {
+        if (!warehouseToDelete || transferringStock || blockingProducts.length === 0) return;
+        const fromStoreId = Number(warehouseToDelete.store_id ?? warehouseToDelete.storeId);
+        const toStoreId = Number(transferTargetStoreId);
+        if (!Number.isFinite(fromStoreId) || fromStoreId <= 0) {
+            setTransferStockError("This warehouse is not linked to a source Store ID for stock transfer. Please transfer or clear stock from Inventory.");
+            return;
+        }
+        if (!Number.isFinite(toStoreId) || toStoreId <= 0) {
+            setTransferStockError("Please select a destination store to transfer stock to.");
+            return;
+        }
+        if (fromStoreId === toStoreId) {
+            setTransferStockError("Destination store must be different from the source warehouse store.");
+            return;
+        }
+
+        try {
+            setTransferringStock(true);
+            setTransferStockError(null);
+            setTransferStockSuccess(null);
+
+            for (const bp of blockingProducts) {
+                await transferStock({
+                    from_store_id: fromStoreId,
+                    to_store_id: toStoreId,
+                    product_id: bp.productId,
+                    quantity: bp.availableStock,
+                    notes: `Stock transfer prior to deleting Warehouse #${warehouseToDelete.id}`,
+                });
+            }
+
+            const msg = `Transferred ${blockingProducts.length} product(s) successfully. Re-checking warehouse stock...`;
+            setTransferStockSuccess(msg);
+            notificationService.success(msg);
+            await loadBlockingProducts(warehouseToDelete);
+            await fetchDashboard();
+        } catch (err) {
+            console.error("Failed to transfer blocking warehouse stock:", err);
+            const errMsg =
+                err?.response?.data?.message ||
+                (typeof err?.response?.data?.detail === "string" ? err.response.data.detail : null) ||
+                err?.response?.data?.detail?.message ||
+                err?.message ||
+                "Failed to transfer stock.";
+            setTransferStockError(errMsg);
+            notificationService.error(errMsg);
+        } finally {
+            setTransferringStock(false);
+        }
     };
 
     const handleConfirmDelete = async () => {
         if (!warehouseToDelete || !warehouseToDelete.id) return;
+        if (blockingLoading || blockingProducts.length > 0) return;
         const targetId = Number(warehouseToDelete.id) || warehouseToDelete.id;
 
         if (deletingId) return;
@@ -1436,6 +1624,7 @@ export const WarehousesPage = () => {
                 message: successMsg,
                 warehouseId: targetId
             });
+            notificationService.success(successMsg);
 
             setWarehouseToDelete(null);
             setModalError(null);
@@ -1473,6 +1662,8 @@ export const WarehousesPage = () => {
                     detail: conflictDetail,
                     warehouseId: targetId
                 });
+                notificationService.error(backendMessage);
+                loadBlockingProducts(warehouseToDelete);
             } else if (status === 401) {
                 const authMsg = "Authentication expired. Please log in again.";
                 setModalError({ isConflict: false, message: authMsg });
@@ -1509,26 +1700,47 @@ export const WarehousesPage = () => {
             setTogglingStatusId(warehouse.id);
             setStatusToast(null);
 
-            // Optimistic update in UI
-            setRawWarehouses(prev => prev.map(w => w.id === warehouse.id ? { ...w, is_active: newActive, status: newActive ? 'Active' : 'Inactive' } : w));
-            setWarehouses(prev => prev.map(w => w.id === warehouse.id ? { ...w, is_active: newActive, status: newActive ? 'Active' : 'Inactive' } : w));
+            // Call PATCH /api/v1/warehouses/{warehouse_id}/status
+            const res = await updateWarehouseStatus(warehouse.id, newActive);
+            const updated =
+                res?.data && typeof res.data === "object" && !Array.isArray(res.data)
+                    ? res.data
+                    : res;
+            const resolvedActive =
+                updated && typeof updated.is_active === "boolean"
+                    ? updated.is_active
+                    : newActive;
+            const resolvedName =
+                updated?.warehouse_name || updated?.name || whName;
 
-            // Call existing PATCH /api/v1/warehouses/{id}
-            const res = await updateWarehouse(warehouse.id, { is_active: newActive });
+            const applyUpdated = (list) =>
+                list.map((w) =>
+                    w.id === warehouse.id
+                        ? {
+                              ...w,
+                              ...(updated && typeof updated === "object" ? updated : {}),
+                              is_active: resolvedActive,
+                              status: resolvedActive ? "Active" : "Inactive",
+                          }
+                        : w
+                );
 
-            const successMsg = res?.message || `Warehouse "${whName}" status changed to ${newActive ? 'Active' : 'Inactive'} successfully.`;
+            setRawWarehouses(applyUpdated);
+            setWarehouses(applyUpdated);
+
+            const successMsg =
+                res?.message ||
+                `Warehouse "${resolvedName}" status changed to ${resolvedActive ? "Active" : "Inactive"} successfully.`;
             setStatusToast({
-                type: 'success',
-                message: successMsg
+                type: "success",
+                message: successMsg,
             });
+            notificationService.success(successMsg);
 
             // Re-fetch to ensure fresh server sync
             await Promise.allSettled([fetchWarehouses(), fetchDashboard()]);
         } catch (err) {
             console.error("Failed to update warehouse status:", err);
-            // Rollback optimistic state
-            setRawWarehouses(prev => prev.map(w => w.id === warehouse.id ? { ...w, is_active: currentActive, status: currentActive ? 'Active' : 'Inactive' } : w));
-            setWarehouses(prev => prev.map(w => w.id === warehouse.id ? { ...w, is_active: currentActive, status: currentActive ? 'Active' : 'Inactive' } : w));
 
             const errMsg =
                 err?.response?.data?.detail?.message ||
@@ -1538,9 +1750,10 @@ export const WarehousesPage = () => {
                 "Failed to update warehouse status.";
 
             setStatusToast({
-                type: 'error',
-                message: errMsg
+                type: "error",
+                message: errMsg,
             });
+            notificationService.error(errMsg);
         } finally {
             setTogglingStatusId(null);
         }
@@ -1645,19 +1858,20 @@ export const WarehousesPage = () => {
 
     const handleCreateWarehouse = async (e) => {
         if (e && e.preventDefault) e.preventDefault();
-        if (isSubmittingWarehouse) return;
+        if (submittingWarehouseRef.current || isSubmittingWarehouse) return;
 
         if (!validateAddWarehouseForm()) {
             return;
         }
 
         try {
+            submittingWarehouseRef.current = true;
             setIsSubmittingWarehouse(true);
             setAddFormError(null);
             setAddFormSuccess(null);
 
             const payload = {
-                name: addFormData.name.trim(),
+                warehouse_name: addFormData.name.trim(),
                 code: addFormData.code.trim().toUpperCase(),
             };
 
@@ -1670,9 +1884,14 @@ export const WarehousesPage = () => {
             }
 
             console.log("Submitting new warehouse:", payload);
-            await createWarehouse(payload);
+            const createdRes = await createWarehouse(payload);
+            const createdName =
+                createdRes?.warehouse_name ||
+                createdRes?.data?.warehouse_name ||
+                payload.warehouse_name;
 
             setAddFormSuccess("Warehouse created successfully!");
+            notificationService.success(`Warehouse "${createdName}" created successfully!`);
 
             // Refresh warehouse list and dashboard statistics
             await fetchWarehouses();
@@ -1692,7 +1911,8 @@ export const WarehousesPage = () => {
             if (Array.isArray(data?.errors)) {
                 data.errors.forEach((e) => {
                     if (e.field) {
-                        backendErrors[e.field] = e.message;
+                        const mappedField = e.field === "warehouse_name" ? "name" : e.field;
+                        backendErrors[mappedField] = e.message;
                     }
                 });
             }
@@ -1703,8 +1923,9 @@ export const WarehousesPage = () => {
                         ? d.loc[d.loc.length - 1]
                         : null;
                     if (field && typeof field === "string") {
+                        const mappedField = field === "warehouse_name" ? "name" : field;
                         const cleanMsg = (d.msg || "").replace(/^Value error,\s*/i, "");
-                        backendErrors[field] = cleanMsg;
+                        backendErrors[mappedField] = cleanMsg;
                     }
                 });
             }
@@ -1733,6 +1954,7 @@ export const WarehousesPage = () => {
 
             setAddFormError(errorMsg);
         } finally {
+            submittingWarehouseRef.current = false;
             setIsSubmittingWarehouse(false);
         }
     };
@@ -1743,7 +1965,7 @@ export const WarehousesPage = () => {
         const rawCode = wh.code ?? wh.warehouse_code ?? wh.warehouseCode ?? wh.wh_code ?? "";
         setEditFormData({
             name: wh.name || wh.warehouse_name || "",
-            code: (rawCode !== undefined && rawCode !== null && String(rawCode).trim() !== "—") ? String(rawCode).trim() : "",
+            code: (rawCode !== undefined && rawCode !== null && String(rawCode).trim() !== "Ã¢â‚¬â€") ? String(rawCode).trim() : "",
             store_id: wh.store_id ?? wh.storeId ?? "",
             address: wh.address || wh.location || "",
             is_active: wh.is_active !== false && wh.status !== 'Inactive' && wh.status !== 'inactive',
@@ -1921,31 +2143,37 @@ export const WarehousesPage = () => {
         ? "..."
         : (dashboardData?.total_warehouses !== undefined && dashboardData?.total_warehouses !== null)
             ? formatWarehouseCount(dashboardData.total_warehouses)
-            : 0;
+            : (warehouseCounts?.total !== undefined && warehouseCounts?.total !== null)
+                ? formatWarehouseCount(warehouseCounts.total)
+                : "--";
 
     const activeWarehouses = dashboardLoading
         ? "..."
         : (dashboardData?.active_warehouses !== undefined && dashboardData?.active_warehouses !== null)
             ? formatWarehouseCount(dashboardData.active_warehouses)
-            : 0;
+            : (warehouseCounts?.active !== undefined && warehouseCounts?.active !== null)
+                ? formatWarehouseCount(warehouseCounts.active)
+                : "--";
 
     const inactiveWarehouses = dashboardLoading
         ? "..."
         : (dashboardData?.inactive_warehouses !== undefined && dashboardData?.inactive_warehouses !== null)
             ? formatWarehouseCount(dashboardData.inactive_warehouses)
-            : 0;
+            : (warehouseCounts?.inactive !== undefined && warehouseCounts?.inactive !== null)
+                ? formatWarehouseCount(warehouseCounts.inactive)
+                : "--";
 
     const totalStockUnits = dashboardLoading
         ? "..."
         : (dashboardData?.total_stock_units !== undefined && dashboardData?.total_stock_units !== null)
             ? formatWarehouseStockUnits(dashboardData.total_stock_units)
-            : "0";
+            : "--";
 
     const totalStockValue = dashboardLoading
         ? "..."
         : (dashboardData?.total_stock_value !== undefined && dashboardData?.total_stock_value !== null)
             ? formatWarehouseStockValue(dashboardData.total_stock_value)
-            : "₹0.00";
+            : "--";
 
     const WarehouseStatCard = ({ label, value, sub, icon, iconBg, iconColor, accentColor, trendType }) => (
         <div className={`wh-stat-card wh-stat-card-${accentColor || 'indigo'}`}>
@@ -1976,17 +2204,6 @@ export const WarehousesPage = () => {
                 icon={<BsBuildings />}
                 actions={
                     <>
-                        <button
-                            type="button"
-                            onClick={handleRefresh}
-                            disabled={loading || dashboardLoading}
-                            title="Refresh Warehouses"
-                            aria-label="Refresh Warehouses"
-                            className="adm-btn-secondary"
-                        >
-                            <BsArrowRepeat size={15} className={loading || dashboardLoading ? "wh-spin" : ""} />
-                            <span>Refresh</span>
-                        </button>
                         <button
                             type="button"
                             onClick={handleOpenAddModal}
@@ -2152,7 +2369,7 @@ export const WarehousesPage = () => {
                         }}
                         title="Dismiss"
                     >
-                        ✕
+                        Ã¢Å“â€¢
                     </button>
                 </div>
             )}
@@ -2197,7 +2414,7 @@ export const WarehousesPage = () => {
                         }}
                         title="Dismiss"
                     >
-                        ✕
+                        Ã¢Å“â€¢
                     </button>
                 </div>
             )}
@@ -2207,7 +2424,7 @@ export const WarehousesPage = () => {
             {/* Search and Filters Toolbar Container */}
             <SectionCard
                 title="Search & Filter Warehouses"
-                subtitle="Filter stock locations by name, code, location, store or operational status"
+                subtitle="Filter stock locations by name, code, location or operational status"
                 icon={<BsFunnel />}
                 iconVariant="blue"
             >
@@ -2245,30 +2462,7 @@ export const WarehousesPage = () => {
                         </div>
                     </form>
 
-                    {/* 2. Store Filter Dropdown */}
-                    <div className="wh-filter-wrapper wh-store-filter-wrapper">
-                        <BsShop className="wh-filter-prefix-icon" size={13} />
-                        <select
-                            className={`wh-filter-select ${storeFilter !== 'all' ? 'is-active' : ''}`}
-                            value={storeFilter}
-                            onChange={(e) => {
-                                const val = e.target.value;
-                                setStoreFilter(val);
-                                fetchWarehouses({ storeFilter: val, page: 1 });
-                            }}
-                            aria-label="Filter by store"
-                        >
-                            <option value="all">All Stores</option>
-                            {storeOptions.map(st => (
-                                <option key={st.id} value={st.id}>
-                                    {st.name}
-                                </option>
-                            ))}
-                        </select>
-                        <BsChevronDown size={11} className="wh-filter-select-icon" />
-                    </div>
-
-                    {/* 3. Status Filter Dropdown */}
+                    {/* 2. Status Filter Dropdown */}
                     <div className="wh-filter-wrapper wh-status-filter-wrapper">
                         <BsActivity className="wh-filter-prefix-icon" size={13} />
                         <select
@@ -2286,36 +2480,6 @@ export const WarehousesPage = () => {
                             <option value="inactive">Inactive Only</option>
                         </select>
                         <BsChevronDown size={11} className="wh-filter-select-icon" />
-                    </div>
-
-                    {/* 4. Filter & Reset Filters Buttons */}
-                    <div className="wh-filter-actions-group">
-                        {hasActiveFilters && (
-                            <div className="wh-active-filter-badge">
-                                <BsFunnel size={11} />
-                                <span>Filters Active</span>
-                            </div>
-                        )}
-                        <button
-                            type="button"
-                            onClick={handleSearchSubmit}
-                            className="adm-btn-primary wh-filter-btn"
-                            title="Apply search and filter criteria"
-                            aria-label="Filter warehouses"
-                        >
-                            <BsFilter size={14} />
-                            <span>Filter</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleResetFilters}
-                            className="adm-btn-secondary wh-reset-btn"
-                            title="Reset all filters to default"
-                            aria-label="Reset filters"
-                        >
-                            <BsX size={15} />
-                            <span>Reset Filters</span>
-                        </button>
                     </div>
                 </div>
             </SectionCard>
@@ -2426,21 +2590,21 @@ export const WarehousesPage = () => {
                         <div className="warehouse-table-scroll dashboard-table-wrap custom-scrollbar">
                             <table className="warehouse-table dashboard-table">
                                 <colgroup>
-                                    <col className="wh-col-code" style={{ width: '12%' }} />
-                                    <col className="wh-col-name" style={{ width: '16%' }} />
-                                    <col className="wh-col-store" style={{ width: '17%' }} />
-                                    <col className="wh-col-location" style={{ width: '23%' }} />
-                                    <col className="wh-col-tenant" style={{ width: '7%' }} />
-                                    <col className="wh-col-date" style={{ width: '10%' }} />
+                                    <col className="wh-col-id" style={{ width: '6%' }} />
+                                    <col className="wh-col-code" style={{ width: '13%' }} />
+                                    <col className="wh-col-name" style={{ width: '22%' }} />
+                                    <col className="wh-col-location" style={{ width: '25%' }} />
+                                    <col className="wh-col-tenant" style={{ width: '8%' }} />
+                                    <col className="wh-col-date" style={{ width: '11%' }} />
                                     <col className="wh-col-status" style={{ width: '8%' }} />
                                     <col className="wh-col-action" style={{ width: '7%' }} />
                                 </colgroup>
                                 <thead className="wh-thead">
                                     <tr className="wh-thead-row">
+                                        <th className="wh-th wh-col-id" style={{ textAlign: 'left' }}>ID</th>
                                         <th className="wh-th wh-col-code" style={{ textAlign: 'left' }}>Warehouse Code</th>
                                         <th className="wh-th wh-col-name" style={{ textAlign: 'left' }}>Warehouse Name</th>
-                                        <th className="wh-th wh-col-store" style={{ textAlign: 'left' }}>Store</th>
-                                        <th className="wh-th wh-col-location" style={{ textAlign: 'center' }}>Address / Location</th>
+                                        <th className="wh-th wh-col-location" style={{ textAlign: 'left' }}>Address / Location</th>
                                         <th className="wh-th wh-col-tenant" style={{ textAlign: 'center' }}>Tenant ID</th>
                                         <th className="wh-th wh-col-date" style={{ textAlign: 'center' }}>Created Date</th>
                                         <th className="wh-th wh-col-status" style={{ textAlign: 'center' }}>Status</th>
@@ -2452,8 +2616,8 @@ export const WarehousesPage = () => {
                                         const rawCode = wh.code ?? wh.warehouse_code ?? wh.warehouseCode ?? wh.wh_code;
                                         const code = (rawCode !== undefined && rawCode !== null && String(rawCode).trim() !== "")
                                             ? String(rawCode).trim()
-                                            : "—";
-                                        const name = wh.name || `Warehouse #${wh.id || (i + 1)}`;
+                                            : "Ã¢â‚¬â€";
+                                        const name = wh.warehouse_name || wh.name || `Warehouse #${wh.id || (i + 1)}`;
                                         const address = wh.address || wh.location || "Address not provided";
                                         const storeId = wh.store_id ?? wh.storeId;
                                         const storeName = wh.store_name || wh.storeName;
@@ -2462,28 +2626,20 @@ export const WarehousesPage = () => {
 
                                         return (
                                             <tr key={wh.id || i} className="wh-tbody-row">
+                                                <td className="wh-col-id" style={{ textAlign: 'left', color: '#64748b', fontWeight: 600 }}>#{wh.id ?? (i + 1)}</td>
                                                 <td className="wh-col-code" style={{ textAlign: 'left' }}>
-                                                    {code !== "—" ? (
+                                                    {code !== "Ã¢â‚¬â€" ? (
                                                         <span className="wh-code-badge">{code}</span>
                                                     ) : (
-                                                        <span className="wh-empty-dash">—</span>
+                                                        <span className="wh-empty-dash">Ã¢â‚¬â€</span>
                                                     )}
                                                 </td>
                                                 <td className="wh-col-name" style={{ textAlign: 'left' }}>
                                                     <div className="wh-name-wrap">
                                                         <span className="wh-name-text" title={name}>{name}</span>
-                                                        {wh.id != null && <span className="wh-id-sub">ID: #{wh.id}</span>}
                                                     </div>
                                                 </td>
-                                                <td className="wh-col-store" style={{ textAlign: 'left' }}>
-                                                    <div className="wh-store-wrap" title={storeName || ''}>
-                                                        <BsShop className="wh-store-icon" size={13} />
-                                                        <span>
-                                                            {storeName ? `${storeName}${storeId != null ? ` (#${storeId})` : ''}` : (storeId != null ? `Store #${storeId}` : '—')}
-                                                        </span>
-                                                    </div>
-                                                </td>
-                                                <td className="wh-col-location" style={{ textAlign: 'center' }}>
+                                                <td className="wh-col-location" style={{ textAlign: 'left' }}>
                                                     <div className="wh-location-wrap">
                                                         <div className="wh-location-row">
                                                             <BsGeoAlt className="wh-location-icon" size={12} />
@@ -2496,11 +2652,11 @@ export const WarehousesPage = () => {
                                                     {tenantId !== undefined && tenantId !== null ? (
                                                         <span className="wh-tenant-badge">#{tenantId}</span>
                                                     ) : (
-                                                        <span className="wh-empty-dash">—</span>
+                                                        <span className="wh-empty-dash">Ã¢â‚¬â€</span>
                                                     )}
                                                 </td>
                                                 <td className="wh-col-date wh-td-date" style={{ textAlign: 'center' }}>
-                                                    {wh.created_at ? new Date(wh.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—'}
+                                                    {wh.created_at ? new Date(wh.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'Ã¢â‚¬â€'}
                                                 </td>
                                                 <td className="wh-col-status" style={{ textAlign: 'center' }}>
                                                     <button
@@ -2574,15 +2730,19 @@ export const WarehousesPage = () => {
                             <Pagination
                                 page={page}
                                 totalPages={totalPages}
-                                totalItems={filteredWarehouses.length}
+                                totalItems={effectiveTotalItems}
                                 pageSize={pageSize}
-                                onPageChange={setPage}
+                                onPageChange={(newPage) => {
+                                    setPage(newPage);
+                                    fetchWarehouses({ page: newPage });
+                                }}
                                 onPageSizeChange={(newSize) => {
                                     setPageSize(newSize);
                                     setPage(1);
+                                    fetchWarehouses({ page: 1, pageSize: newSize });
                                 }}
                                 pageSizeOptions={[8, 10, 20, 50, 100]}
-                                itemLabel={filteredWarehouses.length === 1 ? 'warehouse' : 'warehouses'}
+                                itemLabel={effectiveTotalItems === 1 ? 'warehouse' : 'warehouses'}
                             />
                         )}
                     </SectionCard>) : (
@@ -2591,9 +2751,9 @@ export const WarehousesPage = () => {
                             const rawCode = wh.code ?? wh.warehouse_code ?? wh.warehouseCode ?? wh.wh_code;
                             const code = (rawCode !== undefined && rawCode !== null && String(rawCode).trim() !== "")
                                 ? String(rawCode).trim()
-                                : "—";
+                                : "Ã¢â‚¬â€";
                             const isActive = wh.is_active === true || wh.status === "Active" || wh.status === "active";
-                            const name = wh.name || `Warehouse #${wh.id || (i + 1)}`;
+                            const name = wh.warehouse_name || wh.name || `Warehouse #${wh.id || (i + 1)}`;
                             const address = wh.address || wh.location || "Address not provided";
                             const storeId = wh.store_id ?? wh.storeId;
                             const storeName = wh.store_name || wh.storeName;
@@ -2615,8 +2775,8 @@ export const WarehousesPage = () => {
                                             <span style={{
                                                 fontSize: 11,
                                                 fontWeight: 700,
-                                                color: code !== "—" ? '#6366f1' : '#9ca3af',
-                                                background: code !== "—" ? '#eef2ff' : '#f3f4f6',
+                                                color: code !== "Ã¢â‚¬â€" ? '#6366f1' : '#9ca3af',
+                                                background: code !== "Ã¢â‚¬â€" ? '#eef2ff' : '#f3f4f6',
                                                 padding: '2px 8px',
                                                 borderRadius: 4
                                             }}>
@@ -2751,15 +2911,19 @@ export const WarehousesPage = () => {
                     <Pagination
                         page={page}
                         totalPages={totalPages}
-                        totalItems={filteredWarehouses.length}
+                        totalItems={effectiveTotalItems}
                         pageSize={pageSize}
-                        onPageChange={setPage}
+                        onPageChange={(newPage) => {
+                            setPage(newPage);
+                            fetchWarehouses({ page: newPage });
+                        }}
                         onPageSizeChange={(newSize) => {
                             setPageSize(newSize);
                             setPage(1);
+                            fetchWarehouses({ page: 1, pageSize: newSize });
                         }}
                         pageSizeOptions={[8, 10, 20, 50, 100]}
-                        itemLabel={filteredWarehouses.length === 1 ? 'warehouse' : 'warehouses'}
+                        itemLabel={effectiveTotalItems === 1 ? 'warehouse' : 'warehouses'}
                     />
                 )}
             </>
@@ -2835,7 +2999,7 @@ export const WarehousesPage = () => {
                                     padding: '4px 8px'
                                 }}
                             >
-                                ✕
+                                Ã¢Å“â€¢
                             </button>
                         </div>
 
@@ -2894,13 +3058,13 @@ export const WarehousesPage = () => {
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                         {(() => {
                                             const rawModalCode = selectedWarehouse.code ?? selectedWarehouse.warehouse_code ?? selectedWarehouse.warehouseCode;
-                                            const modalCode = (rawModalCode && String(rawModalCode).trim() !== "") ? String(rawModalCode).trim() : "—";
+                                            const modalCode = (rawModalCode && String(rawModalCode).trim() !== "") ? String(rawModalCode).trim() : "Ã¢â‚¬â€";
                                             return (
                                                 <span style={{
                                                     fontSize: 12,
                                                     fontWeight: 700,
-                                                    color: modalCode !== "—" ? '#6366f1' : '#9ca3af',
-                                                    background: modalCode !== "—" ? '#eef2ff' : '#f3f4f6',
+                                                    color: modalCode !== "Ã¢â‚¬â€" ? '#6366f1' : '#9ca3af',
+                                                    background: modalCode !== "Ã¢â‚¬â€" ? '#eef2ff' : '#f3f4f6',
                                                     padding: '3px 10px',
                                                     borderRadius: 6
                                                 }}>
@@ -2922,7 +3086,7 @@ export const WarehousesPage = () => {
 
                                     <div style={{ background: '#f8fafc', padding: '14px 16px', borderRadius: 10, border: '1px solid #f1f5f9' }}>
                                         <h4 style={{ margin: '0 0 4px 0', fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
-                                            {selectedWarehouse.name}
+                                            {selectedWarehouse.warehouse_name || selectedWarehouse.name || `Warehouse #${selectedWarehouse.id}`}
                                         </h4>
                                         <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>
                                             {selectedWarehouse.address || 'Address not specified'}
@@ -2935,7 +3099,7 @@ export const WarehousesPage = () => {
                                             <strong style={{ fontSize: 14, color: '#4f46e5' }}>
                                                 {(() => {
                                                     const rawModalCode = selectedWarehouse.code ?? selectedWarehouse.warehouse_code ?? selectedWarehouse.warehouseCode;
-                                                    return (rawModalCode && String(rawModalCode).trim() !== "") ? String(rawModalCode).trim() : "—";
+                                                    return (rawModalCode && String(rawModalCode).trim() !== "") ? String(rawModalCode).trim() : "Ã¢â‚¬â€";
                                                 })()}
                                             </strong>
                                         </div>
@@ -2973,6 +3137,138 @@ export const WarehousesPage = () => {
                                         </div>
                                     </div>
 
+                                    {/* Warehouse Stock Section */}
+                                    <div style={{ marginTop: 22, borderTop: '1px solid #e5e7eb', paddingTop: 18 }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+                                            <div>
+                                                <h5 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#111827', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                    <BsBoxSeam size={15} color="#0284c7" /> Warehouse Stock
+                                                </h5>
+                                                <span style={{ fontSize: 11.5, color: '#6b7280' }}>
+                                                    GET /api/v1/warehouses/{selectedWarehouseId}/stock?page=1&amp;page_size=50
+                                                </span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => fetchStockForWarehouse(selectedWarehouseId, 1)}
+                                                disabled={warehouseStockLoading}
+                                                style={{
+                                                    background: '#f8fafc',
+                                                    color: '#334155',
+                                                    border: '1px solid #cbd5e1',
+                                                    padding: '5px 10px',
+                                                    borderRadius: 6,
+                                                    fontSize: 12,
+                                                    fontWeight: 600,
+                                                    cursor: warehouseStockLoading ? 'not-allowed' : 'pointer',
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    gap: 5
+                                                }}
+                                            >
+                                                <BsArrowRepeat size={13} /> Refresh Stock
+                                            </button>
+                                        </div>
+
+                                        {warehouseStockLoading ? (
+                                            <div style={{ padding: '18px 14px', textAlign: 'center', background: '#f8fafc', borderRadius: 8, color: '#64748b', fontSize: 13 }}>
+                                                Loading warehouse stock...
+                                            </div>
+                                        ) : warehouseStockError ? (
+                                            <div style={{ padding: '12px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#b91c1c', fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                                                <span>{warehouseStockError}</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => fetchStockForWarehouse(selectedWarehouseId, 1)}
+                                                    style={{ background: '#fff', border: '1px solid #fca5a5', color: '#b91c1c', borderRadius: 6, padding: '4px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                                                >
+                                                    Retry
+                                                </button>
+                                            </div>
+                                        ) : warehouseStockData ? (
+                                            <>
+                                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10, marginBottom: 12 }}>
+                                                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
+                                                        <span style={{ fontSize: 10.5, color: '#64748b', display: 'block' }}>Warehouse</span>
+                                                        <strong style={{ fontSize: 12.5, color: '#0f172a' }}>{warehouseStockData.warehouse_name || selectedWarehouse.warehouse_name || '—'}</strong>
+                                                    </div>
+                                                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
+                                                        <span style={{ fontSize: 10.5, color: '#64748b', display: 'block' }}>Store</span>
+                                                        <strong style={{ fontSize: 12.5, color: '#0f172a' }}>{warehouseStockData.store_name || selectedWarehouse.store_name || '—'}</strong>
+                                                    </div>
+                                                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
+                                                        <span style={{ fontSize: 10.5, color: '#64748b', display: 'block' }}>Total Items</span>
+                                                        <strong style={{ fontSize: 13, color: '#2563eb' }}>{warehouseStockData.total_items ?? 0}</strong>
+                                                    </div>
+                                                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
+                                                        <span style={{ fontSize: 10.5, color: '#64748b', display: 'block' }}>Total Qty</span>
+                                                        <strong style={{ fontSize: 13, color: '#0f172a' }}>{formatWarehouseStockUnits(warehouseStockData.total_quantity ?? 0)}</strong>
+                                                    </div>
+                                                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
+                                                        <span style={{ fontSize: 10.5, color: '#64748b', display: 'block' }}>Total Stock Value</span>
+                                                        <strong style={{ fontSize: 13, color: '#059669' }}>{formatWarehouseStockValue(warehouseStockData.total_stock_value ?? 0)}</strong>
+                                                    </div>
+                                                </div>
+
+                                                {(!Array.isArray(warehouseStockData.data) || warehouseStockData.data.length === 0) ? (
+                                                    <div style={{ padding: '18px 14px', textAlign: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, color: '#64748b', fontSize: 13 }}>
+                                                        No stock items found in this warehouse.
+                                                    </div>
+                                                ) : (
+                                                    <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflowX: 'auto', maxHeight: 260, overflowY: 'auto' }}>
+                                                        <table style={{ width: '100%', minWidth: 820, borderCollapse: 'collapse', fontSize: 12, textAlign: 'left' }}>
+                                                            <thead>
+                                                                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569' }}>Product</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569' }}>SKU</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569' }}>Category</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Qty</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Cost Price</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Unit Cost</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Selling Price</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Total Value</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Stock Value</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Min Stock</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569' }}>Status</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody>
+                                                                {warehouseStockData.data.map((stItem, sIdx) => (
+                                                                    <tr key={stItem.product_id ?? sIdx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                                                        <td style={{ padding: '8px 10px', fontWeight: 600, color: '#0f172a' }}>{stItem.product_name || '—'}</td>
+                                                                        <td style={{ padding: '8px 10px', color: '#475569', fontFamily: 'monospace' }}>{stItem.sku || '—'}</td>
+                                                                        <td style={{ padding: '8px 10px', color: '#475569' }}>{stItem.category_name || '—'}</td>
+                                                                        <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 600, color: '#0f172a' }}>{stItem.quantity ?? 0}</td>
+                                                                        <td style={{ padding: '8px 10px', textAlign: 'right', color: '#475569' }}>{formatWarehouseStockValue(stItem.cost_price ?? 0)}</td>
+                                                                        <td style={{ padding: '8px 10px', textAlign: 'right', color: '#475569' }}>{formatWarehouseStockValue(stItem.unit_cost ?? 0)}</td>
+                                                                        <td style={{ padding: '8px 10px', textAlign: 'right', color: '#0f172a' }}>{formatWarehouseStockValue(stItem.selling_price ?? 0)}</td>
+                                                                        <td style={{ padding: '8px 10px', textAlign: 'right', color: '#2563eb', fontWeight: 600 }}>{formatWarehouseStockValue(stItem.total_value ?? 0)}</td>
+                                                                        <td style={{ padding: '8px 10px', textAlign: 'right', color: '#059669', fontWeight: 600 }}>{formatWarehouseStockValue(stItem.stock_value ?? 0)}</td>
+                                                                        <td style={{ padding: '8px 10px', textAlign: 'right', color: '#64748b' }}>{stItem.min_stock_level ?? 0}</td>
+                                                                        <td style={{ padding: '8px 10px' }}>
+                                                                            <span style={{
+                                                                                display: 'inline-block',
+                                                                                padding: '2px 7px',
+                                                                                borderRadius: 9999,
+                                                                                fontSize: 11,
+                                                                                fontWeight: 600,
+                                                                                background: stItem.is_low_stock ? '#fffbeb' : '#ecfdf5',
+                                                                                color: stItem.is_low_stock ? '#b45309' : '#047857',
+                                                                                border: stItem.is_low_stock ? '1px solid #fde68a' : '1px solid #a7f3d0'
+                                                                            }}>
+                                                                                {stItem.is_low_stock ? 'Low Stock' : 'Normal'}
+                                                                            </span>
+                                                                        </td>
+                                                                    </tr>
+                                                                ))}
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                )}
+                                            </>
+                                        ) : null}
+                                    </div>
+
                                     {/* Warehouse Transfers Section */}
                                     <div style={{ marginTop: 22, borderTop: '1px solid #e5e7eb', paddingTop: 18 }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
@@ -2982,6 +3278,7 @@ export const WarehousesPage = () => {
                                                 </h5>
                                                 <span style={{ fontSize: 11.5, color: '#6b7280' }}>
                                                     GET /api/v1/warehouses/{selectedWarehouseId}/transfers?limit=50
+                                                    {warehouseTransfersMeta ? ` • ${warehouseTransfersMeta.warehouse_name || selectedWarehouse.warehouse_name || selectedWarehouse.name || ''} (Total: ${warehouseTransfersMeta.total_transfers ?? warehouseTransfers.length})` : ''}
                                                 </span>
                                             </div>
                                             <button
@@ -3079,31 +3376,51 @@ export const WarehousesPage = () => {
                                                     </thead>
                                                     <tbody>
                                                         {warehouseTransfers.map((tr, idx) => {
-                                                            const trNum = tr.transfer_number || tr.transferNumber || tr.code || tr.reference || (tr.id ? `#${tr.id}` : '—');
-                                                            const trType = tr.transfer_type || tr.transferType || tr.type || 'Warehouse Transfer';
+                                                            const trNum = tr.transfer_number || tr.transferNumber || tr.code || tr.reference || (tr.transfer_id || tr.id ? `#${tr.transfer_id ?? tr.id}` : '—');
+                                                            const rawType = String(tr.transfer_type || tr.transferType || tr.type || '').toLowerCase();
+                                                            const trTypeLabel = rawType === 'inbound'
+                                                                ? 'Inbound (Stock received)'
+                                                                : rawType === 'outbound'
+                                                                    ? 'Outbound (Stock sent)'
+                                                                    : (tr.transfer_type || tr.transferType || tr.type || 'Warehouse Transfer');
                                                             const srcStore = tr.source_store_name || tr.sourceStoreName || tr.source_store?.name || (tr.source_store_id != null ? `Store #${tr.source_store_id}` : (tr.from_location_name || tr.from || '—'));
                                                             const dstStore = tr.destination_store_name || tr.destinationStoreName || tr.destination_store?.name || (tr.destination_store_id != null ? `Store #${tr.destination_store_id}` : (tr.to_location_name || tr.to || '—'));
                                                             const status = tr.status || 'Pending';
+                                                            const statusLower = status.toLowerCase();
+                                                            const statusBg = statusLower.includes('received') || statusLower.includes('complete')
+                                                                ? '#ecfdf5'
+                                                                : statusLower.includes('dispatched') || statusLower.includes('transit')
+                                                                    ? '#eff6ff'
+                                                                    : statusLower.includes('reject') || statusLower.includes('cancel')
+                                                                        ? '#fef2f2'
+                                                                        : '#fffbeb';
+                                                            const statusColor = statusLower.includes('received') || statusLower.includes('complete')
+                                                                ? '#059669'
+                                                                : statusLower.includes('dispatched') || statusLower.includes('transit')
+                                                                    ? '#2563eb'
+                                                                    : statusLower.includes('reject') || statusLower.includes('cancel')
+                                                                        ? '#dc2626'
+                                                                        : '#d97706';
                                                             const itemCount = tr.item_count ?? tr.items_count ?? tr.total_items ?? tr.items?.length ?? tr.quantity ?? 0;
-                                                            const createdDate = tr.created_at ? new Date(tr.created_at).toLocaleDateString() : (tr.date || '—');
+                                                            const createdDate = tr.created_at ? new Date(tr.created_at).toLocaleString() : (tr.date || '—');
 
                                                             return (
-                                                                <tr key={tr.id || idx} style={{ borderBottom: '1px solid #f3f4f6' }}>
+                                                                <tr key={tr.transfer_id || tr.id || idx} style={{ borderBottom: '1px solid #f3f4f6' }}>
                                                                     <td style={{ padding: '8px 12px', fontWeight: 700, color: '#6366f1' }}>{trNum}</td>
-                                                                    <td style={{ padding: '8px 12px', color: '#374151' }}>{trType}</td>
+                                                                    <td style={{ padding: '8px 12px', color: '#374151', fontWeight: 500 }} title={rawType === 'inbound' ? 'Stock received into the warehouse' : rawType === 'outbound' ? 'Stock sent from the warehouse' : ''}>{trTypeLabel}</td>
                                                                     <td style={{ padding: '8px 12px', color: '#374151' }}>{srcStore}</td>
                                                                     <td style={{ padding: '8px 12px', color: '#374151' }}>{dstStore}</td>
                                                                     <td style={{ padding: '8px 12px' }}>
                                                                         <span style={{
                                                                             padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700,
-                                                                            background: status.toLowerCase().includes('complete') || status.toLowerCase().includes('received') ? '#ecfdf5' : (status.toLowerCase().includes('transit') ? '#eff6ff' : '#fffbeb'),
-                                                                            color: status.toLowerCase().includes('complete') || status.toLowerCase().includes('received') ? '#059669' : (status.toLowerCase().includes('transit') ? '#2563eb' : '#d97706')
+                                                                            background: statusBg,
+                                                                            color: statusColor
                                                                         }}>
                                                                             {status}
                                                                         </span>
                                                                     </td>
                                                                     <td style={{ padding: '8px 12px', fontWeight: 600 }}>{itemCount}</td>
-                                                                    <td style={{ padding: '8px 12px', color: '#6b7280' }}>{createdDate}</td>
+                                                                    <td style={{ padding: '8px 12px', color: '#6b7280', whiteSpace: 'nowrap' }}>{createdDate}</td>
                                                                 </tr>
                                                             );
                                                         })}
@@ -3211,7 +3528,10 @@ export const WarehousesPage = () => {
                         background: '#ffffff',
                         borderRadius: 14,
                         width: '100%',
-                        maxWidth: 480,
+                        maxWidth: blockingProducts.length > 0 || blockingLoading ? 820 : 520,
+                        maxHeight: '90vh',
+                        display: 'flex',
+                        flexDirection: 'column',
                         boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.15), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',
                         border: '1px solid #e5e7eb',
                         overflow: 'hidden'
@@ -3260,26 +3580,200 @@ export const WarehousesPage = () => {
                                     padding: '4px 6px'
                                 }}
                             >
-                                ✕
+                                Ã¢Å“â€¢
                             </button>
                         </div>
 
-                        <div style={{ padding: '22px 24px' }}>
+                        <div style={{ padding: '22px 24px', overflowY: 'auto', flex: 1 }}>
                             <p style={{ margin: '0 0 14px 0', fontSize: 14, color: '#1f2937', lineHeight: 1.5 }}>
                                 Are you sure you want to delete warehouse <strong>{warehouseToDelete.name || `Warehouse #${warehouseToDelete.id}`}</strong> (ID: #{warehouseToDelete.id})?
                             </p>
 
-                            <div style={{
-                                background: '#fffbeb',
-                                border: '1px solid #fef3c7',
-                                borderRadius: 8,
-                                padding: '12px 14px',
-                                fontSize: 12.5,
-                                color: '#92400e',
-                                lineHeight: 1.45
-                            }}>
-                                <strong>Active Stock Restriction:</strong> The backend prevents deleting any warehouse that contains active stock (HTTP 409 Conflict). If stock exists, all inventory items must be transferred or cleared prior to deletion.
-                            </div>
+                            {blockingLoading && (
+                                <div style={{
+                                    background: '#f8fafc',
+                                    border: '1px solid #e2e8f0',
+                                    borderRadius: 8,
+                                    padding: '14px 16px',
+                                    fontSize: 13,
+                                    color: '#475569',
+                                    marginBottom: 14
+                                }}>
+                                    Checking warehouse inventory for active stock...
+                                </div>
+                            )}
+
+                            {!blockingLoading && blockingError && (
+                                <div style={{
+                                    background: '#fef2f2',
+                                    border: '1px solid #fecaca',
+                                    borderRadius: 8,
+                                    padding: '12px 14px',
+                                    fontSize: 12.5,
+                                    color: '#b91c1c',
+                                    marginBottom: 14,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: 10
+                                }}>
+                                    <span>{blockingError}</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => loadBlockingProducts(warehouseToDelete)}
+                                        style={{
+                                            background: '#ffffff',
+                                            border: '1px solid #fca5a5',
+                                            color: '#b91c1c',
+                                            borderRadius: 6,
+                                            padding: '4px 10px',
+                                            fontSize: 12,
+                                            fontWeight: 600,
+                                            cursor: 'pointer'
+                                        }}
+                                    >
+                                        Retry
+                                    </button>
+                                </div>
+                            )}
+
+                            {!blockingLoading && !blockingError && blockingProducts.length > 0 && (
+                                <div style={{ marginTop: 4 }}>
+                                    <div style={{
+                                        background: '#fef2f2',
+                                        border: '1px solid #fecaca',
+                                        borderRadius: 8,
+                                        padding: '12px 14px',
+                                        fontSize: 13,
+                                        color: '#991b1b',
+                                        lineHeight: 1.45,
+                                        marginBottom: 12
+                                    }}>
+                                        <strong>
+                                            Deletion Blocked: {blockingProducts.length} product{blockingProducts.length === 1 ? '' : 's'} have active stock stored in this warehouse.
+                                        </strong>
+                                        <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 4 }}>
+                                            All inventory items listed below must be transferred or cleared before this warehouse can be deleted.
+                                        </div>
+                                    </div>
+
+                                    <div style={{
+                                        border: '1px solid #e2e8f0',
+                                        borderRadius: 10,
+                                        overflowX: 'auto',
+                                        overflowY: 'auto',
+                                        maxHeight: 300
+                                    }}>
+                                        <table style={{ width: '100%', minWidth: 660, borderCollapse: 'collapse', fontSize: 12.5, textAlign: 'left' }}>
+                                            <thead>
+                                                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                                    <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>Product ID</th>
+                                                    <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569' }}>Product Name</th>
+                                                    <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>SKU</th>
+                                                    <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>Product Status</th>
+                                                    <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', textAlign: 'right', whiteSpace: 'nowrap' }}>Available Stock Qty</th>
+                                                    <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>Stock Status</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {blockingProducts.map((bp) => (
+                                                    <tr key={bp.productId} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                                        <td style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600 }}>#{bp.productId}</td>
+                                                        <td style={{ padding: '10px 12px', color: '#0f172a', fontWeight: 600 }}>{bp.productName}</td>
+                                                        <td style={{ padding: '10px 12px', color: '#475569', fontFamily: 'monospace' }}>{bp.sku}</td>
+                                                        <td style={{ padding: '10px 12px' }}>
+                                                            <span style={{
+                                                                display: 'inline-block',
+                                                                padding: '2px 8px',
+                                                                borderRadius: 9999,
+                                                                fontSize: 11.5,
+                                                                fontWeight: 600,
+                                                                background: bp.productStatus === 'Active' ? '#ecfdf5' : '#f1f5f9',
+                                                                color: bp.productStatus === 'Active' ? '#047857' : '#64748b',
+                                                                border: bp.productStatus === 'Active' ? '1px solid #a7f3d0' : '1px solid #cbd5e1'
+                                                            }}>
+                                                                {bp.productStatus}
+                                                            </span>
+                                                        </td>
+                                                        <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 700, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
+                                                            {bp.availableStock}
+                                                        </td>
+                                                        <td style={{ padding: '10px 12px' }}>
+                                                            <span style={{
+                                                                display: 'inline-block',
+                                                                padding: '2px 8px',
+                                                                borderRadius: 9999,
+                                                                fontSize: 11.5,
+                                                                fontWeight: 600,
+                                                                background: bp.stockStatus === 'In Stock' ? '#eff6ff' : '#fffbeb',
+                                                                color: bp.stockStatus === 'In Stock' ? '#1d4ed8' : '#b45309',
+                                                                border: bp.stockStatus === 'In Stock' ? '1px solid #bfdbfe' : '1px solid #fde68a'
+                                                            }}>
+                                                                {bp.stockStatus}
+                                                            </span>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+
+                                    <div style={{ marginTop: 14, padding: '12px 14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10 }}>
+                                        <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a', marginBottom: 8 }}>
+                                            Transfer Stock to Another Store / Warehouse
+                                        </div>
+                                        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                                            <select
+                                                value={transferTargetStoreId}
+                                                onChange={(e) => {
+                                                    setTransferTargetStoreId(e.target.value);
+                                                    setTransferStockError(null);
+                                                }}
+                                                disabled={transferringStock}
+                                                style={{ flex: 1, minWidth: 220, height: 36, padding: '0 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
+                                            >
+                                                <option value="">-- Select Destination Store --</option>
+                                                {(availableStores || [])
+                                                    .filter((st) => Number(st?.id) !== Number(warehouseToDelete?.store_id ?? warehouseToDelete?.storeId))
+                                                    .map((st) => (
+                                                        <option key={st.id} value={String(st.id)}>
+                                                            {st.name || st.store_name || `Store #${st.id}`} (ID: {st.id})
+                                                        </option>
+                                                    ))}
+                                            </select>
+                                            <button
+                                                type="button"
+                                                onClick={handleTransferBlockingStock}
+                                                disabled={transferringStock || !transferTargetStoreId}
+                                                style={{ height: 36, padding: '0 14px', borderRadius: 8, border: 'none', background: transferringStock || !transferTargetStoreId ? '#93c5fd' : '#2563eb', color: '#fff', fontSize: 12.5, fontWeight: 600, cursor: transferringStock || !transferTargetStoreId ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                                            >
+                                                <BsArrowLeftRight size={13} />
+                                                {transferringStock ? 'Transferring...' : 'Transfer All Stock'}
+                                            </button>
+                                        </div>
+                                        {transferStockError && (
+                                            <div style={{ marginTop: 8, fontSize: 12, color: '#b91c1c', fontWeight: 500 }}>{transferStockError}</div>
+                                        )}
+                                        {transferStockSuccess && (
+                                            <div style={{ marginTop: 8, fontSize: 12, color: '#047857', fontWeight: 500 }}>{transferStockSuccess}</div>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
+                            {!blockingLoading && !blockingError && blockingProducts.length === 0 && (
+                                <div style={{
+                                    background: '#ecfdf5',
+                                    border: '1px solid #a7f3d0',
+                                    borderRadius: 8,
+                                    padding: '12px 14px',
+                                    fontSize: 12.5,
+                                    color: '#065f46',
+                                    lineHeight: 1.45
+                                }}>
+                                    <strong>Ready to Delete:</strong> No products with active stock were found in this warehouse. You can proceed with deletion.
+                                </div>
+                            )}
 
                             {modalError && (
                                 <div style={{
@@ -3333,7 +3827,8 @@ export const WarehousesPage = () => {
                             <button
                                 type="button"
                                 onClick={handleConfirmDelete}
-                                disabled={deletingId !== null}
+                                disabled={deletingId !== null || blockingLoading || blockingProducts.length > 0}
+                                title={blockingProducts.length > 0 ? 'Transfer or clear active stock before deleting' : 'Confirm warehouse deletion'}
                                 style={{
                                     background: '#dc2626',
                                     color: '#ffffff',
@@ -3342,11 +3837,11 @@ export const WarehousesPage = () => {
                                     borderRadius: 8,
                                     fontSize: 13,
                                     fontWeight: 600,
-                                    cursor: deletingId !== null ? 'not-allowed' : 'pointer',
+                                    cursor: (deletingId !== null || blockingLoading || blockingProducts.length > 0) ? 'not-allowed' : 'pointer',
                                     display: 'flex',
                                     alignItems: 'center',
                                     gap: 6,
-                                    opacity: deletingId !== null ? 0.7 : 1
+                                    opacity: (deletingId !== null || blockingLoading || blockingProducts.length > 0) ? 0.5 : 1
                                 }}
                             >
                                 <BsTrash size={14} />
@@ -3441,7 +3936,7 @@ export const WarehousesPage = () => {
                                 }}
                                 title="Close"
                             >
-                                ✕
+                                Ã¢Å“â€¢
                             </button>
                         </div>
 
@@ -3781,7 +4276,7 @@ export const WarehousesPage = () => {
                                 }}
                                 title="Close"
                             >
-                                ✕
+                                Ã¢Å“â€¢
                             </button>
                         </div>
 
@@ -4069,9 +4564,9 @@ export const WarehousesPage = () => {
     );
 };
 
-/* ─────────────────────────────────────────────────────────────
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
    6. INVENTORY: GRN (Goods Received Note)
-───────────────────────────────────────────────────────────── */
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
 export const GRNPage = () => {
     const [grns, setGrns] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -4166,6 +4661,24 @@ export const GRNPage = () => {
     const [qcError, setQcError] = useState(null);
     const [qcSuccess, setQcSuccess] = useState(null);
 
+    // Edit GRN Modal State (strictly PUT /api/v1/grn/{grn_id})
+    const [isEditGrnModalOpen, setIsEditGrnModalOpen] = useState(false);
+    const [editingGrn, setEditingGrn] = useState(null);
+    const [editGrnLoadingItems, setEditGrnLoadingItems] = useState(false);
+    const [editGrnSubmitting, setEditGrnSubmitting] = useState(false);
+    const [editGrnError, setEditGrnError] = useState(null);
+    const [editGrnSuccess, setEditGrnSuccess] = useState(null);
+    const [editGrnForm, setEditGrnForm] = useState({
+        invoice_number: '',
+        invoice_date: '',
+        vehicle_number: '',
+        transporter_name: '',
+        warehouse_id: '',
+        store_id: '',
+        remarks: ''
+    });
+    const [editGrnItems, setEditGrnItems] = useState([]);
+
     // Receive GRN State (strictly POST /api/v1/grn/{grn_id}/receive)
     const [receivingGrnId, setReceivingGrnId] = useState(null);
     const [receiveGrnError, setReceiveGrnError] = useState(null);
@@ -4179,7 +4692,7 @@ export const GRNPage = () => {
     const [rejectGrnSuccess, setRejectGrnSuccess] = useState(null);
 
     const formatGrnDate = (val, withTime = false) => {
-        if (!val) return '—';
+        if (!val) return 'Ã¢â‚¬â€';
         try {
             const d = new Date(val);
             if (isNaN(d.getTime())) return String(val);
@@ -4221,7 +4734,7 @@ export const GRNPage = () => {
             let data;
             if (hasValidNumericId) {
                 // Preferred: Use numericId to call getGRNById(grn.id)
-                data = await getGRNById(numericId);
+                data = await getGRNDetails(numericId);
             } else {
                 // Fallback: When record.id is missing but record.grn_number exists
                 data = await getGRNByNumber(grnNum);
@@ -4316,6 +4829,7 @@ export const GRNPage = () => {
                 }
                 setHistoryError(message);
                 setHistoryData(null);
+                notificationService.error(message);
             }
         } finally {
             if (requestId === historyRequestIdRef.current) {
@@ -4464,7 +4978,7 @@ export const GRNPage = () => {
                 params.status = filterStatus;
             }
 
-            const response = await exportGRNs(params);
+            const response = await exportGRN(params);
 
             // Extract filename from response headers
             const contentDisposition = response.headers?.['content-disposition'] || response.headers?.['Content-Disposition'];
@@ -4472,10 +4986,12 @@ export const GRNPage = () => {
 
             // Trigger direct browser download
             downloadCsvBlob(response.data, filename);
+            notificationService.success(`Exported ${filename} successfully.`);
         } catch (err) {
             console.error('GRN CSV Export Error:', err);
             const errorMsg = await parseExportError(err);
             setExportError(errorMsg);
+            notificationService.error(errorMsg);
         } finally {
             setExportLoading(false);
         }
@@ -4735,7 +5251,7 @@ export const GRNPage = () => {
     };
 
     /**
-     * Fetch & Open Print Slip Preview
+     * Fetch & Print GRN Slip in a new browser tab/window
      * Calls GET /api/v1/grn/{grn_id}/print-slip via getGRNPrintSlip(grnId)
      */
     const handleOpenPrintSlip = async (record) => {
@@ -4743,17 +5259,38 @@ export const GRNPage = () => {
 
         const grnId = record.id ?? record.grn_id;
         if (grnId === undefined || grnId === null || String(grnId).trim() === '') {
-            setPrintSlipError('Invalid GRN ID. Cannot load print slip.');
+            const msg = 'Invalid GRN ID. Cannot load print slip.';
+            setPrintSlipError(msg);
+            notificationService.error(msg);
             return;
         }
 
         const numericId = Number(grnId);
         if (!Number.isSafeInteger(numericId) || numericId <= 0) {
-            setPrintSlipError('Invalid GRN ID. Cannot load print slip.');
+            const msg = 'Invalid GRN ID. Cannot load print slip.';
+            setPrintSlipError(msg);
+            notificationService.error(msg);
             return;
         }
 
         if (fetchingSlipGrnId === numericId) return;
+
+        // Open the new browser window synchronously in the click handler to avoid popup blockers
+        const printWindow = window.open('', '_blank');
+        if (!printWindow) {
+            const popupMsg = 'Popup blocked by browser. Please allow popups to view and print the GRN slip.';
+            setPrintSlipError(popupMsg);
+            notificationService.error(popupMsg);
+            return;
+        }
+
+        try {
+            printWindow.document.open();
+            printWindow.document.write('<p style="font-family:system-ui,-apple-system,sans-serif;padding:24px;color:#334155;">Loading GRN print slip...</p>');
+            printWindow.document.close();
+        } catch {
+            // Ignore if browser restricts writing placeholder before response
+        }
 
         setFetchingSlipGrnId(numericId);
         setPrintSlipError(null);
@@ -4764,13 +5301,38 @@ export const GRNPage = () => {
                 throw new Error('Received empty print slip document from server.');
             }
 
-            setPrintSlipHtml(html);
-            setPrintSlipGrn(record);
-            setIsPrintSlipModalOpen(true);
+            printWindow.document.open();
+            printWindow.document.write(html);
+            printWindow.document.close();
+
+            const triggerPrint = () => {
+                try {
+                    if (!printWindow.closed) {
+                        printWindow.focus();
+                        printWindow.print();
+                    }
+                } catch (printErr) {
+                    console.warn('Unable to trigger print dialog automatically:', printErr);
+                }
+            };
+
+            if (printWindow.document.readyState === 'complete') {
+                setTimeout(triggerPrint, 250);
+            } else {
+                printWindow.addEventListener('load', () => setTimeout(triggerPrint, 150), { once: true });
+            }
         } catch (err) {
             console.error('GRN Print Slip Error:', err);
+            try {
+                if (!printWindow.closed) {
+                    printWindow.close();
+                }
+            } catch {
+                // Ignore window close errors
+            }
             const errorMsg = parsePrintSlipError(err);
             setPrintSlipError(errorMsg);
+            notificationService.error(errorMsg);
         } finally {
             setFetchingSlipGrnId(null);
         }
@@ -4935,14 +5497,18 @@ export const GRNPage = () => {
 
     const isGrnQcEligible = (statusStr) => {
         const s = String(statusStr || '').toLowerCase().trim();
-        if (s === 'received' || s === 'rejected') {
-            return false;
-        }
-        return true;
+        return s === 'pending';
     };
 
     const handleOpenQcModal = async (record) => {
         if (!record) return;
+        const currentStatus = String(record.status ?? record.grn_status ?? '').trim().toLowerCase();
+        if (currentStatus !== 'pending') {
+            const msg = "Quality inspection can only be performed on pending GRNs.";
+            setQcError(msg);
+            notificationService.error(msg);
+            return;
+        }
         setQcError(null);
         setQcRemarks('');
         setQcGrn(record);
@@ -4967,7 +5533,7 @@ export const GRNPage = () => {
         }
 
         const mapped = itemsList.map(item => {
-            const itemId = item.id;
+            const itemId = item.grn_item_id ?? item.id;
             const ordQty = Number(item.ordered_quantity ?? item.quantity ?? 0);
             const recQty = Number(item.received_quantity ?? ordQty);
             const accQty = item.accepted_quantity != null ? Number(item.accepted_quantity) : recQty;
@@ -5036,9 +5602,15 @@ export const GRNPage = () => {
         if (!qcGrn) return;
         if (qcSubmitting) return;
 
-        const grnId = Number(qcGrn.id);
+        const grnId = Number(qcGrn.id ?? qcGrn.grn_id);
         if (!Number.isSafeInteger(grnId) || grnId <= 0) {
             setQcError("Invalid GRN ID.");
+            return;
+        }
+
+        const currentStatus = qcGrn.status ?? qcGrn.grn_status;
+        if (!isGrnQcEligible(currentStatus)) {
+            setQcError("Quality inspection can only be performed on pending GRNs.");
             return;
         }
 
@@ -5070,13 +5642,18 @@ export const GRNPage = () => {
                 return;
             }
 
-            if (rec > 0 && (acc + rej) > rec) {
-                setQcError(`For "${pLabel}", accepted (${acc}) + rejected (${rej}) exceeds received quantity (${rec}).`);
+            if (rec > 0 && (acc + rej) !== rec) {
+                setQcError(`For "${pLabel}", accepted (${acc}) + rejected (${rej}) must equal received quantity (${rec}).`);
                 return;
             }
 
             if (rej > 0 && (!it.damage_reason || !it.damage_reason.trim())) {
                 setQcError(`Damage / rejection reason is required for "${pLabel}" when rejected quantity is greater than 0.`);
+                return;
+            }
+
+            if (it.batch_number && /^(string|test|sample|placeholder|n\/a|na)$/i.test(String(it.batch_number).trim())) {
+                setQcError(`Batch number for "${pLabel}" cannot be a generic placeholder value.`);
                 return;
             }
 
@@ -5093,7 +5670,7 @@ export const GRNPage = () => {
 
         const payload = {
             items: qcItems.map(it => ({
-                item_id: Number(it.item_id),
+                grn_item_id: Number(it.item_id),
                 accepted_quantity: Number(it.accepted_quantity) || 0,
                 rejected_quantity: Number(it.rejected_quantity) || 0,
                 damage_reason: it.damage_reason && it.damage_reason.trim() ? it.damage_reason.trim().slice(0, 255) : null,
@@ -5101,16 +5678,16 @@ export const GRNPage = () => {
                 expiry_date: it.expiry_date && it.expiry_date.trim() ? it.expiry_date.trim() : null,
                 remarks: it.remarks && it.remarks.trim() ? it.remarks.trim().slice(0, 500) : null,
             })),
-            remarks: qcRemarks && qcRemarks.trim() ? qcRemarks.trim().slice(0, 1000) : null
         };
 
         setQcSubmitting(true);
 
         try {
-            const updatedGrn = await qualityCheckGRN(grnId, payload);
+            const updatedGrn = await performGRNQualityCheck(grnId, payload);
             const grnNum = updatedGrn?.grn_number || qcGrn.grn_number || `GRN-${grnId}`;
             const successMsg = `Quality Check submitted successfully for ${grnNum}!`;
             setQcSuccess(successMsg);
+            notificationService.success(successMsg);
 
             setIsQcModalOpen(false);
             setQcGrn(null);
@@ -5132,6 +5709,7 @@ export const GRNPage = () => {
         } catch (err) {
             console.error('Quality Check error:', err);
 
+            let errMsg = "Failed to submit Quality Check.";
             if (err?.response?.status === 422) {
                 const detail = err?.response?.data?.detail;
                 if (Array.isArray(detail)) {
@@ -5139,37 +5717,284 @@ export const GRNPage = () => {
                         const field = d.loc ? d.loc.slice(-2).join(' -> ') : 'field';
                         return `${field}: ${d.msg}`;
                     }).join(', ');
-                    setQcError(`Validation Error: ${validationMessages}`);
+                    errMsg = `Validation Error: ${validationMessages}`;
                 } else if (typeof detail === 'object' && detail?.message) {
-                    setQcError(detail.message);
+                    errMsg = detail.message;
                 } else {
-                    setQcError(typeof detail === 'string' ? detail : "Validation error from server.");
+                    errMsg = typeof detail === 'string' ? detail : "Validation error from server.";
                 }
             } else if (err?.response?.status === 409) {
-                const conflictMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail || "Quality Check cannot be performed in the current GRN status.";
-                setQcError(typeof conflictMsg === 'string' ? conflictMsg : JSON.stringify(conflictMsg));
+                const conflictMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail || "Quality inspection can only be performed on pending GRNs";
+                errMsg = typeof conflictMsg === 'string' ? conflictMsg : JSON.stringify(conflictMsg);
             } else if (err?.response?.status === 400) {
                 const badMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail || "Bad Request during Quality Check submission.";
-                setQcError(typeof badMsg === 'string' ? badMsg : JSON.stringify(badMsg));
+                errMsg = typeof badMsg === 'string' ? badMsg : JSON.stringify(badMsg);
             } else if (err?.response?.status === 401) {
-                setQcError("Session expired or unauthorized. Please re-login.");
+                errMsg = "Session expired or unauthorized. Please re-login.";
             } else if (err?.response?.status === 403) {
-                setQcError("You do not have permission to perform Quality Check on this GRN.");
+                errMsg = "You do not have permission to perform Quality Check on this GRN.";
             } else if (err?.response?.status === 404) {
-                setQcError("GRN record or item not found.");
+                errMsg = "GRN record or item not found.";
             } else if (err?.response?.status === 500) {
-                setQcError("Internal server error while processing Quality Check. Please try again.");
+                errMsg = "Internal server error while processing Quality Check. Please try again.";
             } else if (err?.response?.data?.message) {
-                setQcError(err.response.data.message);
+                errMsg = err.response.data.message;
             } else if (err?.response?.data?.detail?.message) {
-                setQcError(err.response.data.detail.message);
+                errMsg = err.response.data.detail.message;
             } else if (err?.message) {
-                setQcError(err.message);
-            } else {
-                setQcError("Failed to submit Quality Check.");
+                errMsg = err.message;
             }
+            setQcError(errMsg);
+            notificationService.error(errMsg);
         } finally {
             setQcSubmitting(false);
+        }
+    };
+
+    /**
+     * Open Edit GRN Modal (only for non-received GRNs)
+     */
+    const handleOpenEditGrnModal = async (record) => {
+        if (!record) return;
+        const currentStatus = record.status ?? record.grn_status;
+        if (isGrnReceived(currentStatus)) {
+            const msg = "Cannot update a GRN that has already been received";
+            setEditGrnError(msg);
+            notificationService.error(msg);
+            return;
+        }
+
+        const rawId = record.id ?? record.grn_id;
+        const numericId = Number(rawId);
+        if (!Number.isSafeInteger(numericId) || numericId <= 0) {
+            notificationService.error("Invalid GRN ID.");
+            return;
+        }
+
+        setEditGrnError(null);
+        setEditingGrn(record);
+        setEditGrnForm({
+            invoice_number: record.invoice_number || '',
+            invoice_date: record.invoice_date ? String(record.invoice_date).split('T')[0] : '',
+            vehicle_number: record.vehicle_number || '',
+            transporter_name: record.transporter_name || '',
+            warehouse_id: record.warehouse_id != null ? String(record.warehouse_id) : '',
+            store_id: record.store_id != null ? String(record.store_id) : '',
+            remarks: record.remarks || ''
+        });
+        setIsEditGrnModalOpen(true);
+
+        let resolvedRecord = record;
+        let itemsList = Array.isArray(record.items) ? record.items : [];
+        if (itemsList.length === 0) {
+            setEditGrnLoadingItems(true);
+            try {
+                const fullGrn = await getGRNById(numericId);
+                const fullData = fullGrn?.data && typeof fullGrn.data === 'object' && !Array.isArray(fullGrn.data) ? fullGrn.data : fullGrn;
+                if (fullData) {
+                    resolvedRecord = { ...record, ...fullData };
+                    setEditingGrn(resolvedRecord);
+                    setEditGrnForm({
+                        invoice_number: resolvedRecord.invoice_number || '',
+                        invoice_date: resolvedRecord.invoice_date ? String(resolvedRecord.invoice_date).split('T')[0] : '',
+                        vehicle_number: resolvedRecord.vehicle_number || '',
+                        transporter_name: resolvedRecord.transporter_name || '',
+                        warehouse_id: resolvedRecord.warehouse_id != null ? String(resolvedRecord.warehouse_id) : '',
+                        store_id: resolvedRecord.store_id != null ? String(resolvedRecord.store_id) : '',
+                        remarks: resolvedRecord.remarks || ''
+                    });
+                    itemsList = Array.isArray(resolvedRecord.items) ? resolvedRecord.items : [];
+                }
+            } catch (err) {
+                console.warn('Failed to load full GRN details for edit:', err);
+            } finally {
+                setEditGrnLoadingItems(false);
+            }
+        }
+
+        setEditGrnItems(itemsList.map(item => ({
+            grn_item_id: item.grn_item_id ?? item.id,
+            product_name: item.product_name || `Product #${item.product_id || item.id}`,
+            product_sku: item.product_sku || '',
+            ordered_quantity: Number(item.ordered_quantity ?? item.quantity ?? 0),
+            received_quantity: item.received_quantity != null ? Number(item.received_quantity) : 0,
+            accepted_quantity: item.accepted_quantity != null ? Number(item.accepted_quantity) : 0,
+            rejected_quantity: item.rejected_quantity != null ? Number(item.rejected_quantity) : 0,
+            damage_reason: item.damage_reason || '',
+            unit_cost: item.unit_cost != null ? String(item.unit_cost) : '',
+            batch_number: item.batch_number || '',
+            expiry_date: item.expiry_date ? String(item.expiry_date).split('T')[0] : '',
+            remarks: item.remarks || ''
+        })));
+    };
+
+    const handleCloseEditGrnModal = () => {
+        if (editGrnSubmitting) return;
+        setIsEditGrnModalOpen(false);
+        setEditingGrn(null);
+        setEditGrnError(null);
+        setEditGrnItems([]);
+    };
+
+    const handleEditGrnItemChange = (index, field, value) => {
+        setEditGrnItems(prev => prev.map((it, idx) => idx === index ? { ...it, [field]: value } : it));
+    };
+
+    /**
+     * Submit GRN Update
+     * Strictly calls PUT /api/v1/grn/{grn_id} via updateGRN(grnId, payload)
+     */
+    const handleSubmitEditGrn = async (e) => {
+        if (e && typeof e.preventDefault === 'function') e.preventDefault();
+        if (!editingGrn || editGrnSubmitting) return;
+
+        const grnId = Number(editingGrn.id ?? editingGrn.grn_id);
+        if (!Number.isSafeInteger(grnId) || grnId <= 0) {
+            setEditGrnError("Invalid GRN ID.");
+            return;
+        }
+
+        if (isGrnReceived(editingGrn.status ?? editingGrn.grn_status)) {
+            const msg = "Cannot update a GRN that has already been received";
+            setEditGrnError(msg);
+            notificationService.error(msg);
+            return;
+        }
+
+        const todayStr = new Date().toISOString().split('T')[0];
+
+        // Validate warehouse_id & store_id if entered
+        if (editGrnForm.warehouse_id !== '' && (!Number.isSafeInteger(Number(editGrnForm.warehouse_id)) || Number(editGrnForm.warehouse_id) <= 0)) {
+            setEditGrnError("Warehouse ID must be a positive integer.");
+            return;
+        }
+        if (editGrnForm.store_id !== '' && (!Number.isSafeInteger(Number(editGrnForm.store_id)) || Number(editGrnForm.store_id) <= 0)) {
+            setEditGrnError("Store ID must be a positive integer.");
+            return;
+        }
+
+        // Validate items against GRNItemUpdate schema
+        for (const it of editGrnItems) {
+            const pLabel = it.product_name || `Item #${it.grn_item_id}`;
+            if (!Number.isSafeInteger(Number(it.grn_item_id)) || Number(it.grn_item_id) <= 0) {
+                setEditGrnError(`Line item "${pLabel}" has an invalid grn_item_id.`);
+                return;
+            }
+            const rec = Number(it.received_quantity);
+            const acc = Number(it.accepted_quantity);
+            const rej = Number(it.rejected_quantity);
+            if (!Number.isInteger(rec) || rec < 0) {
+                setEditGrnError(`Received quantity for "${pLabel}" must be a non-negative integer.`);
+                return;
+            }
+            if (!Number.isInteger(acc) || acc < 0) {
+                setEditGrnError(`Accepted quantity for "${pLabel}" must be a non-negative integer.`);
+                return;
+            }
+            if (!Number.isInteger(rej) || rej < 0) {
+                setEditGrnError(`Rejected quantity for "${pLabel}" must be a non-negative integer.`);
+                return;
+            }
+            if (acc + rej > rec) {
+                setEditGrnError(`For "${pLabel}", accepted (${acc}) + rejected (${rej}) cannot exceed received (${rec}).`);
+                return;
+            }
+            if (it.unit_cost !== '' && (isNaN(Number(it.unit_cost)) || Number(it.unit_cost) < 0)) {
+                setEditGrnError(`Unit cost for "${pLabel}" must be a non-negative number.`);
+                return;
+            }
+            if (it.expiry_date && String(it.expiry_date).trim() !== '' && String(it.expiry_date).trim() < todayStr) {
+                setEditGrnError(`Expiry date for "${pLabel}" cannot be in the past.`);
+                return;
+            }
+        }
+
+        const payload = {
+            invoice_number: editGrnForm.invoice_number.trim() ? editGrnForm.invoice_number.trim().slice(0, 100) : null,
+            invoice_date: editGrnForm.invoice_date.trim() ? editGrnForm.invoice_date.trim() : null,
+            vehicle_number: editGrnForm.vehicle_number.trim() ? editGrnForm.vehicle_number.trim().slice(0, 50) : null,
+            transporter_name: editGrnForm.transporter_name.trim() ? editGrnForm.transporter_name.trim().slice(0, 100) : null,
+            warehouse_id: editGrnForm.warehouse_id !== '' ? Number(editGrnForm.warehouse_id) : null,
+            store_id: editGrnForm.store_id !== '' ? Number(editGrnForm.store_id) : null,
+            remarks: editGrnForm.remarks.trim() ? editGrnForm.remarks.trim().slice(0, 1000) : null,
+            items: editGrnItems.length > 0 ? editGrnItems.map(it => ({
+                grn_item_id: Number(it.grn_item_id),
+                received_quantity: Number(it.received_quantity),
+                accepted_quantity: Number(it.accepted_quantity),
+                rejected_quantity: Number(it.rejected_quantity),
+                damage_reason: it.damage_reason.trim() ? it.damage_reason.trim().slice(0, 255) : null,
+                unit_cost: it.unit_cost !== '' ? Number(it.unit_cost) : null,
+                batch_number: it.batch_number.trim() ? it.batch_number.trim().slice(0, 100) : null,
+                expiry_date: it.expiry_date.trim() ? it.expiry_date.trim() : null,
+                remarks: it.remarks.trim() ? it.remarks.trim().slice(0, 500) : null
+            })) : null
+        };
+
+        setEditGrnSubmitting(true);
+        setEditGrnError(null);
+
+        try {
+            const updatedGrn = await updateGRN(grnId, payload);
+            const resolvedGrn = updatedGrn?.data && typeof updatedGrn.data === 'object' && !Array.isArray(updatedGrn.data) ? updatedGrn.data : updatedGrn;
+            const grnNum = resolvedGrn?.grn_number || editingGrn.grn_number || `GRN-${grnId}`;
+            const successMsg = `GRN ${grnNum} updated successfully.`;
+            setEditGrnSuccess(successMsg);
+            notificationService.success(successMsg);
+
+            setIsEditGrnModalOpen(false);
+            setEditingGrn(null);
+            setEditGrnItems([]);
+
+            if (selectedGrn && String(selectedGrn.id ?? selectedGrn.grn_id) === String(grnId)) {
+                setSelectedGrn(prev => ({ ...prev, ...(resolvedGrn && typeof resolvedGrn === 'object' ? resolvedGrn : {}) }));
+            }
+
+            await Promise.allSettled([
+                fetchGrnData(),
+                fetchGrnStats()
+            ]);
+
+            setTimeout(() => {
+                setEditGrnSuccess(prev => prev === successMsg ? null : prev);
+            }, 5000);
+        } catch (err) {
+            console.error('Update GRN error:', err);
+            let errMsg = "Failed to update GRN.";
+            if (err?.response?.status === 409) {
+                const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
+                errMsg = (typeof backendMsg === 'string' && backendMsg.trim())
+                    ? backendMsg
+                    : "Cannot update a GRN that has already been received";
+            } else if (err?.response?.status === 422) {
+                const detail = err?.response?.data?.detail;
+                if (Array.isArray(detail)) {
+                    errMsg = `Validation Error: ${detail.map(d => `${d.loc ? d.loc.slice(-2).join(' -> ') : 'field'}: ${d.msg}`).join(', ')}`;
+                } else if (typeof detail === 'object' && detail?.message) {
+                    errMsg = detail.message;
+                } else if (typeof detail === 'string' && detail.trim()) {
+                    errMsg = detail;
+                } else {
+                    errMsg = "Validation error from server.";
+                }
+            } else if (err?.response?.status === 401) {
+                errMsg = "Session expired or unauthorized. Please re-login.";
+            } else if (err?.response?.status === 403) {
+                errMsg = "You do not have permission to update this GRN.";
+            } else if (err?.response?.status === 404) {
+                errMsg = "GRN record not found.";
+            } else if (err?.response?.status === 500) {
+                errMsg = "Internal server error while updating GRN. Please try again.";
+            } else if (err?.response?.data?.message) {
+                errMsg = err.response.data.message;
+            } else if (err?.response?.data?.detail?.message) {
+                errMsg = err.response.data.detail.message;
+            } else if (err?.message) {
+                errMsg = err.message;
+            }
+            setEditGrnError(errMsg);
+            notificationService.error(errMsg);
+        } finally {
+            setEditGrnSubmitting(false);
         }
     };
 
@@ -5198,9 +6023,13 @@ export const GRNPage = () => {
         if (!isGrnReceiveEligible(record.status)) {
             console.warn('[GRN Receive Button] Record is not eligible for receive:', record);
             if (isGrnReceived(record.status)) {
-                setReceiveGrnError("GRN has already been received and inventory updated");
+                const msg = "This GRN has already been received and inventory has been updated.";
+                setReceiveGrnError(msg);
+                notificationService.info(msg);
             } else {
-                setReceiveGrnError("Cannot receive a rejected GRN into inventory.");
+                const msg = "Cannot receive a rejected GRN into inventory.";
+                setReceiveGrnError(msg);
+                notificationService.error(msg);
             }
             return;
         }
@@ -5208,6 +6037,12 @@ export const GRNPage = () => {
         // Prevent duplicate API requests while receiving
         if (receivingGrnId) {
             console.warn('[GRN Receive Button] Receive API request already in progress for ID:', receivingGrnId);
+            return;
+        }
+
+        const grnLabel = record.grn_number || `GRN-${grnId}`;
+        const confirmed = window.confirm(`Are you sure you want to receive ${grnLabel} into inventory? This will update stock quantities.`);
+        if (!confirmed) {
             return;
         }
 
@@ -5263,6 +6098,7 @@ export const GRNPage = () => {
             // Display "GRN received successfully."
             const successMsg = "GRN received successfully.";
             setReceiveGrnSuccess(successMsg);
+            notificationService.success(successMsg);
 
             // Optimistically update the GRN status to received in main list
             setGrns(prev => prev.map(item => {
@@ -5342,6 +6178,7 @@ export const GRNPage = () => {
                     (typeof err?.response?.data?.detail === 'string' ? err?.response?.data?.detail : null) ||
                     "GRN has already been received and inventory updated";
                 setReceiveGrnError(backendMsg);
+                notificationService.error(backendMsg);
 
                 // Refresh GRN listing, stats, and detail to reflect current backend status
                 await Promise.allSettled([
@@ -5367,22 +6204,26 @@ export const GRNPage = () => {
                     (typeof resData?.error === 'string' && resData.error.trim()) ||
                     "Validation error: Expiry date cannot be in the past or invalid item data.";
                 setReceiveGrnError(backendMsg);
-            } else if (err?.response?.status === 401) {
-                setReceiveGrnError("Session expired or unauthorized. Please re-login.");
-            } else if (err?.response?.status === 403) {
-                setReceiveGrnError("You do not have permission to receive this GRN into inventory.");
-            } else if (err?.response?.status === 404) {
-                setReceiveGrnError("GRN record not found.");
-            } else if (err?.response?.status === 500) {
-                setReceiveGrnError("Internal server error while receiving GRN. Please try again later.");
-            } else if (err?.response?.data?.message) {
-                setReceiveGrnError(err.response.data.message);
-            } else if (err?.response?.data?.detail?.message) {
-                setReceiveGrnError(err.response.data.detail.message);
-            } else if (err?.message) {
-                setReceiveGrnError(err.message);
+                notificationService.error(backendMsg);
             } else {
-                setReceiveGrnError("Network error or failed to receive GRN.");
+                let errMsg = "Network error or failed to receive GRN.";
+                if (err?.response?.status === 401) {
+                    errMsg = "Session expired or unauthorized. Please re-login.";
+                } else if (err?.response?.status === 403) {
+                    errMsg = "You do not have permission to receive this GRN into inventory.";
+                } else if (err?.response?.status === 404) {
+                    errMsg = "GRN record not found.";
+                } else if (err?.response?.status === 500) {
+                    errMsg = "Internal server error while receiving GRN. Please try again later.";
+                } else if (err?.response?.data?.message) {
+                    errMsg = err.response.data.message;
+                } else if (err?.response?.data?.detail?.message) {
+                    errMsg = err.response.data.detail.message;
+                } else if (err?.message) {
+                    errMsg = err.message;
+                }
+                setReceiveGrnError(errMsg);
+                notificationService.error(errMsg);
             }
         } finally {
             setReceivingGrnId(null);
@@ -5422,6 +6263,8 @@ export const GRNPage = () => {
             const response = await deleteGRN(id);
             const successMsg = response?.message || `GRN #${grnToDelete.grn_number || id} deleted successfully.`;
             setDeleteGrnSuccess(successMsg);
+            notificationService.success(successMsg);
+            setGrns((prev) => prev.filter((g) => String(g.id ?? g.grn_id) !== String(id)));
             setGrnToDelete(null);
 
             // If the deleted record was open in detail modal, close it
@@ -5449,35 +6292,39 @@ export const GRNPage = () => {
                     ? backendMsg
                     : "Cannot delete a GRN that has already been received into inventory";
                 setDeleteGrnError(conflictMsg);
-            } else if (err?.response?.status === 400) {
-                const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
-                setDeleteGrnError(typeof backendMsg === 'string' ? backendMsg : 'Bad Request: unable to delete GRN.');
-            } else if (err?.response?.status === 401) {
-                setDeleteGrnError("Session expired or unauthorized. Please re-login.");
-            } else if (err?.response?.status === 403) {
-                const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
-                setDeleteGrnError(typeof backendMsg === 'string' ? backendMsg : "You do not have permission to delete this GRN.");
-            } else if (err?.response?.status === 404) {
-                setDeleteGrnError("GRN record not found.");
-            } else if (err?.response?.status === 422) {
-                const detail = err?.response?.data?.detail;
-                if (Array.isArray(detail)) {
-                    setDeleteGrnError(`Validation error: ${detail.map(d => `${d.loc ? d.loc.slice(-1)[0] : 'field'}: ${d.msg}`).join(', ')}`);
-                } else if (typeof detail === 'object' && detail?.message) {
-                    setDeleteGrnError(detail.message);
-                } else {
-                    setDeleteGrnError(typeof detail === 'string' ? detail : "Validation error from server.");
-                }
-            } else if (err?.response?.status === 500) {
-                setDeleteGrnError("Internal server error while deleting GRN. Please try again later.");
-            } else if (err?.response?.data?.message) {
-                setDeleteGrnError(err.response.data.message);
-            } else if (err?.response?.data?.detail?.message) {
-                setDeleteGrnError(err.response.data.detail.message);
-            } else if (err?.message) {
-                setDeleteGrnError(err.message);
+                notificationService.error(conflictMsg);
             } else {
-                setDeleteGrnError("Network error or failed to delete GRN record.");
+                let errMsg = "Network error or failed to delete GRN record.";
+                if (err?.response?.status === 400) {
+                    const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
+                    errMsg = typeof backendMsg === 'string' ? backendMsg : 'Bad Request: unable to delete GRN.';
+                } else if (err?.response?.status === 401) {
+                    errMsg = "Session expired or unauthorized. Please re-login.";
+                } else if (err?.response?.status === 403) {
+                    const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
+                    errMsg = typeof backendMsg === 'string' ? backendMsg : "You do not have permission to delete this GRN.";
+                } else if (err?.response?.status === 404) {
+                    errMsg = "GRN record not found.";
+                } else if (err?.response?.status === 422) {
+                    const detail = err?.response?.data?.detail;
+                    if (Array.isArray(detail)) {
+                        errMsg = `Validation error: ${detail.map(d => `${d.loc ? d.loc.slice(-1)[0] : 'field'}: ${d.msg}`).join(', ')}`;
+                    } else if (typeof detail === 'object' && detail?.message) {
+                        errMsg = detail.message;
+                    } else {
+                        errMsg = typeof detail === 'string' ? detail : "Validation error from server.";
+                    }
+                } else if (err?.response?.status === 500) {
+                    errMsg = "Internal server error while deleting GRN. Please try again later.";
+                } else if (err?.response?.data?.message) {
+                    errMsg = err.response.data.message;
+                } else if (err?.response?.data?.detail?.message) {
+                    errMsg = err.response.data.detail.message;
+                } else if (err?.message) {
+                    errMsg = err.message;
+                }
+                setDeleteGrnError(errMsg);
+                notificationService.error(errMsg);
             }
         } finally {
             setDeletingGrnId(null);
@@ -5513,8 +6360,8 @@ export const GRNPage = () => {
         }
 
         const trimmedReason = String(rejectReason || '').trim();
-        if (!trimmedReason) {
-            setRejectGrnError("Rejection reason is required. Please provide a valid reason.");
+        if (!trimmedReason || trimmedReason.length < 3) {
+            setRejectGrnError("Rejection reason is required (minimum 3 characters).");
             return;
         }
 
@@ -5527,6 +6374,7 @@ export const GRNPage = () => {
             const response = await grnService.reject(id, trimmedReason);
             const successMsg = response?.message || "GRN rejected successfully.";
             setRejectGrnSuccess(successMsg);
+            notificationService.success(successMsg);
             setGrnToReject(null);
             setRejectReason('');
 
@@ -5607,6 +6455,7 @@ export const GRNPage = () => {
                     ? backendMsg
                     : "Cannot reject a GRN that has already been received into inventory";
                 setRejectGrnError(conflictMsg);
+                notificationService.error(conflictMsg);
 
                 // Refresh GRN listing to synchronize status
                 await Promise.allSettled([
@@ -5637,26 +6486,30 @@ export const GRNPage = () => {
                     validationMsg = "Validation error: Rejection reason is missing or invalid.";
                 }
                 setRejectGrnError(validationMsg);
-            } else if (err?.response?.status === 400) {
-                const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
-                setRejectGrnError(typeof backendMsg === 'string' ? backendMsg : 'Bad Request: unable to reject GRN.');
-            } else if (err?.response?.status === 401) {
-                setRejectGrnError("Session expired or unauthorized. Please re-login.");
-            } else if (err?.response?.status === 403) {
-                const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
-                setRejectGrnError(typeof backendMsg === 'string' ? backendMsg : "You do not have permission to reject this GRN.");
-            } else if (err?.response?.status === 404) {
-                setRejectGrnError("GRN record not found.");
-            } else if (err?.response?.status === 500) {
-                setRejectGrnError("Internal server error while rejecting GRN. Please try again later.");
-            } else if (err?.response?.data?.message) {
-                setRejectGrnError(err.response.data.message);
-            } else if (err?.response?.data?.detail?.message) {
-                setRejectGrnError(err.response.data.detail.message);
-            } else if (err?.message) {
-                setRejectGrnError(err.message);
+                notificationService.error(validationMsg);
             } else {
-                setRejectGrnError("Network error or failed to reject GRN record.");
+                let errMsg = "Network error or failed to reject GRN record.";
+                if (err?.response?.status === 400) {
+                    const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
+                    errMsg = typeof backendMsg === 'string' ? backendMsg : 'Bad Request: unable to reject GRN.';
+                } else if (err?.response?.status === 401) {
+                    errMsg = "Session expired or unauthorized. Please re-login.";
+                } else if (err?.response?.status === 403) {
+                    const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
+                    errMsg = typeof backendMsg === 'string' ? backendMsg : "You do not have permission to reject this GRN.";
+                } else if (err?.response?.status === 404) {
+                    errMsg = "GRN record not found.";
+                } else if (err?.response?.status === 500) {
+                    errMsg = "Internal server error while rejecting GRN. Please try again later.";
+                } else if (err?.response?.data?.message) {
+                    errMsg = err.response.data.message;
+                } else if (err?.response?.data?.detail?.message) {
+                    errMsg = err.response.data.detail.message;
+                } else if (err?.message) {
+                    errMsg = err.message;
+                }
+                setRejectGrnError(errMsg);
+                notificationService.error(errMsg);
             }
         } finally {
             setRejectingGrnId(null);
@@ -5684,7 +6537,10 @@ export const GRNPage = () => {
             const currentStatus = overrides.status !== undefined ? overrides.status : filterStatus;
             const currentSearch = overrides.search !== undefined ? overrides.search : search;
 
-            const queryParams = {};
+            const queryParams = {
+                page: overrides.page !== undefined ? overrides.page : 1,
+                page_size: overrides.page_size !== undefined ? overrides.page_size : 100,
+            };
             if (currentPo && currentPo !== 'all') {
                 queryParams.purchase_order_id = Number(currentPo) || currentPo;
             }
@@ -5704,7 +6560,7 @@ export const GRNPage = () => {
                 queryParams.search = String(currentSearch).trim();
             }
 
-            const res = await getGRNs(queryParams);
+            const res = await getGRNList(queryParams);
             console.log("GET /api/v1/grn Raw Response:", res);
             const list = Array.isArray(res)
                 ? res
@@ -5735,10 +6591,14 @@ export const GRNPage = () => {
         setStatsLoading(true);
         setStatsError(null);
         try {
-            const data = await getGRNStats();
-            console.log("GET /api/v1/grn/stats Raw Response:", data);
+            const data = await getGRNStats(1);
+            console.log("GET /api/v1/grn/stats?store_id=1 Raw Response:", data);
+            const resolvedStats =
+                data?.data && typeof data.data === 'object' && !Array.isArray(data.data) && data.total_grns === undefined
+                    ? data.data
+                    : data;
             if (requestId === statsRequestIdRef.current) {
-                setStats(data && typeof data === 'object' ? data : {});
+                setStats(resolvedStats && typeof resolvedStats === 'object' ? resolvedStats : {});
             }
         } catch (err) {
             console.error('Failed to load GRN stats from GET /api/v1/grn/stats:', err);
@@ -5798,16 +6658,16 @@ export const GRNPage = () => {
         }
     }, []);
 
-    const hasFetchedMetadataRef = useRef(false);
+    const hasFetchedInitialRef = useRef(false);
 
     useEffect(() => {
+        if (hasFetchedInitialRef.current) return;
+        hasFetchedInitialRef.current = true;
         fetchGrnData();
         fetchGrnStats();
-        if (!hasFetchedMetadataRef.current) {
-            hasFetchedMetadataRef.current = true;
-            fetchMetadata();
-        }
-    }, [fetchGrnData, fetchGrnStats, fetchMetadata]);
+        fetchMetadata();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const handleCloseCreateModal = () => {
         if (isSubmitting) return;
@@ -6995,6 +7855,24 @@ export const GRNPage = () => {
                 </div>
             )}
 
+            {editGrnSuccess && (
+                <div style={{
+                    marginBottom: 16, padding: '12px 16px', background: '#ecfdf5', border: '1px solid #a7f3d0',
+                    borderRadius: 8, color: '#065f46', fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+                }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <BsCheckCircle size={16} style={{ color: '#059669' }} />
+                        <span><strong>Updated:</strong> {editGrnSuccess}</span>
+                    </div>
+                    <button
+                        onClick={() => setEditGrnSuccess(null)}
+                        style={{ background: 'transparent', color: '#065f46', border: 'none', cursor: 'pointer', padding: 4 }}
+                    >
+                        <BsX size={18} />
+                    </button>
+                </div>
+            )}
+
             {receiveGrnSuccess && (
                 <div style={{
                     marginBottom: 16, padding: '12px 16px', background: '#ecfdf5', border: '1px solid #a7f3d0',
@@ -7122,7 +8000,7 @@ export const GRNPage = () => {
             )}
 
             {/* Stat Cards strictly mapped from GET /api/v1/grn/stats */}
-            <KpiGrid columns={6} ariaLabel="GRN Summary Indicators">
+            <KpiGrid columns={3} ariaLabel="GRN Summary Indicators">
                 <KpiCard
                     title="Total GRNs"
                     value={statsLoading ? '...' : String(stats?.total_grns ?? 0)}
@@ -7257,17 +8135,95 @@ export const GRNPage = () => {
                 </div>
             )}
 
+            {/* Recent GRNs Section (from GET /api/v1/grn/stats?store_id=1) */}
+            <SectionCard
+                title="Recent GRNs"
+                subtitle="Latest goods receipt notes returned by GRN stats"
+                icon={<BsClockHistory />}
+                iconVariant="blue"
+            >
+                {statsLoading ? (
+                    <div style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+                        Loading recent GRNs...
+                    </div>
+                ) : statsError ? (
+                    <div style={{ padding: '12px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#dc2626', fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span>{statsError}</span>
+                        <button type="button" onClick={fetchGrnStats} style={{ background: '#dc2626', color: '#fff', border: 'none', padding: '5px 10px', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                            Retry
+                        </button>
+                    </div>
+                ) : !Array.isArray(stats?.recent_grns) || stats.recent_grns.length === 0 ? (
+                    <div style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+                        No recent GRNs found.
+                    </div>
+                ) : (
+                    <div style={{ overflowX: 'auto' }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, textAlign: 'left' }}>
+                            <thead>
+                                <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0', color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>GRN #</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>PO #</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>Supplier</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>Warehouse</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>Status</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap' }}>Items</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap' }}>Received</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap' }}>Accepted</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap' }}>Rejected</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap' }}>Total Cost</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>Received Date</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, textAlign: 'center', whiteSpace: 'nowrap' }}>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {stats.recent_grns.map((rg, rIdx) => (
+                                    <tr key={rg.id ?? rg.grn_id ?? rIdx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                        <td style={{ padding: '11px 12px', fontWeight: 700, color: '#4f46e5', whiteSpace: 'nowrap' }}>{rg.grn_number || (rg.id ? `GRN-${rg.id}` : '-')}</td>
+                                        <td style={{ padding: '11px 12px', color: '#334155', fontWeight: 600, whiteSpace: 'nowrap' }}>{rg.purchase_order_number || (rg.purchase_order_id ? `PO-${rg.purchase_order_id}` : '-')}</td>
+                                        <td style={{ padding: '11px 12px', color: '#0f172a', fontWeight: 500, whiteSpace: 'nowrap' }}>{rg.supplier_name || '-'}</td>
+                                        <td style={{ padding: '11px 12px', color: '#334155', whiteSpace: 'nowrap' }}>{rg.warehouse_name || '-'}</td>
+                                        <td style={{ padding: '9px 12px' }}>{rg.status ? renderStatusBadge(rg.status) : '-'}</td>
+                                        <td style={{ padding: '9px 12px', textAlign: 'right', color: '#334155' }}>{rg.total_items_count != null ? rg.total_items_count : '-'}</td>
+                                        <td style={{ padding: '9px 12px', textAlign: 'right', color: '#059669', fontWeight: 600 }}>{rg.total_received_quantity != null ? rg.total_received_quantity : '-'}</td>
+                                        <td style={{ padding: '9px 12px', textAlign: 'right', color: '#059669' }}>{rg.total_accepted_quantity != null ? rg.total_accepted_quantity : '-'}</td>
+                                        <td style={{ padding: '9px 12px', textAlign: 'right', color: Number(rg.total_rejected_quantity) > 0 ? '#dc2626' : '#64748b' }}>{rg.total_rejected_quantity != null ? rg.total_rejected_quantity : '-'}</td>
+                                        <td style={{ padding: '9px 12px', textAlign: 'right', fontWeight: 600, color: '#059669' }}>
+                                            {rg.total_cost_value != null ? `₹${Number(rg.total_cost_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-'}
+                                        </td>
+                                        <td style={{ padding: '9px 12px', color: '#64748b' }}>
+                                            {rg.received_at || rg.received_date || rg.created_at ? new Date(rg.received_at || rg.received_date || rg.created_at).toLocaleDateString() : '-'}
+                                        </td>
+                                        <td style={{ padding: '9px 12px', textAlign: 'center' }}>
+                                            <button
+                                                type="button"
+                                                className="grn-action-btn grn-btn-view"
+                                                onClick={() => handleViewGrn(rg)}
+                                                title="View Details"
+                                                aria-label="View Details"
+                                            >
+                                                <BsEye size={14} />
+                                            </button>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </SectionCard>
+
             {/* Search & Filter Section */}
             <SectionCard
                 title="Search & Filter GRNs"
-                subtitle="Filter receipts by GRN #, PO reference, warehouse, store, supplier or status"
+                subtitle="Filter receipts by GRN #, PO reference, warehouse, supplier or status"
                 icon={<BsFunnel />}
                 iconVariant="blue"
             >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
                         {/* Search Input: query param `search` */}
-                        <form onSubmit={handleSearchSubmit} className="grn-search-input-container" style={{ margin: 0 }}>
+                        <form onSubmit={handleSearchSubmit} className="grn-search-input-container" style={{ margin: 0, flex: '1 1 320px', maxWidth: 520 }}>
                             <SearchInput
                                 className="grn-search-input-wrap"
                                 placeholder="Search GRN #, invoice, PO #..."
@@ -7342,7 +8298,7 @@ export const GRNPage = () => {
                     </div>
 
                     {/* Dropdown Filters corresponding to backend query parameters */}
-                    <div className="grn-filters-grid">
+                    <div className="grn-filters-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14 }}>
                         {/* 1. purchase_order_id */}
                         <div className="grn-filter-item">
                             <label className="grn-filter-label">
@@ -7381,27 +8337,6 @@ export const GRNPage = () => {
                                     <option value="">All Warehouses</option>
                                     {warehouses.map(wh => (
                                         <option key={wh.id} value={wh.id}>{wh.name || `Warehouse #${wh.id}`}</option>
-                                    ))}
-                                </select>
-                                <BsChevronDown size={11} className="grn-filter-select-icon" />
-                            </div>
-                        </div>
-
-                        {/* 3. store_id */}
-                        <div className="grn-filter-item">
-                            <label className="grn-filter-label">
-                                <BsShop size={11} style={{ color: '#10b981' }} />
-                                <span>Store</span>
-                            </label>
-                            <div className="grn-filter-select-wrapper">
-                                <select
-                                    className={`grn-filter-select ${filterStoreId && filterStoreId !== 'all' ? 'is-active' : ''}`}
-                                    value={filterStoreId}
-                                    onChange={e => handleFilterChange('store_id', e.target.value)}
-                                >
-                                    <option value="">All Stores</option>
-                                    {stores.map(st => (
-                                        <option key={st.id} value={st.id}>{st.name || `Store #${st.id}`}</option>
                                     ))}
                                 </select>
                                 <BsChevronDown size={11} className="grn-filter-select-icon" />
@@ -7510,7 +8445,7 @@ export const GRNPage = () => {
                                     <th>GRN #</th>
                                     <th>PO Reference</th>
                                     <th>Supplier</th>
-                                    <th>Warehouse / Store</th>
+                                    <th>Warehouse</th>
                                     <th>Invoice</th>
                                     <th style={{ textAlign: 'right' }}>Items / Quantities</th>
                                     <th style={{ textAlign: 'right' }}>Total Value</th>
@@ -7551,21 +8486,20 @@ export const GRNPage = () => {
 
                                     return (
                                         <tr key={grnId || i} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                            <td style={{ padding: '14px 16px', verticalAlign: 'middle' }}>
+                                            <td style={{ padding: '14px 16px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                                                 <div style={{ fontWeight: 700, color: '#4f46e5', fontSize: 13 }}>{grnLabel}</div>
                                                 <div style={{ display: 'inline-flex', alignItems: 'center', fontSize: 10.5, color: '#64748b', background: '#f1f5f9', padding: '1px 6px', borderRadius: 4, fontWeight: 600, marginTop: 4 }}>
                                                     ID: #{grnId ?? '-'}
                                                 </div>
                                             </td>
-                                            <td style={{ padding: '14px 16px', color: '#1e293b', fontWeight: 600, fontSize: 13, verticalAlign: 'middle' }}>
+                                            <td style={{ padding: '14px 16px', color: '#1e293b', fontWeight: 600, fontSize: 13, verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                                                 {poLabel}
                                             </td>
-                                            <td style={{ padding: '14px 16px', verticalAlign: 'middle' }}>
+                                            <td style={{ padding: '14px 16px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                                                 <div style={{ fontWeight: 600, color: '#0f172a', fontSize: 13 }}>{supplierName}</div>
                                             </td>
-                                            <td style={{ padding: '14px 16px', verticalAlign: 'middle' }}>
+                                            <td style={{ padding: '14px 16px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                                                 <div style={{ fontWeight: 600, color: '#1e293b', fontSize: 13 }}>{warehouseName}</div>
-                                                {storeName && <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>{storeName}</div>}
                                             </td>
                                             <td style={{ padding: '14px 16px', verticalAlign: 'middle' }}>
                                                 <div style={{ fontWeight: 600, color: '#1e293b', fontSize: 13 }}>{invoiceNo}</div>
@@ -7732,6 +8666,22 @@ export const GRNPage = () => {
                                                         ) : (
                                                             <BsBoxSeam size={15} />
                                                         )}
+                                                    </button>
+
+                                                    {/* Edit GRN */}
+                                                    <button
+                                                        type="button"
+                                                        className="grn-action-btn"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            handleOpenEditGrnModal(row);
+                                                        }}
+                                                        disabled={isGrnReceived(grnStatus) || editGrnSubmitting}
+                                                        data-tooltip={isGrnReceived(grnStatus) ? "Cannot edit received GRN" : "Edit GRN"}
+                                                        title={isGrnReceived(grnStatus) ? "Cannot edit received GRN" : "Edit GRN"}
+                                                        aria-label="Edit GRN"
+                                                    >
+                                                        <BsPencilFill size={13} />
                                                     </button>
 
                                                     {/* 8. Delete */}
@@ -8151,7 +9101,7 @@ export const GRNPage = () => {
                                 <div>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                         <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#1e293b' }}>
-                                            Goods Received Note: {selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : '—')}
+                                            Goods Received Note: {selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : 'Ã¢â‚¬â€')}
                                         </h3>
                                         {detailLoading && (
                                             <span style={{ fontSize: 11, background: '#eff6ff', color: '#2563eb', padding: '2px 8px', borderRadius: 10, display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 600 }}>
@@ -8384,45 +9334,45 @@ export const GRNPage = () => {
 
                                     {/* GRN Overview Attributes Grid */}
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, background: '#f8fafc', padding: 14, borderRadius: 8, border: '1px solid #f1f5f9' }}>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>GRN #</span><strong>{selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : '—')}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>System ID</span><strong>{selectedGrn.id != null ? `#${selectedGrn.id}` : '—'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>GRN #</span><strong>{selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : 'Ã¢â‚¬â€')}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>System ID</span><strong>{selectedGrn.id != null ? `#${selectedGrn.id}` : 'Ã¢â‚¬â€'}</strong></div>
                                         <div>
                                             <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>PO Reference</span>
-                                            <strong>{selectedGrn.purchase_order_number || (selectedGrn.purchase_order_id ? `PO-${selectedGrn.purchase_order_id}` : '—')}</strong>
+                                            <strong>{selectedGrn.purchase_order_number || (selectedGrn.purchase_order_id ? `PO-${selectedGrn.purchase_order_id}` : 'Ã¢â‚¬â€')}</strong>
                                             {selectedGrn.purchase_order_id != null && <span style={{ fontSize: 10.5, color: '#94a3b8', display: 'block' }}>ID: #{selectedGrn.purchase_order_id}</span>}
                                         </div>
                                         <div>
                                             <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Supplier</span>
-                                            <strong>{selectedGrn.supplier_name || selectedGrn.supplier?.name || '—'}</strong>
+                                            <strong>{selectedGrn.supplier_name || selectedGrn.supplier?.name || 'Ã¢â‚¬â€'}</strong>
                                             {selectedGrn.supplier_id != null && <span style={{ fontSize: 10.5, color: '#94a3b8', display: 'block' }}>ID: #{selectedGrn.supplier_id}</span>}
                                         </div>
                                         <div>
                                             <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Warehouse</span>
-                                            <strong>{selectedGrn.warehouse_name || selectedGrn.warehouse?.name || (selectedGrn.warehouse_id ? `WH #${selectedGrn.warehouse_id}` : '—')}</strong>
+                                            <strong>{selectedGrn.warehouse_name || selectedGrn.warehouse?.name || (selectedGrn.warehouse_id ? `WH #${selectedGrn.warehouse_id}` : 'Ã¢â‚¬â€')}</strong>
                                             {selectedGrn.warehouse_id != null && <span style={{ fontSize: 10.5, color: '#94a3b8', display: 'block' }}>ID: #{selectedGrn.warehouse_id}</span>}
                                         </div>
                                         <div>
                                             <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Store</span>
-                                            <strong>{selectedGrn.store_name || selectedGrn.store?.name || (selectedGrn.store_id ? `Store #${selectedGrn.store_id}` : '—')}</strong>
+                                            <strong>{selectedGrn.store_name || selectedGrn.store?.name || (selectedGrn.store_id ? `Store #${selectedGrn.store_id}` : 'Ã¢â‚¬â€')}</strong>
                                             {selectedGrn.store_id != null && <span style={{ fontSize: 10.5, color: '#94a3b8', display: 'block' }}>ID: #{selectedGrn.store_id}</span>}
                                         </div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Status</span><div>{renderStatusBadge(selectedGrn.status)}</div></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Invoice Number</span><strong>{selectedGrn.invoice_number || '—'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Invoice Number</span><strong>{selectedGrn.invoice_number || 'Ã¢â‚¬â€'}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Invoice Date</span><strong>{formatGrnDate(selectedGrn.invoice_date)}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Transporter</span><strong>{selectedGrn.transporter_name || '—'}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Vehicle #</span><strong>{selectedGrn.vehicle_number || '—'}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Created By</span><strong>{selectedGrn.created_by_name || '—'}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received By</span><strong>{selectedGrn.received_by_name || '—'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Transporter</span><strong>{selectedGrn.transporter_name || 'Ã¢â‚¬â€'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Vehicle #</span><strong>{selectedGrn.vehicle_number || 'Ã¢â‚¬â€'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Created By</span><strong>{selectedGrn.created_by_name || 'Ã¢â‚¬â€'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received By</span><strong>{selectedGrn.received_by_name || 'Ã¢â‚¬â€'}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Total Items Count</span><strong>{selectedGrn.total_items_count ?? (Array.isArray(selectedGrn.items) ? selectedGrn.items.length : 0)} items</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Ordered Quantity</span><strong>{selectedGrn.total_ordered_quantity ?? 0} pcs</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received Quantity</span><strong style={{ color: '#059669' }}>{selectedGrn.total_received_quantity ?? 0} pcs</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Accepted Quantity</span><strong style={{ color: '#059669' }}>{selectedGrn.total_accepted_quantity != null ? `${selectedGrn.total_accepted_quantity} pcs` : '—'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Accepted Quantity</span><strong style={{ color: '#059669' }}>{selectedGrn.total_accepted_quantity != null ? `${selectedGrn.total_accepted_quantity} pcs` : 'Ã¢â‚¬â€'}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Rejected Quantity</span><strong style={{ color: Number(selectedGrn.total_rejected_quantity) > 0 ? '#dc2626' : '#64748b' }}>{selectedGrn.total_rejected_quantity ?? 0} pcs</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Total Cost Value</span><strong>{selectedGrn.total_cost_value != null ? `₹${Number(selectedGrn.total_cost_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '₹0.00'}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received At</span><strong>{formatGrnDate(selectedGrn.received_at, true)}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Created At</span><strong>{formatGrnDate(selectedGrn.created_at, true)}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Updated At</span><strong>{formatGrnDate(selectedGrn.updated_at, true)}</strong></div>
-                                        <div style={{ gridColumn: '1 / -1' }}><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Remarks</span><strong>{selectedGrn.remarks || '—'}</strong></div>
+                                        <div style={{ gridColumn: '1 / -1' }}><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Remarks</span><strong>{selectedGrn.remarks || 'Ã¢â‚¬â€'}</strong></div>
                                         {selectedGrn.rejection_reason && (
                                             <div style={{ gridColumn: '1 / -1', background: '#fef2f2', padding: '8px 12px', borderRadius: 6, border: '1px solid #fecaca' }}>
                                                 <span style={{ fontSize: 11, color: '#dc2626', display: 'block', fontWeight: 600 }}>Rejection Reason</span>
@@ -8458,16 +9408,16 @@ export const GRNPage = () => {
                                                     </thead>
                                                     <tbody>
                                                         {selectedGrn.items.map((it, idx) => {
-                                                            const prodName = it.product_name || (it.product_id != null ? `Product #${it.product_id}` : '—');
-                                                            const prodSku = it.product_sku || '—';
-                                                            const ordQty = it.ordered_quantity != null ? String(it.ordered_quantity) : '—';
-                                                            const recQty = it.received_quantity != null ? String(it.received_quantity) : '—';
-                                                            const accQty = it.accepted_quantity != null ? String(it.accepted_quantity) : '—';
+                                                            const prodName = it.product_name || (it.product_id != null ? `Product #${it.product_id}` : 'Ã¢â‚¬â€');
+                                                            const prodSku = it.product_sku || 'Ã¢â‚¬â€';
+                                                            const ordQty = it.ordered_quantity != null ? String(it.ordered_quantity) : 'Ã¢â‚¬â€';
+                                                            const recQty = it.received_quantity != null ? String(it.received_quantity) : 'Ã¢â‚¬â€';
+                                                            const accQty = it.accepted_quantity != null ? String(it.accepted_quantity) : 'Ã¢â‚¬â€';
                                                             const rejQty = it.rejected_quantity != null ? String(it.rejected_quantity) : '0';
-                                                            const costFormatted = it.unit_cost != null ? `₹${Number(it.unit_cost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—';
-                                                            const batchNo = it.batch_number || '—';
+                                                            const costFormatted = it.unit_cost != null ? `₹${Number(it.unit_cost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Ã¢â‚¬â€';
+                                                            const batchNo = it.batch_number || 'Ã¢â‚¬â€';
                                                             const expDate = formatGrnDate(it.expiry_date);
-                                                            const itemRemarks = it.remarks || '—';
+                                                            const itemRemarks = it.remarks || 'Ã¢â‚¬â€';
 
                                                             return (
                                                                 <tr key={it.id || idx} style={{ borderBottom: '1px solid #e2e8f0' }}>
@@ -8553,7 +9503,7 @@ export const GRNPage = () => {
                                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, paddingTop: 6, borderTop: '1px solid #edf2f7' }}>
                                             <div>
                                                 <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>GRN Number</span>
-                                                <strong>{historyData?.grn_number || selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : '—')}</strong>
+                                                <strong>{historyData?.grn_number || selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : 'Ã¢â‚¬â€')}</strong>
                                             </div>
                                             <div>
                                                 <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Current Status</span>
@@ -8564,16 +9514,24 @@ export const GRNPage = () => {
                                                 <strong>{formatGrnDate(historyData?.created_at || selectedGrn.created_at, true)}</strong>
                                             </div>
                                             <div>
-                                                <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received Date</span>
-                                                <strong>{(historyData?.received_at || selectedGrn.received_at) ? formatGrnDate(historyData?.received_at || selectedGrn.received_at, true) : 'Not received yet'}</strong>
+                                                <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received At</span>
+                                                <strong>{(historyData?.received_at || selectedGrn.received_at) ? formatGrnDate(historyData?.received_at || selectedGrn.received_at, true) : 'N/A'}</strong>
+                                            </div>
+                                            <div>
+                                                <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Updated At</span>
+                                                <strong>{(historyData?.updated_at || selectedGrn.updated_at) ? formatGrnDate(historyData?.updated_at || selectedGrn.updated_at, true) : 'N/A'}</strong>
                                             </div>
                                             <div>
                                                 <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Created By</span>
-                                                <strong>{historyData?.created_by_name || selectedGrn.created_by_name || 'System Operator'}</strong>
+                                                <strong>{historyData?.created_by_name || selectedGrn.created_by_name || 'N/A'}</strong>
                                             </div>
                                             <div>
                                                 <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received By</span>
-                                                <strong>{historyData?.received_by_name || selectedGrn.received_by_name || '—'}</strong>
+                                                <strong>{historyData?.received_by_name || selectedGrn.received_by_name || 'N/A'}</strong>
+                                            </div>
+                                            <div>
+                                                <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Rejection Reason</span>
+                                                <strong>{historyData?.rejection_reason || selectedGrn.rejection_reason || 'N/A'}</strong>
                                             </div>
                                         </div>
 
@@ -8829,6 +9787,28 @@ export const GRNPage = () => {
                                         }}
                                     >
                                         <BsPrinter size={14} /> {fetchingSlipGrnId === (selectedGrn.id ?? selectedGrn.grn_id) ? 'Loading Slip...' : 'Print Slip'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleOpenEditGrnModal(selectedGrn)}
+                                        disabled={isGrnReceived(selectedGrn.status ?? selectedGrn.grn_status) || editGrnSubmitting}
+                                        title={isGrnReceived(selectedGrn.status ?? selectedGrn.grn_status) ? "Cannot update a GRN that has already been received" : "Edit GRN Details"}
+                                        style={{
+                                            padding: '8px 16px',
+                                            background: isGrnReceived(selectedGrn.status ?? selectedGrn.grn_status) ? '#f1f5f9' : '#ffffff',
+                                            color: isGrnReceived(selectedGrn.status ?? selectedGrn.grn_status) ? '#94a3b8' : '#334155',
+                                            border: '1px solid #cbd5e1',
+                                            borderRadius: 6,
+                                            fontSize: 13,
+                                            fontWeight: 600,
+                                            cursor: (isGrnReceived(selectedGrn.status ?? selectedGrn.grn_status) || editGrnSubmitting) ? 'not-allowed' : 'pointer',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 6,
+                                            opacity: isGrnReceived(selectedGrn.status ?? selectedGrn.grn_status) ? 0.6 : 1
+                                        }}
+                                    >
+                                        <BsPencilFill size={13} /> Edit GRN
                                     </button>
                                     <button
                                         type="button"
@@ -9330,6 +10310,233 @@ export const GRNPage = () => {
                             </button>
                         </div>
                     </div>
+                </div>
+            )}
+
+            {/* EDIT GRN MODAL (PUT /api/v1/grn/{grn_id}) */}
+            {isEditGrnModalOpen && editingGrn && (
+                <div style={{
+                    position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+                    backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(3px)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1260, padding: 16
+                }}>
+                    <form
+                        onSubmit={handleSubmitEditGrn}
+                        style={{
+                            background: '#ffffff', borderRadius: 14, width: '100%', maxWidth: 920, maxHeight: '90vh',
+                            display: 'flex', flexDirection: 'column',
+                            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+                            border: '1px solid #e2e8f0', overflow: 'hidden'
+                        }}
+                    >
+                        {/* Header */}
+                        <div style={{
+                            padding: '16px 20px', borderBottom: '1px solid #e2e8f0',
+                            background: '#f8fafc', display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                <div style={{
+                                    width: 36, height: 36, borderRadius: '50%', background: '#eef2ff',
+                                    color: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center'
+                                }}>
+                                    <BsPencilFill size={15} />
+                                </div>
+                                <div>
+                                    <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                                        Edit GRN {editingGrn.grn_number || `#${editingGrn.id ?? editingGrn.grn_id}`}
+                                    </h3>
+                                    <p style={{ margin: 0, fontSize: 12, color: '#64748b' }}>
+                                        Update invoice, transport, warehouse, remarks, and item quantities
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={handleCloseEditGrnModal}
+                                disabled={editGrnSubmitting}
+                                style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', padding: 4 }}
+                            >
+                                <BsX size={22} />
+                            </button>
+                        </div>
+
+                        {/* Body */}
+                        <div style={{ padding: 20, overflowY: 'auto', flex: 1 }}>
+                            {editGrnError && (
+                                <div style={{
+                                    marginBottom: 14, padding: '10px 14px', background: '#fef2f2',
+                                    border: '1px solid #fecaca', borderRadius: 8, color: '#dc2626', fontSize: 13
+                                }}>
+                                    {editGrnError}
+                                </div>
+                            )}
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, marginBottom: 16 }}>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>Invoice Number</label>
+                                    <input
+                                        type="text"
+                                        maxLength={100}
+                                        value={editGrnForm.invoice_number}
+                                        onChange={(e) => setEditGrnForm(prev => ({ ...prev, invoice_number: e.target.value }))}
+                                        placeholder="e.g. INV-2026-001"
+                                        style={{ width: '100%', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>Invoice Date</label>
+                                    <input
+                                        type="date"
+                                        value={editGrnForm.invoice_date}
+                                        onChange={(e) => setEditGrnForm(prev => ({ ...prev, invoice_date: e.target.value }))}
+                                        style={{ width: '100%', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>Vehicle Number</label>
+                                    <input
+                                        type="text"
+                                        maxLength={50}
+                                        value={editGrnForm.vehicle_number}
+                                        onChange={(e) => setEditGrnForm(prev => ({ ...prev, vehicle_number: e.target.value }))}
+                                        placeholder="e.g. MH-12-AB-1234"
+                                        style={{ width: '100%', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>Transporter Name</label>
+                                    <input
+                                        type="text"
+                                        maxLength={100}
+                                        value={editGrnForm.transporter_name}
+                                        onChange={(e) => setEditGrnForm(prev => ({ ...prev, transporter_name: e.target.value }))}
+                                        placeholder="e.g. BlueDart Logistics"
+                                        style={{ width: '100%', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>Warehouse ID</label>
+                                    <input
+                                        type="number"
+                                        min={1}
+                                        value={editGrnForm.warehouse_id}
+                                        onChange={(e) => setEditGrnForm(prev => ({ ...prev, warehouse_id: e.target.value }))}
+                                        placeholder="Warehouse ID"
+                                        style={{ width: '100%', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>Store ID</label>
+                                    <input
+                                        type="number"
+                                        min={1}
+                                        value={editGrnForm.store_id}
+                                        onChange={(e) => setEditGrnForm(prev => ({ ...prev, store_id: e.target.value }))}
+                                        placeholder="Store ID"
+                                        style={{ width: '100%', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }}
+                                    />
+                                </div>
+                            </div>
+
+                            <div style={{ marginBottom: 16 }}>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>Remarks</label>
+                                <textarea
+                                    rows={2}
+                                    maxLength={1000}
+                                    value={editGrnForm.remarks}
+                                    onChange={(e) => setEditGrnForm(prev => ({ ...prev, remarks: e.target.value }))}
+                                    placeholder="Optional GRN remarks"
+                                    style={{ width: '100%', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13, resize: 'vertical' }}
+                                />
+                            </div>
+
+                            {editGrnLoadingItems ? (
+                                <div style={{ padding: 20, textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+                                    Loading GRN items...
+                                </div>
+                            ) : editGrnItems.length > 0 && (
+                                <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflowX: 'auto' }}>
+                                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+                                        <thead>
+                                            <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#475569' }}>
+                                                <th style={{ padding: '8px 10px' }}>Product</th>
+                                                <th style={{ padding: '8px 10px' }}>Received</th>
+                                                <th style={{ padding: '8px 10px' }}>Accepted</th>
+                                                <th style={{ padding: '8px 10px' }}>Rejected</th>
+                                                <th style={{ padding: '8px 10px' }}>Unit Cost</th>
+                                                <th style={{ padding: '8px 10px' }}>Batch</th>
+                                                <th style={{ padding: '8px 10px' }}>Expiry</th>
+                                                <th style={{ padding: '8px 10px' }}>Damage / Remarks</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {editGrnItems.map((it, idx) => (
+                                                <tr key={it.grn_item_id || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                                    <td style={{ padding: '8px 10px', minWidth: 140 }}>
+                                                        <div style={{ fontWeight: 600, color: '#1e293b' }}>{it.product_name}</div>
+                                                        {it.product_sku && <div style={{ fontSize: 11, color: '#64748b' }}>SKU: {it.product_sku}</div>}
+                                                    </td>
+                                                    <td style={{ padding: '8px 10px' }}>
+                                                        <input type="number" min={0} value={it.received_quantity} onChange={(e) => handleEditGrnItemChange(idx, 'received_quantity', e.target.value)} style={{ width: 64, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4 }} />
+                                                    </td>
+                                                    <td style={{ padding: '8px 10px' }}>
+                                                        <input type="number" min={0} value={it.accepted_quantity} onChange={(e) => handleEditGrnItemChange(idx, 'accepted_quantity', e.target.value)} style={{ width: 64, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4 }} />
+                                                    </td>
+                                                    <td style={{ padding: '8px 10px' }}>
+                                                        <input type="number" min={0} value={it.rejected_quantity} onChange={(e) => handleEditGrnItemChange(idx, 'rejected_quantity', e.target.value)} style={{ width: 64, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4 }} />
+                                                    </td>
+                                                    <td style={{ padding: '8px 10px' }}>
+                                                        <input type="number" min={0} step="0.01" value={it.unit_cost} onChange={(e) => handleEditGrnItemChange(idx, 'unit_cost', e.target.value)} style={{ width: 78, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4 }} />
+                                                    </td>
+                                                    <td style={{ padding: '8px 10px' }}>
+                                                        <input type="text" maxLength={100} value={it.batch_number} onChange={(e) => handleEditGrnItemChange(idx, 'batch_number', e.target.value)} style={{ width: 100, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4 }} />
+                                                    </td>
+                                                    <td style={{ padding: '8px 10px' }}>
+                                                        <input type="date" value={it.expiry_date} onChange={(e) => handleEditGrnItemChange(idx, 'expiry_date', e.target.value)} style={{ width: 124, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4 }} />
+                                                    </td>
+                                                    <td style={{ padding: '8px 10px', minWidth: 150 }}>
+                                                        <input type="text" maxLength={255} placeholder="Damage reason" value={it.damage_reason} onChange={(e) => handleEditGrnItemChange(idx, 'damage_reason', e.target.value)} style={{ width: '100%', padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4, marginBottom: 4 }} />
+                                                        <input type="text" maxLength={500} placeholder="Item remarks" value={it.remarks} onChange={(e) => handleEditGrnItemChange(idx, 'remarks', e.target.value)} style={{ width: '100%', padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4 }} />
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Footer */}
+                        <div style={{
+                            padding: '14px 20px', borderTop: '1px solid #e2e8f0', background: '#f8fafc',
+                            display: 'flex', justifyContent: 'flex-end', gap: 10
+                        }}>
+                            <button
+                                type="button"
+                                onClick={handleCloseEditGrnModal}
+                                disabled={editGrnSubmitting}
+                                style={{
+                                    padding: '8px 16px', background: '#ffffff', border: '1px solid #cbd5e1',
+                                    borderRadius: 6, fontSize: 13, fontWeight: 600, color: '#334155',
+                                    cursor: editGrnSubmitting ? 'not-allowed' : 'pointer'
+                                }}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={editGrnSubmitting || editGrnLoadingItems}
+                                style={{
+                                    padding: '8px 18px', background: editGrnSubmitting ? '#94a3b8' : '#4f46e5',
+                                    border: 'none', borderRadius: 6, fontSize: 13, fontWeight: 600, color: '#ffffff',
+                                    cursor: (editGrnSubmitting || editGrnLoadingItems) ? 'not-allowed' : 'pointer',
+                                    display: 'inline-flex', alignItems: 'center', gap: 6
+                                }}
+                            >
+                                {editGrnSubmitting ? 'Saving...' : 'Save Changes'}
+                            </button>
+                        </div>
+                    </form>
                 </div>
             )}
 
@@ -10753,17 +11960,6 @@ export const StoreTransfersPage = () => {
                 <>
                     <button
                         type="button"
-                        onClick={handleRefresh}
-                        disabled={loading}
-                        title="Refresh Transfers & Summary Analytics"
-                        aria-label="Refresh Transfers & Summary Analytics"
-                        className="adm-btn-secondary"
-                    >
-                        <BsArrowRepeat size={15} className={loading ? "wh-spin" : ""} />
-                        <span>{loading ? "Refreshing..." : "Refresh"}</span>
-                    </button>
-                    <button
-                        type="button"
                         onClick={() => setIsCreateModalOpen(true)}
                         title="Request Stock Transfer"
                         aria-label="Request Stock Transfer"
@@ -11595,16 +12791,16 @@ export const StoreTransfersPage = () => {
                 <div className="store-transfers-table-container dashboard-table-wrap custom-scrollbar">
                     <table className="store-transfers-table dashboard-table">
                         <colgroup>
-                            <col className="st-col-tr-num" style={{ width: '10%' }} />
+                            <col className="st-col-tr-num" style={{ width: '14%' }} />
                             <col className="st-col-src-store" style={{ width: '11%' }} />
-                            <col className="st-col-dst-store" style={{ width: '11%' }} />
-                            <col className="st-col-product" style={{ width: '17%' }} />
+                            <col className="st-col-dst-store" style={{ width: '12%' }} />
+                            <col className="st-col-product" style={{ width: '16%' }} />
                             <col className="st-col-items" style={{ width: '6%' }} />
-                            <col className="st-col-qty" style={{ width: '7%' }} />
+                            <col className="st-col-qty" style={{ width: '6%' }} />
                             <col className="st-col-status" style={{ width: '9%' }} />
-                            <col className="st-col-date" style={{ width: '11%' }} />
-                            <col className="st-col-approver" style={{ width: '9%' }} />
-                            <col className="st-col-actions" style={{ width: '9%' }} />
+                            <col className="st-col-date" style={{ width: '10%' }} />
+                            <col className="st-col-approver" style={{ width: '8%' }} />
+                            <col className="st-col-actions" style={{ width: '8%' }} />
                         </colgroup>
                         <thead className="st-thead">
                             <tr className="st-thead-row">

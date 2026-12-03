@@ -1,11 +1,39 @@
 import apiClient from "../api/axios";
 
+const inFlightProductRequests = new Map();
+const productResponseCache = new Map();
+const PRODUCT_CACHE_TTL_MS = 30000;
+
+export const clearProductCache = () => {
+    inFlightProductRequests.clear();
+    productResponseCache.clear();
+};
+
+const deduplicateProductGet = (key, fetcher) => {
+    const cached = productResponseCache.get(key);
+    if (cached && Date.now() - cached.timestamp < PRODUCT_CACHE_TTL_MS) {
+        return Promise.resolve(cached.data);
+    }
+    if (inFlightProductRequests.has(key)) {
+        return inFlightProductRequests.get(key);
+    }
+    const promise = fetcher()
+        .then((res) => {
+            productResponseCache.set(key, { data: res, timestamp: Date.now() });
+            return res;
+        })
+        .finally(() => {
+            inFlightProductRequests.delete(key);
+        });
+    inFlightProductRequests.set(key, promise);
+    return promise;
+};
+
 const productService = {
     getAll: (page = 1, pageSize = 100, includeInactive = false) => {
         const safePageSize = Math.min(Math.max(1, Number(pageSize) || 20), 100);
-        return apiClient.get(
-            `/api/v1/products?page=${page}&page_size=${safePageSize}&include_inactive=${includeInactive}`
-        );
+        const url = `/api/v1/products?page=${page}&page_size=${safePageSize}&include_inactive=${includeInactive}`;
+        return deduplicateProductGet(url, () => apiClient.get(url));
     },
 
     search: (query, page = 1, pageSize = 100) => {
@@ -41,23 +69,28 @@ const productService = {
     },
 
     create: (data) => {
+        clearProductCache();
         return apiClient.post("/api/v1/products", data);
     },
 
     bulkCreate: (products) => {
+        clearProductCache();
         const payload = Array.isArray(products) ? { products } : products;
         return apiClient.post("/api/v1/products/bulk", payload);
     },
 
     update: (productId, data) => {
+        clearProductCache();
         return apiClient.patch(`/api/v1/products/${productId}`, data);
     },
 
     delete: (productId) => {
+        clearProductCache();
         return apiClient.delete(`/api/v1/products/${productId}`);
     },
 
     toggleStatus: (productId) => {
+        clearProductCache();
         return apiClient.patch(`/api/v1/products/${productId}/toggle-status`);
     },
 

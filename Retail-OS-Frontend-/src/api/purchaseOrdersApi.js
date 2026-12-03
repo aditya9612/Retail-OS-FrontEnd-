@@ -199,7 +199,7 @@ export const receivePurchaseOrder = async (
 };
 
 // =====================================================
-// PATCH - Update Purchase Order Status
+// PATCH - Update Purchase Order Status (Reopen to 'draft')
 // =====================================================
 export const updatePurchaseOrderStatus = async (
   purchaseOrderId,
@@ -209,9 +209,21 @@ export const updatePurchaseOrderStatus = async (
     throw new Error("Purchase Order ID is required");
   }
 
+  const targetStatus = String(
+    typeof payload === "string" ? payload : payload?.status || ""
+  )
+    .trim()
+    .toLowerCase();
+
+  if (targetStatus !== "draft") {
+    throw new Error(
+      "Status must be 'draft'. Use /approve, /receive, or /cancel for other transitions."
+    );
+  }
+
   const response = await axiosInstance.patch(
     `/purchase-orders/${purchaseOrderId}/status`,
-    payload
+    { status: "draft" }
   );
 
   return response.data;
@@ -243,26 +255,29 @@ export const cancelPurchaseOrder = async (
   purchaseOrderId,
   payload = {}
 ) => {
-  if (!purchaseOrderId) {
+  if (
+    purchaseOrderId === undefined ||
+    purchaseOrderId === null ||
+    String(purchaseOrderId).trim() === ""
+  ) {
     throw new Error("Purchase Order ID is required");
   }
 
-  const reasonText =
+  const rawReason =
     typeof payload === "string"
       ? payload
       : payload?.reason ||
         payload?.cancellation_reason ||
         "Cancelled by procurement manager";
 
-  const body = {
-    reason: reasonText,
-    cancellation_reason: reasonText,
-    ...(typeof payload === "object" ? payload : {}),
-  };
+  const reason = String(rawReason).trim();
+  if (reason.length < 3 || reason.length > 500) {
+    throw new Error("Cancellation reason must be between 3 and 500 characters");
+  }
 
   const response = await axiosInstance.post(
     `/purchase-orders/${purchaseOrderId}/cancel`,
-    body
+    { reason }
   );
 
   return response.data;

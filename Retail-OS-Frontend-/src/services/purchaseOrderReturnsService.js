@@ -342,8 +342,22 @@ export const getPurchaseOrderReturnByNumber = async (returnNumber) => {
 // PATCH /api/v1/purchase-order-returns/{return_id}
 // =====================================================
 export const updatePurchaseOrderReturn = async (returnId, data) => {
+    const rawId = typeof returnId === "object" && returnId !== null ? returnId.id : returnId;
+    if (rawId === undefined || rawId === null || String(rawId).trim() === "") {
+        throw new Error("Return ID is required");
+    }
+
+    const id = Number(rawId);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+        throw new Error("Invalid Return ID");
+    }
+
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+        throw new Error("Update payload is required");
+    }
+
     const response = await apiClient.patch(
-        `${PURCHASE_ORDER_RETURNS_API}/${returnId}`,
+        `${PURCHASE_ORDER_RETURNS_API}/${id}`,
         data
     );
 
@@ -354,7 +368,7 @@ export const updatePurchaseOrderReturn = async (returnId, data) => {
 // API #6 - Update Purchase Order Return Status
 // PATCH /api/v1/purchase-order-returns/{return_id}/status
 // =====================================================
-export const updatePurchaseOrderReturnStatus = async (returnId, status) => {
+export const updatePurchaseOrderReturnStatus = async (returnId, status, rejectionReason = null) => {
     if (returnId === undefined || returnId === null || String(returnId).trim() === "") {
         throw new Error("Return ID is required");
     }
@@ -370,7 +384,6 @@ export const updatePurchaseOrderReturnStatus = async (returnId, status) => {
 
     const normalizedStatus = status.trim().toLowerCase();
     const validStatuses = [
-        "requested",
         "approved",
         "rejected",
         "completed",
@@ -378,65 +391,24 @@ export const updatePurchaseOrderReturnStatus = async (returnId, status) => {
 
     if (!validStatuses.includes(normalizedStatus)) {
         throw new Error(
-            `Invalid status "${status}". Allowed values: requested, approved, rejected, completed.`
+            `Invalid status "${status}". Allowed values: approved, rejected, completed.`
         );
+    }
+
+    const payload = {
+        status: normalizedStatus,
+    };
+
+    if (normalizedStatus === "rejected") {
+        const cleanReason = typeof rejectionReason === "string" ? rejectionReason.trim() : "";
+        if (!cleanReason || cleanReason.length < 3) {
+            throw new Error("Rejection reason is required (minimum 3 characters).");
+        }
+        payload.rejection_reason = cleanReason.slice(0, 500);
     }
 
     const response = await apiClient.patch(
         `${PURCHASE_ORDER_RETURNS_API}/${id}/status`,
-        { status: normalizedStatus }
-    );
-
-    return response.data;
-};
-
-// =====================================================
-// API #7 - Approve Purchase Order Return
-// POST /api/v1/purchase-order-returns/{return_id}/approve
-// =====================================================
-export const approvePurchaseOrderReturn = async (returnId) => {
-    if (returnId === undefined || returnId === null || String(returnId).trim() === "") {
-        throw new Error("Return ID is required");
-    }
-
-    const id = Number(returnId);
-    if (!Number.isSafeInteger(id) || id <= 0) {
-        throw new Error("Invalid Return ID");
-    }
-
-    const response = await apiClient.post(
-        `${PURCHASE_ORDER_RETURNS_API}/${id}/approve`
-    );
-
-    return response.data;
-};
-
-// =====================================================
-// API #8 - Reject Purchase Order Return
-// POST /api/v1/purchase-order-returns/{return_id}/reject
-// =====================================================
-export const rejectPurchaseOrderReturn = async (returnId, dataOrReason) => {
-    if (returnId === undefined || returnId === null || String(returnId).trim() === "") {
-        throw new Error("Return ID is required");
-    }
-
-    const id = Number(returnId);
-    if (!Number.isSafeInteger(id) || id <= 0) {
-        throw new Error("Invalid Return ID");
-    }
-
-    let payload = undefined;
-    if (typeof dataOrReason === "string" && dataOrReason.trim() !== "") {
-        payload = { rejection_reason: dataOrReason.trim() };
-    } else if (typeof dataOrReason === "object" && dataOrReason !== null) {
-        payload = {
-            rejection_reason: dataOrReason.rejection_reason || dataOrReason.reason || "",
-            ...dataOrReason,
-        };
-    }
-
-    const response = await apiClient.post(
-        `${PURCHASE_ORDER_RETURNS_API}/${id}/reject`,
         payload
     );
 
@@ -444,24 +416,28 @@ export const rejectPurchaseOrderReturn = async (returnId, dataOrReason) => {
 };
 
 // =====================================================
-// API #9 - Complete Purchase Order Return
-// POST /api/v1/purchase-order-returns/{return_id}/complete
+// API #7 - Approve Purchase Order Return (via PATCH /status)
+// =====================================================
+export const approvePurchaseOrderReturn = async (returnId) => {
+    return updatePurchaseOrderReturnStatus(returnId, "approved");
+};
+
+// =====================================================
+// API #8 - Reject Purchase Order Return (via PATCH /status)
+// =====================================================
+export const rejectPurchaseOrderReturn = async (returnId, dataOrReason) => {
+    const reason =
+        typeof dataOrReason === "string"
+            ? dataOrReason
+            : dataOrReason?.rejection_reason || dataOrReason?.reason || "";
+    return updatePurchaseOrderReturnStatus(returnId, "rejected", reason);
+};
+
+// =====================================================
+// API #9 - Complete Purchase Order Return (via PATCH /status)
 // =====================================================
 export const completePurchaseOrderReturn = async (returnId) => {
-    if (returnId === undefined || returnId === null || String(returnId).trim() === "") {
-        throw new Error("Return ID is required");
-    }
-
-    const id = Number(returnId);
-    if (!Number.isSafeInteger(id) || id <= 0) {
-        throw new Error("Invalid Return ID");
-    }
-
-    const response = await apiClient.post(
-        `${PURCHASE_ORDER_RETURNS_API}/${id}/complete`
-    );
-
-    return response.data;
+    return updatePurchaseOrderReturnStatus(returnId, "completed");
 };
 
 // =====================================================
@@ -482,7 +458,16 @@ export const createPurchaseOrderReturn = async (data) => {
 // DELETE /api/v1/purchase-order-returns/{return_id}
 // =====================================================
 export const deletePurchaseOrderReturn = async (returnId) => {
-    const id = typeof returnId === "object" && returnId !== null ? returnId.id : returnId;
+    const rawId = typeof returnId === "object" && returnId !== null ? returnId.id : returnId;
+    if (rawId === undefined || rawId === null || String(rawId).trim() === "") {
+        throw new Error("Return ID is required");
+    }
+
+    const id = Number(rawId);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+        throw new Error("Invalid Return ID");
+    }
+
     const response = await apiClient.delete(
         `${PURCHASE_ORDER_RETURNS_API}/${id}`
     );

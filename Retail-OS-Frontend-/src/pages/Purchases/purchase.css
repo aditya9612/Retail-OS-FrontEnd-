@@ -1741,3 +1741,86 @@
     text-align: center;
   }
 }
+
+
+/* =====================================================
+   RESPONSIVE ENHANCEMENTS — PURCHASE PAGE
+   ===================================================== */
+main:has(.purchase-page-wrapper) {
+  overflow-x: hidden !important;
+  min-width: 0 !important;
+}
+
+.purchase-page-wrapper,
+.purchase-page-content {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
+  box-sizing: border-box;
+}
+
+@media (max-width: 1024px) {
+  .purchase-page-content .purchase-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 12px !important;
+  }
+
+  .purchase-page-content .purchase-toolbar-row {
+    flex-wrap: wrap !important;
+    gap: 10px !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .purchase-page-content .purchase-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .purchase-page-content .purchase-header-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .purchase-page-content .purchase-toolbar-container {
+    padding: 12px !important;
+  }
+
+  .purchase-page-content .purchase-search-box {
+    flex: 1 1 100% !important;
+    width: 100% !important;
+    min-width: 100% !important;
+  }
+
+  .purchase-page-content .purchase-table-wrapper,
+  .purchase-page-content .purchase-table-card {
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .purchase-page-content .purchase-modal {
+    width: 96vw !important;
+    max-width: 96vw !important;
+    max-height: 92vh !important;
+  }
+
+  .purchase-page-content .purchase-form-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .purchase-page-content .purchase-kpi-grid {
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
+  }
+
+  .purchase-page-content .purchase-header-actions > button {
+    width: 100%;
+    justify-content: center;
+  }
+}

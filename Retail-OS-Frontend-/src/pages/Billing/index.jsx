@@ -20,6 +20,7 @@ import {
     sendCustomerWhatsapp
 } from '../../services/customer';
 import productService from '../../services/product';
+import { listInventory, clearInventoryCache } from '../../services/inventoryService';
 import { resolveProductImage, LOCAL_PRODUCT_IMAGES } from '../../utils/productImages';
 import {
     BsSearch,
@@ -293,11 +294,48 @@ const Billing = () => {
         setProductsLoading(true);
         setProductsError(null);
         try {
-            // Fetch categories and products in parallel
-            const [prodRes, catRes] = await Promise.allSettled([
+            const activeStoreId = getActiveStoreId();
+            clearInventoryCache();
+
+            // Fetch products, categories, and store-specific inventory in parallel
+            const [prodRes, catRes, invRes] = await Promise.allSettled([
                 productService.getAll(1, 100, true),
                 productService.getCategories(),
+                listInventory(activeStoreId),
             ]);
+
+            // Build store-specific inventory map (product_id -> available quantity in activeStoreId)
+            const storeStockMap = new Map();
+            let hasStoreInventory = false;
+            if (invRes.status === 'fulfilled') {
+                const invBody = invRes.value?.data ?? invRes.value;
+                const invList = Array.isArray(invBody)
+                    ? invBody
+                    : Array.isArray(invBody?.items)
+                        ? invBody.items
+                        : Array.isArray(invBody?.data)
+                            ? invBody.data
+                            : Array.isArray(invBody?.results)
+                                ? invBody.results
+                                : [];
+                hasStoreInventory = true;
+                invList.forEach((inv) => {
+                    const pid = Number(inv?.product_id ?? inv?.productId ?? inv?.product?.id);
+                    const invStoreId = inv?.store_id ?? inv?.storeId ?? inv?.store?.id;
+                    if (!Number.isFinite(pid) || pid <= 0) return;
+                    if (invStoreId != null && Number(invStoreId) !== Number(activeStoreId)) return;
+                    const qty = Number(
+                        inv?.quantity ??
+                        inv?.available_quantity ??
+                        inv?.available_stock ??
+                        inv?.current_stock ??
+                        inv?.stock ??
+                        0
+                    );
+                    const safeQty = Number.isFinite(qty) ? Math.max(0, qty) : 0;
+                    storeStockMap.set(pid, (storeStockMap.get(pid) || 0) + safeQty);
+                });
+            }
 
             // Build category lookup map (id -> name)
             const categoryMap = {};
@@ -362,9 +400,17 @@ const Billing = () => {
                     const gstVal = Number(p.gst_rate ?? p.tax_rate ?? p.gstRate ?? p.taxRate ?? (p.variants?.gst_rate || 0));
                     const barcodeVal = p.barcode || p.barcode_number || p.barcodeNumber || p.sku || String(p.id);
 
-                    const stockVal = extractProductStock(p);
-                    const inStock = isProductInStock(p, stockVal);
-                    const finalStock = inStock ? Math.max(stockVal, 1) : stockVal;
+                    const fallbackStockVal = extractProductStock(p);
+                    const hasStoreEntry = hasStoreInventory && storeStockMap.has(Number(p.id));
+                    const stockVal = hasStoreInventory
+                        ? (hasStoreEntry ? storeStockMap.get(Number(p.id)) : 0)
+                        : fallbackStockVal;
+                    const inStock = hasStoreInventory
+                        ? stockVal > 0
+                        : isProductInStock(p, fallbackStockVal);
+                    const finalStock = hasStoreInventory
+                        ? stockVal
+                        : (inStock ? Math.max(fallbackStockVal, 1) : fallbackStockVal);
                     const formattedName = formatSystematicProductName(p.name || p.title || p.product_name, p.id);
 
                     return {
@@ -542,9 +588,22 @@ const Billing = () => {
     const addToCart = useCallback(async (product) => {
         // Automatically open Current Order panel on the right
         setIsOrderPanelOpen(true);
+        setApiError('');
 
-        // ── Enforce per-item quantity limit ───────────────────────────────────
+        const activeStoreId = getActiveStoreId();
+        const availableStock = Number(product.stock ?? 0);
+        if (!product.isInStock || availableStock <= 0) {
+            setApiError(`"${product.name}" is not stocked in Store #${activeStoreId} yet. Please add stock in Inventory → Stock In before billing.`);
+            return;
+        }
+
+        // ── Enforce per-item quantity limit & available store stock ───────────
         const existingItem = cart.find(i => i.id === product.id);
+        const nextQty = (existingItem?.qty ?? 0) + 1;
+        if (nextQty > availableStock) {
+            setApiError(`Only ${availableStock} units of "${product.name}" available in Store #${activeStoreId}.`);
+            return;
+        }
         if (existingItem && existingItem.qty >= MAX_QTY) {
             showQtyLimitWarning(product.name);
             return; // Block add — already at limit
@@ -591,7 +650,18 @@ const Billing = () => {
                 err?.message?.includes('Failed to fetch') ||
                 err?.code === 'ERR_NETWORK'
             );
-            if (isRealNetworkDrop) setOfflineMode(true);
+            if (isRealNetworkDrop) {
+                setOfflineMode(true);
+            } else {
+                // Roll back optimistic cart update on backend validation/stock error
+                setCart(prev => {
+                    if (existingItem) {
+                        return prev.map(i => i.id === product.id ? { ...i, qty: existingItem.qty } : i);
+                    }
+                    return prev.filter(i => i.id !== product.id);
+                });
+                setApiError(err?.message || `Failed to add "${product.name}" to cart.`);
+            }
         }
 
         setAddingItemId(null);
@@ -629,11 +699,17 @@ const Billing = () => {
             return removeFromCart(id);
         }
 
-        // ── Enforce per-item quantity limit on increment ──────────────────────
+        // ── Enforce per-item quantity limit & store stock on increment ───────
         if (delta > 0 && newQty > MAX_QTY) {
             showQtyLimitWarning(item.name);
             return; // Block increment — already at limit
         }
+        const catalogProd = products.find(p => Number(p.id) === Number(id));
+        if (delta > 0 && catalogProd && newQty > Number(catalogProd.stock ?? 0)) {
+            setApiError(`Only ${Number(catalogProd.stock ?? 0)} units of "${item.name}" available in Store #${getActiveStoreId()}.`);
+            return;
+        }
+        setApiError('');
         // ─────────────────────────────────────────────────────────────────────
 
         // Optimistic local update
@@ -662,9 +738,14 @@ const Billing = () => {
                 err?.message?.includes('Failed to fetch') ||
                 err?.code === 'ERR_NETWORK'
             );
-            if (isRealNetworkDrop) setOfflineMode(true);
+            if (isRealNetworkDrop) {
+                setOfflineMode(true);
+            } else {
+                setCart(prev => prev.map(i => i.id === id ? { ...i, qty: item.qty } : i));
+                setApiError(err?.message || `Failed to update quantity for "${item.name}".`);
+            }
         }
-    }, [cart, removeFromCart, syncCartWithServer, showQtyLimitWarning]);
+    }, [cart, products, removeFromCart, syncCartWithServer, showQtyLimitWarning]);
 
     const totals = useMemo(() => {
         // Compute subtotal from cart items directly (pure taxable amount, no GST added per item)
@@ -894,9 +975,27 @@ const Billing = () => {
             }
         }
 
+        const activeStoreId = getActiveStoreId();
+        for (const cartItem of cart) {
+            const catalogProd = products.find(p => Number(p.id) === Number(cartItem.id));
+            if (catalogProd) {
+                const avail = Number(catalogProd.stock ?? 0);
+                if (avail <= 0) {
+                    setApiError(`"${cartItem.name}" is not stocked in Store #${activeStoreId} yet. Please add stock in Inventory → Stock In before billing.`);
+                    setSaleLoading(false);
+                    return;
+                }
+                if (Number(cartItem.qty) > avail) {
+                    setApiError(`Insufficient stock for "${cartItem.name}" in Store #${activeStoreId} (Available: ${avail}, Requested: ${cartItem.qty}).`);
+                    setSaleLoading(false);
+                    return;
+                }
+            }
+        }
+
         // Prepare live backend InvoiceCreate payload
         const invoicePayload = {
-            store_id: getActiveStoreId(),
+            store_id: activeStoreId,
             customer_id: activeCustomerId,
             same_state: totals.sameState !== false,
             items: cart.map(item => ({
@@ -917,8 +1016,21 @@ const Billing = () => {
         let serverRes = null;
         try {
             serverRes = await createInvoice(invoicePayload);
+            clearInventoryCache();
+            loadProducts();
         } catch (err) {
-            console.warn('[Billing] Live createInvoice API encountered error/offline, using resilient fallback:', err?.message || err);
+            const isRealNetworkDrop = !err?.response && (
+                (typeof navigator !== 'undefined' && !navigator.onLine) ||
+                err?.message?.includes('Network Error') ||
+                err?.message?.includes('Failed to fetch') ||
+                err?.code === 'ERR_NETWORK'
+            );
+            if (!isRealNetworkDrop) {
+                setApiError(err?.message || 'Failed to complete sale. Please verify stock availability.');
+                setSaleLoading(false);
+                return;
+            }
+            console.warn('[Billing] Live createInvoice API offline, using resilient fallback:', err?.message || err);
             serverRes = {
                 id: Date.now(),
                 invoice_number: invoiceNo,
