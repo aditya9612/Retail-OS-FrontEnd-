@@ -27,7 +27,7 @@ const DashboardLayout = () => {
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
                 <Header sidebarCollapsed={sidebarCollapsed} onToggleSidebar={handleToggleSidebar} />
                 <main style={{ flex: 1, overflowY: 'auto' }} className="custom-scrollbar">
-                    {isBlockedByMissingStore ? <Navigate to="/dashboard" replace /> : <Outlet />}
+                    {isBlockedByMissingStore ? <Navigate to="/dashboard" replace /> : <Outlet key={selectedStoreId || 'all'} />}
                 </main>
             </div>
 

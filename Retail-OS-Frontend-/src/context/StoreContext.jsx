@@ -51,22 +51,32 @@ export const StoreProvider = ({ children }) => {
         clearStoredStoreId();
     }, []);
 
+    const storesPromiseRef = React.useRef(null);
+
     const refreshStores = useCallback(async () => {
         if (!isAuthenticated()) {
             setStores([]);
             return [];
         }
-        setStoresLoading(true);
-        try {
-            const list = await getStores();
-            const normalized = Array.isArray(list) ? list : [];
-            setStores(normalized);
-            return normalized;
-        } catch {
-            return [];
-        } finally {
-            setStoresLoading(false);
+        if (storesPromiseRef.current) {
+            return storesPromiseRef.current;
         }
+        setStoresLoading(true);
+        const promise = (async () => {
+            try {
+                const list = await getStores();
+                const normalized = Array.isArray(list) ? list : (list?.items ?? list?.data ?? []);
+                setStores(normalized);
+                return normalized;
+            } catch {
+                return [];
+            } finally {
+                setStoresLoading(false);
+                storesPromiseRef.current = null;
+            }
+        })();
+        storesPromiseRef.current = promise;
+        return promise;
     }, []);
 
     useEffect(() => {
