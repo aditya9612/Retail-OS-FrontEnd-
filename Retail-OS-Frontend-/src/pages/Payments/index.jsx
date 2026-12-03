@@ -76,11 +76,13 @@ import {
     formatExactCurrency,
     COMPACT_AMOUNT_CELL_STYLE,
 } from '../../utils/currencyFormat';
+import { useStore } from '../../context/StoreContext';
 
 /* ── Standard Indian Currency Formatter ── */
 const fmt = (n) => formatExactCurrency(n);
 
 const Payments = () => {
+    const { selectedStoreId: globalStoreId } = useStore();
     // ── Navigation Tabs ──
     // 'ledger': All Payments & History (GET /payments, GET /payments/history, POST /payments, Verify)
     // 'splits': Split Payments (GET & POST /payments/payment-splits)
@@ -216,13 +218,22 @@ const Payments = () => {
             const params = {};
             if (ledgerMethodFilter !== 'all') params.payment_method = ledgerMethodFilter;
             if (ledgerStatusFilter !== 'all') params.status = ledgerStatusFilter;
+            const storeId = Number(globalStoreId);
+            if (Number.isInteger(storeId) && storeId > 0) params.store_id = storeId;
 
             const res = ledgerMode === 'history'
                 ? await getPaymentHistory(params)
                 : await getPayments(params);
 
             if (res && typeof res === 'object') {
-                const items = Array.isArray(res) ? res : (res.items || []);
+                let items = Array.isArray(res) ? res : (res.items || []);
+                // Extra client guard if API returns mixed stores
+                if (Number.isInteger(storeId) && storeId > 0) {
+                    items = items.filter((p) => {
+                        const sid = p?.store_id ?? p?.storeId;
+                        return sid == null || Number(sid) === storeId;
+                    });
+                }
                 const counts = res.counts || {
                     total: items.length,
                     completed: items.filter(p => p.status === 'completed' || p.status === 'success').length,
@@ -230,14 +241,17 @@ const Payments = () => {
                     failed: items.filter(p => p.status === 'failed').length,
                     refunded: items.filter(p => p.status === 'refunded').length,
                 };
-                setPaymentsData({ items, counts, total: res.total || items.length });
+                setPaymentsData({ items, counts, total: items.length });
+            } else {
+                setPaymentsData({ items: [], counts: {}, total: 0 });
             }
         } catch (err) {
             setErrorMsg(err.message || 'Failed to fetch payments.');
+            setPaymentsData({ items: [], counts: {}, total: 0 });
         } finally {
             setLoading(false);
         }
-    }, [ledgerMethodFilter, ledgerStatusFilter, ledgerMode]);
+    }, [ledgerMethodFilter, ledgerStatusFilter, ledgerMode, globalStoreId]);
 
     // ── 2. Fetch Payment Splits (GET /api/v1/payments/payment-splits) ──
     const fetchSplits = useCallback(async () => {

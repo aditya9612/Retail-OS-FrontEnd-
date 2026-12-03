@@ -73,7 +73,7 @@ export const createInvoice = async (payload) => {
         });
 
         const sanitizedItems = payload.items?.map(it => ({
-            product_id: Number(it.product_id) || 1,
+            product_id: Number(it.product_id),
             variant_id: it.variant_id !== null && it.variant_id !== undefined && it.variant_id !== ''
                 ? Number(it.variant_id)
                 : null,
@@ -82,8 +82,13 @@ export const createInvoice = async (payload) => {
             discount: Number(it.discount || 0),
         }));
 
+        const resolvedStoreId = Number(payload.store_id);
+        if (!Number.isInteger(resolvedStoreId) || resolvedStoreId <= 0) {
+            throw new Error('A valid store_id is required to create an invoice.');
+        }
+
         const sanitizedPayload = {
-            store_id: Number(payload.store_id) || 1,
+            store_id: resolvedStoreId,
             customer_id: payload.customer_id !== null && payload.customer_id !== undefined && payload.customer_id !== '' 
                 ? Number(payload.customer_id) 
                 : null,

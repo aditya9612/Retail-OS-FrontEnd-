@@ -36,7 +36,6 @@ import {
     sendInvoiceWhatsApp,
     getStores,
     getCustomers,
-    getProducts,
 } from '../../services/invoiceService';
 import { exportReport, getSalesReport } from '../../services/reportService';
 import {
@@ -52,6 +51,8 @@ import {
     formatExactCurrency,
     COMPACT_AMOUNT_CELL_STYLE,
 } from '../../utils/currencyFormat';
+import { useStore } from '../../context/StoreContext';
+import { fetchStoreScopedProducts } from '../../utils/storeScopedProducts';
 
 /* ── Status badges configuration ── */
 const statusConfig = {
@@ -134,6 +135,7 @@ const formatDate = (dateStr) => {
 
 const BillingManagement = () => {
     const navigate = useNavigate();
+    const { selectedStoreId: globalStoreId } = useStore();
     // ── Search & Filter State ──────────────────────────────────────────────
     const [searchTerm, setSearchTerm] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -144,7 +146,7 @@ const BillingManagement = () => {
         mobile: '',
         gstin: '',
         payment_status: 'All',
-        store_id: '',
+        store_id: globalStoreId || '',
         date_from: '',
         date_to: '',
     });
@@ -282,16 +284,27 @@ const BillingManagement = () => {
         return 0;
     };
     const [newInvoiceData, setNewInvoiceData] = useState({
-        store_id: 1,
+        store_id: Number(globalStoreId) || '',
         customer_id: null,
         same_state: true,
         items: [
-            { product_id: 1, variant_id: null, quantity: 1, unit_price: 500, discount: 0 },
+            { product_id: '', variant_id: null, quantity: 1, unit_price: 0, discount: 0 },
         ],
         payments: [
-            { payment_mode: 'cash', amount: 500, transaction_reference: '' },
+            { payment_mode: 'cash', amount: 0, transaction_reference: '' },
         ],
     });
+
+    // Bind invoice list/create flows to the global selected store
+    useEffect(() => {
+        const sid = globalStoreId ? String(globalStoreId) : '';
+        setSearchFilters((prev) => (String(prev.store_id) === sid ? prev : { ...prev, store_id: sid }));
+        setAvailableProducts([]);
+        setNewInvoiceData((prev) => ({
+            ...prev,
+            store_id: sid ? Number(sid) : prev.store_id,
+        }));
+    }, [globalStoreId]);
 
     // ── Payment API Integration Modals (/api/v1/payments & /qr/{order_id}) ──
     const [showPayModal, setShowPayModal] = useState(false);
@@ -312,10 +325,11 @@ const BillingManagement = () => {
         let isMounted = true;
         const loadMetadata = async () => {
             try {
-                const [stores, customers, products] = await Promise.allSettled([
+                const storeId = Number(globalStoreId) || null;
+                const [stores, customers, productsResult] = await Promise.allSettled([
                     getStores(),
                     getCustomers(),
-                    getProducts(),
+                    storeId ? fetchStoreScopedProducts(storeId) : Promise.resolve({ products: [] }),
                 ]);
                 if (isMounted) {
                     if (stores.status === 'fulfilled' && Array.isArray(stores.value) && stores.value.length > 0) {
@@ -324,27 +338,32 @@ const BillingManagement = () => {
                     if (customers.status === 'fulfilled' && Array.isArray(customers.value)) {
                         setAvailableCustomers(customers.value);
                     }
-                    if (products.status === 'fulfilled' && Array.isArray(products.value) && products.value.length > 0) {
-                        setAvailableProducts(products.value);
+                    if (productsResult.status === 'fulfilled') {
+                        setAvailableProducts(productsResult.value?.products || []);
                     }
                 }
             } catch (_) {}
         };
         loadMetadata();
         return () => { isMounted = false; };
-    }, []);
+    }, [globalStoreId]);
 
-    // Refresh latest products & variants from backend whenever Create Invoice opens
+    // Refresh latest store-scoped products & variants whenever Create Invoice opens
     useEffect(() => {
         if (!showCreateModal) return;
         let cancelled = false;
         variantsCacheRef.current = {};
 
-        getProducts().then((prods) => {
-            if (!cancelled && Array.isArray(prods) && prods.length > 0) {
-                setAvailableProducts(prods);
-            }
-        }).catch(() => {});
+        const storeId = Number(newInvoiceData.store_id) || Number(globalStoreId) || null;
+        if (storeId) {
+            fetchStoreScopedProducts(storeId).then((result) => {
+                if (!cancelled && Array.isArray(result?.products)) {
+                    setAvailableProducts(result.products);
+                }
+            }).catch(() => {});
+        } else if (!cancelled) {
+            setAvailableProducts([]);
+        }
 
         getCustomers().then((custs) => {
             if (!cancelled && Array.isArray(custs)) {
@@ -359,31 +378,31 @@ const BillingManagement = () => {
 
         return () => { cancelled = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [showCreateModal, fetchVariantsForProduct]);
+    }, [showCreateModal, fetchVariantsForProduct, globalStoreId, newInvoiceData.store_id]);
 
-    // Sync loaded stores into store_id if needed
+    // Sync create form store_id to global selected store (never invent store 1)
     useEffect(() => {
         if (availableStores.length > 0) {
-            const firstStoreId = availableStores[0].id;
+            const preferredStoreId = Number(globalStoreId) || availableStores[0].id;
             setNewInvoiceData(prev => ({
                 ...prev,
-                store_id: prev.store_id || firstStoreId
+                store_id: Number(globalStoreId) || prev.store_id || preferredStoreId,
             }));
         }
-    }, [availableStores]);
+    }, [availableStores, globalStoreId]);
 
     // Sync loaded products into line items default
     useEffect(() => {
         if (availableProducts.length > 0) {
             const firstProd = availableProducts[0];
-            const price = Number(firstProd.price || firstProd.selling_price || 500);
-            const rate = Number(firstProd.gst_rate ?? firstProd.tax_rate ?? 18);
+            const price = Number(firstProd.price || firstProd.selling_price || 0);
+            const rate = Number(firstProd.gst_rate ?? firstProd.tax_rate ?? 0);
             const orderTotal = Math.round((price + (price * rate) / 100) * 100) / 100;
             setNewInvoiceData(prev => {
                 const currentPid = prev.items[0]?.product_id;
-                const matchedProd = availableProducts.find(p => p.id === currentPid);
-                // If current product_id is not in availableProducts or is placeholder 1 when real product is different:
-                if (!matchedProd || (currentPid === 1 && firstProd.id !== 1)) {
+                const matchedProd = availableProducts.find(p => Number(p.id) === Number(currentPid));
+                // If current product_id is not in this store's eligible products, reset to first eligible product
+                if (!matchedProd) {
                     return {
                         ...prev,
                         items: [
@@ -425,7 +444,8 @@ const BillingManagement = () => {
         setFetchError(null);
         try {
             const queryParams = {};
-            if (searchFilters.store_id) queryParams.store_id = Number(searchFilters.store_id);
+            const activeStoreId = Number(searchFilters.store_id) || Number(globalStoreId) || null;
+            if (activeStoreId) queryParams.store_id = activeStoreId;
             if (searchFilters.date_from) queryParams.date_from = `${searchFilters.date_from}T00:00:00`;
             if (searchFilters.date_to) queryParams.date_to = `${searchFilters.date_to}T23:59:59`;
             if (searchFilters.gstin) queryParams.gstin = searchFilters.gstin;
@@ -443,13 +463,16 @@ const BillingManagement = () => {
                 }
             }
 
-            const hasQueryScope = Object.keys(queryParams).length > 0;
+            const storeScopeParams = activeStoreId ? { store_id: activeStoreId } : {};
+            const hasExtraFilters = Boolean(
+                searchFilters.date_from || searchFilters.date_to || searchFilters.gstin || debouncedSearch
+            );
 
             const [apiResResult, paymentsResult, ordersResult, kpiBaselineResult] = await Promise.allSettled([
                 searchInvoices(queryParams),
-                getPayments({ page_size: 500 }),
-                getOrders({ page_size: 500 }),
-                hasQueryScope ? searchInvoices({}) : Promise.resolve(null),
+                getPayments({ page_size: 500, ...storeScopeParams }),
+                getOrders({ page_size: 500, ...(activeStoreId ? { store_id: activeStoreId } : {}) }),
+                hasExtraFilters ? searchInvoices(storeScopeParams) : Promise.resolve(null),
             ]);
 
             if (apiResResult.status === 'rejected') {
@@ -491,7 +514,7 @@ const BillingManagement = () => {
             setInvoices(list);
             setServerInvoiceCounts(apiRes?.counts || null);
 
-            if (!hasQueryScope) {
+            if (!hasExtraFilters) {
                 setKpiInvoices(list);
                 setKpiServerCounts(apiRes?.counts || null);
             } else if (kpiBaselineResult.status === 'fulfilled' && kpiBaselineResult.value) {
@@ -508,7 +531,7 @@ const BillingManagement = () => {
         } finally {
             setLoadingInvoices(false);
         }
-    }, [searchFilters.store_id, searchFilters.date_from, searchFilters.date_to, searchFilters.gstin, debouncedSearch]);
+    }, [searchFilters.store_id, searchFilters.date_from, searchFilters.date_to, searchFilters.gstin, debouncedSearch, globalStoreId]);
 
     useEffect(() => {
         fetchInvoicesList();
@@ -523,17 +546,19 @@ const BillingManagement = () => {
         const loadCart = async () => {
             setCartLoading(true);
             try {
-                const data = await getCart();
+                const storeId = Number(globalStoreId) || undefined;
+                const data = await getCart(storeId);
                 if (isMounted) setLiveCart(data);
             } catch (err) {
                 console.warn('[Invoices] getCart notice:', err.message);
+                if (isMounted) setLiveCart(null);
             } finally {
                 if (isMounted) setCartLoading(false);
             }
         };
         loadCart();
         return () => { isMounted = false; };
-    }, []);
+    }, [globalStoreId]);
 
     // ── Direct Invoice or Order ID Lookup ──────────────────────────────────
     const [lookupLoading, setLookupLoading] = useState(false);
@@ -1063,10 +1088,10 @@ const BillingManagement = () => {
         setShowQuickAddCustomer(false);
         setQuickCustForm({ name: '', phone: '', address: 'Store Walk-in' });
         setQuickCustError('');
-        const firstStore = availableStores.length > 0 ? availableStores[0].id : 1;
+        const firstStore = Number(globalStoreId) || (availableStores.length > 0 ? availableStores[0].id : '');
         const firstProd = availableProducts.length > 0 ? availableProducts[0] : null;
-        const prodId = firstProd ? firstProd.id : 1;
-        const price = firstProd ? Number(firstProd.price || firstProd.selling_price || 500) : 500;
+        const prodId = firstProd ? firstProd.id : '';
+        const price = firstProd ? Number(firstProd.price || firstProd.selling_price || 0) : 0;
         const rate = getProductTaxRate(prodId);
         const lineTax = (price * rate) / 100;
         const grandTotal = Math.round((price + lineTax) * 100) / 100;
@@ -1298,8 +1323,12 @@ const BillingManagement = () => {
                 const rate = getProductTaxRate(it.product_id);
                 const lineTax = (lineTaxable * rate) / 100;
                 calculatedOrderTotal += lineTaxable + lineTax;
+                const productId = Number(it.product_id);
+                if (!Number.isInteger(productId) || productId <= 0) {
+                    throw new Error('Each line item requires a valid product from the selected store.');
+                }
                 return {
-                    product_id: Number(it.product_id) || 1,
+                    product_id: productId,
                     variant_id: it.variant_id !== null && it.variant_id !== undefined && it.variant_id !== ''
                         ? Number(it.variant_id)
                         : null,
@@ -1332,8 +1361,13 @@ const BillingManagement = () => {
                 }
             }
 
+            const storeIdForCreate = Number(newInvoiceData.store_id) || Number(globalStoreId);
+            if (!Number.isInteger(storeIdForCreate) || storeIdForCreate <= 0) {
+                throw new Error('Please select a valid store before creating an invoice.');
+            }
+
             const payload = {
-                store_id: Number(newInvoiceData.store_id) || 1,
+                store_id: storeIdForCreate,
                 customer_id: newInvoiceData.customer_id !== null && newInvoiceData.customer_id !== '' 
                     ? Number(newInvoiceData.customer_id) 
                     : null,

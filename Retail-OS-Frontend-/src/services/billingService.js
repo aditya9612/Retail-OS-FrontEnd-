@@ -1,22 +1,37 @@
 import { getAccessToken } from "../utils/tokenStorage";
 // Billing Service — Cart & POS Billing APIs (Aligned with OpenAPI / Swagger)
 import apiClient from './api';
+import { getSelectedStoreId } from '../context/StoreContext';
 
 
 /**
- * Resolves active store ID dynamically from logged-in user profile or context
- * Falls back to 1 if not configured
+ * Resolves active store ID from global StoreContext (header selection),
+ * then logged-in user profile. Never hardcodes store 1.
+ * @returns {number|null}
  */
 export const getActiveStoreId = () => {
+    try {
+        const fromContext = getSelectedStoreId();
+        if (fromContext) {
+            const n = Number(fromContext);
+            if (Number.isInteger(n) && n > 0) return n;
+        }
+    } catch (_) {}
     try {
         const stored = localStorage.getItem('user');
         if (stored) {
             const parsed = JSON.parse(stored);
-            if (parsed?.store_id) return Number(parsed.store_id);
-            if (parsed?.store?.id) return Number(parsed.store.id);
+            if (parsed?.store_id) {
+                const n = Number(parsed.store_id);
+                if (Number.isInteger(n) && n > 0) return n;
+            }
+            if (parsed?.store?.id) {
+                const n = Number(parsed.store.id);
+                if (Number.isInteger(n) && n > 0) return n;
+            }
         }
     } catch (_) {}
-    return 1;
+    return null;
 };
 
 /**
@@ -488,7 +503,8 @@ export const getInvoices = async (params = {}) => {
             cleanParams.date_to = params.date_to;
         }
         if (Object.keys(cleanParams).length === 0) {
-            cleanParams.store_id = getActiveStoreId();
+            const activeStoreId = getActiveStoreId();
+            if (activeStoreId) cleanParams.store_id = activeStoreId;
         }
         const response = await apiClient.get('/invoices', { params: cleanParams });
         return response.data;
