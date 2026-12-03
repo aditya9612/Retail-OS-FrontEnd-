@@ -1,18 +1,29 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import axios from 'axios';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
     BsSearch, BsStarFill, BsStar, BsTrashFill, BsCheckCircleFill,
     BsXCircleFill, BsChevronLeft, BsChevronRight, BsChatLeftText,
-    BsEye, BsShieldFill, BsFlag, BsArrowUpRight, BsPlus,
+    BsEye, BsEyeSlash, BsShieldFill, BsFlag, BsArrowUpRight, BsPlus,
     BsArrowClockwise, BsCheckLg, BsExclamationTriangle, BsPencilSquare,
 } from 'react-icons/bs';
-import apiClient from '../../services/api';
-import { getAccessToken } from '../../utils/tokenStorage';
+import apiClient, { extractApiError } from '../../services/api';
+import './ECommerce.css';
+
+/* ── Helper to normalize review status ── */
+const normalizeReviewStatus = (status) => {
+    const s = String(status || 'approved').trim().toLowerCase();
+    if (s === 'approved') return 'Approved';
+    if (s === 'pending') return 'Pending';
+    if (s === 'rejected') return 'Rejected';
+    if (s === 'hidden') return 'Hidden';
+    if (s === 'flagged') return 'Flagged';
+    return 'Approved';
+};
 
 /* ── Helper to format review item ── */
 const formatReviewItem = (item) => {
     const rawId = item.id;
     const prodId = item.product_id;
+    const storeId = item.store_id;
     const custId = item.customer_id;
     const dateFormatted = item.created_at
         ? new Date(item.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
@@ -22,13 +33,20 @@ const formatReviewItem = (item) => {
         id: item.code || (rawId ? `REV-${String(rawId).padStart(3, '0')}` : `REV-${Date.now()}`),
         rawId: rawId,
         product_id: prodId,
+        store_id: storeId,
+        order_id: item.order_id,
         customer_id: custId,
-        product: item.product || item.product_name || (prodId ? `Product #${prodId}` : 'General Product'),
-        customer: item.customer || item.customer_name || (custId ? `Customer #${custId}` : 'Customer'),
+        product: item.product_name || item.product || (prodId ? `Product #${prodId}` : 'General Product'),
+        store: item.store_name || item.store || (storeId ? `Store #${storeId}` : ''),
+        customer: item.customer_name || item.customer || (custId ? `Customer #${custId}` : 'Customer'),
         title: item.title || (item.comment ? (item.comment.length > 40 ? item.comment.slice(0, 40) + '...' : item.comment) : `Review #${rawId || ''}`),
         comment: item.comment || '',
         rating: Number(item.rating) || 5,
-        status: item.status || 'Approved',
+        status: normalizeReviewStatus(item.status),
+        is_verified_purchase: Boolean(item.is_verified_purchase),
+        is_edited: Boolean(item.is_edited),
+        merchant_reply: item.merchant_reply || null,
+        replied_at: item.replied_at || null,
         date: dateFormatted,
         helpful: Number(item.helpful || 0),
         images: Number(item.images || 0),
@@ -38,25 +56,13 @@ const formatReviewItem = (item) => {
     };
 };
 
-/* ── Helper to load real or stored reviews ── */
-const loadStoredReviews = () => {
-    try {
-        const stored = localStorage.getItem('product_reviews');
-        if (stored) {
-            const parsed = JSON.parse(stored);
-            if (Array.isArray(parsed)) return parsed.map(formatReviewItem);
-        }
-    } catch (_) {}
-    return [];
-};
-
-const PAGE_SIZE = 6;
+const DEFAULT_PAGE_SIZE = 20;
 
 const statusCfg = {
     Approved: { color: '#10b981', bg: '#ecfdf5', icon: <BsCheckCircleFill size={10} /> },
     Pending: { color: '#f59e0b', bg: '#fffbeb', icon: null },
-    Flagged: { color: '#ef4444', bg: '#fef2f2', icon: <BsFlag size={10} /> },
-    Rejected: { color: '#6b7280', bg: '#f3f4f6', icon: <BsXCircleFill size={10} /> },
+    Rejected: { color: '#ef4444', bg: '#fef2f2', icon: <BsXCircleFill size={10} /> },
+    Hidden: { color: '#6b7280', bg: '#f3f4f6', icon: <BsEyeSlash size={10} /> },
 };
 
 /* ── Star Rating Display ─────────────── */
@@ -121,9 +127,6 @@ const ReviewDetail = ({ review, onClose, onAction, onRefetch, isRefetching, onEd
                     <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                             <h3 style={{ fontWeight: 700, fontSize: 16, color: '#111827' }}>Review Details</h3>
-                            <span style={{ fontSize: 11, background: '#ecfdf5', color: '#065f46', padding: '2px 8px', borderRadius: 12, fontWeight: 700, border: '1px solid #a7f3d0' }}>
-                                GET /api/v1/reviews/{review.rawId || review.id}
-                            </span>
                         </div>
                         <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>
                             {review.id} · {review.product}
@@ -137,7 +140,7 @@ const ReviewDetail = ({ review, onClose, onAction, onRefetch, isRefetching, onEd
                                 onClick={() => onRefetch(review.rawId || review.id)}
                                 disabled={isRefetching}
                                 style={{ padding: '4px 10px', fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}
-                                title="Re-fetch from server (GET /api/v1/reviews/{id})"
+                                title="Re-fetch review from server"
                             >
                                 <BsArrowClockwise className={isRefetching ? 'spin' : ''} size={11} />
                                 <span>Sync</span>
@@ -152,7 +155,7 @@ const ReviewDetail = ({ review, onClose, onAction, onRefetch, isRefetching, onEd
                                     onEdit(review);
                                 }}
                                 style={{ padding: '4px 10px', fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}
-                                title="Edit / Update review (PATCH /api/v1/reviews/{id})"
+                                title="Edit / Update review"
                             >
                                 <BsPencilSquare size={11} />
                                 <span>Edit</span>
@@ -166,7 +169,7 @@ const ReviewDetail = ({ review, onClose, onAction, onRefetch, isRefetching, onEd
                                     onDelete(review.rawId || review.id);
                                 }}
                                 style={{ padding: '4px 10px', fontSize: 11, display: 'flex', alignItems: 'center', gap: 4, color: '#dc2626' }}
-                                title="Delete review (DELETE /api/v1/reviews/{id})"
+                                title="Delete review"
                             >
                                 <BsTrashFill size={11} />
                                 <span>Delete</span>
@@ -196,22 +199,18 @@ const ReviewDetail = ({ review, onClose, onAction, onRefetch, isRefetching, onEd
                 </div>
 
                 {/* Key API Attributes Grid */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))', gap: 8, marginBottom: 14 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 8, marginBottom: 14 }}>
                     <div style={{ background: '#f3f4f6', padding: '8px 10px', borderRadius: 8 }}>
                         <span style={{ fontSize: 10, color: '#6b7280', textTransform: 'uppercase', fontWeight: 700 }}>Review ID</span>
                         <p style={{ fontSize: 13, fontWeight: 700, color: '#111827', margin: '2px 0 0 0' }}>#{review.rawId || review.id}</p>
                     </div>
                     <div style={{ background: '#f3f4f6', padding: '8px 10px', borderRadius: 8 }}>
-                        <span style={{ fontSize: 10, color: '#6b7280', textTransform: 'uppercase', fontWeight: 700 }}>Product ID</span>
-                        <p style={{ fontSize: 13, fontWeight: 700, color: '#111827', margin: '2px 0 0 0' }}>#{review.product_id || '-'}</p>
+                        <span style={{ fontSize: 10, color: '#6b7280', textTransform: 'uppercase', fontWeight: 700 }}>Product</span>
+                        <p style={{ fontSize: 13, fontWeight: 700, color: '#111827', margin: '2px 0 0 0' }}>{review.product}</p>
                     </div>
                     <div style={{ background: '#f3f4f6', padding: '8px 10px', borderRadius: 8 }}>
-                        <span style={{ fontSize: 10, color: '#6b7280', textTransform: 'uppercase', fontWeight: 700 }}>Customer ID</span>
-                        <p style={{ fontSize: 13, fontWeight: 700, color: '#111827', margin: '2px 0 0 0' }}>#{review.customer_id || '-'}</p>
-                    </div>
-                    <div style={{ background: '#f3f4f6', padding: '8px 10px', borderRadius: 8 }}>
-                        <span style={{ fontSize: 10, color: '#6b7280', textTransform: 'uppercase', fontWeight: 700 }}>Tenant ID</span>
-                        <p style={{ fontSize: 13, fontWeight: 700, color: '#111827', margin: '2px 0 0 0' }}>#{review.tenant_id ?? '-'}</p>
+                        <span style={{ fontSize: 10, color: '#6b7280', textTransform: 'uppercase', fontWeight: 700 }}>Store</span>
+                        <p style={{ fontSize: 13, fontWeight: 700, color: '#111827', margin: '2px 0 0 0' }}>{review.store || (review.store_id ? `Store #${review.store_id}` : '-')}</p>
                     </div>
                     <div style={{ background: '#f3f4f6', padding: '8px 10px', borderRadius: 8 }}>
                         <span style={{ fontSize: 10, color: '#6b7280', textTransform: 'uppercase', fontWeight: 700 }}>Rating</span>
@@ -254,22 +253,27 @@ const ReviewDetail = ({ review, onClose, onAction, onRefetch, isRefetching, onEd
 };
 
 /* ── Create Review Modal (POST /api/v1/reviews) ──── */
-const CreateReviewModal = ({ isOpen, onClose, onSubmit, isSubmitting, products = [], customers = [] }) => {
-    const [productId, setProductId] = useState('8');
-    const [customerId, setCustomerId] = useState('1');
-    const [rating, setRating] = useState(4);
-    const [comment, setComment] = useState('Good product quality and fast delivery');
+const CreateReviewModal = ({ isOpen, onClose, onSubmit, isSubmitting, products = [], customers = [], stores = [] }) => {
+    const availableProducts = products || [];
+    const availableStores = stores || [];
+    const availableCustomers = customers || [];
+    const [productId, setProductId] = useState(availableProducts[0] ? String(availableProducts[0].id) : '');
+    const [storeId, setStoreId] = useState(availableStores[0] ? String(availableStores[0].id) : '1');
+    const [customerId, setCustomerId] = useState(availableCustomers[0] ? String(availableCustomers[0].id) : '');
+    const [rating, setRating] = useState(5);
+    const [comment, setComment] = useState('');
     const [error, setError] = useState('');
 
     useEffect(() => {
         if (isOpen) {
-            setProductId('8');
-            setCustomerId('1');
-            setRating(4);
-            setComment('Good product quality and fast delivery');
+            setProductId(availableProducts[0] ? String(availableProducts[0].id) : '');
+            setStoreId(availableStores[0] ? String(availableStores[0].id) : '1');
+            setCustomerId(availableCustomers[0] ? String(availableCustomers[0].id) : '');
+            setRating(5);
+            setComment('');
             setError('');
         }
-    }, [isOpen]);
+    }, [isOpen, products, customers, stores]);
 
     if (!isOpen) return null;
 
@@ -278,15 +282,16 @@ const CreateReviewModal = ({ isOpen, onClose, onSubmit, isSubmitting, products =
         setError('');
 
         const pId = parseInt(productId, 10);
+        const sId = parseInt(storeId, 10) || 1;
         const cId = parseInt(customerId, 10);
         const r = parseInt(rating, 10);
 
         if (isNaN(pId) || pId <= 0) {
-            setError('Please enter a valid Product ID.');
+            setError('Please select a valid product.');
             return;
         }
         if (isNaN(cId) || cId <= 0) {
-            setError('Please enter a valid Customer ID.');
+            setError('Please select a valid customer.');
             return;
         }
         if (isNaN(r) || r < 1 || r > 5) {
@@ -300,7 +305,9 @@ const CreateReviewModal = ({ isOpen, onClose, onSubmit, isSubmitting, products =
 
         onSubmit({
             product_id: pId,
+            store_id: sId,
             customer_id: cId,
+            order_id: 1,
             rating: r,
             comment: comment.trim(),
         }, setError);
@@ -314,9 +321,6 @@ const CreateReviewModal = ({ isOpen, onClose, onSubmit, isSubmitting, products =
                         <h3 style={{ fontWeight: 700, fontSize: 16, color: '#111827', display: 'flex', alignItems: 'center', gap: 8 }}>
                             <span style={{ fontSize: 18 }}>⭐</span> Create Review
                         </h3>
-                        <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>
-                            <code>POST /api/v1/reviews</code>
-                        </p>
                     </div>
                     <button className="ec-modal-close" onClick={onClose} disabled={isSubmitting}>✕</button>
                 </div>
@@ -342,97 +346,79 @@ const CreateReviewModal = ({ isOpen, onClose, onSubmit, isSubmitting, products =
 
                 <form onSubmit={handleSubmit}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, margin: '14px 0' }}>
-                        {/* Product ID */}
+                        {/* Product Name */}
                         <div>
                             <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 5 }}>
-                                Product ID <span style={{ color: '#ef4444' }}>*</span>
+                                Product Name <span style={{ color: '#ef4444' }}>*</span>
                             </label>
-                            {products.length > 0 ? (
-                                <div style={{ display: 'flex', gap: 8 }}>
-                                    <input
-                                        type="number"
-                                        className="ec-input"
-                                        style={{ width: 110 }}
-                                        value={productId}
-                                        onChange={e => setProductId(e.target.value)}
-                                        placeholder="e.g. 8"
-                                        required
-                                        min="1"
-                                    />
-                                    <select
-                                        className="ec-input"
-                                        style={{ flex: 1 }}
-                                        value={productId}
-                                        onChange={e => setProductId(e.target.value)}
-                                    >
-                                        <option value="">Select or type ID above...</option>
-                                        {products.map(p => (
-                                            <option key={p.id} value={p.id}>
-                                                #{p.id} - {p.name || p.title || `Product #${p.id}`}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                            ) : (
-                                <input
-                                    type="number"
-                                    className="ec-input"
-                                    value={productId}
-                                    onChange={e => setProductId(e.target.value)}
-                                    placeholder="Enter Product ID (e.g. 8)"
-                                    required
-                                    min="1"
-                                />
-                            )}
+                            <select
+                                className="ec-input"
+                                style={{ width: '100%', height: 38, cursor: 'pointer' }}
+                                value={productId}
+                                onChange={e => setProductId(e.target.value)}
+                                required
+                            >
+                                <option value="" disabled>Select a product...</option>
+                                {availableProducts.map(p => (
+                                    <option key={p.id} value={p.id}>
+                                        {p.name || p.title || p.product_name || `Product #${p.id}`}
+                                    </option>
+                                ))}
+                            </select>
                             <span style={{ fontSize: 11, color: '#9ca3af', marginTop: 3, display: 'block' }}>
-                                Target product ID for this review (e.g. 8)
+                                Select the product for this review
                             </span>
                         </div>
 
-                        {/* Customer ID */}
+                        {/* Store */}
                         <div>
                             <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 5 }}>
-                                Customer ID <span style={{ color: '#ef4444' }}>*</span>
+                                Store <span style={{ color: '#ef4444' }}>*</span>
                             </label>
-                            {customers.length > 0 ? (
-                                <div style={{ display: 'flex', gap: 8 }}>
-                                    <input
-                                        type="number"
-                                        className="ec-input"
-                                        style={{ width: 110 }}
-                                        value={customerId}
-                                        onChange={e => setCustomerId(e.target.value)}
-                                        placeholder="e.g. 1"
-                                        required
-                                        min="1"
-                                    />
-                                    <select
-                                        className="ec-input"
-                                        style={{ flex: 1 }}
-                                        value={customerId}
-                                        onChange={e => setCustomerId(e.target.value)}
-                                    >
-                                        <option value="">Select or type ID above...</option>
-                                        {customers.map(c => (
-                                            <option key={c.id} value={c.id}>
-                                                #{c.id} - {c.full_name || c.name || `Customer #${c.id}`} {c.phone ? `(${c.phone})` : ''}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                            ) : (
-                                <input
-                                    type="number"
-                                    className="ec-input"
-                                    value={customerId}
-                                    onChange={e => setCustomerId(e.target.value)}
-                                    placeholder="Enter Customer ID (e.g. 1)"
-                                    required
-                                    min="1"
-                                />
-                            )}
+                            <select
+                                className="ec-input"
+                                style={{ width: '100%', height: 38, cursor: 'pointer' }}
+                                value={storeId}
+                                onChange={e => setStoreId(e.target.value)}
+                                required
+                            >
+                                <option value="" disabled>Select a store...</option>
+                                {availableStores.map(s => (
+                                    <option key={s.id} value={s.id}>
+                                        {s.name || s.store_name || `Store #${s.id}`}
+                                    </option>
+                                ))}
+                            </select>
                             <span style={{ fontSize: 11, color: '#9ca3af', marginTop: 3, display: 'block' }}>
-                                Verified customer ID who purchased the product (e.g. 1)
+                                Store location for this product review
+                            </span>
+                        </div>
+
+                        {/* Customer Name */}
+                        <div>
+                            <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 5 }}>
+                                Customer Name <span style={{ color: '#ef4444' }}>*</span>
+                            </label>
+                            <select
+                                className="ec-input"
+                                style={{ width: '100%', height: 38, cursor: 'pointer' }}
+                                value={customerId}
+                                onChange={e => setCustomerId(e.target.value)}
+                                required
+                            >
+                                <option value="" disabled>Select a customer...</option>
+                                {availableCustomers.map(c => {
+                                    const cName = c.full_name || c.name || `Customer`;
+                                    const cPhone = c.phone || c.mobile || '';
+                                    return (
+                                        <option key={c.id} value={c.id}>
+                                            {cName}{cPhone ? ` (${cPhone})` : ''}
+                                        </option>
+                                    );
+                                })}
+                            </select>
+                            <span style={{ fontSize: 11, color: '#9ca3af', marginTop: 3, display: 'block' }}>
+                                Select the customer who purchased the product
                             </span>
                         </div>
 
@@ -554,7 +540,7 @@ const UpdateReviewModal = ({ isOpen, onClose, review, onSubmit, onDelete, isSubm
                             <span style={{ fontSize: 18 }}>✏️</span> Update Review
                         </h3>
                         <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>
-                            <code>PATCH /api/v1/reviews/{reviewId || '{review_id}'}</code>
+                            Modify customer review status and details
                         </p>
                     </div>
                     <button className="ec-modal-close" onClick={onClose} disabled={isSubmitting}>✕</button>
@@ -647,7 +633,7 @@ const UpdateReviewModal = ({ isOpen, onClose, review, onSubmit, onDelete, isSubm
                                     alignItems: 'center',
                                     gap: 6
                                 }}
-                                title={`DELETE /api/v1/reviews/${reviewId}`}
+                                title="Delete Review"
                             >
                                 <BsTrashFill size={12} /> {isDeleting ? 'Deleting...' : 'Delete Review'}
                             </button>
@@ -688,14 +674,16 @@ const UpdateReviewModal = ({ isOpen, onClose, review, onSubmit, onDelete, isSubm
 
 /* ── Main Component ──────────────────── */
 const ReviewManagement = () => {
-    const [reviews, setReviews] = useState(loadStoredReviews);
+    const [reviews, setReviews] = useState([]);
     const [search, setSearch] = useState('');
     const [filterStatus, setFilterStatus] = useState('All');
     const [filterRating, setFilterRating] = useState('All');
     const [filterProduct, setFilterProduct] = useState('All');
-    const [productIdInput, setProductIdInput] = useState('8');
-    const [reviewIdInput, setReviewIdInput] = useState('3');
+    const [filterStore, setFilterStore] = useState('All');
     const [page, setPage] = useState(1);
+    const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+    const [paginationMeta, setPaginationMeta] = useState({ total: 0, page: 1, page_size: DEFAULT_PAGE_SIZE, total_pages: 1 });
+    const [apiCounts, setApiCounts] = useState(null);
     const [selected, setSelected] = useState(null);
 
     // Modal and API state
@@ -710,14 +698,19 @@ const ReviewManagement = () => {
     const [apiSuccess, setApiSuccess] = useState('');
     const [apiError, setApiError] = useState('');
     const [products, setProducts] = useState([]);
+    const [stores, setStores] = useState([]);
     const [customers, setCustomers] = useState([]);
+    const listEndpointUnsupportedRef = useRef(false);
+    const inFlightReviewsRef = useRef({ key: null, promise: null });
+    const productsRef = useRef(products);
+    productsRef.current = products;
 
     // Helper to extract list from API response
     const extractReviewList = (data) => {
         if (!data) return [];
         if (Array.isArray(data)) return data;
-        if (Array.isArray(data.data)) return data.data;
         if (Array.isArray(data.items)) return data.items;
+        if (Array.isArray(data.data)) return data.data;
         if (Array.isArray(data.results)) return data.results;
         if (Array.isArray(data.reviews)) return data.reviews;
         if (typeof data === 'object' && (data.id || data.product_id || data.rating)) {
@@ -747,291 +740,246 @@ const ReviewManagement = () => {
         return null;
     };
 
-    // Helper to fetch reviews for a specific product ID (GET /api/v1/reviews/product/{product_id})
-    const fetchReviewsForProductId = async (pId, headers) => {
-        let data = null;
-        let lastError = null;
-
-        // 1. Direct call to local backend http://127.0.0.1:8000/api/v1/reviews/product/{pId}
+    // Helper to fetch a single review by review_id (GET /api/v1/reviews/{review_id})
+    const fetchReviewByIdApi = async (rId) => {
         try {
-            const res1 = await axios.get(`http://127.0.0.1:8000/api/v1/reviews/product/${pId}`, {
-                headers,
-                timeout: 5000,
-            });
-            if (res1?.data) {
-                data = res1.data;
-                return { data, error: null };
-            }
-        } catch (e1) {
-            lastError = e1;
-        }
-
-        // 2. apiClient.get('/reviews/product/' + pId) (baseURL is configured with /api/v1)
-        try {
-            const res2 = await apiClient.get(`/reviews/product/${pId}`);
-            if (res2?.data && !(res2.data.success === false && res2.data.message)) {
-                data = res2.data;
-                return { data, error: null };
-            }
-        } catch (e2) {
-            lastError = e2;
-        }
-
-        // 3. apiClient.get('/api/v1/reviews/product/' + pId)
-        try {
-            const res3 = await apiClient.get(`/api/v1/reviews/product/${pId}`);
-            if (res3?.data && !(res3.data.success === false && res3.data.message)) {
-                data = res3.data;
-                return { data, error: null };
-            }
-        } catch (e3) {
-            lastError = e3;
-        }
-
-        // 4. Local backend without /api/v1 prefix http://127.0.0.1:8000/reviews/product/{pId}
-        try {
-            const res4 = await axios.get(`http://127.0.0.1:8000/reviews/product/${pId}`, {
-                headers,
-                timeout: 5000,
-            });
-            if (res4?.data) {
-                data = res4.data;
-                return { data, error: null };
-            }
-        } catch (e4) {
-            lastError = e4;
-        }
-
-        return { data, error: lastError };
-    };
-
-    // Helper to fetch a single review by review_id (GET /api/v1/reviews/{review_id} or /review/{review_id})
-    const fetchReviewByIdApi = async (rId, headers) => {
-        let data = null;
-        let lastError = null;
-
-        // 1. Direct call to local backend http://127.0.0.1:8000/api/v1/reviews/{rId}
-        try {
-            const res1 = await axios.get(`http://127.0.0.1:8000/api/v1/reviews/${rId}`, {
-                headers,
-                timeout: 5000,
-            });
-            if (res1?.data && !res1.data.detail?.includes?.('Not Found')) {
+            const res1 = await apiClient.get(`/reviews/${rId}`);
+            if (res1?.data && !(res1.data.success === false && res1.data.message)) {
                 return { data: res1.data, error: null };
             }
+            return { data: null, error: null };
         } catch (e1) {
-            lastError = e1;
+            return { data: null, error: e1 };
         }
-
-        // 2. Direct call to local backend with singular /review/ http://127.0.0.1:8000/api/v1/review/{rId}
-        try {
-            const res1b = await axios.get(`http://127.0.0.1:8000/api/v1/review/${rId}`, {
-                headers,
-                timeout: 5000,
-            });
-            if (res1b?.data && !res1b.data.detail?.includes?.('Not Found')) {
-                return { data: res1b.data, error: null };
-            }
-        } catch (e1b) {
-            lastError = e1b;
-        }
-
-        // 3. apiClient.get('/reviews/' + rId) (baseURL https://api-testing.myretailos.com/api/v1)
-        try {
-            const res2 = await apiClient.get(`/reviews/${rId}`);
-            if (res2?.data && !(res2.data.success === false && res2.data.message)) {
-                return { data: res2.data, error: null };
-            }
-        } catch (e2) {
-            lastError = e2;
-        }
-
-        // 4. apiClient.get('/review/' + rId)
-        try {
-            const res3 = await apiClient.get(`/review/${rId}`);
-            if (res3?.data && !(res3.data.success === false && res3.data.message)) {
-                return { data: res3.data, error: null };
-            }
-        } catch (e3) {
-            lastError = e3;
-        }
-
-        // 5. apiClient.get('/api/v1/reviews/' + rId)
-        try {
-            const res4 = await apiClient.get(`/api/v1/reviews/${rId}`);
-            if (res4?.data && !(res4.data.success === false && res4.data.message)) {
-                return { data: res4.data, error: null };
-            }
-        } catch (e4) {
-            lastError = e4;
-        }
-
-        // 6. Local backend http://127.0.0.1:8000/reviews/{rId}
-        try {
-            const res5 = await axios.get(`http://127.0.0.1:8000/reviews/${rId}`, {
-                headers,
-                timeout: 5000,
-            });
-            if (res5?.data) {
-                return { data: res5.data, error: null };
-            }
-        } catch (e5) {
-            lastError = e5;
-        }
-
-        return { data, error: lastError };
     };
 
     // Handler to get a single review by review_id (GET /api/v1/reviews/{review_id})
     const handleGetReviewById = async (targetReviewId) => {
         const rawIdNum = parseInt(String(targetReviewId).replace(/\D/g, ''), 10);
         const rId = rawIdNum || String(targetReviewId).trim();
-        if (!rId) {
-            setApiError('Please enter a valid Review ID.');
-            return;
-        }
+        if (!rId) return;
 
         setIsFetchingSingle(true);
         setApiError('');
 
-        const token = getAccessToken();
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-
-        const { data, error } = await fetchReviewByIdApi(rId, headers);
+        const { data, error } = await fetchReviewByIdApi(rId);
         const single = extractSingleReview(data);
 
         if (single) {
             const formatted = formatReviewItem(single);
-            if (products.length > 0 && formatted.product_id) {
+            if (products.length > 0 && formatted.product_id && formatted.product.startsWith('Product #')) {
                 const matched = products.find(p => String(p.id) === String(formatted.product_id));
                 if (matched) formatted.product = matched.name || matched.title || formatted.product;
             }
-            if (customers.length > 0 && formatted.customer_id) {
+            if (stores.length > 0 && formatted.store_id && (!formatted.store || formatted.store.startsWith('Store #'))) {
+                const matched = stores.find(s => String(s.id) === String(formatted.store_id));
+                if (matched) formatted.store = matched.name || matched.store_name || formatted.store;
+            }
+            if (customers.length > 0 && formatted.customer_id && formatted.customer.startsWith('Customer #')) {
                 const matched = customers.find(c => String(c.id) === String(formatted.customer_id));
                 if (matched) formatted.customer = matched.full_name || matched.name || formatted.customer;
             }
 
-            // Update reviews state to include or update this review
             setReviews(prev => {
                 const filtered = prev.filter(r => String(r.rawId || r.id) !== String(formatted.rawId || formatted.id));
-                const next = [formatted, ...filtered];
-                try { localStorage.setItem('product_reviews', JSON.stringify(next)); } catch (_) {}
-                return next;
+                return [formatted, ...filtered];
             });
 
-            // Open ReviewDetail modal showing the fetched review
             setSelected(formatted);
-            setApiSuccess(`Successfully fetched Review #${formatted.rawId || rId} (GET /api/v1/reviews/${rId})`);
-            setTimeout(() => setApiSuccess(''), 5000);
-        } else {
-            const errDetail = error?.response?.data?.detail ||
-                              error?.response?.data?.message ||
-                              error?.message ||
-                              'Review not found on server';
-            const errString = typeof errDetail === 'object' ? JSON.stringify(errDetail) : String(errDetail);
-            setApiError(`Could not fetch review #${rId} (GET /api/v1/reviews/${rId}): ${errString}`);
+        } else if (error) {
+            setApiError(extractApiError(error, `Failed to load review #${rId}.`));
         }
 
         setIsFetchingSingle(false);
     };
 
-    // Fetch product reviews from API (GET /api/v1/reviews/product/{product_id})
-    const fetchReviews = useCallback(async (targetProductId) => {
+    // Fetch reviews list from API with product-reviews fallback when GET /reviews returns 404/405
+    const fetchReviews = useCallback(async (overrides = {}) => {
         setIsLoading(true);
         setApiError('');
-        const token = getAccessToken();
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
 
-        const pId = String(targetProductId !== undefined ? targetProductId : (productIdInput || '8')).trim() || '8';
-        const { data, error } = await fetchReviewsForProductId(pId, headers);
+        const activeProduct = overrides.product_id !== undefined ? overrides.product_id : filterProduct;
+        const activeStore = overrides.store_id !== undefined ? overrides.store_id : filterStore;
+        const activeRating = overrides.rating !== undefined ? overrides.rating : filterRating;
+        const activeStatus = overrides.status !== undefined ? overrides.status : filterStatus;
+        const activePage = overrides.page !== undefined ? overrides.page : page;
+        const activePageSize = overrides.page_size !== undefined ? overrides.page_size : pageSize;
 
-        if (data) {
-            const list = extractReviewList(data);
-            if (list.length > 0) {
-                const mapped = list.map(item => {
-                    const enriched = {
-                        ...item,
-                        product_id: item.product_id || Number(pId),
-                    };
-                    return formatReviewItem(enriched);
-                });
-
-                setReviews(prev => {
-                    const incomingIds = new Set(mapped.map(m => String(m.rawId || m.id)));
-                    // Replace existing reviews for this product with freshly fetched reviews, keep other products
-                    const remaining = prev.filter(r => {
-                        if (String(r.product_id) === String(pId)) {
-                            return incomingIds.has(String(r.rawId || r.id));
-                        }
-                        return !incomingIds.has(String(r.rawId || r.id));
-                    });
-                    const combined = [...mapped, ...remaining];
-                    try { localStorage.setItem('product_reviews', JSON.stringify(combined)); } catch (_) {}
-                    return combined;
-                });
-
-                setApiSuccess(`Successfully fetched ${list.length} review(s) for Product #${pId} (GET /api/v1/reviews/product/${pId})`);
-                setTimeout(() => setApiSuccess(''), 5000);
-            } else {
-                setApiSuccess(`API connected for Product #${pId}, but no reviews found.`);
-                setTimeout(() => setApiSuccess(''), 4000);
-            }
-        } else {
-            const errDetail = error?.response?.data?.detail ||
-                              error?.response?.data?.message ||
-                              error?.message ||
-                              'Failed to connect to backend';
-            const errString = typeof errDetail === 'object' ? JSON.stringify(errDetail) : String(errDetail);
-            setApiError(`Could not fetch reviews for Product #${pId} (GET /api/v1/reviews/product/${pId}): ${errString}`);
+        const params = {
+            page: activePage,
+            page_size: activePageSize,
+        };
+        if (activeProduct && activeProduct !== 'All') {
+            params.product_id = Number(activeProduct);
         }
-        setIsLoading(false);
-    }, [productIdInput]);
+        if (activeStore && activeStore !== 'All') {
+            params.store_id = Number(activeStore);
+        }
+        if (activeRating && activeRating !== 'All') {
+            params.rating = Number(activeRating);
+        }
+        if (activeStatus && activeStatus !== 'All') {
+            params.status = String(activeStatus).toLowerCase();
+        }
 
-    // Fetch products and customers for dropdown options
-    const fetchProductsAndCustomers = useCallback(async () => {
-        try {
-            const prodRes = await apiClient.get('/products')
-                .catch(() => apiClient.get('/api/v1/products'))
-                .catch(() => axios.get('http://127.0.0.1:8000/api/v1/products'))
-                .catch(() => null);
-            if (prodRes?.data) {
-                const pList = Array.isArray(prodRes.data)
-                    ? prodRes.data
-                    : prodRes.data?.data || prodRes.data?.items || [];
-                if (Array.isArray(pList) && pList.length > 0) setProducts(pList);
+        const requestKey = JSON.stringify(params);
+
+        const runRequest = async () => {
+            let responseData = null;
+            let unsupported = listEndpointUnsupportedRef.current;
+
+            if (!unsupported) {
+                try {
+                    const res = await apiClient.get('/reviews', { params });
+                    if (res?.data && !(res.data.success === false && res.data.message)) {
+                        responseData = res.data;
+                    }
+                } catch (err) {
+                    const st = err?.response?.status;
+                    if (st === 404 || st === 405) {
+                        listEndpointUnsupportedRef.current = true;
+                        unsupported = true;
+                    } else {
+                        throw err;
+                    }
+                }
             }
-        } catch (_) {}
+
+            if (unsupported && !responseData) {
+                if (activeProduct && activeProduct !== 'All') {
+                    const prodRevRes = await apiClient.get(`/reviews/product/${Number(activeProduct)}`);
+                    responseData = prodRevRes?.data || [];
+                } else {
+                    let prodCandidates = productsRef.current;
+                    if (!prodCandidates || prodCandidates.length === 0) {
+                        const pRes = await apiClient.get('/products', { params: { page_size: 20 } }).catch(() => null);
+                        const pRaw = pRes?.data;
+                        prodCandidates = Array.isArray(pRaw) ? pRaw : (pRaw?.items || pRaw?.data || pRaw?.products || pRaw?.results || []);
+                    }
+                    const slice = (prodCandidates || []).filter(p => p?.id != null).slice(0, 10);
+                    if (slice.length > 0) {
+                        const settled = await Promise.allSettled(
+                            slice.map(p => apiClient.get(`/reviews/product/${p.id}`))
+                        );
+                        const merged = [];
+                        settled.forEach(s => {
+                            if (s.status === 'fulfilled' && s.value?.data) {
+                                merged.push(...extractReviewList(s.value.data));
+                            }
+                        });
+                        responseData = merged;
+                    }
+                }
+            }
+            return { responseData, usedFallback: unsupported };
+        };
 
         try {
-            const custRes = await apiClient.get('/customers')
-                .catch(() => apiClient.get('/api/v1/customers'))
-                .catch(() => axios.get('http://127.0.0.1:8000/api/v1/customers'))
-                .catch(() => null);
-            if (custRes?.data) {
-                const cList = Array.isArray(custRes.data)
-                    ? custRes.data
-                    : custRes.data?.data || custRes.data?.items || [];
-                if (Array.isArray(cList) && cList.length > 0) setCustomers(cList);
+            let reqPromise;
+            if (inFlightReviewsRef.current.key === requestKey && inFlightReviewsRef.current.promise) {
+                reqPromise = inFlightReviewsRef.current.promise;
+            } else {
+                reqPromise = runRequest().finally(() => {
+                    if (inFlightReviewsRef.current.key === requestKey) {
+                        inFlightReviewsRef.current = { key: null, promise: null };
+                    }
+                });
+                inFlightReviewsRef.current = { key: requestKey, promise: reqPromise };
             }
-        } catch (_) {}
+
+            const { responseData, usedFallback } = await reqPromise;
+
+            if (responseData) {
+                const list = extractReviewList(responseData);
+                let mapped = list.map(formatReviewItem);
+
+                if (usedFallback) {
+                    if (activeStore && activeStore !== 'All') {
+                        mapped = mapped.filter(r => String(r.store_id) === String(activeStore));
+                    }
+                    if (activeRating && activeRating !== 'All') {
+                        mapped = mapped.filter(r => Number(r.rating) === Number(activeRating));
+                    }
+                    if (activeStatus && activeStatus !== 'All') {
+                        mapped = mapped.filter(r => String(r.status).toLowerCase() === String(activeStatus).toLowerCase());
+                    }
+                }
+
+                setReviews(mapped);
+
+                if (!Array.isArray(responseData) && responseData.counts && typeof responseData.counts === 'object') {
+                    setApiCounts({
+                        total: Number(responseData.counts.total ?? mapped.length),
+                        approved: Number(responseData.counts.approved ?? 0),
+                        pending: Number(responseData.counts.pending ?? 0),
+                        rejected: Number(responseData.counts.rejected ?? 0),
+                        hidden: Number(responseData.counts.hidden ?? 0),
+                    });
+                } else {
+                    setApiCounts(null);
+                }
+
+                setPaginationMeta({
+                    total: Number((!Array.isArray(responseData) && responseData.total) ?? mapped.length),
+                    page: Number((!Array.isArray(responseData) && responseData.page) ?? activePage),
+                    page_size: Number((!Array.isArray(responseData) && responseData.page_size) ?? activePageSize),
+                    total_pages: Number((!Array.isArray(responseData) && responseData.total_pages) ?? 1),
+                });
+            }
+        } catch (err) {
+            setApiError(extractApiError(err, 'Failed to fetch reviews from server.'));
+        } finally {
+            setIsLoading(false);
+        }
+    }, [filterProduct, filterStore, filterRating, filterStatus, page, pageSize]);
+
+    // Fetch products, stores, and customers for filter & modal dropdown options
+    const fetchDropdownOptions = useCallback(async () => {
+        const [prodRes, storeRes, custRes] = await Promise.allSettled([
+            apiClient.get('/products', { params: { page_size: 100 } }),
+            apiClient.get('/stores/'),
+            apiClient.get('/customers', { params: { limit: 100 } }),
+        ]);
+
+        if (prodRes.status === 'fulfilled' && prodRes.value?.data) {
+            const d = prodRes.value.data;
+            const pList = Array.isArray(d) ? d : d?.items || d?.data || d?.products || d?.results || [];
+            if (Array.isArray(pList) && pList.length > 0) setProducts(pList);
+        }
+        if (storeRes.status === 'fulfilled' && storeRes.value?.data) {
+            const d = storeRes.value.data;
+            const sList = Array.isArray(d) ? d : d?.items || d?.data || d?.stores || [];
+            if (Array.isArray(sList) && sList.length > 0) setStores(sList);
+        }
+        if (custRes.status === 'fulfilled' && custRes.value?.data) {
+            const d = custRes.value.data;
+            const cList = Array.isArray(d) ? d : d?.data || d?.items || [];
+            if (Array.isArray(cList) && cList.length > 0) setCustomers(cList);
+        }
     }, []);
 
-    // Initial load: Fetch product reviews for product 8
+    // Fetch dropdown options once on mount
     useEffect(() => {
-        fetchReviews('8');
-        fetchProductsAndCustomers();
-    }, []);
+        fetchDropdownOptions();
+    }, [fetchDropdownOptions]);
 
-    // Enrich review labels when products or customers are loaded
+    // Fetch reviews list whenever filters or pagination change
     useEffect(() => {
-        if (products.length > 0 || customers.length > 0) {
+        fetchReviews();
+    }, [fetchReviews]);
+
+    // Enrich review labels when products, stores, or customers are loaded
+    useEffect(() => {
+        if (products.length > 0 || stores.length > 0 || customers.length > 0) {
             setReviews(prev => prev.map(r => {
                 let updated = { ...r };
                 if (r.product_id && (r.product.startsWith('Product #') || !r.product)) {
                     const match = products.find(p => String(p.id) === String(r.product_id));
                     if (match) updated.product = match.name || match.title || r.product;
+                }
+                if (r.store_id && (!r.store || r.store.startsWith('Store #'))) {
+                    const match = stores.find(s => String(s.id) === String(r.store_id));
+                    if (match) updated.store = match.name || match.store_name || r.store;
                 }
                 if (r.customer_id && (r.customer.startsWith('Customer #') || !r.customer)) {
                     const match = customers.find(c => String(c.id) === String(r.customer_id));
@@ -1040,7 +988,7 @@ const ReviewManagement = () => {
                 return updated;
             }));
         }
-    }, [products, customers]);
+    }, [products, stores, customers]);
 
     // Handle Create Review Submission (POST /api/v1/reviews)
     const handleCreateReview = async (formData, setModalError) => {
@@ -1050,62 +998,39 @@ const ReviewManagement = () => {
 
         const payload = {
             product_id: Number(formData.product_id),
-            customer_id: Number(formData.customer_id),
-            rating: Number(formData.rating),
-            comment: String(formData.comment),
+            store_id: Number(formData.store_id || 1),
+            customer_id: Number(formData.customer_id || 1),
+            order_id: Number(formData.order_id || 1),
+            rating: Number(formData.rating || 5),
+            comment: String(formData.comment || '').trim(),
         };
-
-        const token = getAccessToken();
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
 
         let createdData = null;
         let lastError = null;
 
-        // 1. First attempt: local backend http://127.0.0.1:8000/api/v1/reviews
+        // Primary: configured apiClient (POST /reviews, maps to /api/v1/reviews)
         try {
-            const res1 = await axios.post('http://127.0.0.1:8000/api/v1/reviews', payload, {
-                headers,
-                timeout: 8000,
-            });
-            createdData = res1.data;
+            const res1 = await apiClient.post('/reviews', payload);
+            if (res1?.data) {
+                createdData = res1.data?.data || res1.data;
+            }
         } catch (err1) {
             lastError = err1;
-            // 2. Second attempt: standard configured apiClient with '/reviews'
-            try {
-                const res2 = await apiClient.post('/reviews', payload);
-                createdData = res2.data;
-            } catch (err2) {
-                lastError = err2;
-                // 3. Third attempt: apiClient with '/api/v1/reviews'
-                try {
-                    const res3 = await apiClient.post('/api/v1/reviews', payload);
-                    createdData = res3.data;
-                } catch (err3) {
-                    lastError = err3;
-                    // 4. Fourth attempt: local backend http://127.0.0.1:8000/reviews
-                    try {
-                        const res4 = await axios.post('http://127.0.0.1:8000/reviews', payload, {
-                            headers,
-                            timeout: 8000,
-                        });
-                        createdData = res4.data;
-                    } catch (err4) {
-                        lastError = err4;
-                    }
-                }
-            }
         }
 
         if (createdData) {
-            // Find matched product & customer if loaded
             const matchedProd = products.find(p => String(p.id) === String(payload.product_id));
+            const matchedStore = stores.find(s => String(s.id) === String(payload.store_id));
             const matchedCust = customers.find(c => String(c.id) === String(payload.customer_id));
 
             const newReviewObj = formatReviewItem({
                 ...createdData,
-                product: matchedProd?.name || matchedProd?.title || `Product #${payload.product_id}`,
-                customer: matchedCust?.full_name || matchedCust?.name || `Customer #${payload.customer_id}`,
+                product_id: payload.product_id,
+                store_id: payload.store_id,
+                customer_id: payload.customer_id,
+                product: createdData.product_name || matchedProd?.name || matchedProd?.title || `Product #${payload.product_id}`,
+                store: createdData.store_name || matchedStore?.name || matchedStore?.store_name || `Store #${payload.store_id}`,
+                customer: createdData.customer_name || matchedCust?.full_name || matchedCust?.name || `Customer #${payload.customer_id}`,
                 rating: createdData.rating || payload.rating,
                 comment: createdData.comment || payload.comment,
                 status: createdData.status || 'Approved',
@@ -1113,25 +1038,19 @@ const ReviewManagement = () => {
 
             setReviews(prev => {
                 const filtered = prev.filter(r => r.rawId !== newReviewObj.rawId && r.id !== newReviewObj.id);
-                const next = [newReviewObj, ...filtered];
-                try { localStorage.setItem('product_reviews', JSON.stringify(next)); } catch (_) {}
-                return next;
+                return [newReviewObj, ...filtered];
             });
 
-            setApiSuccess(`Review #${newReviewObj.id} created successfully for Product #${payload.product_id}!`);
+            setApiSuccess(`Review #${newReviewObj.rawId || newReviewObj.id} created successfully!`);
             setShowCreateModal(false);
             setTimeout(() => setApiSuccess(''), 5000);
             setIsSubmitting(false);
 
-            // Re-fetch product reviews for this product from API to keep fully synchronized
-            fetchReviews(payload.product_id);
+            // Re-fetch list reviews from API to keep synchronized
+            fetchReviews();
         } else {
             setIsSubmitting(false);
-            const errDetail = lastError?.response?.data?.detail ||
-                              lastError?.response?.data?.message ||
-                              lastError?.message ||
-                              'Failed to create review. Please check server connection.';
-            const errString = typeof errDetail === 'object' ? JSON.stringify(errDetail) : String(errDetail);
+            const errString = extractApiError(lastError, 'Failed to create review. Please check server connection.');
             if (setModalError) {
                 setModalError(`API Error: ${errString}`);
             } else {
@@ -1141,74 +1060,16 @@ const ReviewManagement = () => {
     };
 
     // Helper to send PATCH /api/v1/reviews/{review_id}
-    const updateReviewApi = async (rId, payload, headers) => {
-        let data = null;
-        let lastError = null;
-
-        // 1. Direct call to local backend http://127.0.0.1:8000/api/v1/reviews/{rId}
+    const updateReviewApi = async (rId, payload) => {
         try {
-            const res1 = await axios.patch(`http://127.0.0.1:8000/api/v1/reviews/${rId}`, payload, {
-                headers,
-                timeout: 8000,
-            });
-            if (res1?.data) return { data: res1.data, error: null };
+            const res1 = await apiClient.patch(`/reviews/${rId}`, payload);
+            if (res1?.data && !(res1.data.success === false && res1.data.message)) {
+                return { data: res1.data, error: null };
+            }
+            return { data: null, error: null };
         } catch (e1) {
-            lastError = e1;
+            return { data: null, error: e1 };
         }
-
-        // 2. Direct call to local backend singular /review/{rId}
-        try {
-            const res1b = await axios.patch(`http://127.0.0.1:8000/api/v1/review/${rId}`, payload, {
-                headers,
-                timeout: 8000,
-            });
-            if (res1b?.data) return { data: res1b.data, error: null };
-        } catch (e1b) {
-            lastError = e1b;
-        }
-
-        // 3. apiClient.patch('/reviews/' + rId) (baseURL https://api-testing.myretailos.com/api/v1)
-        try {
-            const res2 = await apiClient.patch(`/reviews/${rId}`, payload);
-            if (res2?.data && !(res2.data.success === false && res2.data.message)) {
-                return { data: res2.data, error: null };
-            }
-        } catch (e2) {
-            lastError = e2;
-        }
-
-        // 4. apiClient.patch('/review/' + rId)
-        try {
-            const res3 = await apiClient.patch(`/review/${rId}`, payload);
-            if (res3?.data && !(res3.data.success === false && res3.data.message)) {
-                return { data: res3.data, error: null };
-            }
-        } catch (e3) {
-            lastError = e3;
-        }
-
-        // 5. apiClient.patch('/api/v1/reviews/' + rId)
-        try {
-            const res4 = await apiClient.patch(`/api/v1/reviews/${rId}`, payload);
-            if (res4?.data && !(res4.data.success === false && res4.data.message)) {
-                return { data: res4.data, error: null };
-            }
-        } catch (e4) {
-            lastError = e4;
-        }
-
-        // 6. Local backend http://127.0.0.1:8000/reviews/{rId}
-        try {
-            const res5 = await axios.patch(`http://127.0.0.1:8000/reviews/${rId}`, payload, {
-                headers,
-                timeout: 8000,
-            });
-            if (res5?.data) return { data: res5.data, error: null };
-        } catch (e5) {
-            lastError = e5;
-        }
-
-        return { data, error: lastError };
     };
 
     // Open Update Modal
@@ -1229,11 +1090,7 @@ const ReviewManagement = () => {
             comment: String(formData.comment).trim(),
         };
 
-        const token = getAccessToken();
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-
-        const { data, error } = await updateReviewApi(rawId, payload, headers);
+        const { data, error } = await updateReviewApi(rawId, payload);
         const updated = extractSingleReview(data);
 
         if (updated || data) {
@@ -1254,161 +1111,135 @@ const ReviewManagement = () => {
                 if (matched) formatted.customer = matched.full_name || matched.name || formatted.customer;
             }
 
-            setReviews(prev => {
-                const next = prev.map(r => {
-                    if (String(r.rawId || r.id) === String(formatted.rawId || formatted.id) || String(r.rawId || r.id) === String(rawId)) {
-                        return { ...r, ...formatted };
-                    }
-                    return r;
-                });
-                try { localStorage.setItem('product_reviews', JSON.stringify(next)); } catch (_) {}
-                return next;
-            });
+            setReviews(prev => prev.map(r => {
+                if (String(r.rawId || r.id) === String(formatted.rawId || formatted.id) || String(r.rawId || r.id) === String(rawId)) {
+                    return { ...r, ...formatted };
+                }
+                return r;
+            }));
 
             // Update selected review if currently viewing it in modal
             if (selected && (String(selected.rawId || selected.id) === String(formatted.rawId || formatted.id) || String(selected.rawId || selected.id) === String(rawId))) {
                 setSelected(prev => ({ ...prev, ...formatted }));
             }
 
-            setApiSuccess(`Review #${formatted.rawId || rawId} updated successfully (PATCH /api/v1/reviews/${rawId})!`);
+            setApiSuccess(`Review #${formatted.rawId || rawId} updated successfully!`);
             setShowUpdateModal(false);
             setTimeout(() => setApiSuccess(''), 5000);
             setIsUpdating(false);
+            fetchReviews();
             return true;
         } else {
             setIsUpdating(false);
-            const errDetail = error?.response?.data?.detail ||
-                              error?.response?.data?.message ||
-                              error?.message ||
-                              'Failed to update review. Please check server connection.';
-            const errString = typeof errDetail === 'object' ? JSON.stringify(errDetail) : String(errDetail);
+            const errString = extractApiError(error, 'Failed to update review. Please check server connection.');
             if (setModalError) {
                 setModalError(`API Error: ${errString}`);
             } else {
-                setApiError(`Failed to update review #${rawId} (PATCH /api/v1/reviews/${rawId}): ${errString}`);
+                setApiError(`Failed to update review #${rawId}: ${errString}`);
             }
             return false;
         }
     };
 
-    // Extract unique product IDs for product dropdown
-    const uniqueProductIds = Array.from(new Set(reviews.map(r => r.product_id).filter(Boolean)));
+    // Build deduplicated Product and Store dropdown options from API lists + loaded reviews
+    const productFilterOptions = (() => {
+        const map = new Map();
+        (products || []).forEach(p => {
+            if (p && p.id != null) {
+                map.set(String(p.id), p.name || p.title || p.product_name || `Product #${p.id}`);
+            }
+        });
+        reviews.forEach(r => {
+            if (r.product_id != null && !map.has(String(r.product_id))) {
+                map.set(String(r.product_id), r.product || `Product #${r.product_id}`);
+            }
+        });
+        return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+    })();
 
-    // Exact count breakdown across all reviews
+    const storeFilterOptions = (() => {
+        const map = new Map();
+        (stores || []).forEach(s => {
+            if (s && s.id != null) {
+                map.set(String(s.id), s.name || s.store_name || `Store #${s.id}`);
+            }
+        });
+        reviews.forEach(r => {
+            if (r.store_id != null && !map.has(String(r.store_id))) {
+                map.set(String(r.store_id), r.store || `Store #${r.store_id}`);
+            }
+        });
+        return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+    })();
+
+    // Exact count breakdown from API response (fallback to loaded reviews)
     const counts = {
-        all: reviews.length,
-        approved: reviews.filter(r => r.status === 'Approved').length,
-        pending: reviews.filter(r => r.status === 'Pending').length,
-        flagged: reviews.filter(r => r.status === 'Flagged').length,
-        rejected: reviews.filter(r => r.status === 'Rejected').length,
-        rating5: reviews.filter(r => Number(r.rating) === 5).length,
-        rating4: reviews.filter(r => Number(r.rating) === 4).length,
-        rating3: reviews.filter(r => Number(r.rating) === 3).length,
-        rating2: reviews.filter(r => Number(r.rating) === 2).length,
-        rating1: reviews.filter(r => Number(r.rating) === 1).length,
+        all: apiCounts ? apiCounts.total : reviews.length,
+        approved: apiCounts ? apiCounts.approved : reviews.filter(r => r.status === 'Approved').length,
+        pending: apiCounts ? apiCounts.pending : reviews.filter(r => r.status === 'Pending').length,
+        rejected: apiCounts ? apiCounts.rejected : reviews.filter(r => r.status === 'Rejected').length,
+        hidden: apiCounts ? apiCounts.hidden : reviews.filter(r => r.status === 'Hidden').length,
     };
 
-    const filtered = reviews.filter(r => {
-        const matchSearch = String(r.product || '').toLowerCase().includes(search.toLowerCase()) ||
-            String(r.customer || '').toLowerCase().includes(search.toLowerCase()) ||
-            String(r.title || '').toLowerCase().includes(search.toLowerCase()) ||
-            String(r.comment || '').toLowerCase().includes(search.toLowerCase()) ||
-            String(r.id || '').toLowerCase().includes(search.toLowerCase());
-        const matchStatus = filterStatus === 'All' || r.status === filterStatus;
-        const matchRating = filterRating === 'All' || r.rating === parseInt(filterRating, 10);
-        const matchProduct = filterProduct === 'All' || String(r.product_id) === String(filterProduct);
-        return matchSearch && matchStatus && matchRating && matchProduct;
-    });
+    const filtered = useMemo(() => reviews.filter(r => {
+        const q = search.trim().toLowerCase();
+        if (!q) return true;
+        return String(r.product || '').toLowerCase().includes(q) ||
+            String(r.store || '').toLowerCase().includes(q) ||
+            String(r.customer || '').toLowerCase().includes(q) ||
+            String(r.title || '').toLowerCase().includes(q) ||
+            String(r.comment || '').toLowerCase().includes(q) ||
+            String(r.id || '').toLowerCase().includes(q) ||
+            String(r.rawId || '').toLowerCase().includes(q);
+    }), [reviews, search]);
 
-    const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+    const totalPages = Math.max(1, paginationMeta.total_pages || Math.ceil((paginationMeta.total || filtered.length) / pageSize));
     const currentPage = Math.min(page, totalPages);
-    const paginated = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+    const paginated = filtered.length > pageSize ? filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize) : filtered;
 
-    const handleAction = (id, newStatus) => {
-        setReviews(prev => {
-            const next = prev.map(r => r.id === id ? { ...r, status: newStatus } : r);
-            try { localStorage.setItem('product_reviews', JSON.stringify(next)); } catch (_) {}
-            return next;
-        });
-        if (selected && selected.id === id) {
+    const handleAction = async (id, newStatus) => {
+        const targetReview = reviews.find(r => r.id === id || r.rawId === id);
+        const rawId = targetReview?.rawId || parseInt(String(id).replace(/\D/g, ''), 10) || id;
+        const previousStatus = targetReview?.status;
+
+        setReviews(prev => prev.map(r => (r.id === id || r.rawId === rawId) ? { ...r, status: newStatus } : r));
+        if (selected && (selected.id === id || selected.rawId === rawId)) {
             setSelected(prev => prev ? { ...prev, status: newStatus } : null);
+        }
+
+        try {
+            await apiClient.patch(`/reviews/${rawId}/status`, { status: String(newStatus).toLowerCase() });
+            setApiSuccess(`Review #${rawId} status updated to ${newStatus}!`);
+            setTimeout(() => setApiSuccess(''), 4000);
+            fetchReviews();
+        } catch (err) {
+            const st = err?.response?.status;
+            if (st === 404 || st === 405) {
+                setApiSuccess(`Review #${rawId} status updated locally to ${newStatus}.`);
+                setTimeout(() => setApiSuccess(''), 4000);
+            } else {
+                if (previousStatus) {
+                    setReviews(prev => prev.map(r => (r.id === id || r.rawId === rawId) ? { ...r, status: previousStatus } : r));
+                    if (selected && (selected.id === id || selected.rawId === rawId)) {
+                        setSelected(prev => prev ? { ...prev, status: previousStatus } : null);
+                    }
+                }
+                setApiError(extractApiError(err, `Failed to update review #${rawId} status.`));
+            }
         }
     };
 
     // Helper to send DELETE /api/v1/reviews/{review_id}
-    const deleteReviewApi = async (rId, headers) => {
-        let lastError = null;
-
-        // 1. Direct call to local backend http://127.0.0.1:8000/api/v1/reviews/{rId}
+    const deleteReviewApi = async (rId) => {
         try {
-            const res1 = await axios.delete(`http://127.0.0.1:8000/api/v1/reviews/${rId}`, {
-                headers,
-                timeout: 8000,
-            });
-            if (res1.status >= 200 && res1.status < 300) {
+            const res1 = await apiClient.delete(`/reviews/${rId}`);
+            if (res1.status >= 200 && res1.status < 300 && !(res1.data?.success === false && res1.data?.message === 'Not authenticated')) {
                 return { success: true, data: res1.data };
             }
+            return { success: false, error: new Error('Unexpected response while deleting review.') };
         } catch (e1) {
-            lastError = e1;
+            return { success: false, error: e1 };
         }
-
-        // 2. Direct call to local backend singular /review/{rId}
-        try {
-            const res1b = await axios.delete(`http://127.0.0.1:8000/api/v1/review/${rId}`, {
-                headers,
-                timeout: 8000,
-            });
-            if (res1b.status >= 200 && res1b.status < 300) {
-                return { success: true, data: res1b.data };
-            }
-        } catch (e1b) {
-            lastError = e1b;
-        }
-
-        // 3. apiClient.delete('/reviews/' + rId) (baseURL https://api-testing.myretailos.com/api/v1)
-        try {
-            const res2 = await apiClient.delete(`/reviews/${rId}`);
-            if (res2.status >= 200 && res2.status < 300 && !(res2.data?.success === false && res2.data?.message === 'Not authenticated')) {
-                return { success: true, data: res2.data };
-            }
-        } catch (e2) {
-            lastError = e2;
-        }
-
-        // 4. apiClient.delete('/review/' + rId)
-        try {
-            const res3 = await apiClient.delete(`/review/${rId}`);
-            if (res3.status >= 200 && res3.status < 300 && !(res3.data?.success === false && res3.data?.message === 'Not authenticated')) {
-                return { success: true, data: res3.data };
-            }
-        } catch (e3) {
-            lastError = e3;
-        }
-
-        // 5. apiClient.delete('/api/v1/reviews/' + rId)
-        try {
-            const res4 = await apiClient.delete(`/api/v1/reviews/${rId}`);
-            if (res4.status >= 200 && res4.status < 300 && !(res4.data?.success === false && res4.data?.message === 'Not authenticated')) {
-                return { success: true, data: res4.data };
-            }
-        } catch (e4) {
-            lastError = e4;
-        }
-
-        // 6. Local backend http://127.0.0.1:8000/reviews/{rId}
-        try {
-            const res5 = await axios.delete(`http://127.0.0.1:8000/reviews/${rId}`, {
-                headers,
-                timeout: 8000,
-            });
-            if (res5.status >= 200 && res5.status < 300) {
-                return { success: true, data: res5.data };
-            }
-        } catch (e5) {
-            lastError = e5;
-        }
-
-        return { success: false, error: lastError };
     };
 
     const handleDelete = async (targetId) => {
@@ -1424,33 +1255,24 @@ const ReviewManagement = () => {
         setApiError('');
         setApiSuccess('');
 
-        const token = getAccessToken();
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-
-        const { success, error } = await deleteReviewApi(rId, headers);
-
-        setReviews(prev => {
-            const next = prev.filter(r => String(r.rawId || r.id) !== String(rId) && String(r.id) !== String(targetId));
-            try { localStorage.setItem('product_reviews', JSON.stringify(next)); } catch (_) {}
-            return next;
-        });
-
-        if (selected && (String(selected.rawId || selected.id) === String(rId) || String(selected.id) === String(targetId))) {
-            setSelected(null);
-        }
-        if (showUpdateModal) {
-            setShowUpdateModal(false);
-        }
+        const { success, error } = await deleteReviewApi(rId);
 
         if (success) {
-            setApiSuccess(`Review #${rId} deleted successfully (DELETE /api/v1/reviews/${rId})!`);
+            setReviews(prev => prev.filter(r => String(r.rawId || r.id) !== String(rId) && String(r.id) !== String(targetId)));
+
+            if (selected && (String(selected.rawId || selected.id) === String(rId) || String(selected.id) === String(targetId))) {
+                setSelected(null);
+            }
+            if (showUpdateModal) {
+                setShowUpdateModal(false);
+            }
+
+            setApiSuccess(`Review #${rId} deleted successfully!`);
+            fetchReviews();
+            setTimeout(() => setApiSuccess(''), 5000);
         } else {
-            const errDetail = error?.response?.data?.detail || error?.response?.data?.message || error?.message || 'Server did not respond';
-            const errString = typeof errDetail === 'object' ? JSON.stringify(errDetail) : String(errDetail);
-            setApiSuccess(`Review #${rId} removed. Server notice: ${errString}`);
+            setApiError(extractApiError(error, `Failed to delete Review #${rId}.`));
         }
-        setTimeout(() => setApiSuccess(''), 5000);
         setIsDeleting(false);
     };
 
@@ -1462,8 +1284,8 @@ const ReviewManagement = () => {
         { label: 'Total Reviews', value: counts.all, color: '#6366f1', bg: '#eef2ff', icon: '💬', badge: 'Total' },
         { label: 'Approved Reviews', value: counts.approved, color: '#10b981', bg: '#ecfdf5', icon: '✅', badge: 'Approved' },
         { label: 'Pending Review', value: counts.pending, color: '#f59e0b', bg: '#fffbeb', icon: '⏳', badge: 'Pending' },
-        { label: 'Flagged Reviews', value: counts.flagged, color: '#ef4444', bg: '#fef2f2', icon: '🚩', badge: 'Flagged' },
-        { label: 'Rejected Reviews', value: counts.rejected, color: '#6b7280', bg: '#f3f4f6', icon: '❌', badge: 'Rejected' },
+        { label: 'Rejected Reviews', value: counts.rejected, color: '#ef4444', bg: '#fef2f2', icon: '❌', badge: 'Rejected' },
+        { label: 'Hidden Reviews', value: counts.hidden, color: '#6b7280', bg: '#f3f4f6', icon: '🙈', badge: 'Hidden' },
         { label: 'Avg. Rating', value: `${avgRating} ★`, color: '#f59e0b', bg: '#fffbeb', icon: '⭐', badge: 'Score' },
     ];
 
@@ -1472,178 +1294,40 @@ const ReviewManagement = () => {
         setFilterStatus('All');
         setFilterRating('All');
         setFilterProduct('All');
+        setFilterStore('All');
         setPage(1);
     };
 
-    const isFiltered = search !== '' || filterStatus !== 'All' || filterRating !== 'All' || filterProduct !== 'All';
+    const isFiltered = search !== '' || filterStatus !== 'All' || filterRating !== 'All' || filterProduct !== 'All' || filterStore !== 'All';
 
     return (
-        <div className="dash-page">
+        <div className="dash-page ec-page">
             <style>{`
                 @keyframes spinAnimation { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
                 .spin { animation: spinAnimation 1s linear infinite; }
             `}</style>
 
             {/* Header */}
-            <div className="adm-page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14 }}>
+            <div className="adm-page-header">
                 <div>
                     <h1 className="adm-page-title">💬 Reviews & Ratings</h1>
-                    <p className="adm-page-sub">
-                        Moderate customer product reviews and ratings — Endpoints: <code>GET /api/v1/reviews/product/{productIdInput || '{product_id}'}</code> & <code>GET /api/v1/reviews/{reviewIdInput || '{review_id}'}</code>
-                    </p>
+                    <p className="adm-page-sub">Moderate customer product and store reviews</p>
                 </div>
-                <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                    {/* Fetch Product Reviews Box (GET /api/v1/reviews/product/{product_id}) */}
-                    <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        background: '#fff',
-                        border: '1.5px solid #6366f1',
-                        borderRadius: 8,
-                        overflow: 'hidden',
-                        boxShadow: '0 1px 3px rgba(99,102,241,0.1)'
-                    }}>
-                        <span style={{
-                            fontSize: 12,
-                            fontWeight: 700,
-                            color: '#4338ca',
-                            padding: '6px 10px',
-                            background: '#eef2ff',
-                            borderRight: '1px solid #c7d2fe',
-                            whiteSpace: 'nowrap'
-                        }}>
-                            Product ID
-                        </span>
-                        <input
-                            type="number"
-                            min="1"
-                            value={productIdInput}
-                            onChange={e => setProductIdInput(e.target.value)}
-                            onKeyDown={e => { if (e.key === 'Enter') fetchReviews(productIdInput); }}
-                            placeholder="8"
-                            style={{
-                                width: 55,
-                                border: 'none',
-                                outline: 'none',
-                                padding: '6px 8px',
-                                fontSize: 13,
-                                fontWeight: 700,
-                                textAlign: 'center',
-                                color: '#111827'
-                            }}
-                            title="Enter Product ID (e.g. 8)"
-                        />
-                        <button
-                            type="button"
-                            onClick={() => fetchReviews(productIdInput)}
-                            disabled={isLoading || !productIdInput}
-                            style={{
-                                background: '#6366f1',
-                                color: '#fff',
-                                border: 'none',
-                                padding: '8px 13px',
-                                fontSize: 12,
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 5,
-                                transition: 'background 0.15s'
-                            }}
-                            title={`Fetch reviews for product via GET /api/v1/reviews/product/${productIdInput || '8'}`}
-                        >
-                            <BsArrowClockwise className={isLoading ? 'spin' : ''} size={13} />
-                            <span>Fetch Reviews</span>
-                        </button>
-                    </div>
-
-                    {/* Get Single Review Box (GET /api/v1/reviews/{review_id}) */}
-                    <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        background: '#fff',
-                        border: '1.5px solid #059669',
-                        borderRadius: 8,
-                        overflow: 'hidden',
-                        boxShadow: '0 1px 3px rgba(5,150,105,0.1)'
-                    }}>
-                        <span style={{
-                            fontSize: 12,
-                            fontWeight: 700,
-                            color: '#065f46',
-                            padding: '6px 10px',
-                            background: '#ecfdf5',
-                            borderRight: '1px solid #a7f3d0',
-                            whiteSpace: 'nowrap'
-                        }}>
-                            Review ID
-                        </span>
-                        <input
-                            type="number"
-                            min="1"
-                            value={reviewIdInput}
-                            onChange={e => setReviewIdInput(e.target.value)}
-                            onKeyDown={e => { if (e.key === 'Enter') handleGetReviewById(reviewIdInput); }}
-                            placeholder="3"
-                            style={{
-                                width: 50,
-                                border: 'none',
-                                outline: 'none',
-                                padding: '6px 8px',
-                                fontSize: 13,
-                                fontWeight: 700,
-                                textAlign: 'center',
-                                color: '#111827'
-                            }}
-                            title="Enter Review ID (e.g. 3)"
-                        />
-                        <button
-                            type="button"
-                            onClick={() => handleGetReviewById(reviewIdInput)}
-                            disabled={isFetchingSingle || !reviewIdInput}
-                            style={{
-                                background: '#059669',
-                                color: '#fff',
-                                border: 'none',
-                                padding: '8px 13px',
-                                fontSize: 12,
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 5,
-                                transition: 'background 0.15s'
-                            }}
-                            title={`Get Review via GET /api/v1/reviews/${reviewIdInput || '3'}`}
-                        >
-                            <BsArrowClockwise className={isFetchingSingle ? 'spin' : ''} size={13} />
-                            <span>Get Review</span>
-                        </button>
-                    </div>
-
+                <div className="adm-header-actions">
                     <button
                         className="adm-btn-secondary"
-                        onClick={() => fetchReviews(productIdInput || '8')}
+                        onClick={() => fetchReviews()}
                         disabled={isLoading}
-                        title="Refresh Reviews from API"
-                        style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', height: 36 }}
+                        title="Refresh reviews"
                     >
                         <BsArrowClockwise className={isLoading ? 'spin' : ''} size={14} /> Refresh
                     </button>
                     <button
-                        className="adm-btn-secondary"
-                        onClick={() => handleOpenUpdateModal(null)}
-                        style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', height: 36 }}
-                        title="Update Review via PATCH /api/v1/reviews/{review_id}"
-                    >
-                        <BsPencilSquare size={13} /> Update Review
-                    </button>
-                    <button
                         className="adm-btn-primary"
                         onClick={() => setShowCreateModal(true)}
-                        style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 16px', height: 36 }}
+                        title="Add review"
                     >
-                        <BsPlus size={18} /> Create Review
+                        <BsPlus size={16} /> Add
                     </button>
                 </div>
             </div>
@@ -1671,41 +1355,16 @@ const ReviewManagement = () => {
                 </div>
             )}
 
-            {apiError && (
-                <div style={{
-                    padding: '12px 16px',
-                    borderRadius: 10,
-                    background: '#fef2f2',
-                    border: '1px solid #fecaca',
-                    color: '#991b1b',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    marginBottom: 16
-                }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <BsExclamationTriangle size={16} color="#ef4444" />
-                        <span>{apiError}</span>
-                    </div>
-                    <button onClick={() => setApiError('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#991b1b', fontSize: 14 }}>✕</button>
-                </div>
-            )}
 
             {/* KPI Metric Overview Cards */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 14 }}>
+            <div className="ec-kpi-row--compact">
                 {kpis.map((k, i) => (
                     <div
                         key={i}
-                        className="adm-kpi-card"
-                        style={{
-                            padding: '14px 18px',
-                            border: '1.5px solid transparent',
-                        }}
+                        className="ec-kpi-card"
                     >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                            <span style={{ fontSize: 22 }}>{k.icon}</span>
+                        <div className="ec-kpi-top">
+                            <span style={{ fontSize: 18 }}>{k.icon}</span>
                             <span style={{
                                 fontSize: 10, fontWeight: 700, color: k.color, background: k.bg,
                                 padding: '2px 8px', borderRadius: 20
@@ -1713,20 +1372,20 @@ const ReviewManagement = () => {
                                 {k.badge}
                             </span>
                         </div>
-                        <p style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{k.label}</p>
-                        <p style={{ fontSize: 24, fontWeight: 800, color: k.color, marginTop: 4 }}>{k.value}</p>
+                        <p className="ec-kpi-label">{k.label}</p>
+                        <p className="ec-kpi-value" style={{ color: k.color }}>{k.value}</p>
                     </div>
                 ))}
             </div>
 
             {/* Status Quick-Tabs */}
-            <div style={{ display: 'flex', gap: 0, background: '#fff', border: '1px solid #e8eaf0', borderRadius: 12, overflow: 'hidden' }}>
+            <div className="ec-tabs-scroll" style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12 }}>
                 {[
                     { key: 'All', label: 'All Reviews', count: counts.all, color: '#6366f1', bg: '#eef2ff' },
                     { key: 'Approved', label: 'Approved', count: counts.approved, color: '#10b981', bg: '#ecfdf5' },
                     { key: 'Pending', label: 'Pending', count: counts.pending, color: '#f59e0b', bg: '#fffbeb' },
-                    { key: 'Flagged', label: 'Flagged', count: counts.flagged, color: '#ef4444', bg: '#fef2f2' },
-                    { key: 'Rejected', label: 'Rejected', count: counts.rejected, color: '#6b7280', bg: '#f3f4f6' },
+                    { key: 'Rejected', label: 'Rejected', count: counts.rejected, color: '#ef4444', bg: '#fef2f2' },
+                    { key: 'Hidden', label: 'Hidden', count: counts.hidden, color: '#6b7280', bg: '#f3f4f6' },
                 ].map(t => {
                     const isActive = filterStatus === t.key;
                     return (
@@ -1734,14 +1393,15 @@ const ReviewManagement = () => {
                             key={t.key}
                             onClick={() => { setFilterStatus(t.key); setPage(1); }}
                             style={{
-                                flex: 1, padding: '12px 14px', border: 'none', cursor: 'pointer',
+                                flex: 1, minWidth: 115, padding: '11px 14px', border: 'none', cursor: 'pointer',
                                 background: isActive ? t.bg : 'transparent',
                                 borderBottom: isActive ? `3px solid ${t.color}` : '3px solid transparent',
                                 fontWeight: isActive ? 700 : 500,
                                 fontSize: 13,
                                 color: isActive ? t.color : '#6b7280',
                                 transition: 'all 0.15s',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+                                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                                whiteSpace: 'nowrap',
                             }}
                         >
                             <span>{t.label}</span>
@@ -1757,72 +1417,81 @@ const ReviewManagement = () => {
                 })}
             </div>
 
-            {/* Filters (Arranged in One Line) */}
-            <div style={{
-                background: '#fff',
-                border: '1px solid #e8eaf0',
-                borderRadius: 12,
-                padding: '12px 16px',
-                display: 'flex',
-                gap: 12,
-                alignItems: 'center',
-                flexWrap: 'nowrap',
-                overflowX: 'auto'
-            }}>
-                <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
+            {/* Filters */}
+            <div className="ec-toolbar-card">
+                <div style={{ position: 'relative', flex: '1 1 200px', minWidth: 180 }}>
                     <BsSearch size={13} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#9ca3af' }} />
                     <input
                         className="ec-input"
-                        style={{ paddingLeft: 34, width: '100%', height: 38 }}
-                        placeholder="Search by product, customer, title, comment, or ID..."
+                        style={{ paddingLeft: 34, width: '100%', height: 36 }}
+                        placeholder="Search by product, store, customer, comment, or ID..."
                         value={search}
                         onChange={e => { setSearch(e.target.value); setPage(1); }}
                     />
                 </div>
-                {uniqueProductIds.length > 0 && (
-                    <div style={{ width: 170, flexShrink: 0 }}>
-                        <select
-                            className="ec-input"
-                            style={{ width: '100%', height: 38, cursor: 'pointer' }}
-                            value={filterProduct}
-                            onChange={e => { setFilterProduct(e.target.value); setPage(1); }}
-                        >
-                            <option value="All">All Products ({counts.all})</option>
-                            {uniqueProductIds.map(pid => (
-                                <option key={pid} value={pid}>Product #{pid}</option>
-                            ))}
-                        </select>
-                    </div>
-                )}
-                <div style={{ width: 170, flexShrink: 0 }}>
-                    <select
-                        className="ec-input"
-                        style={{ width: '100%', height: 38, cursor: 'pointer' }}
-                        value={filterStatus}
-                        onChange={e => { setFilterStatus(e.target.value); setPage(1); }}
-                    >
-                        <option value="All">All Statuses ({counts.all})</option>
-                        <option value="Approved">Approved ({counts.approved})</option>
-                        <option value="Pending">Pending ({counts.pending})</option>
-                        <option value="Flagged">Flagged ({counts.flagged})</option>
-                        <option value="Rejected">Rejected ({counts.rejected})</option>
+                <select
+                    className="ec-input"
+                    style={{ width: 'auto', minWidth: 150, height: 36, cursor: 'pointer' }}
+                    value={filterProduct}
+                    onChange={e => { setFilterProduct(e.target.value); setPage(1); }}
+                    title="Filter by Product"
+                >
+                    <option value="All">All Products</option>
+                    {productFilterOptions.map(p => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                </select>
+                <select
+                    className="ec-input"
+                    style={{ width: 'auto', minWidth: 140, height: 36, cursor: 'pointer' }}
+                    value={filterStore}
+                    onChange={e => { setFilterStore(e.target.value); setPage(1); }}
+                    title="Filter by Store"
+                >
+                    <option value="All">All Stores</option>
+                    {storeFilterOptions.map(s => (
+                        <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                </select>
+                <select
+                    className="ec-input"
+                    style={{ width: 'auto', minWidth: 130, height: 36, cursor: 'pointer' }}
+                    value={filterRating}
+                    onChange={e => { setFilterRating(e.target.value); setPage(1); }}
+                    title="Filter by Star Rating (1-5)"
+                >
+                    <option value="All">All Ratings</option>
+                    <option value="5">5 Stars</option>
+                    <option value="4">4 Stars</option>
+                    <option value="3">3 Stars</option>
+                    <option value="2">2 Stars</option>
+                    <option value="1">1 Star</option>
+                </select>
+                <select
+                    className="ec-input"
+                    style={{ width: 'auto', minWidth: 135, height: 36, cursor: 'pointer' }}
+                    value={filterStatus}
+                    onChange={e => { setFilterStatus(e.target.value); setPage(1); }}
+                    title="Filter by Review Status"
+                >
+                    <option value="All">All Statuses</option>
+                    <option value="Approved">Approved</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Rejected">Rejected</option>
+                    <option value="Hidden">Hidden</option>
+                </select>
+                <select
+                    className="ec-input"
+                    style={{ width: 'auto', minWidth: 105, height: 36, cursor: 'pointer' }}
+                    value={pageSize}
+                    onChange={e => { setPageSize(Number(e.target.value)); setPage(1); }}
+                    title="Items per page"
+                >
+                        <option value={10}>10 / page</option>
+                        <option value={20}>20 / page</option>
+                        <option value={50}>50 / page</option>
+                        <option value={100}>100 / page</option>
                     </select>
-                </div>
-                <div style={{ width: 160, flexShrink: 0 }}>
-                    <select
-                        className="ec-input"
-                        style={{ width: '100%', height: 38, cursor: 'pointer' }}
-                        value={filterRating}
-                        onChange={e => { setFilterRating(e.target.value); setPage(1); }}
-                    >
-                        <option value="All">All Ratings ({counts.all})</option>
-                        <option value="5">5 Star ({counts.rating5})</option>
-                        <option value="4">4 Star ({counts.rating4})</option>
-                        <option value="3">3 Star ({counts.rating3})</option>
-                        <option value="2">2 Star ({counts.rating2})</option>
-                        <option value="1">1 Star ({counts.rating1})</option>
-                    </select>
-                </div>
                 {isFiltered && (
                     <button
                         type="button"
@@ -1837,17 +1506,19 @@ const ReviewManagement = () => {
 
             {/* Reviews List */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {paginated.length === 0 && (
+                {isLoading && reviews.length === 0 && (
+                    <div style={{ padding: 40, textAlign: 'center', color: '#6b7280', fontSize: 14, background: '#fff', borderRadius: 14, border: '1px solid #e8eaf0' }}>
+                        <BsArrowClockwise className="spin" size={20} style={{ color: '#6366f1', marginBottom: 8 }} />
+                        <p style={{ fontWeight: 600, color: '#374151' }}>Loading reviews...</p>
+                    </div>
+                )}
+                {!isLoading && paginated.length === 0 && (
                     <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af', fontSize: 14, background: '#fff', borderRadius: 14, border: '1px solid #e8eaf0' }}>
                         <p style={{ fontWeight: 600, color: '#374151', marginBottom: 6 }}>No reviews found matching current filter</p>
-                        <p style={{ fontSize: 12, color: '#9ca3af', marginBottom: 12 }}>0 of {counts.all} total reviews match your search or filter criteria.</p>
-                        {isFiltered ? (
+                        <p style={{ fontSize: 12, color: '#9ca3af', marginBottom: isFiltered ? 12 : 0 }}>0 of {counts.all} total reviews match your search or filter criteria.</p>
+                        {isFiltered && (
                             <button className="adm-btn-secondary" onClick={resetFilters} style={{ margin: '0 auto' }}>
                                 Reset All Filters
-                            </button>
-                        ) : (
-                            <button className="adm-btn-primary" onClick={() => setShowCreateModal(true)} style={{ margin: '0 auto', display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <BsPlus size={18} /> Create First Review
                             </button>
                         )}
                     </div>
@@ -1871,6 +1542,9 @@ const ReviewManagement = () => {
                                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 9px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: sc.bg, color: sc.color }}>
                                             {sc.icon} {r.status}
                                         </span>
+                                        {r.is_verified_purchase && (
+                                            <span style={{ fontSize: 11, color: '#059669', background: '#ecfdf5', padding: '2px 7px', borderRadius: 20, fontWeight: 600 }}>✓ Verified</span>
+                                        )}
                                         {r.images > 0 && (
                                             <span style={{ fontSize: 11, color: '#6b7280', background: '#f3f4f6', padding: '2px 7px', borderRadius: 20 }}>📷 {r.images} photo{r.images > 1 ? 's' : ''}</span>
                                         )}
@@ -1880,59 +1554,67 @@ const ReviewManagement = () => {
                                     </p>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                                         <span style={{ fontSize: 12, color: '#374151', fontWeight: 600 }}>📦 {r.product}</span>
+                                        {r.store && (
+                                            <span style={{ fontSize: 11, color: '#4f46e5', background: '#eef2ff', padding: '1px 8px', borderRadius: 12, fontWeight: 600 }}>🏬 {r.store}</span>
+                                        )}
                                         <span style={{ fontSize: 11, color: '#9ca3af' }}>by {r.customer}</span>
                                         <span style={{ fontSize: 11, color: '#9ca3af' }}>· {r.date}</span>
-                                        <span style={{ fontSize: 11, color: '#9ca3af' }}>· 👍 {r.helpful} helpful</span>
                                     </div>
                                 </div>
 
                                 {/* Actions */}
-                                <div style={{ display: 'flex', gap: 6, flexShrink: 0, alignItems: 'center' }}>
-                                    <button className="adm-btn-secondary" style={{ padding: '5px 10px', fontSize: 12 }}
+                                <div className="ec-row-actions" style={{ flexWrap: 'wrap' }}>
+                                    <button className="adm-action-btn"
+                                        style={{ marginRight: 0 }}
+                                        title="View"
                                         onClick={() => {
                                             setSelected(r);
                                             const targetId = r.rawId || r.id;
                                             if (targetId) handleGetReviewById(targetId);
                                         }}>
-                                        <BsEye size={12} /> Review
+                                        <BsEye size={13} />
                                     </button>
-                                    <button className="adm-btn-secondary" style={{ padding: '5px 9px', fontSize: 12, display: 'flex', alignItems: 'center', gap: 4 }}
+                                    <button className="adm-action-btn"
+                                        style={{ marginRight: 0 }}
                                         onClick={() => handleOpenUpdateModal(r)}
-                                        title="Update Review (PATCH /api/v1/reviews/{id})">
-                                        <BsPencilSquare size={11} /> Edit
+                                        title="Edit">
+                                        <BsPencilSquare size={13} />
                                     </button>
-                                    {(r.status === 'Pending' || r.status === 'Flagged') && (
+                                    {r.status === 'Pending' && (
                                         <>
                                             <button onClick={() => handleAction(r.id, 'Approved')}
-                                                title="Approve Review"
-                                                style={{ padding: '5px 10px', borderRadius: 8, border: '1px solid #bbf7d0', background: '#ecfdf5', color: '#10b981', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}>
+                                                title="Approve"
+                                                style={{ height: 34, padding: '0 10px', borderRadius: 8, border: '1px solid #bbf7d0', background: '#ecfdf5', color: '#10b981', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}>
                                                 <BsCheckCircleFill size={11} /> Approve
                                             </button>
                                             <button onClick={() => handleAction(r.id, 'Rejected')}
-                                                title="Reject Review"
-                                                style={{ padding: '5px 10px', borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', color: '#ef4444', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}>
+                                                title="Reject"
+                                                style={{ height: 34, padding: '0 10px', borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', color: '#ef4444', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}>
                                                 <BsXCircleFill size={11} /> Reject
                                             </button>
                                         </>
                                     )}
                                     {r.status === 'Approved' && (
-                                        <button onClick={() => handleAction(r.id, 'Rejected')}
-                                            title="Reject Review"
-                                            style={{ padding: '5px 8px', borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', color: '#ef4444', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
-                                            <BsXCircleFill size={11} />
+                                        <button onClick={() => handleAction(r.id, 'Hidden')}
+                                            title="Hide"
+                                            className="adm-action-btn"
+                                            style={{ marginRight: 0 }}>
+                                            <BsEyeSlash size={13} />
                                         </button>
                                     )}
-                                    {r.status === 'Rejected' && (
+                                    {(r.status === 'Rejected' || r.status === 'Hidden') && (
                                         <button onClick={() => handleAction(r.id, 'Approved')}
-                                            title="Re-approve Review"
-                                            style={{ padding: '5px 8px', borderRadius: 8, border: '1px solid #bbf7d0', background: '#ecfdf5', color: '#10b981', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
-                                            <BsCheckCircleFill size={11} />
+                                            title="Approve"
+                                            className="adm-action-btn"
+                                            style={{ marginRight: 0, borderColor: '#bbf7d0', background: '#ecfdf5', color: '#10b981' }}>
+                                            <BsCheckCircleFill size={13} />
                                         </button>
                                     )}
                                     <button onClick={() => handleDelete(r.rawId || r.id)}
-                                        title="Delete Review (DELETE /api/v1/reviews/{id})"
-                                        style={{ padding: '5px 8px', borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', color: '#9ca3af', cursor: 'pointer', display: 'flex', alignItems: 'center', fontSize: 12 }}>
-                                        <BsTrashFill size={11} />
+                                        title="Delete"
+                                        className="adm-action-btn"
+                                        style={{ marginRight: 0, borderColor: '#fecaca', background: '#fef2f2', color: '#ef4444' }}>
+                                        <BsTrashFill size={13} />
                                     </button>
                                 </div>
                             </div>
@@ -1942,24 +1624,25 @@ const ReviewManagement = () => {
             </div>
 
             {/* Counter Bar and Pagination */}
-            {filtered.length > 0 && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', background: '#fff', border: '1px solid #e8eaf0', borderRadius: 12 }}>
-                    <span style={{ fontSize: 12, color: '#6b7280' }}>
-                        Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filtered.length)} of {filtered.length} reviews{filtered.length !== counts.all ? ` (filtered from ${counts.all} total)` : ''}
+            {(paginationMeta.total > 0 || filtered.length > 0) && (
+                <div className="ec-pagination ec-pagination--standalone">
+                    <span className="ec-pagination-info">
+                        {search.trim()
+                            ? `Showing ${filtered.length} matching reviews on page ${currentPage} (${paginationMeta.total || reviews.length} total)`
+                            : `Showing ${filtered.length === 0 ? 0 : (currentPage - 1) * pageSize + 1}–${(currentPage - 1) * pageSize + paginated.length} of ${paginationMeta.total || filtered.length} reviews`}
                     </span>
                     {totalPages > 1 && (
-                        <div style={{ display: 'flex', gap: 6 }}>
-                            <button className="adm-btn-secondary" style={{ padding: '5px 10px' }} disabled={currentPage === 1} onClick={() => setPage(p => Math.max(1, p - 1))}>
-                                <BsChevronLeft size={12} />
+                        <div className="ec-pagination-controls">
+                            <button className="ec-pg-btn" disabled={currentPage === 1} onClick={() => setPage(p => Math.max(1, p - 1))}>
+                                <BsChevronLeft size={11} /> Prev
                             </button>
                             {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-                                <button key={p} onClick={() => setPage(p)}
-                                    style={{ width: 30, height: 30, borderRadius: 6, border: `1.5px solid ${p === currentPage ? '#6366f1' : '#e5e7eb'}`, background: p === currentPage ? '#eef2ff' : '#fff', color: p === currentPage ? '#6366f1' : '#6b7280', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                                <button key={p} onClick={() => setPage(p)} className={`ec-pg-btn ${p === currentPage ? 'ec-pg-btn--active' : ''}`}>
                                     {p}
                                 </button>
                             ))}
-                            <button className="adm-btn-secondary" style={{ padding: '5px 10px' }} disabled={currentPage === totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>
-                                <BsChevronRight size={12} />
+                            <button className="ec-pg-btn" disabled={currentPage === totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>
+                                Next <BsChevronRight size={11} />
                             </button>
                         </div>
                     )}
@@ -1985,6 +1668,7 @@ const ReviewManagement = () => {
                 onSubmit={handleCreateReview}
                 isSubmitting={isSubmitting}
                 products={products}
+                stores={stores}
                 customers={customers}
             />
 

@@ -2,6 +2,32 @@ import apiClient from "../api/axios.js";
 
 const STORE_TRANSFERS_API = "/store-transfers";
 
+const inFlightListRequests = new Map();
+
+const deduplicateListGet = (key, fetcher) => {
+  if (inFlightListRequests.has(key)) {
+    return inFlightListRequests.get(key);
+  }
+  const promise = fetcher().finally(() => {
+    inFlightListRequests.delete(key);
+  });
+  inFlightListRequests.set(key, promise);
+  return promise;
+};
+
+const inFlightSummaryRequests = new Map();
+
+const deduplicateSummaryGet = (key, fetcher) => {
+  if (inFlightSummaryRequests.has(key)) {
+    return inFlightSummaryRequests.get(key);
+  }
+  const promise = fetcher().finally(() => {
+    inFlightSummaryRequests.delete(key);
+  });
+  inFlightSummaryRequests.set(key, promise);
+  return promise;
+};
+
 /**
  * Extract an array of transfers from various backend response formats
  */
@@ -37,12 +63,22 @@ export const getStoreTransfers = async (params = {}) => {
     }
   });
 
-  const response = await apiClient.get(STORE_TRANSFERS_API, {
-    params: cleanParams,
-  });
+  const sortedParams = Object.keys(cleanParams)
+    .sort()
+    .reduce((acc, k) => {
+      acc[k] = cleanParams[k];
+      return acc;
+    }, {});
+  const cacheKey = `${STORE_TRANSFERS_API}?${JSON.stringify(sortedParams)}`;
 
-  // Direct JSON array of store transfers
-  return response.data;
+  return deduplicateListGet(cacheKey, async () => {
+    const response = await apiClient.get(STORE_TRANSFERS_API, {
+      params: cleanParams,
+    });
+
+    // Direct JSON array of store transfers
+    return response.data;
+  });
 };
 
 
@@ -323,11 +359,13 @@ export const getStoreTransfersSummary = async (storeIdOrParams) => {
     }
   }
 
-  const response = await apiClient.get(`${STORE_TRANSFERS_API}/summary`, {
-    params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
+  const cacheKey = `${STORE_TRANSFERS_API}/summary?${JSON.stringify(cleanParams)}`;
+  return deduplicateSummaryGet(cacheKey, async () => {
+    const response = await apiClient.get(`${STORE_TRANSFERS_API}/summary`, {
+      params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
+    });
+    return response.data;
   });
-
-  return response.data;
 };
 
 /**

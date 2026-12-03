@@ -1,34 +1,52 @@
-import { getAccessToken } from '../utils/tokenStorage.js';
+import apiClient, { extractApiError } from './api.js';
 
-const BASE_URL = 'https://api-testing.myretailos.com/api/v1';
-const getAuthHeaders = () => {
-    const token = getAccessToken();
-    return {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    };
+const inFlightCouponGets = new Map();
+
+const dedupGet = (url, params = undefined) => {
+    const key = `${url}:${JSON.stringify(params || {})}`;
+    if (inFlightCouponGets.has(key)) {
+        return inFlightCouponGets.get(key);
+    }
+    const promise = apiClient
+        .get(url, params ? { params } : undefined)
+        .then((res) => res.data)
+        .catch((err) => {
+            const status = err?.response?.status;
+            const msg = extractApiError(err, status ? `Request failed (${status})` : 'Request failed');
+            const wrapped = new Error(status && !msg.includes(String(status)) ? `${msg} (${status})` : msg);
+            wrapped.response = err?.response;
+            throw wrapped;
+        })
+        .finally(() => {
+            inFlightCouponGets.delete(key);
+        });
+    inFlightCouponGets.set(key, promise);
+    return promise;
 };
 
 const request = async (url, options = {}) => {
-    const response = await fetch(url, {
-        ...options,
-        headers: {
-            ...getAuthHeaders(),
-            ...(options.headers || {}),
-        },
-    });
-
-    if (!response.ok) {
-        let errorMsg = `Request failed (${response.status})`;
-        try {
-            const errorData = await response.json();
-            errorMsg = errorData?.detail?.message || JSON.stringify(errorData?.detail) || errorMsg;
-        } catch (_) { }
-        throw new Error(errorMsg);
+    const method = (options.method || 'GET').toLowerCase();
+    if (method === 'get' && !options.responseType) {
+        return dedupGet(url, options.params);
     }
-
-    return response.json();
+    try {
+        const config = {
+            method,
+            url,
+            ...(options.params ? { params: options.params } : {}),
+            ...(options.body ? { data: typeof options.body === 'string' ? JSON.parse(options.body) : options.body } : {}),
+            ...(options.headers ? { headers: options.headers } : {}),
+            ...(options.responseType ? { responseType: options.responseType } : {}),
+        };
+        const response = await apiClient.request(config);
+        return response.data;
+    } catch (err) {
+        const status = err?.response?.status;
+        const msg = extractApiError(err, status ? `Request failed (${status})` : 'Request failed');
+        const wrapped = new Error(status && !msg.includes(String(status)) ? `${msg} (${status})` : msg);
+        wrapped.response = err?.response;
+        throw wrapped;
+    }
 };
 
 /**
@@ -38,13 +56,12 @@ const request = async (url, options = {}) => {
  * @returns {Promise<Array>} list of coupons
  */
 export const getCoupons = (params = {}) => {
-    const searchParams = new URLSearchParams();
-    if (params.page) searchParams.append('page', String(params.page));
-    if (params.page_size) searchParams.append('page_size', String(params.page_size));
-    if (params.is_active !== undefined && params.is_active !== null) searchParams.append('is_active', String(params.is_active));
-    if (params.search) searchParams.append('search', String(params.search));
-    const qs = searchParams.toString();
-    return request(`${BASE_URL}/coupons${qs ? `?${qs}` : ''}`, { method: 'GET' });
+    const cleanParams = {};
+    if (params.page) cleanParams.page = params.page;
+    if (params.page_size) cleanParams.page_size = params.page_size;
+    if (params.is_active !== undefined && params.is_active !== null) cleanParams.is_active = params.is_active;
+    if (params.search) cleanParams.search = params.search;
+    return dedupGet('/coupons', Object.keys(cleanParams).length ? cleanParams : undefined);
 };
 
 /**
@@ -54,7 +71,7 @@ export const getCoupons = (params = {}) => {
  * @returns {Promise<Object>} the coupon details
  */
 export const getCoupon = (couponId) =>
-    request(`${BASE_URL}/coupons/${encodeURIComponent(couponId)}`, { method: 'GET' });
+    dedupGet(`/coupons/${encodeURIComponent(couponId)}`);
 
 /**
  * Create a new coupon.
@@ -63,9 +80,9 @@ export const getCoupon = (couponId) =>
  * @returns {Promise<Object>} created coupon
  */
 export const createCoupon = (payload) =>
-    request(`${BASE_URL}/coupons`, {
+    request('/coupons', {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: payload,
     });
 
 /**
@@ -76,9 +93,9 @@ export const createCoupon = (payload) =>
  * @returns {Promise<Object>} updated coupon
  */
 export const updateCoupon = (couponId, payload) =>
-    request(`${BASE_URL}/coupons/${encodeURIComponent(couponId)}`, {
+    request(`/coupons/${encodeURIComponent(couponId)}`, {
         method: 'PATCH',
-        body: JSON.stringify(payload),
+        body: payload,
     });
 
 /**
@@ -88,7 +105,7 @@ export const updateCoupon = (couponId, payload) =>
  * @returns {Promise<Object>} deletion confirmation
  */
 export const deleteCoupon = (couponId) =>
-    request(`${BASE_URL}/coupons/${encodeURIComponent(couponId)}`, {
+    request(`/coupons/${encodeURIComponent(couponId)}`, {
         method: 'DELETE',
     });
 
@@ -98,7 +115,7 @@ export const deleteCoupon = (couponId) =>
  * @returns {Promise<Array>} list of active coupons
  */
 export const getActiveCoupons = () =>
-    request(`${BASE_URL}/coupons/active`, { method: 'GET' });
+    dedupGet('/coupons/active');
 
 /**
  * Fetch only expired coupons.
@@ -106,7 +123,7 @@ export const getActiveCoupons = () =>
  * @returns {Promise<Array>} list of expired coupons
  */
 export const getExpiredCoupons = () =>
-    request(`${BASE_URL}/coupons/expired`, { method: 'GET' });
+    dedupGet('/coupons/expired');
 
 /**
  * Fetch coupon statistics summary.
@@ -114,7 +131,7 @@ export const getExpiredCoupons = () =>
  * @returns {Promise<Object>} { total_coupons, active_coupons, expired_coupons, inactive_coupons, total_used }
  */
 export const getCouponStats = () =>
-    request(`${BASE_URL}/coupons/stats`, { method: 'GET' });
+    dedupGet('/coupons/stats');
 
 /**
  * Toggle coupon active status.
@@ -124,9 +141,9 @@ export const getCouponStats = () =>
  * @returns {Promise<Object>} updated coupon
  */
 export const updateCouponStatus = (couponId, is_active) =>
-    request(`${BASE_URL}/coupons/${encodeURIComponent(couponId)}/status`, {
+    request(`/coupons/${encodeURIComponent(couponId)}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({ is_active: Boolean(is_active) }),
+        body: { is_active: Boolean(is_active) },
     });
 
 /**
@@ -156,15 +173,15 @@ export const deactivateCoupon = (couponId) => updateCouponStatus(couponId, false
  * @returns {Promise<Object>} { order_amount, applicable_coupons, locked_coupons }
  */
 export const getApplicableCoupons = (params = {}) => {
-    const searchParams = new URLSearchParams();
+    const cleanParams = {};
     if (params?.order_amount !== undefined && params?.order_amount !== null) {
-        searchParams.append('order_amount', String(params.order_amount));
+        cleanParams.order_amount = params.order_amount;
     }
-    if (params?.customer_id) searchParams.append('customer_id', String(params.customer_id));
-    if (params?.customer_phone) searchParams.append('customer_phone', String(params.customer_phone));
-    if (params?.store_id) searchParams.append('store_id', String(params.store_id));
+    if (params?.customer_id) cleanParams.customer_id = params.customer_id;
+    if (params?.customer_phone) cleanParams.customer_phone = params.customer_phone;
+    if (params?.store_id) cleanParams.store_id = params.store_id;
 
-    return request(`${BASE_URL}/coupons/applicable?${searchParams.toString()}`, { method: 'GET' });
+    return dedupGet('/coupons/applicable', cleanParams);
 };
 
 /**
@@ -176,38 +193,41 @@ export const getApplicableCoupons = (params = {}) => {
  * @returns {Promise<{ blob: Blob, url: string, filename: string }>}
  */
 export const exportCoupons = async ({ format = 'excel', status } = {}) => {
-    const searchParams = new URLSearchParams();
-    searchParams.append('format', format);
+    const params = { format };
     if (status && status !== 'all' && status !== 'All') {
-        searchParams.append('status', status.toLowerCase());
+        params.status = status.toLowerCase();
     }
 
-    const token = getAccessToken();
-    const url = `${BASE_URL}/coupons/export?${searchParams.toString()}`;
+    try {
+        const response = await apiClient.get('/coupons/export', {
+            params,
+            responseType: 'blob',
+            headers: {
+                Accept: format === 'pdf'
+                    ? 'application/pdf'
+                    : format === 'csv'
+                        ? 'text/csv'
+                        : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/octet-stream',
+            },
+        });
+        const blob = response.data instanceof Blob ? response.data : new Blob([response.data]);
+        const objectUrl = window.URL.createObjectURL(blob);
+        const extension = format === 'pdf' ? 'pdf' : format === 'csv' ? 'csv' : 'xlsx';
+        const filename = `Coupons_Export_${new Date().toISOString().split('T')[0]}.${extension}`;
 
-    const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            Accept: format === 'pdf' ? 'application/pdf' : format === 'csv' ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/octet-stream',
-        },
-    });
-
-    if (!response.ok) {
-        let errorMsg = `Export failed (${response.status})`;
-        try {
-            const err = await response.json();
-            errorMsg = err?.detail?.message || err?.detail || errorMsg;
-        } catch (_) {}
-        throw new Error(errorMsg);
+        return { blob, url: objectUrl, filename };
+    } catch (err) {
+        if (err?.response?.data instanceof Blob) {
+            try {
+                const text = await err.response.data.text();
+                const json = JSON.parse(text);
+                throw new Error(extractApiError({ response: { data: json } }, `Export failed (${err.response.status})`));
+            } catch (parseErr) {
+                if (parseErr?.message && !parseErr.message.startsWith('Unexpected')) throw parseErr;
+            }
+        }
+        throw new Error(extractApiError(err, `Export failed (${err?.response?.status || 'Error'})`));
     }
-
-    const blob = await response.blob();
-    const objectUrl = window.URL.createObjectURL(blob);
-    const extension = format === 'pdf' ? 'pdf' : format === 'csv' ? 'csv' : 'xlsx';
-    const filename = `Coupons_Export_${new Date().toISOString().split('T')[0]}.${extension}`;
-
-    return { blob, url: objectUrl, filename };
 };
 
 /**
@@ -217,9 +237,9 @@ export const exportCoupons = async ({ format = 'excel', status } = {}) => {
  * @returns {Promise<Object>} { success, message, generated_count, coupons }
  */
 export const bulkGenerateCoupons = (payload) =>
-    request(`${BASE_URL}/coupons/bulk-generate`, {
+    request('/coupons/bulk-generate', {
         method: 'POST',
-        body: JSON.stringify({
+        body: {
             prefix: String(payload.prefix || 'COUPON').trim().toUpperCase(),
             count: Number(payload.count) || 10,
             description: payload.description || `${payload.prefix} Promotional Vouchers`,
@@ -231,7 +251,7 @@ export const bulkGenerateCoupons = (payload) =>
             usage_limit_per_customer: payload.usage_limit_per_customer !== undefined ? Number(payload.usage_limit_per_customer) : 1,
             start_date: payload.start_date || new Date().toISOString().split('T')[0],
             end_date: payload.end_date,
-        }),
+        },
     });
 
 /**
@@ -243,15 +263,15 @@ export const bulkGenerateCoupons = (payload) =>
  * @returns {Promise<Object>} { valid: boolean, message: string }
  */
 export const validateCoupon = (coupon_code, order_amount, extra = {}) =>
-    request(`${BASE_URL}/coupons/validate`, {
+    request('/coupons/validate', {
         method: 'POST',
-        body: JSON.stringify({
+        body: {
             coupon_code: String(coupon_code).trim().toUpperCase(),
             order_amount: Number(order_amount) || 0,
             ...(extra.customer_id ? { customer_id: Number(extra.customer_id) } : {}),
             ...(extra.customer_phone ? { customer_phone: String(extra.customer_phone) } : {}),
             ...(extra.store_id ? { store_id: Number(extra.store_id) } : {}),
-        }),
+        },
     });
 
 /**
@@ -263,15 +283,15 @@ export const validateCoupon = (coupon_code, order_amount, extra = {}) =>
  * @returns {Promise<Object>} { coupon_code, original_amount, discount_amount, final_amount, message }
  */
 export const applyCoupon = (coupon_code, order_amount, extra = {}) =>
-    request(`${BASE_URL}/coupons/apply`, {
+    request('/coupons/apply', {
         method: 'POST',
-        body: JSON.stringify({
+        body: {
             coupon_code: String(coupon_code).trim().toUpperCase(),
             order_amount: Number(order_amount) || 0,
             ...(extra.customer_id ? { customer_id: Number(extra.customer_id) } : {}),
             ...(extra.customer_phone ? { customer_phone: String(extra.customer_phone) } : {}),
             ...(extra.store_id ? { store_id: Number(extra.store_id) } : {}),
-        }),
+        },
     });
 
 /**
@@ -284,13 +304,11 @@ export const applyCoupon = (coupon_code, order_amount, extra = {}) =>
  * @returns {Promise<Array>} list of redemptions
  */
 export const getCouponRedemptions = (couponId, params = { page: 1, page_size: 20 }) => {
-    const searchParams = new URLSearchParams();
-    if (params?.page) searchParams.append('page', String(params.page));
-    if (params?.page_size) searchParams.append('page_size', String(params.page_size));
+    const cleanParams = {};
+    if (params?.page) cleanParams.page = params.page;
+    if (params?.page_size) cleanParams.page_size = params.page_size;
 
-    return request(`${BASE_URL}/coupons/${encodeURIComponent(couponId)}/redemptions?${searchParams.toString()}`, {
-        method: 'GET',
-    });
+    return dedupGet(`/coupons/${encodeURIComponent(couponId)}/redemptions`, cleanParams);
 };
 
 /**

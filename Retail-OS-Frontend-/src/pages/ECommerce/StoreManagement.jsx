@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
     BsShopWindow, BsPalette, BsGlobe, BsPhone, BsEnvelope,
     BsImage, BsCheckCircleFill, BsInfoCircle,
@@ -6,7 +6,8 @@ import {
     BsCodeSlash, BsExclamationTriangleFill, BsShieldLock,
     BsUpload, BsTrash, BsEye, BsArrowRepeat
 } from 'react-icons/bs';
-import apiClient from '../../services/api';
+import apiClient, { extractApiError } from '../../services/api';
+import './ECommerce.css';
 
 const tabs = ['Branding', 'SEO & Domain', 'Store Pages', 'Contact & Social', 'Advanced', 'Public Storefront'];
 
@@ -18,315 +19,89 @@ const getAssetPreviewUrl = (url) => {
     return `https://api-testing.myretailos.com${url.startsWith('/') ? '' : '/'}${url}`;
 };
 
-// Dedicated API service for GET /api/v1/ecommerce/storefront/settings (Get All Store Management Settings)
-export const getStorefrontSettings = async ({ store_id } = {}) => {
-    const params = {};
+const buildStorefrontParams = (store_id, extra = {}) => {
+    const params = { ...extra };
     const parsedStoreId = parseInt(store_id, 10);
     if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
         params.store_id = parsedStoreId;
     }
-    const hasParams = Object.keys(params).length > 0;
-    let res;
-    try {
-        res = await apiClient.get('/ecommerce/storefront/settings', hasParams ? { params } : undefined);
-    } catch (e1) {
-        try {
-            res = await apiClient.get('/api/v1/ecommerce/storefront/settings', hasParams ? { params } : undefined);
-        } catch (e2) {
-            try {
-                res = await apiClient.get('/ecommerce/storefront/public', hasParams ? { params } : undefined);
-            } catch (e3) {
-                res = await apiClient.get('/api/v1/ecommerce/storefront/public', hasParams ? { params } : undefined);
-            }
-        }
-    }
+    return Object.keys(params).length > 0 ? { params } : undefined;
+};
+
+// Dedicated API service for GET /api/v1/ecommerce/storefront/settings (Get All Store Management Settings)
+export const getStorefrontSettings = async ({ store_id } = {}) => {
+    const res = await apiClient.get('/ecommerce/storefront/settings', buildStorefrontParams(store_id));
     return res?.data?.data ?? res?.data;
 };
 
 // Dedicated API service for GET /api/v1/ecommerce/storefront/public (Get public storefront profile - Customer-facing, no authentication)
 export const getPublicStorefrontProfile = async ({ subdomain, store_id } = {}) => {
-    const params = {};
+    const extra = {};
     if (subdomain && typeof subdomain === 'string' && subdomain.trim()) {
-        params.subdomain = subdomain.trim();
+        extra.subdomain = subdomain.trim();
     }
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const hasParams = Object.keys(params).length > 0;
-    let res;
-    try {
-        res = await apiClient.get('/ecommerce/storefront/public', hasParams ? { params } : undefined);
-    } catch (e1) {
-        try {
-            res = await apiClient.get('/api/v1/ecommerce/storefront/public', hasParams ? { params } : undefined);
-        } catch (e2) {
-            try {
-                res = await apiClient.get('/ecommerce/storefront/settings', hasParams ? { params } : undefined);
-            } catch (e3) {
-                res = await apiClient.get('/api/v1/ecommerce/storefront/settings', hasParams ? { params } : undefined);
-            }
-        }
-    }
+    const res = await apiClient.get('/ecommerce/storefront/public', buildStorefrontParams(store_id, extra));
     return res?.data?.data ?? res?.data;
 };
 
 // Dedicated API service for GET /api/v1/ecommerce/storefront/seo-domain (Get SEO & Domain Settings Tab data)
 export const getStorefrontSeoDomain = async ({ store_id } = {}) => {
-    const params = {};
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const hasParams = Object.keys(params).length > 0;
-    let res;
-    try {
-        res = await apiClient.get('/ecommerce/storefront/seo-domain', hasParams ? { params } : undefined);
-    } catch (e1) {
-        try {
-            res = await apiClient.get('/api/v1/ecommerce/storefront/seo-domain', hasParams ? { params } : undefined);
-        } catch (e2) {
-            try {
-                res = await apiClient.get('/ecommerce/storefront/settings', hasParams ? { params } : undefined);
-            } catch (e3) {
-                res = await apiClient.get('/api/v1/ecommerce/storefront/settings', hasParams ? { params } : undefined);
-            }
-        }
-    }
+    const res = await apiClient.get('/ecommerce/storefront/seo-domain', buildStorefrontParams(store_id));
     return res?.data?.data ?? res?.data;
 };
 
 // Dedicated API service for PUT /api/v1/ecommerce/storefront/seo-domain (Save SEO & Domain Settings Tab data)
 export const updateStorefrontSeoDomain = async (payload, { store_id } = {}) => {
-    const params = {};
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const hasParams = Object.keys(params).length > 0;
-    let res;
-    try {
-        res = await apiClient.put('/ecommerce/storefront/seo-domain', payload, hasParams ? { params } : undefined);
-    } catch (e1) {
-        try {
-            res = await apiClient.put('/api/v1/ecommerce/storefront/seo-domain', payload, hasParams ? { params } : undefined);
-        } catch (e2) {
-            try {
-                res = await apiClient.put('/ecommerce/storefront/settings', payload, hasParams ? { params } : undefined);
-            } catch (e3) {
-                res = await apiClient.put('/ecommerce/storefront/settings', payload);
-            }
-        }
-    }
+    const res = await apiClient.put('/ecommerce/storefront/seo-domain', payload, buildStorefrontParams(store_id));
     return res?.data?.data ?? res?.data;
 };
 
 // Dedicated API service for GET /api/v1/ecommerce/storefront/pages (Get Store Pages Tab data)
 export const getStorefrontPages = async ({ store_id } = {}) => {
-    const params = {};
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const hasParams = Object.keys(params).length > 0;
-    let res;
-    try {
-        res = await apiClient.get('/ecommerce/storefront/pages', hasParams ? { params } : undefined);
-    } catch (e1) {
-        try {
-            res = await apiClient.get('/api/v1/ecommerce/storefront/pages', hasParams ? { params } : undefined);
-        } catch (e2) {
-            try {
-                res = await apiClient.get('/ecommerce/storefront/settings', hasParams ? { params } : undefined);
-            } catch (e3) {
-                res = await apiClient.get('/api/v1/ecommerce/storefront/settings', hasParams ? { params } : undefined);
-            }
-        }
-    }
+    const res = await apiClient.get('/ecommerce/storefront/pages', buildStorefrontParams(store_id));
     return res?.data?.data ?? res?.data;
 };
 
 // Dedicated API service for PUT /api/v1/ecommerce/storefront/pages (Save Store Pages Tab data)
 export const updateStorefrontPages = async (payload, { store_id } = {}) => {
-    const params = {};
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const hasParams = Object.keys(params).length > 0;
-    let res;
-    try {
-        res = await apiClient.put('/ecommerce/storefront/pages', payload, hasParams ? { params } : undefined);
-    } catch (e1) {
-        try {
-            res = await apiClient.put('/api/v1/ecommerce/storefront/pages', payload, hasParams ? { params } : undefined);
-        } catch (e2) {
-            try {
-                res = await apiClient.put('/ecommerce/storefront/settings', payload, hasParams ? { params } : undefined);
-            } catch (e3) {
-                res = await apiClient.put('/ecommerce/storefront/settings', payload);
-            }
-        }
-    }
+    const res = await apiClient.put('/ecommerce/storefront/pages', payload, buildStorefrontParams(store_id));
     return res?.data?.data ?? res?.data;
 };
 
 // Dedicated API service for GET /api/v1/ecommerce/storefront/contact-social (Get Contact & Social Media Links Tab data)
 export const getStorefrontContactSocial = async ({ store_id } = {}) => {
-    const params = {};
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const hasParams = Object.keys(params).length > 0;
-    let res;
-    try {
-        res = await apiClient.get('/ecommerce/storefront/contact-social', hasParams ? { params } : undefined);
-    } catch (e1) {
-        try {
-            res = await apiClient.get('/api/v1/ecommerce/storefront/contact-social', hasParams ? { params } : undefined);
-        } catch (e2) {
-            try {
-                res = await apiClient.get('/ecommerce/storefront/settings', hasParams ? { params } : undefined);
-            } catch (e3) {
-                res = await apiClient.get('/api/v1/ecommerce/storefront/settings', hasParams ? { params } : undefined);
-            }
-        }
-    }
+    const res = await apiClient.get('/ecommerce/storefront/contact-social', buildStorefrontParams(store_id));
     return res?.data?.data ?? res?.data;
 };
 
 // Dedicated API service for PUT /api/v1/ecommerce/storefront/contact-social (Save Contact & Social Media Links Tab data)
 export const updateStorefrontContactSocial = async (payload, { store_id } = {}) => {
-    const params = {};
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const hasParams = Object.keys(params).length > 0;
-    let res;
-    try {
-        res = await apiClient.put('/ecommerce/storefront/contact-social', payload, hasParams ? { params } : undefined);
-    } catch (e1) {
-        try {
-            res = await apiClient.put('/api/v1/ecommerce/storefront/contact-social', payload, hasParams ? { params } : undefined);
-        } catch (e2) {
-            try {
-                res = await apiClient.put('/ecommerce/storefront/settings', payload, hasParams ? { params } : undefined);
-            } catch (e3) {
-                res = await apiClient.put('/ecommerce/storefront/settings', payload);
-            }
-        }
-    }
+    const res = await apiClient.put('/ecommerce/storefront/contact-social', payload, buildStorefrontParams(store_id));
     return res?.data?.data ?? res?.data;
 };
 
 // Dedicated API service for GET /api/v1/ecommerce/storefront/advanced (Get Advanced Feature Switches Tab data - 7 Toggles)
 export const getStorefrontAdvanced = async ({ store_id } = {}) => {
-    const params = {};
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const hasParams = Object.keys(params).length > 0;
-    let res;
-    try {
-        res = await apiClient.get('/ecommerce/storefront/advanced', hasParams ? { params } : undefined);
-    } catch (e1) {
-        try {
-            res = await apiClient.get('/api/v1/ecommerce/storefront/advanced', hasParams ? { params } : undefined);
-        } catch (e2) {
-            try {
-                res = await apiClient.get('/ecommerce/storefront/settings', hasParams ? { params } : undefined);
-            } catch (e3) {
-                res = await apiClient.get('/api/v1/ecommerce/storefront/settings', hasParams ? { params } : undefined);
-            }
-        }
-    }
+    const res = await apiClient.get('/ecommerce/storefront/advanced', buildStorefrontParams(store_id));
     return res?.data?.data ?? res?.data;
 };
 
 // Dedicated API service for PUT /api/v1/ecommerce/storefront/advanced (Save Advanced Feature Switches Tab data)
 export const updateStorefrontAdvanced = async (payload, { store_id } = {}) => {
-    const params = {};
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const hasParams = Object.keys(params).length > 0;
-    let res;
-    try {
-        res = await apiClient.put('/ecommerce/storefront/advanced', payload, hasParams ? { params } : undefined);
-    } catch (e1) {
-        try {
-            res = await apiClient.put('/api/v1/ecommerce/storefront/advanced', payload, hasParams ? { params } : undefined);
-        } catch (e2) {
-            try {
-                res = await apiClient.put('/ecommerce/storefront/settings', payload, hasParams ? { params } : undefined);
-            } catch (e3) {
-                res = await apiClient.put('/ecommerce/storefront/settings', payload);
-            }
-        }
-    }
+    const res = await apiClient.put('/ecommerce/storefront/advanced', payload, buildStorefrontParams(store_id));
     return res?.data?.data ?? res?.data;
 };
 
 // Dedicated API service for PUT /api/v1/ecommerce/storefront/settings (Save Store Management Settings changes)
 export const updateStorefrontSettings = async (payload, { store_id } = {}) => {
-    const params = {};
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const hasParams = Object.keys(params).length > 0;
-    let res;
-    try {
-        res = await apiClient.put('/ecommerce/storefront/settings', payload, hasParams ? { params } : undefined);
-    } catch (e1) {
-        try {
-            res = await apiClient.put('/api/v1/ecommerce/storefront/settings', payload, hasParams ? { params } : undefined);
-        } catch (e2) {
-            try {
-                res = await apiClient.put('/ecommerce/storefront/settings', payload);
-            } catch (e3) {
-                try {
-                    res = await apiClient.post('/ecommerce/storefront/settings', payload, hasParams ? { params } : undefined);
-                } catch (e4) {
-                    res = await apiClient.post('/api/v1/ecommerce/storefront/settings', payload);
-                }
-            }
-        }
-    }
+    const res = await apiClient.put('/ecommerce/storefront/settings', payload, buildStorefrontParams(store_id));
     return res?.data?.data ?? res?.data;
 };
 
 // Dedicated API service for PATCH /api/v1/ecommerce/storefront/toggle-status (Toggle Store Online Switch)
 export const toggleStorefrontStatus = async (is_online, { store_id } = {}) => {
-    const params = {};
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const hasParams = Object.keys(params).length > 0;
     const payload = { is_online: Boolean(is_online) };
-    let res;
-    try {
-        res = await apiClient.patch('/ecommerce/storefront/toggle-status', payload, hasParams ? { params } : undefined);
-    } catch (e1) {
-        try {
-            res = await apiClient.patch('/api/v1/ecommerce/storefront/toggle-status', payload, hasParams ? { params } : undefined);
-        } catch (e2) {
-            try {
-                res = await apiClient.put('/ecommerce/storefront/toggle-status', payload, hasParams ? { params } : undefined);
-            } catch (e3) {
-                try {
-                    res = await apiClient.post('/ecommerce/storefront/toggle-status', payload, hasParams ? { params } : undefined);
-                } catch (e4) {
-                    res = await apiClient.patch('/ecommerce/storefront/toggle-status', payload);
-                }
-            }
-        }
-    }
+    const res = await apiClient.patch('/ecommerce/storefront/toggle-status', payload, buildStorefrontParams(store_id));
     return res?.data?.data ?? res?.data;
 };
 
@@ -336,34 +111,15 @@ export const uploadStorefrontAsset = async ({ asset_type, file, store_id } = {})
     formData.append('asset_type', asset_type);
     formData.append('file', file);
 
-    const params = {};
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const hasParams = Object.keys(params).length > 0;
-
+    const storeConfig = buildStorefrontParams(store_id) || {};
     const config = {
         headers: {
             'Content-Type': 'multipart/form-data',
         },
-        ...(hasParams ? { params } : {})
+        ...storeConfig
     };
 
-    let res;
-    try {
-        res = await apiClient.post('/ecommerce/storefront/upload-asset', formData, config);
-    } catch (e1) {
-        try {
-            res = await apiClient.post('/api/v1/ecommerce/storefront/upload-asset', formData, config);
-        } catch (e2) {
-            try {
-                res = await apiClient.post('/ecommerce/storefront/upload-asset', formData);
-            } catch (e3) {
-                res = await apiClient.post('/api/v1/ecommerce/storefront/upload-asset', formData);
-            }
-        }
-    }
+    const res = await apiClient.post('/ecommerce/storefront/upload-asset', formData, config);
     return res?.data?.data ?? res?.data;
 };
 
@@ -423,6 +179,7 @@ const StoreManagement = () => {
     const [publicApiError, setPublicApiError] = useState(null);
     const [subdomainQuery, setSubdomainQuery] = useState('maharashtra-super-mart');
     const [storeIdQuery, setStoreIdQuery] = useState('1');
+    const attemptedTabsRef = useRef(new Set());
 
     const [branding, setBranding] = useState({
         storeName: 'Maharashtra Super Mart',
@@ -590,12 +347,11 @@ const StoreManagement = () => {
                 }));
             }
 
-            setSeoSaveSuccessMsg('✓ SEO & Domain settings saved successfully via PUT /api/v1/ecommerce/storefront/seo-domain');
+            setSeoSaveSuccessMsg('✓ SEO & Domain settings saved successfully!');
             setTimeout(() => setSeoSaveSuccessMsg(null), 3500);
         } catch (err) {
             console.error('Failed to save SEO & domain settings:', err);
-            const errText = err?.response?.data?.message || err?.message || 'Failed to save SEO & Domain settings via PUT';
-            setSeoSaveErrorMsg(errText);
+            setSeoSaveErrorMsg(extractApiError(err, 'Failed to save SEO & Domain settings'));
             setTimeout(() => setSeoSaveErrorMsg(null), 5000);
         } finally {
             setSavingSeo(false);
@@ -638,12 +394,11 @@ const StoreManagement = () => {
                 }));
             }
 
-            setPagesSaveSuccessMsg('✓ Store Pages saved successfully via PUT /api/v1/ecommerce/storefront/pages');
+            setPagesSaveSuccessMsg('✓ Store Pages saved successfully!');
             setTimeout(() => setPagesSaveSuccessMsg(null), 3500);
         } catch (err) {
             console.error('Failed to save Store Pages:', err);
-            const errText = err?.response?.data?.message || err?.message || 'Failed to save Store Pages via PUT';
-            setPagesSaveErrorMsg(errText);
+            setPagesSaveErrorMsg(extractApiError(err, 'Failed to save Store Pages'));
             setTimeout(() => setPagesSaveErrorMsg(null), 5000);
         } finally {
             setSavingPages(false);
@@ -725,12 +480,11 @@ const StoreManagement = () => {
                 }));
             }
 
-            setContactSaveSuccessMsg('✓ Contact & Social Media Links saved successfully via PUT /api/v1/ecommerce/storefront/contact-social');
+            setContactSaveSuccessMsg('✓ Contact & Social Media Links saved successfully!');
             setTimeout(() => setContactSaveSuccessMsg(null), 3500);
         } catch (err) {
             console.error('Failed to save Contact & Social:', err);
-            const errText = err?.response?.data?.message || err?.message || 'Failed to save Contact & Social settings via PUT /api/v1/ecommerce/storefront/contact-social';
-            setContactSaveErrorMsg(errText);
+            setContactSaveErrorMsg(extractApiError(err, 'Failed to save Contact & Social settings'));
             setTimeout(() => setContactSaveErrorMsg(null), 5000);
         } finally {
             setSavingContact(false);
@@ -817,12 +571,11 @@ const StoreManagement = () => {
                 }
             }
 
-            setAdvancedSaveSuccessMsg('✓ Advanced Feature Switches saved successfully via PUT /api/v1/ecommerce/storefront/advanced');
+            setAdvancedSaveSuccessMsg('✓ Advanced Feature Switches saved successfully!');
             setTimeout(() => setAdvancedSaveSuccessMsg(null), 3500);
         } catch (err) {
             console.error('Failed to save Advanced settings:', err);
-            const errText = err?.response?.data?.message || err?.message || 'Failed to save Advanced settings via PUT /api/v1/ecommerce/storefront/advanced';
-            setAdvancedSaveErrorMsg(errText);
+            setAdvancedSaveErrorMsg(extractApiError(err, 'Failed to save Advanced settings'));
             setTimeout(() => setAdvancedSaveErrorMsg(null), 5000);
         } finally {
             setSavingAdvanced(false);
@@ -942,11 +695,15 @@ const StoreManagement = () => {
                     }));
 
                     setApiSynced(true);
+                    setSeoApiSynced(true);
+                    setPagesApiSynced(true);
+                    setContactApiSynced(true);
+                    setAdvancedApiSynced(true);
                 }
             } catch (err) {
                 console.warn('Storefront settings fetch error:', err?.message);
                 if (active) {
-                    setApiError(err?.message || 'Notice: Using local defaults');
+                    setApiError(extractApiError(err, 'Notice: Using local defaults'));
                 }
             } finally {
                 if (active) setLoading(false);
@@ -954,25 +711,26 @@ const StoreManagement = () => {
         };
 
         fetchSettings();
-        fetchSeoDomainData();
-        fetchPagesData();
-        fetchContactSocialData();
-        fetchAdvancedData();
-        fetchPublicProfile();
         return () => { active = false; };
     }, []);
 
-    // Re-fetch tab data when switching tabs
+    // Lazy-fetch tab data only if not already synced from settings and not yet attempted
     useEffect(() => {
-        if (activeTab === 'SEO & Domain') {
+        if (attemptedTabsRef.current.has(activeTab)) return;
+        if (activeTab === 'SEO & Domain' && !seoApiSynced && !seoLoading) {
+            attemptedTabsRef.current.add(activeTab);
             fetchSeoDomainData();
-        } else if (activeTab === 'Store Pages') {
+        } else if (activeTab === 'Store Pages' && !pagesApiSynced && !pagesLoading) {
+            attemptedTabsRef.current.add(activeTab);
             fetchPagesData();
-        } else if (activeTab === 'Contact & Social') {
+        } else if (activeTab === 'Contact & Social' && !contactApiSynced && !contactLoading) {
+            attemptedTabsRef.current.add(activeTab);
             fetchContactSocialData();
-        } else if (activeTab === 'Advanced') {
+        } else if (activeTab === 'Advanced' && !advancedApiSynced && !advancedLoading) {
+            attemptedTabsRef.current.add(activeTab);
             fetchAdvancedData();
-        } else if (activeTab === 'Public Storefront') {
+        } else if (activeTab === 'Public Storefront' && !publicApiSynced && !publicLoading) {
+            attemptedTabsRef.current.add(activeTab);
             fetchPublicProfile();
         }
     }, [activeTab]);
@@ -1009,12 +767,12 @@ const StoreManagement = () => {
                 }
             }
 
-            const successMsg = resData?.message || `✓ ${assetType.charAt(0).toUpperCase() + assetType.slice(1)} uploaded and updated successfully via POST /api/v1/ecommerce/storefront/upload-asset`;
+            const successMsg = resData?.message || `✓ ${assetType.charAt(0).toUpperCase() + assetType.slice(1)} uploaded and updated successfully!`;
             setUploadFeedback({ type: 'success', message: successMsg });
             setTimeout(() => setUploadFeedback(null), 4000);
         } catch (err) {
             console.error(`Failed to upload ${assetType}:`, err);
-            const errMsg = err?.response?.data?.message || err?.message || `Failed to upload ${assetType} via POST /api/v1/ecommerce/storefront/upload-asset`;
+            const errMsg = err?.response?.data?.message || err?.message || `Failed to upload ${assetType}`;
             setUploadFeedback({ type: 'error', message: errMsg });
             setTimeout(() => setUploadFeedback(null), 5000);
         } finally {
@@ -1051,16 +809,15 @@ const StoreManagement = () => {
             }
 
             const successText = nextStatus
-                ? '✓ Storefront is now ONLINE via PATCH /api/v1/ecommerce/storefront/toggle-status'
-                : '✓ Storefront is now OFFLINE via PATCH /api/v1/ecommerce/storefront/toggle-status';
+                ? '✓ Storefront is now ONLINE'
+                : '✓ Storefront is now OFFLINE';
             setToggleStatusMsg(successText);
             setTimeout(() => setToggleStatusMsg(null), 3500);
         } catch (err) {
             console.error('Failed to toggle store online switch:', err);
             // Revert state on error
             setStoreActive(!nextStatus);
-            const errText = err?.response?.data?.message || err?.message || 'Failed to toggle store status via PATCH';
-            setToggleStatusError(errText);
+            setToggleStatusError(extractApiError(err, 'Failed to toggle store status'));
             setTimeout(() => setToggleStatusError(null), 4500);
         } finally {
             setTogglingStatus(false);
@@ -1134,67 +891,6 @@ const StoreManagement = () => {
                 custom_js: advancedSettings.customJs || '',
             };
 
-            // If user is currently managing SEO & Domain, also invoke updateStorefrontSeoDomain
-            if (activeTab === 'SEO & Domain') {
-                try {
-                    await updateStorefrontSeoDomain({
-                        custom_domain: seo.customDomain || null,
-                        url_slug: seo.urlSlug || '',
-                        meta_title: seo.metaTitle || '',
-                        meta_description: seo.metaDescription || '',
-                        keywords: seo.keywords || '',
-                        google_analytics_id: seo.googleAnalytics || null,
-                    }, { store_id: storeId });
-                } catch (eSeo) {
-                    console.warn('SEO Domain PUT sync handled:', eSeo?.message);
-                }
-            } else if (activeTab === 'Store Pages') {
-                try {
-                    await updateStorefrontPages({
-                        about_us: pages.aboutUs || '',
-                        contact_us: pages.contactUs || '',
-                        privacy_policy: pages.privacyPolicy || '',
-                        terms_conditions: pages.termsConditions || '',
-                        terms_and_conditions: pages.termsConditions || '',
-                        return_policy: pages.returnPolicy || '',
-                        refund_policy: pages.refundPolicy || pages.returnPolicy || '',
-                    }, { store_id: storeId });
-                } catch (ePages) {
-                    console.warn('Store Pages PUT sync handled:', ePages?.message);
-                }
-            } else if (activeTab === 'Contact & Social') {
-                try {
-                    await updateStorefrontContactSocial({
-                        contact_email: contact.email || '',
-                        contact_phone: contact.phone || '',
-                        whatsapp_number: contact.whatsapp || '',
-                        address: contact.address || '',
-                        instagram_url: contact.instagram || '',
-                        facebook_url: contact.facebook || '',
-                        twitter_url: contact.twitter || '',
-                        youtube_url: contact.youtube || '',
-                    }, { store_id: storeId });
-                } catch (eContact) {
-                    console.warn('Contact Social PUT sync handled:', eContact?.message);
-                }
-            } else if (activeTab === 'Advanced') {
-                try {
-                    await updateStorefrontAdvanced({
-                        enable_product_reviews: Boolean(advancedSettings.reviews),
-                        show_out_of_stock: Boolean(advancedSettings.showOos),
-                        guest_checkout: Boolean(advancedSettings.guestCheckout),
-                        wishlist_enabled: Boolean(advancedSettings.wishlist),
-                        auto_sync_inventory: Boolean(advancedSettings.autoSync),
-                        enable_coupons: Boolean(advancedSettings.coupons),
-                        gst_invoice_enabled: Boolean(advancedSettings.gstInvoice),
-                        is_maintenance_mode: Boolean(maintenanceMode),
-                        maintenance_mode: Boolean(maintenanceMode),
-                    }, { store_id: storeId });
-                } catch (eAdv) {
-                    console.warn('Advanced PUT sync handled:', eAdv?.message);
-                }
-            }
-
             const resData = await updateStorefrontSettings(payload, { store_id: storeId });
 
             if (resData && typeof resData === 'object') {
@@ -1213,15 +909,14 @@ const StoreManagement = () => {
             }
 
             setSaved(true);
-            setSaveSuccessMsg('✓ Settings saved successfully to PUT /api/v1/ecommerce/storefront/settings');
+            setSaveSuccessMsg('✓ Settings saved successfully!');
             setTimeout(() => {
                 setSaved(false);
                 setSaveSuccessMsg(null);
             }, 3500);
         } catch (err) {
             console.error('Storefront save error:', err);
-            const errText = err?.response?.data?.message || err?.message || 'Error saving storefront settings via PUT';
-            setSaveErrorMsg(errText);
+            setSaveErrorMsg(extractApiError(err, 'Error saving storefront settings'));
             setTimeout(() => setSaveErrorMsg(null), 5000);
         } finally {
             setSaving(false);
@@ -1237,7 +932,7 @@ const StoreManagement = () => {
     ];
 
     return (
-        <div className="dash-page">
+        <div className="dash-page ec-page">
             {/* Header */}
             <div className="adm-page-header">
                 <div>
@@ -1262,9 +957,9 @@ const StoreManagement = () => {
                                 background: apiSynced ? '#10b981' : (apiError ? '#f59e0b' : '#0ea5e9')
                             }} />
                             {loading
-                                ? 'Fetching GET /api/v1/ecommerce/storefront/settings...'
+                                ? 'Loading store settings...'
                                 : (apiSynced
-                                    ? 'API Synced (/api/v1/ecommerce/storefront/settings)'
+                                    ? 'Synced'
                                     : 'Default Store Settings')}
                         </span>
                     </div>
@@ -1273,11 +968,10 @@ const StoreManagement = () => {
                     </p>
                 </div>
                 <div className="adm-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                    {/* Toggle Store Online Switch (Store Online) -> PATCH /api/v1/ecommerce/storefront/toggle-status */}
                     <div
                         className="ec-toggle-wrap"
                         onClick={handleToggleStoreStatus}
-                        title="Toggle Store Online Switch (PATCH /api/v1/ecommerce/storefront/toggle-status)"
+                        title="Toggle Store Online Switch"
                         style={{
                             cursor: togglingStatus ? 'wait' : 'pointer',
                             opacity: togglingStatus ? 0.7 : 1,
@@ -1289,7 +983,7 @@ const StoreManagement = () => {
                     >
                         {storeActive ? <BsToggleOn size={26} color="#10b981" /> : <BsToggleOff size={26} color="#d1d5db" />}
                         <span style={{ fontSize: 13, fontWeight: 600, color: storeActive ? '#10b981' : '#9ca3af' }}>
-                            {togglingStatus ? 'Updating (PATCH)...' : `Store ${storeActive ? 'Online' : 'Offline'}`}
+                            {togglingStatus ? 'Updating...' : `Store ${storeActive ? 'Online' : 'Offline'}`}
                         </span>
                     </div>
                     <button
@@ -1300,14 +994,14 @@ const StoreManagement = () => {
                             fetchPublicProfile();
                         }}
                         style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, padding: '7px 14px' }}
-                        title="View Public Storefront Profile (GET /api/v1/ecommerce/storefront/public)"
+                        title="View Public Storefront Profile"
                     >
                         <BsEye size={14} />
                         Public Profile
                     </button>
                     <button className="adm-btn-primary" onClick={handleSave} disabled={saving} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                         <BsSave size={14} />
-                        {saving ? 'Saving (PUT)...' : (saved ? '✓ Saved!' : 'Save Changes')}
+                        {saving ? 'Saving...' : (saved ? '✓ Saved!' : 'Save Changes')}
                     </button>
                 </div>
             </div>
@@ -1409,17 +1103,10 @@ const StoreManagement = () => {
             )}
 
             {/* Tabs */}
-            <div className="ec-tabs">
+            <div className="ec-tabs ec-tabs-scroll">
                 {tabs.map(tab => (
                     <button key={tab} className={`ec-tab-btn ${activeTab === tab ? 'ec-tab-btn--active' : ''}`}
-                        onClick={() => {
-                            setActiveTab(tab);
-                            if (tab === 'SEO & Domain') {
-                                fetchSeoDomainData();
-                            } else if (tab === 'Store Pages') {
-                                fetchPagesData();
-                            }
-                        }}>
+                        onClick={() => setActiveTab(tab)}>
                         {tab === 'Branding' && <BsPalette size={13} />}
                         {tab === 'SEO & Domain' && <BsSearch size={13} />}
                         {tab === 'Store Pages' && <BsFileText size={13} />}
@@ -1462,7 +1149,7 @@ const StoreManagement = () => {
                                 <div>
                                     <h3 style={{ margin: 0 }}>Media Assets</h3>
                                     <span style={{ fontSize: 11, color: '#6b7280' }}>
-                                        POST /api/v1/ecommerce/storefront/upload-asset
+                                        Upload store logo, banner, and favicon
                                     </span>
                                 </div>
                             </div>
@@ -1680,9 +1367,9 @@ const StoreManagement = () => {
                                         background: seoApiSynced ? '#10b981' : (seoApiError ? '#f59e0b' : '#0ea5e9')
                                     }} />
                                     {seoLoading
-                                        ? 'Fetching GET /api/v1/ecommerce/storefront/seo-domain...'
+                                        ? 'Loading SEO settings...'
                                         : (seoApiSynced
-                                            ? 'API Synced (/api/v1/ecommerce/storefront/seo-domain)'
+                                            ? 'Synced'
                                             : 'Default Domain Settings')}
                                 </span>
                             </div>
@@ -1709,9 +1396,6 @@ const StoreManagement = () => {
                                     <h3 style={{ margin: 0 }}>SEO Metadata & Analytics Tracking</h3>
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                    <span style={{ fontSize: 11, color: '#6b7280' }}>
-                                        PUT /api/v1/ecommerce/storefront/seo-domain
-                                    </span>
                                     <button
                                         type="button"
                                         className="adm-btn-primary"
@@ -1720,7 +1404,7 @@ const StoreManagement = () => {
                                         style={{ fontSize: 12, padding: '6px 14px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
                                     >
                                         <BsSave size={12} />
-                                        {savingSeo ? 'Saving (PUT)...' : 'Save SEO & Domain'}
+                                        {savingSeo ? 'Saving...' : 'Save SEO & Domain'}
                                     </button>
                                 </div>
                             </div>
@@ -1828,7 +1512,7 @@ const StoreManagement = () => {
                                     style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
                                 >
                                     <BsSave size={14} />
-                                    {savingSeo ? 'Saving (PUT /seo-domain)...' : 'Save SEO & Domain Settings'}
+                                    {savingSeo ? 'Saving...' : 'Save SEO & Domain Settings'}
                                 </button>
                             </div>
                         </div>
@@ -1907,9 +1591,9 @@ const StoreManagement = () => {
                                             background: pagesApiSynced ? '#10b981' : (pagesApiError ? '#f59e0b' : '#0ea5e9')
                                         }} />
                                         {pagesLoading
-                                            ? 'Fetching GET /api/v1/ecommerce/storefront/pages...'
+                                            ? 'Loading store pages...'
                                             : (pagesApiSynced
-                                                ? 'API Synced (/api/v1/ecommerce/storefront/pages)'
+                                                ? 'Synced'
                                                 : 'Default Store Pages')}
                                     </span>
                                     <button
@@ -1920,7 +1604,7 @@ const StoreManagement = () => {
                                         style={{ fontSize: 12, padding: '6px 14px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
                                     >
                                         <BsSave size={12} />
-                                        {savingPages ? 'Saving (PUT)...' : 'Save Pages'}
+                                        {savingPages ? 'Saving...' : 'Save Pages'}
                                     </button>
                                 </div>
                             </div>
@@ -1955,7 +1639,7 @@ const StoreManagement = () => {
                                 style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
                             >
                                 <BsSave size={14} />
-                                {savingPages ? 'Saving (PUT /pages)...' : 'Save Store Pages Tab Data'}
+                                {savingPages ? 'Saving...' : 'Save Store Pages Tab Data'}
                             </button>
                         </div>
                     </>
@@ -2033,9 +1717,9 @@ const StoreManagement = () => {
                                             background: contactApiSynced ? '#10b981' : (contactApiError ? '#f59e0b' : '#0ea5e9')
                                         }} />
                                         {contactLoading
-                                            ? 'Fetching GET /api/v1/ecommerce/storefront/contact-social...'
+                                            ? 'Loading contact details...'
                                             : (contactApiSynced
-                                                ? 'API Synced (/api/v1/ecommerce/storefront/contact-social)'
+                                                ? 'Synced'
                                                 : 'Default Contact & Social')}
                                     </span>
                                     <button
@@ -2046,7 +1730,7 @@ const StoreManagement = () => {
                                         style={{ fontSize: 12, padding: '6px 14px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
                                     >
                                         <BsSave size={12} />
-                                        {savingContact ? 'Saving (PUT)...' : 'Save Contact & Social'}
+                                        {savingContact ? 'Saving...' : 'Save Contact & Social'}
                                     </button>
                                 </div>
                             </div>
@@ -2094,7 +1778,7 @@ const StoreManagement = () => {
                                 style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
                             >
                                 <BsSave size={14} />
-                                {savingContact ? 'Saving (PUT /contact-social)...' : 'Save Contact & Social Tab Data'}
+                                {savingContact ? 'Saving...' : 'Save Contact & Social Tab Data'}
                             </button>
                         </div>
                     </>
@@ -2172,9 +1856,9 @@ const StoreManagement = () => {
                                             background: advancedApiSynced ? '#10b981' : (advancedApiError ? '#f59e0b' : '#0ea5e9')
                                         }} />
                                         {advancedLoading
-                                            ? 'Fetching GET /api/v1/ecommerce/storefront/advanced...'
+                                            ? 'Loading feature switches...'
                                             : (advancedApiSynced
-                                                ? 'API Synced (/api/v1/ecommerce/storefront/advanced)'
+                                                ? 'Synced'
                                                 : 'Default Feature Switches')}
                                     </span>
                                     <button
@@ -2185,7 +1869,7 @@ const StoreManagement = () => {
                                         style={{ fontSize: 12, padding: '6px 14px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
                                     >
                                         <BsSave size={12} />
-                                        {savingAdvanced ? 'Saving (PUT)...' : 'Save Switches'}
+                                        {savingAdvanced ? 'Saving...' : 'Save Switches'}
                                     </button>
                                 </div>
                             </div>
@@ -2269,7 +1953,7 @@ const StoreManagement = () => {
                                 style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
                             >
                                 <BsSave size={14} />
-                                {savingAdvanced ? 'Saving (PUT /advanced)...' : 'Save Advanced Feature Switches'}
+                                {savingAdvanced ? 'Saving...' : 'Save Advanced Feature Switches'}
                             </button>
                         </div>
                     </>
@@ -2304,9 +1988,9 @@ const StoreManagement = () => {
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                     <BsEye size={16} color="#6366f1" />
                                     <div>
-                                        <h3 style={{ margin: 0 }}>Public Storefront Profile (Customer-Facing, No Auth)</h3>
+                                        <h3 style={{ margin: 0 }}>Public Storefront Profile</h3>
                                         <p style={{ margin: '2px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                            GET /api/v1/ecommerce/storefront/public — Query customer-facing profile by store subdomain or store ID
+                                            Query customer-facing profile by store subdomain or store ID
                                         </p>
                                     </div>
                                 </div>
@@ -2329,9 +2013,9 @@ const StoreManagement = () => {
                                         background: publicApiSynced ? '#10b981' : (publicApiError ? '#f59e0b' : '#0ea5e9')
                                     }} />
                                     {publicLoading
-                                        ? 'Fetching GET /api/v1/ecommerce/storefront/public...'
+                                        ? 'Loading public profile...'
                                         : (publicApiSynced
-                                            ? 'API Synced (/api/v1/ecommerce/storefront/public)'
+                                            ? 'Synced'
                                             : 'Public Profile Defaults')}
                                 </span>
                             </div>
@@ -2542,7 +2226,7 @@ const StoreManagement = () => {
                                 <BsFileText size={16} color="#6366f1" />
                                 <h3>Public Pages & Policy Information</h3>
                             </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
+                            <div className="ec-cards-grid">
                                 <div style={{ background: '#f9fafb', padding: 14, borderRadius: 8, border: '1px solid #f3f4f6' }}>
                                     <h4 style={{ margin: '0 0 6px 0', fontSize: 13, color: '#374151' }}>About Us</h4>
                                     <p style={{ margin: 0, fontSize: 12, color: '#6b7280', lineHeight: 1.5 }}>
@@ -2576,7 +2260,7 @@ const StoreManagement = () => {
                                 <BsGlobe size={16} color="#6366f1" />
                                 <h3>Customer-Facing Feature Switches Status</h3>
                             </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+                            <div className="ec-kpi-row--compact">
                                 {[
                                     { label: 'Product Reviews', val: publicProfile?.enable_product_reviews ?? advancedSettings.reviews },
                                     { label: 'Out of Stock Items', val: publicProfile?.show_out_of_stock ?? advancedSettings.showOos },
@@ -2629,17 +2313,10 @@ const StoreManagement = () => {
                     <BsShopWindow size={16} color="#6366f1" />
                     <span style={{ fontSize: 13, fontWeight: 600, color: '#374151' }}>
                         {activeTab === 'SEO & Domain'
-                            ? 'SEO & Domain Settings — Ready to sync'
+                            ? 'SEO & Domain Settings — Ready to save'
                             : (activeTab === 'Store Pages'
-                                ? 'Store Pages Content — Ready to sync'
-                                : 'Storefront Settings — Ready to sync')}
-                    </span>
-                    <span style={{ fontSize: 12, color: '#9ca3af' }}>
-                        {activeTab === 'SEO & Domain'
-                            ? '(PUT /api/v1/ecommerce/storefront/seo-domain)'
-                            : (activeTab === 'Store Pages'
-                                ? '(PUT /api/v1/ecommerce/storefront/pages)'
-                                : '(PUT /api/v1/ecommerce/storefront/settings)')}
+                                ? 'Store Pages Content — Ready to save'
+                                : 'Storefront Settings — Ready to save')}
                     </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
@@ -2647,7 +2324,7 @@ const StoreManagement = () => {
                     <div
                         className="ec-toggle-wrap"
                         onClick={handleToggleStoreStatus}
-                        title="Toggle Store Online Switch (PATCH /api/v1/ecommerce/storefront/toggle-status)"
+                        title="Toggle Store Online Switch"
                         style={{
                             cursor: togglingStatus ? 'wait' : 'pointer',
                             opacity: togglingStatus ? 0.7 : 1,
@@ -2659,7 +2336,7 @@ const StoreManagement = () => {
                     >
                         {storeActive ? <BsToggleOn size={26} color="#10b981" /> : <BsToggleOff size={26} color="#d1d5db" />}
                         <span style={{ fontSize: 13, fontWeight: 600, color: storeActive ? '#10b981' : '#9ca3af' }}>
-                            {togglingStatus ? 'Updating (PATCH)...' : `Store ${storeActive ? 'Online' : 'Offline'}`}
+                            {togglingStatus ? 'Updating...' : `Store ${storeActive ? 'Online' : 'Offline'}`}
                         </span>
                     </div>
 
@@ -2730,7 +2407,7 @@ const StoreManagement = () => {
 
                     <button className="adm-btn-primary" onClick={handleSave} disabled={saving} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                         <BsSave size={14} />
-                        {saving ? 'Saving (PUT)...' : (saved ? '✓ Saved!' : 'Save Changes')}
+                        {saving ? 'Saving...' : (saved ? '✓ Saved!' : 'Save Changes')}
                     </button>
                 </div>
             </div>

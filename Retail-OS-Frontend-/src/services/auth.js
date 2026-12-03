@@ -14,7 +14,7 @@ export const auth = {
             });
             try {
                 window.dispatchEvent(new CustomEvent('retail-os:auth-change'));
-            } catch {}
+            } catch { }
         }
 
         return response.data;
@@ -33,7 +33,7 @@ export const auth = {
             });
             try {
                 window.dispatchEvent(new CustomEvent('retail-os:auth-change'));
-            } catch {}
+            } catch { }
         }
 
         return response.data;
@@ -102,7 +102,7 @@ export const auth = {
             });
             try {
                 window.dispatchEvent(new CustomEvent('retail-os:auth-change'));
-            } catch {}
+            } catch { }
         }
 
         return response.data;
@@ -123,7 +123,7 @@ export const auth = {
             });
             try {
                 window.dispatchEvent(new CustomEvent('retail-os:auth-change'));
-            } catch {}
+            } catch { }
         }
 
         return response.data;
@@ -177,12 +177,18 @@ export const auth = {
             localStorage.removeItem("user");
             try {
                 window.dispatchEvent(new CustomEvent('retail-os:auth-change'));
-            } catch {}
+            } catch { }
         }
     },
 };
 
 // Keep compatibility with existing imports
 export const logoutUser = async () => {
+    try {
+        localStorage.removeItem('selected_store_id');
+        sessionStorage.removeItem('selectedStoreId');
+    } catch {
+        // ignore
+    }
     return await auth.logout();
-};
+};

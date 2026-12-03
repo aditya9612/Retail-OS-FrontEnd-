@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 import {
   BsTable,
   BsDiagram3,
@@ -501,19 +503,201 @@ const CategoryManagement = () => {
   };
 
   /* =========================================================
-     EXPORT HANDLER (GET /api/v1/categories/export - CSV & Excel)
+     EXPORT HANDLER (CSV & Excel via Backend API; PDF via jsPDF)
      Backend contract requires: format ('csv'|'excel'), is_active ('all'|'true'|'false')
   ========================================================= */
 
   const handleExport = async (format = "csv") => {
     if (isExporting) return;
+    const normalizedFormat = String(format || "csv").trim().toLowerCase();
+    const exportFormat = normalizedFormat === "excel"
+      ? "excel"
+      : normalizedFormat === "pdf"
+        ? "pdf"
+        : "csv";
+
+    if (exportFormat === "pdf") {
+      try {
+        setIsExporting(true);
+
+        const pdfQueryParams = {};
+        const trimmedSearch = (searchTerm || "").trim();
+        if (trimmedSearch) {
+          pdfQueryParams.search = trimmedSearch;
+        }
+        if (statusFilter === "Active") {
+          pdfQueryParams.is_active = true;
+        } else if (statusFilter === "Inactive") {
+          pdfQueryParams.is_active = false;
+        }
+
+        const needsAllForParents = Boolean(trimmedSearch || (statusFilter !== "All" && statusFilter !== "Products"));
+        const [filteredRes, allRes] = await Promise.all([
+          category.getAll(pdfQueryParams),
+          needsAllForParents ? category.getAll() : Promise.resolve(null),
+        ]);
+
+        const extractCategoryList = (res) => {
+          const payload = res?.data;
+          if (Array.isArray(payload)) return payload;
+          if (Array.isArray(payload?.data)) return payload.data;
+          if (Array.isArray(payload?.items)) return payload.items;
+          return [];
+        };
+
+        let exportRows = extractCategoryList(filteredRes);
+        const parentPool = allRes ? extractCategoryList(allRes) : exportRows;
+
+        const parentNameMap = {};
+        parentPool.forEach((catItem) => {
+          if (catItem?.id != null) {
+            parentNameMap[catItem.id] = formatCategoryName(catItem.name) || catItem.name;
+          }
+        });
+
+        const existingCountMap = {};
+        (allCategories.length > 0 ? allCategories : categories).forEach((c) => {
+          if (c?.id != null) {
+            existingCountMap[c.id] = c.products;
+          }
+        });
+
+        if (statusFilter === "Products") {
+          exportRows = exportRows.filter((item) => {
+            const count = existingCountMap[item.id] !== undefined
+              ? Number(existingCountMap[item.id])
+              : getProductCount(item);
+            return count > 0;
+          });
+        }
+
+        if (!exportRows || exportRows.length === 0) {
+          notificationService.warning("No categories available to export");
+          return;
+        }
+
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, "0");
+        const dd = String(now.getDate()).padStart(2, "0");
+        const filename = `Category_Export_${yyyy}-${mm}-${dd}.pdf`;
+
+        const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+        const pageWidth = doc.internal.pageSize.getWidth();
+        const pageHeight = doc.internal.pageSize.getHeight();
+
+        // Branded Header Bar
+        doc.setFillColor(37, 99, 235);
+        doc.rect(0, 0, pageWidth, 18, "F");
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(14);
+        doc.setTextColor(255, 255, 255);
+        doc.text("Retail OS — Category Management Export", 14, 12);
+
+        // Filter & Export Metadata
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(9);
+        doc.setTextColor(71, 85, 105);
+        const filterParts = [`Status: ${statusFilter}`];
+        if (trimmedSearch) {
+          filterParts.push(`Search: "${trimmedSearch}"`);
+        }
+        filterParts.push(`Total Categories: ${exportRows.length}`);
+        filterParts.push(`Exported On: ${yyyy}-${mm}-${dd}`);
+        doc.text(filterParts.join("   |   "), 14, 25);
+
+        const headers = [["#", "Category ID", "Category Name", "Parent Category", "Description", "Products", "Status"]];
+        const body = exportRows.map((item, idx) => {
+          const catName = formatCategoryName(item.name) || item.name || "—";
+          const parentName = item.parent_id != null
+            ? (parentNameMap[item.parent_id] || item.parent_name || `Category #${item.parent_id}`)
+            : "—";
+          const descText = String(item.description ?? item.category_description ?? item.desc ?? "").trim() || "—";
+          const prodCount = existingCountMap[item.id] !== undefined
+            ? existingCountMap[item.id]
+            : getProductCount(item);
+          const normStatus = normalizeStatus(item.status ?? item.category_status ?? item.is_active ?? item.active);
+          const statusLabel = normStatus === "inactive" ? "Inactive" : "Active";
+
+          return [
+            idx + 1,
+            item.id ?? "—",
+            catName,
+            parentName,
+            descText,
+            prodCount,
+            statusLabel,
+          ];
+        });
+
+        autoTable(doc, {
+          startY: 29,
+          head: headers,
+          body,
+          theme: "grid",
+          headStyles: {
+            fillColor: [15, 23, 42],
+            textColor: [255, 255, 255],
+            fontSize: 9,
+            fontStyle: "bold",
+            halign: "left",
+          },
+          bodyStyles: {
+            fontSize: 8.5,
+            textColor: [30, 41, 59],
+            valign: "middle",
+          },
+          alternateRowStyles: {
+            fillColor: [248, 250, 252],
+          },
+          columnStyles: {
+            0: { cellWidth: 12, halign: "center" },
+            1: { cellWidth: 24, halign: "center" },
+            2: { cellWidth: 48, fontStyle: "bold" },
+            3: { cellWidth: 42 },
+            4: { cellWidth: "auto" },
+            5: { cellWidth: 22, halign: "center" },
+            6: { cellWidth: 24, halign: "center" },
+          },
+          styles: {
+            cellPadding: 3,
+            overflow: "linebreak",
+          },
+          didDrawPage: () => {
+            const pageCount = doc.internal.getNumberOfPages();
+            const currentPageNum = doc.internal.getCurrentPageInfo().pageNumber;
+            doc.setFontSize(8);
+            doc.setTextColor(148, 163, 184);
+            doc.text(
+              `Page ${currentPageNum} of ${pageCount}`,
+              pageWidth - 14,
+              pageHeight - 8,
+              { align: "right" }
+            );
+          },
+        });
+
+        doc.save(filename);
+        notificationService.success("Categories (PDF) exported successfully!");
+      } catch (pdfErr) {
+        console.error("Category PDF export error:", pdfErr);
+        const detail = pdfErr?.response?.data?.detail || pdfErr?.response?.data?.message;
+        const errorMsg = typeof detail === "string"
+          ? detail
+          : (pdfErr?.message || "Failed to export categories as PDF.");
+        notificationService.error(errorMsg);
+      } finally {
+        setIsExporting(false);
+      }
+      return;
+    }
+
     const pool = allCategories.length > 0 ? allCategories : categories;
     if (!pool || pool.length === 0) {
       notificationService.warning("No categories available to export");
       return;
     }
-
-    const exportFormat = format === "excel" ? "excel" : "csv";
 
     try {
       setIsExporting(true);
@@ -1216,6 +1400,7 @@ const CategoryManagement = () => {
 
       {showModal && (
         <CategoryModel
+          key={selectedCategory ? `edit-${selectedCategory.id}` : "new"}
           category={selectedCategory}
           isView={isViewMode}
           initialTab={modalInitialTab}

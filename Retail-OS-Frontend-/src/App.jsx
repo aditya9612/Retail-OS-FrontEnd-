@@ -9,6 +9,7 @@ import {
 } from 'react-router-dom';
 
 import { NotificationProvider } from './context/NotificationContext';
+import { StoreProvider } from './context/StoreContext';
 import DashboardLayout from './layouts/DashboardLayout';
 
 // Core Pages
@@ -23,7 +24,6 @@ import Inventory from './pages/Inventory';
 import CategoryManagement from './pages/Categories/CategoryManagement';
 import Purchases from './pages/Purchases';
 import Customers from './pages/Customers';
-import Employees from './pages/Employees';
 import Stores from './pages/Stores';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
@@ -70,6 +70,7 @@ function App() {
     return (
         <ErrorBoundary>
             <Router>
+                <StoreProvider>
                 <NotificationProvider>
                     <Routes>
 
@@ -147,10 +148,6 @@ function App() {
                         <Route path="/ecommerce/reviews" element={<ReviewManagement />} />
                         <Route path="/ecommerce/returns" element={<ReturnManagement />} />
 
-                        {/* 7. PEOPLE */}
-                        <Route path="/employees" element={<Employees />} />
-                        <Route path="/roles-permissions" element={<RolesPermissionsPage />} />
-
                         {/* 8. MULTI-STORE */}
                         <Route path="/stores" element={<Stores />} />
                         <Route path="/stores/targets" element={<Stores />} />
@@ -216,6 +213,7 @@ function App() {
                     theme="colored"
                 />
             </NotificationProvider>
+            </StoreProvider>
         </Router>
         </ErrorBoundary>
     );

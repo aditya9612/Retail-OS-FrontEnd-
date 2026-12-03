@@ -18,8 +18,10 @@ import {
     BsArrowRight,
     BsCheck2All,
     BsCheck,
+    BsShop,
 } from 'react-icons/bs';
 import { useNotifications } from '../../context/NotificationContext';
+import { useStore } from '../../context/StoreContext';
 import { getDashboardSummary } from '../../services/dashboard';
 import { logoutUser } from '../../services/auth';
 import LogoutConfirmModal from '../LogoutConfirmModal';
@@ -110,10 +112,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     const bellButtonRef = useRef(null);
     const notificationDropdownRef = useRef(null);
 
-    // Refresh notifications / alerts on route change
-    useEffect(() => {
-        syncBackendAlerts();
-    }, [location.pathname, syncBackendAlerts]);
+    // Refresh notifications / alerts handled by NotificationContext polling
 
     // Filter items based on active tab
     const displayNotificationItems = useMemo(() => {
@@ -280,6 +279,24 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
         [user]
     );
 
+    const {
+        selectedStoreId,
+        setSelectedStoreId,
+        stores,
+        selectedStore,
+        clearSelectedStore,
+        refreshStores,
+    } = useStore();
+
+    useEffect(() => {
+        if (stores.length === 0 && typeof refreshStores === 'function') {
+            refreshStores();
+        }
+    }, [location.pathname, stores.length, refreshStores]);
+    const isDashboardRoute = location.pathname === '/dashboard' || location.pathname === '/';
+    const normalizedRole = String(user?.role?.name || user?.role || '').toLowerCase();
+    const hasWildcardPerm = Array.isArray(user?.permissions) && user.permissions.includes('*');
+    const canEditStore = isDashboardRoute && (!user?.store_id || ['admin', 'owner', 'superadmin'].includes(normalizedRole) || hasWildcardPerm);
     const handleLogoutConfirm = async () => {
         setLogoutLoading(true);
         try {
@@ -287,6 +304,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
         } catch (err) {
             console.error('Logout error:', err);
         } finally {
+            clearSelectedStore();
             setLogoutLoading(false);
             setShowLogoutModal(false);
             navigate('/login', { replace: true });
@@ -550,43 +568,42 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     }, [searchQuery, searchModules]);
 
     return (
-        <header className="pos-header">
-            {/* Sidebar toggle button — always visible in header */}
-            <button
-                type="button"
-                id="header-sidebar-toggle"
-                onClick={onToggleSidebar}
-                title={sidebarCollapsed ? 'Open sidebar' : 'Collapse sidebar'}
-                style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    width: 36,
-                    height: 36,
-                    border: 'none',
-                    borderRadius: 8,
-                    background: sidebarCollapsed ? '#eef2ff' : 'transparent',
-                    color: sidebarCollapsed ? '#6366f1' : '#6b7280',
-                    cursor: 'pointer',
-                    flexShrink: 0,
-                    transition: 'background 0.2s ease, color 0.2s ease',
-                }}
-                onMouseEnter={e => {
-                    e.currentTarget.style.background = '#eef2ff';
-                    e.currentTarget.style.color = '#6366f1';
-                }}
-                onMouseLeave={e => {
-                    e.currentTarget.style.background = sidebarCollapsed ? '#eef2ff' : 'transparent';
-                    e.currentTarget.style.color = sidebarCollapsed ? '#6366f1' : '#6b7280';
-                }}
-            >
-                <BsList size={20} />
-            </button>
-
-            {/* Global Search Bar - Hidden on Customer, Billing/GST, Dashboard, Store Transfers, Products, Categories, Stores, Order Returns */}
-            {!shouldHideSearchBar ? (
-                <div className="header-search-wrap" ref={searchWrapRef} style={{ flex: 1, position: 'relative' }}>
-                    <BsSearch className="header-search-icon" size={14} />
+        <header
+            className="pos-header"
+            style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr auto 1fr',
+                alignItems: 'center',
+                gap: '16px',
+            }}
+        >
+            {/* Left Column: Hamburger Toggle + Search Bar */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', justifySelf: 'start', width: '100%' }}>
+                <button
+                    type="button"
+                    id="header-sidebar-toggle"
+                    onClick={onToggleSidebar}
+                    aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                    title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                    style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: '36px',
+                        height: '36px',
+                        borderRadius: '8px',
+                        border: '1px solid #e2e8f0',
+                        backgroundColor: '#ffffff',
+                        color: '#475569',
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                    }}
+                >
+                    <BsList size={20} />
+                </button>
+                {!shouldHideSearchBar && (
+                    <div className="header-search-wrap" ref={searchWrapRef} style={{ position: 'relative', flex: 1, maxWidth: '400px' }}>
+                <BsSearch className="header-search-icon" size={14} />
                 <input
                     ref={searchInputRef}
                     className="header-search"
@@ -829,12 +846,91 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                     </div>
                 )}
             </div>
-            ) : (
-                <div style={{ flex: 1 }} />
+                )}
+            </div>
+
+            {/* Center: Global Store Selector (Editable ONLY on Dashboard for Admin, read-only elsewhere) */}
+            {stores.length > 0 && (
+                <div
+                    className="header-store-selector-center"
+                    style={{
+                        flex: '0 0 auto',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '0 12px',
+                    }}
+                >
+                    {canEditStore ? (
+                        <div
+                            className="dashboard-header-control-item store-selector-wrapper"
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 8,
+                                padding: '6px 12px',
+                                borderRadius: 10,
+                                border: '1px solid #cbd5e1',
+                                background: '#ffffff',
+                                boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
+                            }}
+                        >
+                            <BsShop className="control-icon" size={14} color="#4f46e5" />
+                            <select
+                                className="dashboard-header-select"
+                                value={selectedStoreId}
+                                onChange={(e) => setSelectedStoreId(e.target.value)}
+                                aria-label="Select Store"
+                                style={{
+                                    border: 'none',
+                                    background: 'transparent',
+                                    outline: 'none',
+                                    fontSize: 13,
+                                    fontWeight: 600,
+                                    color: '#0f172a',
+                                    cursor: 'pointer',
+                                    minWidth: 140,
+                                    maxWidth: 220,
+                                }}
+                            >
+                                <option value="">Select Store</option>
+                                {stores.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                        {s.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    ) : (
+                        <div
+                            className="header-store-readonly"
+                            title="Store selection can only be changed on the Dashboard"
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 8,
+                                padding: '6px 14px',
+                                borderRadius: 10,
+                                border: '1px solid #e2e8f0',
+                                background: '#f8fafc',
+                                color: '#334155',
+                                fontSize: 13,
+                                fontWeight: 600,
+                                userSelect: 'none',
+                                cursor: 'default',
+                            }}
+                        >
+                            <BsShop size={14} color="#64748b" />
+                            <span style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {selectedStore?.name || 'All Stores'}
+                            </span>
+                        </div>
+                    )}
+                </div>
             )}
 
             {/* Right side controls */}
-            <div className="header-right" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <div className="header-right" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 14 }}>
                 {/* [Notifications] Bell Icon Button with Count Badge */}
                 <div style={{ position: 'relative' }}>
                     <button

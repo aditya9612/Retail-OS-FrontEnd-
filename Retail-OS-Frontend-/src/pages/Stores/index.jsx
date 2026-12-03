@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom';
 import storeService from '../../services/storeService';
 import storeTargetService from '../../services/storeTargetService';
+import userService from '../../services/userService';
 import notificationService from '../../utils/notificationService';
 import { PageContainer, PageHeader, KpiGrid, KpiCard } from '../../components/Common/PageComponents';
 import '../../components/Categories/CategoryCards.css';
@@ -37,7 +38,16 @@ import {
     BsShieldCheck,
     BsShieldX
 } from 'react-icons/bs';
-import { INDIAN_STATES, getCitiesForState, isKnownCity, findCanonicalCityName, getDistrictsForState, getGstStateCodes } from '../../utils/indiaLocationData';
+import {
+    INDIAN_STATES,
+    getCitiesForState,
+    isKnownCity,
+    findCanonicalCityName,
+    getDistrictsForState,
+    isKnownDistrict,
+    findCanonicalDistrictName,
+    getGstStateCodes
+} from '../../utils/indiaLocationData';
 import SearchableSelect from '../../components/Common/SearchableSelect';
 
 // Backend TargetType enum options (Requirements 27 & 28)
@@ -233,13 +243,103 @@ const Stores = () => {
     // Dynamic verified districts list for the currently selected state
     const availableDistricts = useMemo(() => {
         if (!storeFormData.state) return [];
-        const baseList = getDistrictsForState(storeFormData.state);
-        // Requirement 3: Do not overwrite existing district values if they are not present in the new dataset
-        if (storeFormData.district && !baseList.includes(storeFormData.district)) {
-            return [storeFormData.district, ...baseList];
+        return getDistrictsForState(storeFormData.state);
+    }, [storeFormData.state]);
+
+    const closeStoreModal = () => {
+        setShowStoreModal(false);
+        setEditingStore(null);
+        setIsCustomCity(false);
+        setCustomCityName('');
+        setStoreFormData({
+            name: '',
+            code: '',
+            phone: '',
+            email: '',
+            address: '',
+            district: '',
+            city: '',
+            state: '',
+            pincode: '',
+            gstin: '',
+            is_warehouse: false,
+            is_main: false,
+        });
+        setStoreFormErrors({});
+    };
+
+    // ── Add Staff Modal State ──
+    const [showAddStaffModal, setShowAddStaffModal] = useState(false);
+    const [staffRoles, setStaffRoles] = useState([]);
+    const [staffSaving, setStaffSaving] = useState(false);
+    const [staffError, setStaffError] = useState('');
+    const [staffForm, setStaffForm] = useState({
+        full_name: '',
+        phone: '',
+        email: '',
+        password: '',
+        role_id: '',
+        store_id: '',
+        is_active: true,
+    });
+
+    const openAddStaffModal = async () => {
+        setStaffError('');
+        setStaffForm({
+            full_name: '',
+            phone: '',
+            email: '',
+            password: '',
+            role_id: '',
+            store_id: stores?.[0]?.id ? String(stores[0].id) : '',
+            is_active: true,
+        });
+        setShowAddStaffModal(true);
+        try {
+            const rolesRes = await userService.getRoles();
+            const rolesList = Array.isArray(rolesRes) ? rolesRes : (rolesRes?.items || rolesRes?.data || []);
+            setStaffRoles(rolesList);
+            if (rolesList.length > 0) {
+                setStaffForm((prev) => ({ ...prev, role_id: prev.role_id || String(rolesList[0].id) }));
+            }
+        } catch {
+            // keep empty roles if fetch fails
         }
-        return baseList;
-    }, [storeFormData.state, storeFormData.district]);
+    };
+
+    const handleCreateStaffSubmit = async (e) => {
+        e.preventDefault();
+        setStaffError('');
+        if (!staffForm.full_name.trim() || !staffForm.email.trim() || !staffForm.phone.trim()) {
+            setStaffError('Please fill in Staff Name, Mobile Number, and Email.');
+            return;
+        }
+        if (!staffForm.store_id) {
+            setStaffError('Please select an Assigned Store.');
+            return;
+        }
+        setStaffSaving(true);
+        try {
+            const payload = {
+                full_name: staffForm.full_name.trim(),
+                phone: staffForm.phone.trim(),
+                email: staffForm.email.trim(),
+                password: staffForm.password || 'Staff@123',
+                role_id: staffForm.role_id ? Number(staffForm.role_id) : undefined,
+                store_id: Number(staffForm.store_id),
+                is_active: staffForm.is_active,
+            };
+            await userService.createUser(payload);
+            setShowAddStaffModal(false);
+            setSuccessMsg('Staff member added successfully!');
+            setTimeout(() => setSuccessMsg(''), 4000);
+            fetchStores();
+        } catch (err) {
+            setStaffError(err?.response?.data?.detail || err?.message || 'Failed to add staff member.');
+        } finally {
+            setStaffSaving(false);
+        }
+    };
 
     const openCreateStore = () => {
         setEditingStore(null);
@@ -253,7 +353,7 @@ const Stores = () => {
             address: '',
             district: '',
             city: '',
-            state: 'Maharashtra',
+            state: '',
             pincode: '',
             gstin: '',
             is_warehouse: false,
@@ -524,7 +624,9 @@ const Stores = () => {
         // 8. District Validation (Optional, but if selected must correspond to selected state)
         if (storeFormData.district && storeFormData.district.trim()) {
             const cleanDistrict = storeFormData.district.trim();
-            if (availableDistricts.length > 0 && !availableDistricts.includes(cleanDistrict)) {
+            if (!cleanState) {
+                errors.district = 'Please select a state first';
+            } else if (!isKnownDistrict(cleanState, cleanDistrict)) {
                 errors.district = 'Selected district does not belong to the chosen state';
             }
         }
@@ -593,11 +695,16 @@ const Stores = () => {
                 ? (customCityName?.trim() || null)
                 : (storeFormData.city && storeFormData.city !== 'Other' ? storeFormData.city.trim() : null);
 
+            const cleanDistrict = storeFormData.district?.trim();
+            const canonicalDistrict = cleanDistrict
+                ? (findCanonicalDistrictName(storeFormData.state, cleanDistrict) || cleanDistrict)
+                : null;
+
             const trimmedPayload = {
                 name: storeFormData.name.trim(),
                 code: storeFormData.code?.trim()?.toUpperCase() || null,
                 address: storeFormData.address?.trim() || null,
-                district: storeFormData.district?.trim() || null,
+                district: canonicalDistrict,
                 city: effectiveCity,
                 state: storeFormData.state || null,
                 pincode: storeFormData.pincode?.trim() || null,
@@ -620,7 +727,7 @@ const Stores = () => {
                 const created = await storeService.createStore(createPayload);
                 showSuccess(`Store "${created.name}" created successfully!`);
             }
-            setShowStoreModal(false);
+            closeStoreModal();
             fetchStores();
         } catch (err) {
             console.error('Save Store Error:', err);
@@ -914,16 +1021,30 @@ const Stores = () => {
         status: 'active',
     });
 
+    const closeTargetModal = () => {
+        setShowCreateModal(false);
+        setEditingTarget(null);
+        setErrorMsg('');
+        setTargetFormData({
+            store_id: '',
+            target_type: 'Sales',
+            target_value: '',
+            period: 'monthly',
+            start_date: new Date().toISOString().slice(0, 10),
+            end_date: new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().slice(0, 10),
+            status: 'active',
+        });
+    };
+
     const openCreateTarget = () => {
         setEditingTarget(null);
-        const defaultStoreId = stores.length > 0 ? stores[0].id : '';
         const todayStr = new Date().toISOString().slice(0, 10);
         const endOfMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().slice(0, 10);
 
         setTargetFormData({
-            store_id: defaultStoreId,
+            store_id: '',
             target_type: 'Sales',
-            target_value: 100000,
+            target_value: '',
             period: 'monthly',
             start_date: todayStr,
             end_date: endOfMonth,
@@ -979,6 +1100,18 @@ const Stores = () => {
             return;
         }
 
+        if (!targetFormData.store_id) {
+            setErrorMsg('Please select a target store.');
+            setTargetLoading(false);
+            return;
+        }
+
+        if (targetFormData.target_value === '' || isNaN(Number(targetFormData.target_value)) || Number(targetFormData.target_value) <= 0) {
+            setErrorMsg('Target value must be greater than zero.');
+            setTargetLoading(false);
+            return;
+        }
+
         const startISO = `${startDateOnly}T00:00:00`;
         const endISO = `${endDateOnly}T23:59:59`;
 
@@ -1009,7 +1142,7 @@ const Stores = () => {
                 const created = await storeTargetService.createTarget(createPayload);
                 showSuccess(`Store Target for "${created.target_type || targetFormData.target_type}" created successfully!`);
             }
-            setShowCreateModal(false);
+            closeTargetModal();
             fetchTargets();
         } catch (err) {
             console.error('Save Target Error:', err);
@@ -1455,7 +1588,7 @@ const Stores = () => {
                                     <span>Refresh</span>
                                 </button>
                                 <button
-                                    onClick={openCreateStore}
+                                    onClick={openAddStaffModal}
                                     className="adm-btn-primary"
                                     style={{
                                         display: 'inline-flex', alignItems: 'center', gap: 6,
@@ -1467,7 +1600,7 @@ const Stores = () => {
                                     }}
                                 >
                                     <BsPlus size={18} />
-                                    <span>Add Store</span>
+                                    <span>Add Staff</span>
                                 </button>
                             </>
                         }
@@ -1862,22 +1995,6 @@ const Stores = () => {
                         icon={<BsBullseye />}
                         actions={
                             <>
-                                <button
-                                    onClick={fetchTargets}
-                                    disabled={targetsLoading}
-                                    className="adm-btn-secondary"
-                                    style={{
-                                        display: 'inline-flex', alignItems: 'center', gap: 6,
-                                        padding: '10px 14px', borderRadius: 8,
-                                        background: '#fff', border: '1px solid #e2e8f0',
-                                        color: '#475569', fontSize: 13, fontWeight: 600,
-                                        cursor: 'pointer', transition: 'all 0.15s ease'
-                                    }}
-                                >
-                                    <BsArrowRepeat size={14} className={targetsLoading ? 'spin-anim' : ''} />
-                                    <span>Refresh</span>
-                                </button>
-
                                 <button
                                     id="create-target-btn"
                                     onClick={openCreateTarget}
@@ -2619,7 +2736,7 @@ const Stores = () => {
                             </div>
                             <button
                                 type="button"
-                                onClick={() => setShowStoreModal(false)}
+                                onClick={closeStoreModal}
                                 style={{
                                     background: 'none', border: 'none', cursor: 'pointer',
                                     color: '#94a3b8', display: 'flex', alignItems: 'center',
@@ -2997,7 +3114,7 @@ const Stores = () => {
                             }}>
                                 <button
                                     type="button"
-                                    onClick={() => setShowStoreModal(false)}
+                                    onClick={closeStoreModal}
                                     style={{
                                         height: 40, padding: '0 20px', borderRadius: 8,
                                         border: '1px solid #cbd5e1', background: '#fff',
@@ -3367,7 +3484,7 @@ const Stores = () => {
                                 </div>
                             </div>
                             <button
-                                onClick={() => setShowCreateModal(false)}
+                                onClick={closeTargetModal}
                                 style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', display: 'flex', padding: 4 }}
                             >
                                 <BsX size={22} />
@@ -3531,7 +3648,7 @@ const Stores = () => {
                             }}>
                                 <button
                                     type="button"
-                                    onClick={() => setShowCreateModal(false)}
+                                    onClick={closeTargetModal}
                                     style={{
                                         padding: '9px 16px', borderRadius: 8,
                                         border: '1px solid #cbd5e1', background: '#fff',
@@ -3682,6 +3799,150 @@ const Stores = () => {
                                 Close
                             </button>
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Add Staff Modal */}
+            {showAddStaffModal && (
+                <div
+                    role="dialog"
+                    aria-modal="true"
+                    style={{
+                        position: 'fixed', inset: 0, zIndex: 1000,
+                        backgroundColor: 'rgba(15, 23, 42, 0.5)',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
+                    }}
+                >
+                    <div
+                        style={{
+                            backgroundColor: '#fff', borderRadius: 12, maxWidth: 480, width: '100%',
+                            padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.1)', border: '1px solid #e2e8f0',
+                        }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#0f172a' }}>Add Staff</h3>
+                            <button
+                                type="button"
+                                onClick={() => setShowAddStaffModal(false)}
+                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', fontSize: 18 }}
+                            >
+                                <BsX />
+                            </button>
+                        </div>
+
+                        {staffError && (
+                            <div style={{ marginBottom: 12, padding: '10px 12px', borderRadius: 8, background: '#fef2f2', color: '#b91c1c', fontSize: 13 }}>
+                                {staffError}
+                            </div>
+                        )}
+
+                        <form onSubmit={handleCreateStaffSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                            <div>
+                                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Staff Name *</label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={staffForm.full_name}
+                                    onChange={(e) => setStaffForm({ ...staffForm, full_name: e.target.value })}
+                                    placeholder="Enter full name"
+                                    style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                                />
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Mobile Number *</label>
+                                    <input
+                                        type="tel"
+                                        required
+                                        value={staffForm.phone}
+                                        onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
+                                        placeholder="10-digit mobile"
+                                        style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Email *</label>
+                                    <input
+                                        type="email"
+                                        required
+                                        value={staffForm.email}
+                                        onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
+                                        placeholder="staff@example.com"
+                                        style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                                    />
+                                </div>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Role / Designation</label>
+                                    <select
+                                        value={staffForm.role_id}
+                                        onChange={(e) => setStaffForm({ ...staffForm, role_id: e.target.value })}
+                                        style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                                    >
+                                        <option value="">Select Role</option>
+                                        {staffRoles.map((r) => (
+                                            <option key={r.id} value={r.id}>{r.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Assigned Store *</label>
+                                    <select
+                                        required
+                                        value={staffForm.store_id}
+                                        onChange={(e) => setStaffForm({ ...staffForm, store_id: e.target.value })}
+                                        style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                                    >
+                                        <option value="">Select Store</option>
+                                        {stores.map((s) => (
+                                            <option key={s.id} value={s.id}>{s.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Password</label>
+                                    <input
+                                        type="password"
+                                        value={staffForm.password}
+                                        onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
+                                        placeholder="Set initial password"
+                                        style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Status</label>
+                                    <select
+                                        value={staffForm.is_active ? 'active' : 'inactive'}
+                                        onChange={(e) => setStaffForm({ ...staffForm, is_active: e.target.value === 'active' })}
+                                        style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                                    >
+                                        <option value="active">Active</option>
+                                        <option value="inactive">Inactive</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowAddStaffModal(false)}
+                                    style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontSize: 13, fontWeight: 600, color: '#475569', cursor: 'pointer' }}
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={staffSaving}
+                                    style={{ padding: '8px 18px', borderRadius: 8, border: 'none', background: '#2563eb', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                                >
+                                    {staffSaving ? 'Saving...' : 'Save Staff'}
+                                </button>
+                            </div>
+                        </form>
                     </div>
                 </div>
             )}

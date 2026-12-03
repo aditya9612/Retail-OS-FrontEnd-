@@ -1,5 +1,18 @@
 import axiosInstance from "./axios";
 
+const inFlightGrnRequests = new Map();
+
+const deduplicateGet = (key, fetcher) => {
+  if (inFlightGrnRequests.has(key)) {
+    return inFlightGrnRequests.get(key);
+  }
+  const promise = fetcher().finally(() => {
+    inFlightGrnRequests.delete(key);
+  });
+  inFlightGrnRequests.set(key, promise);
+  return promise;
+};
+
 /**
  * Create Goods Receipt Note (GRN)
  * POST /api/v1/grn
@@ -51,10 +64,20 @@ export const getGRNs = async (params = {}) => {
     });
   }
 
-  const response = await axiosInstance.get("/api/v1/grn", {
-    params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
+  const sortedParams = Object.keys(cleanParams)
+    .sort()
+    .reduce((acc, k) => {
+      acc[k] = cleanParams[k];
+      return acc;
+    }, {});
+  const cacheKey = `/api/v1/grn?${JSON.stringify(sortedParams)}`;
+
+  return deduplicateGet(cacheKey, async () => {
+    const response = await axiosInstance.get("/api/v1/grn", {
+      params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
+    });
+    return response.data;
   });
-  return response.data;
 };
 
 /**
@@ -84,8 +107,10 @@ export const getGRNById = async (grnId) => {
  * STRICT ENDPOINT: GET /api/v1/grn/stats
  */
 export const getGRNStats = async () => {
-  const response = await axiosInstance.get("/api/v1/grn/stats");
-  return response.data;
+  return deduplicateGet("/api/v1/grn/stats", async () => {
+    const response = await axiosInstance.get("/api/v1/grn/stats");
+    return response.data;
+  });
 };
 
 /**

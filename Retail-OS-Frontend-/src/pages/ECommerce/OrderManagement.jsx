@@ -1,9 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
     getOrders, createOrder, getOrderById, updateOrder, confirmOrder,
     cancelOrder, updateOrderStatus, returnOrder, getOrderTracking,
     getOrderReceipt, getOrderThermal,
 } from '../../services/orderService';
+import productService from '../../services/product';
+import { getCoupons } from '../../services/couponService';
+import { extractApiError } from '../../services/api';
+import './ECommerce.css';
 import {
     BsSearch, BsFunnel, BsDownload, BsEye, BsCheckCircleFill,
     BsXCircleFill, BsHourglassSplit, BsTruck, BsArrowReturnLeft,
@@ -31,7 +35,7 @@ const fmt = (n) => {
     if (n === null || n === undefined || isNaN(Number(n))) return '₹0';
     return '₹' + Number(n).toLocaleString('en-IN');
 };
-const PAGE_SIZE = 8;
+const PAGE_SIZE = 10;
 
 // Standardize and normalize order statuses across top cards, table, and backend
 export const normalizeOrderStatus = (raw) => {
@@ -187,12 +191,27 @@ const getErrorMessage = (err, fallback = 'Validation failed. Please check the hi
     return fallback;
 };
 
-const activeCoupons = [
-    { code: 'FLAT100', label: 'FLAT100 — Flat ₹100 Off (Min ₹500)', discount: 100 },
-    { code: 'WELCOME10', label: 'WELCOME10 — 10% Off (Min ₹300)', discount: 50 },
-    { code: 'SAVE20', label: 'SAVE20 — 20% Off (Min ₹1000)', discount: 200 },
-    { code: 'FESTIVE50', label: 'FESTIVE50 — Flat ₹50 Off (Min ₹250)', discount: 50 },
-];
+const normalizeCouponOption = (c) => {
+    const code = String(c?.code || '').trim().toUpperCase();
+    const discountType = String(c?.discount_type || c?.type || 'percentage').toLowerCase();
+    const discountValue = Number(c?.discount_value ?? c?.discount_amount ?? c?.value ?? 0);
+    const minOrder = Number(c?.minimum_order_amount ?? c?.minOrder ?? 0);
+    const maxDiscount = c?.maximum_discount != null ? Number(c.maximum_discount) : null;
+    const desc = discountType === 'fixed'
+        ? `Flat ₹${discountValue} Off`
+        : discountType.includes('free')
+        ? 'Free Delivery'
+        : `${discountValue}% Off`;
+    return {
+        code,
+        label: minOrder > 0 ? `${code} — ${desc} (Min ₹${minOrder})` : `${code} — ${desc}`,
+        discount: discountValue,
+        discountType,
+        discountValue,
+        minOrder,
+        maxDiscount,
+    };
+};
 
 const inpStyle = {
     width: '100%', padding: '7px 10px', border: '1.5px solid #e5e7eb',
@@ -385,9 +404,6 @@ const OrderReceiptModal = ({ receipt, order, onClose }) => {
                             <h3 style={{ fontWeight: 800, fontSize: 16, color: '#111827', margin: 0 }}>
                                 Order Receipt · {receipt.order_number || order?.id}
                             </h3>
-                            <span style={{ fontSize: 10, fontWeight: 700, background: '#e0e7ff', color: '#4338ca', padding: '2px 8px', borderRadius: 10 }}>
-                                GET /receipt (Live API)
-                            </span>
                         </div>
                         <p style={{ fontSize: 11, color: '#64748b', margin: '3px 0 0' }}>
                             Official structured order receipt synced with backend
@@ -561,7 +577,7 @@ const OrderReceiptModal = ({ receipt, order, onClose }) => {
                                 background: '#f8fafc', color: '#334155', border: '1px solid #cbd5e1',
                                 display: 'inline-flex', alignItems: 'center', gap: 6,
                             }}>
-                            <BsDownload size={13} /> Download .txt
+                            <BsDownload size={13} /> Download
                         </button>
                     </div>
 
@@ -652,9 +668,6 @@ const OrderThermalModal = ({ thermalUrl, order, onClose, onRefresh }) => {
                             <h3 style={{ fontWeight: 800, fontSize: 16, color: '#111827', margin: 0 }}>
                                 80mm ESC/POS Thermal Slip
                             </h3>
-                            <span style={{ fontSize: 10, fontWeight: 700, background: '#dcfce7', color: '#166534', padding: '2px 8px', borderRadius: 10 }}>
-                                GET /thermal (Live API)
-                            </span>
                         </div>
                         <p style={{ fontSize: 11, color: '#64748b', margin: '3px 0 0' }}>
                             Order #{order?.id || orderId} · 80mm Continuous Thermal Receipt Roll
@@ -734,7 +747,7 @@ const OrderThermalModal = ({ thermalUrl, order, onClose, onRefresh }) => {
                             background: '#f8fafc', color: '#334155', border: '1.5px solid #cbd5e1',
                             display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
                         }}>
-                        <BsDownload size={14} /> {downloadingEsc ? 'Downloading…' : '💾 Raw ESC/POS'}
+                        <BsDownload size={14} /> {downloadingEsc ? 'Downloading…' : 'Download'}
                     </button>
 
                     {onRefresh && (
@@ -763,7 +776,7 @@ const OrderThermalModal = ({ thermalUrl, order, onClose, onRefresh }) => {
     );
 };
 
-const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenReceipt, onOpenThermal }) => {
+const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenReceipt, onOpenThermal, coupons = [] }) => {
     if (!order) return null;
     const isWalkIn = isWalkInOrder(order);
     const initialStatus = (isWalkIn && !['Cancelled', 'Returned'].includes(order.status)) ? 'Delivered' : (order.status || 'Pending');
@@ -777,7 +790,10 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
     const [trackingLoading, setTrackingLoading] = useState(false);
 
     const fetchTracking = async () => {
-        if (!order?.rawId) return;
+        if (!order?.rawId || Number(order.rawId) > 1e12) {
+            setTrackingHistory([]);
+            return;
+        }
         setTrackingLoading(true);
         try {
             const data = await getOrderTracking(order.rawId);
@@ -821,7 +837,7 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
             }
         } catch (err) {
             console.error('Error fetching receipt:', err);
-            setDocError(getErrorMessage(err, 'Failed to fetch order receipt from backend API (/api/v1/orders/{order_id}/receipt).'));
+            setDocError(getErrorMessage(err, 'Failed to fetch order receipt from server.'));
         } finally {
             setReceiptLoading(false);
         }
@@ -842,7 +858,7 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
             }
         } catch (err) {
             console.error('Error generating thermal slip:', err);
-            setDocError(getErrorMessage(err, 'Failed to generate 80mm thermal slip from backend API (/api/v1/orders/{order_id}/thermal).'));
+            setDocError(getErrorMessage(err, 'Failed to generate 80mm thermal slip from server.'));
         } finally {
             setThermalLoading(false);
         }
@@ -854,7 +870,7 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
     const [saveMsg, setSaveMsg] = useState(null); // { type: 'success'|'error', text }
     const [fieldErrors, setFieldErrors] = useState({});
     const [showCustomCoupon, setShowCustomCoupon] = useState(
-        Boolean(order.coupon && !activeCoupons.some(c => c.code.toLowerCase() === order.coupon.toLowerCase()))
+        Boolean(order.coupon && !coupons.some(c => c.code.toLowerCase() === order.coupon.toLowerCase()))
     );
     const [form, setForm] = useState({
         customer_id: order.rawId ? String(order.rawId) : '1',
@@ -1174,8 +1190,8 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
                                     }}
                                     name="coupon_code"
                                     value={
-                                        activeCoupons.some(c => c.code.toLowerCase() === (form.coupon_code || '').toLowerCase())
-                                            ? activeCoupons.find(c => c.code.toLowerCase() === (form.coupon_code || '').toLowerCase()).code
+                                        coupons.some(c => c.code.toLowerCase() === (form.coupon_code || '').toLowerCase())
+                                            ? coupons.find(c => c.code.toLowerCase() === (form.coupon_code || '').toLowerCase()).code
                                             : (form.coupon_code ? 'CUSTOM' : '')
                                     }
                                     onChange={(e) => {
@@ -1184,7 +1200,7 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
                                             setShowCustomCoupon(true);
                                         } else {
                                             setShowCustomCoupon(false);
-                                            const matched = activeCoupons.find(c => c.code === val);
+                                            const matched = coupons.find(c => c.code === val);
                                             setForm(prev => ({
                                                 ...prev,
                                                 coupon_code: val,
@@ -1194,13 +1210,13 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
                                     }}
                                 >
                                     <option value="">-- Select Coupon (None) --</option>
-                                    {activeCoupons.map(c => (
+                                    {coupons.map(c => (
                                         <option key={c.code} value={c.code}>{c.label}</option>
                                     ))}
                                     <option value="CUSTOM">Custom Code...</option>
                                 </select>
 
-                                {(showCustomCoupon || (form.coupon_code && !activeCoupons.some(c => c.code.toLowerCase() === form.coupon_code.toLowerCase()))) && (
+                                {(showCustomCoupon || (form.coupon_code && !coupons.some(c => c.code.toLowerCase() === form.coupon_code.toLowerCase()))) && (
                                     <div style={{ marginTop: 6, position: 'relative' }}>
                                         <input
                                             style={{ ...inpStyle, paddingRight: 26 }}
@@ -1231,7 +1247,7 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
                                 <div style={{ marginTop: 6 }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                                         <span style={{ fontSize: 10, color: '#6b7280', fontWeight: 600 }}>Active:</span>
-                                        {activeCoupons.map(c => {
+                                        {coupons.map(c => {
                                             const isSelected = form.coupon_code?.trim().toUpperCase() === c.code;
                                             return (
                                                 <button
@@ -1504,7 +1520,7 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
                                         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
                                         boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
                                     }}
-                                    title="Fetch Order Receipt (GET /api/v1/orders/{order_id}/receipt)">
+                                    title="Fetch Order Receipt">
                                     <BsReceipt size={15} color="#4f46e5" />
                                     {receiptLoading ? 'Fetching Receipt…' : '🧾 View / Print Receipt'}
                                 </button>
@@ -1520,7 +1536,7 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
                                         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
                                         boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
                                     }}
-                                    title="Export 80mm ESC/POS Thermal Slip (GET /api/v1/orders/{order_id}/thermal)">
+                                    title="Export 80mm ESC/POS Thermal Slip">
                                     <BsPrinter size={15} color="#15803d" />
                                     {thermalLoading ? 'Generating Slip…' : '🖨️ 80mm Thermal Slip'}
                                 </button>
@@ -1733,23 +1749,23 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
 };
 
 // Interactive Modal for creating a new online or walk-in order
-const CreateOrderModal = ({ onClose, onOrderCreated }) => {
+const CreateOrderModal = ({ onClose, onOrderCreated, coupons = [] }) => {
     const [orderType, setOrderType] = useState('ecommerce'); // 'ecommerce' | 'pos'
     const isWalkIn = orderType === 'pos';
 
-    const [customerName, setCustomerName] = useState('Rahul Verma');
+    const [customerName, setCustomerName] = useState('');
     const [customerId, setCustomerId] = useState(1);
-    const [customerEmail, setCustomerEmail] = useState('rahul.verma@example.com');
-    const [customerPhone, setCustomerPhone] = useState('+91 98765 43210');
+    const [customerEmail, setCustomerEmail] = useState('');
+    const [customerPhone, setCustomerPhone] = useState('');
 
-    const [deliveryAddress, setDeliveryAddress] = useState('123 MG Road, Bengaluru, Karnataka - 560001');
+    const [deliveryAddress, setDeliveryAddress] = useState('');
     const [storeId, setStoreId] = useState(1);
 
-    const [productName, setProductName] = useState('Fortune Sunlite Sunflower Oil 2L');
-    const [productId, setProductId] = useState(1);
-    const [variant, setVariant] = useState('2L');
+    const [productName, setProductName] = useState('');
+    const [productId, setProductId] = useState('');
+    const [variant, setVariant] = useState('');
     const [quantity, setQuantity] = useState(1);
-    const [unitPrice, setUnitPrice] = useState(750);
+    const [unitPrice, setUnitPrice] = useState('');
     const [itemDiscount, setItemDiscount] = useState(0);
 
     const [selectedCouponCode, setSelectedCouponCode] = useState('');
@@ -1763,12 +1779,12 @@ const CreateOrderModal = ({ onClose, onOrderCreated }) => {
         setOrderType(type);
         setValidationError(null);
         if (type === 'pos') {
-            setCustomerName(prev => (!prev || prev === 'Rahul Verma' ? 'Walk-in Customer' : prev));
+            setCustomerName(prev => prev || 'Walk-in Customer');
             setDeliveryAddress('Walk-in (In-store)');
             setPaymentMethod('Cash');
         } else {
-            setCustomerName(prev => (prev === 'Walk-in Customer' ? 'Rahul Verma' : prev));
-            setDeliveryAddress(prev => (prev === 'Walk-in (In-store)' ? '123 MG Road, Bengaluru, Karnataka - 560001' : prev));
+            setCustomerName(prev => (prev === 'Walk-in Customer' ? '' : prev));
+            setDeliveryAddress(prev => (prev === 'Walk-in (In-store)' ? '' : prev));
             setPaymentMethod('UPI');
         }
     };
@@ -1781,20 +1797,17 @@ const CreateOrderModal = ({ onClose, onOrderCreated }) => {
     let couponDiscount = 0;
     let couponWarning = null;
     if (selectedCouponCode) {
-        const found = activeCoupons.find(c => c.code === selectedCouponCode);
+        const found = coupons.find(c => c.code === selectedCouponCode);
         if (found) {
-            if (selectedCouponCode === 'FLAT100') {
-                if (subtotal >= 500) couponDiscount = 100;
-                else couponWarning = 'FLAT100 requires a minimum order amount of ₹500';
-            } else if (selectedCouponCode === 'WELCOME10') {
-                if (subtotal >= 300) couponDiscount = Math.round(subtotal * 0.1);
-                else couponWarning = 'WELCOME10 requires a minimum order amount of ₹300';
-            } else if (selectedCouponCode === 'SAVE20') {
-                if (subtotal >= 1000) couponDiscount = Math.round(subtotal * 0.2);
-                else couponWarning = 'SAVE20 requires a minimum order amount of ₹1000';
-            } else if (selectedCouponCode === 'FESTIVE50') {
-                if (subtotal >= 250) couponDiscount = 50;
-                else couponWarning = 'FESTIVE50 requires a minimum order amount of ₹250';
+            if (found.minOrder > 0 && subtotal < found.minOrder) {
+                couponWarning = `${found.code} requires a minimum order amount of ₹${found.minOrder}`;
+            } else if (found.discountType === 'fixed') {
+                couponDiscount = Math.min(subtotal, Number(found.discountValue) || 0);
+            } else if (found.discountType.includes('free')) {
+                couponDiscount = 0;
+            } else {
+                const rawPct = Math.round((subtotal * (Number(found.discountValue) || 0)) / 100);
+                couponDiscount = found.maxDiscount ? Math.min(rawPct, found.maxDiscount) : rawPct;
             }
         }
     }
@@ -1830,9 +1843,9 @@ const CreateOrderModal = ({ onClose, onOrderCreated }) => {
         try {
             let validProductId = Number(productId) || 1;
             try {
-                const productModule = (await import('../../services/product.js')).default;
-                const pRes = await productModule.getAll();
-                const pList = Array.isArray(pRes) ? pRes : (pRes?.data || pRes?.items || []);
+                const pRes = await productService.getAll(1, 20);
+                const pRaw = pRes?.data ?? pRes;
+                const pList = Array.isArray(pRaw) ? pRaw : (pRaw?.data || pRaw?.items || []);
                 if (pList.length > 0 && pList[0]?.id) {
                     validProductId = pList[0].id;
                 }
@@ -1840,9 +1853,8 @@ const CreateOrderModal = ({ onClose, onOrderCreated }) => {
 
             let validCustomerId = Number(customerId) || 1;
             try {
-                const { getCurrentUser } = await import('../../services/user.js');
-                const u = await getCurrentUser();
-                if (u && u.id) validCustomerId = u.id;
+                const savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
+                if (savedUser?.id) validCustomerId = savedUser.id;
             } catch (_) {}
 
             const finalAddress = isWalkIn ? 'Walk-in' : deliveryAddress.trim();
@@ -1876,7 +1888,13 @@ const CreateOrderModal = ({ onClose, onOrderCreated }) => {
                 createdData = await createOrder(payload);
                 apiWorked = true;
             } catch (apiErr) {
-                console.warn('Backend API createOrder returned error. Falling back to robust local order generation:', apiErr);
+                const status = apiErr?.response?.status;
+                if (status === 400 || status === 422) {
+                    setValidationError(extractApiError(apiErr, 'Order validation failed. Please check your inputs.'));
+                    setSubmitting(false);
+                    return;
+                }
+                console.warn('Backend API createOrder returned error. Falling back to local order generation:', apiErr);
             }
 
             const rawId = createdData?.id || Date.now();
@@ -2052,7 +2070,7 @@ const CreateOrderModal = ({ onClose, onOrderCreated }) => {
                         <div style={{ fontSize: 12, fontWeight: 700, color: '#374151', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
                             <BsBoxSeam size={13} color="#6366f1" /> Item Information
                         </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10, marginBottom: 10 }}>
+                        <div className="ec-grid-2" style={{ marginBottom: 10 }}>
                             <div>
                                 <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#4b5563', marginBottom: 4 }}>
                                     Product Name
@@ -2076,7 +2094,7 @@ const CreateOrderModal = ({ onClose, onOrderCreated }) => {
                                 />
                             </div>
                         </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+                        <div className="ec-grid-3">
                             <div>
                                 <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#4b5563', marginBottom: 4 }}>
                                     Quantity <span style={{ color: '#ef4444' }}>*</span>
@@ -2117,7 +2135,7 @@ const CreateOrderModal = ({ onClose, onOrderCreated }) => {
                     </div>
 
                     {/* Coupon Code & Payment Method */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 12, marginBottom: 16 }}>
+                    <div className="ec-grid-2" style={{ marginBottom: 16 }}>
                         <div>
                             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
                                 Coupon Code (Optional)
@@ -2128,7 +2146,7 @@ const CreateOrderModal = ({ onClose, onOrderCreated }) => {
                                 onChange={e => setSelectedCouponCode(e.target.value)}
                             >
                                 <option value="">-- No Coupon --</option>
-                                {activeCoupons.map(c => (
+                                {coupons.map(c => (
                                     <option key={c.code} value={c.code}>{c.label}</option>
                                 ))}
                             </select>
@@ -2249,6 +2267,24 @@ const OrderManagement = () => {
     const [selectedOrder, setSelectedOrder] = useState(null);
     const [showCreateModal, setShowCreateModal] = useState(false);
     const [successBanner, setSuccessBanner] = useState(null);
+    const [liveCoupons, setLiveCoupons] = useState([]);
+    const couponsFetchedRef = useRef(false);
+
+    const ensureCouponsLoaded = async () => {
+        if (couponsFetchedRef.current) return;
+        couponsFetchedRef.current = true;
+        try {
+            const res = await getCoupons();
+            const arr = Array.isArray(res) ? res : (res?.items || res?.data || []);
+            const normalized = arr
+                .filter(c => c?.is_active !== false && String(c?.status || 'active').toLowerCase() === 'active')
+                .map(normalizeCouponOption)
+                .filter(c => c.code);
+            setLiveCoupons(normalized);
+        } catch (_) {
+            couponsFetchedRef.current = false;
+        }
+    };
     const [detailLoading, setDetailLoading] = useState(false);
     const [activeReceipt, setActiveReceipt] = useState(null); // { receipt, order }
     const [activeThermal, setActiveThermal] = useState(null); // { url, order }
@@ -2301,8 +2337,30 @@ const OrderManagement = () => {
         } catch (_) {}
 
         try {
-            const data = await getOrders({ store_id: 1, page: 1, page_size: 20 });
-            const orderData = Array.isArray(data) ? data : (data.items || data.data || []);
+            let savedUser = {};
+            try {
+                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
+            } catch (_) {}
+            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
+
+            let data;
+            try {
+                data = await getOrders({ store_id: storeId, page: 1, page_size: 50 });
+            } catch (storeErr) {
+                if (storeErr?.response?.status === 404) {
+                    data = await getOrders({ page: 1, page_size: 50 });
+                } else {
+                    throw storeErr;
+                }
+            }
+            let orderData = Array.isArray(data) ? data : (data.items || data.data || []);
+            if (orderData.length === 0 && storeId) {
+                try {
+                    const allData = await getOrders({ page: 1, page_size: 50 });
+                    const allList = Array.isArray(allData) ? allData : (allData.items || allData.data || []);
+                    if (allList.length > 0) orderData = allList;
+                } catch (_) {}
+            }
             const mappedOrders = orderData.map(o => {
                 const isWalkIn = isWalkInOrder(o);
                 const rawStatus = normalizeOrderStatus(o.status);
@@ -2365,16 +2423,7 @@ const OrderManagement = () => {
                 setOrders(storedOrders.sort((a, b) => (b.created_at || 0) - (a.created_at || 0)));
                 setError(null);
             } else {
-                let msg = 'Failed to load orders.';
-                if (err.response?.data?.detail) {
-                    msg = typeof err.response.data.detail === 'string' ? err.response.data.detail : JSON.stringify(err.response.data.detail);
-                } else if (err.message) {
-                    msg = err.message;
-                }
-                if (err.response?.status === 404) {
-                    msg += ' (Store ID 1 might not exist)';
-                }
-                setError(msg);
+                setError(extractApiError(err, 'Failed to load orders.'));
             }
         } finally {
             setLoading(false);
@@ -2386,7 +2435,7 @@ const OrderManagement = () => {
         fetchOrdersList();
     }, []);
 
-    const filtered = orders.filter(o => {
+    const filtered = useMemo(() => orders.filter(o => {
         const matchSearch = String(o.id || '').toLowerCase().includes(search.toLowerCase()) ||
             String(o.customer || '').toLowerCase().includes(search.toLowerCase());
         const matchStatus = filterStatus === 'All' ||
@@ -2394,9 +2443,9 @@ const OrderManagement = () => {
             ((filterStatus === 'Confirmed' || filterStatus === 'Processing') && (o.status === 'Confirmed' || o.status === 'Processing'));
         const matchPayment = filterPayment === 'All Payments' || o.payment === filterPayment;
         return matchSearch && matchStatus && matchPayment;
-    });
+    }), [orders, search, filterStatus, filterPayment]);
 
-    const totalPages = Math.ceil(filtered.length / PAGE_SIZE);
+    const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
     const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
     const handleStatusChange = (id, newStatus) => {
@@ -2530,18 +2579,18 @@ const OrderManagement = () => {
     ];
 
     return (
-        <div className="dash-page">
+        <div className="dash-page ec-page">
             <div className="adm-page-header">
                 <div>
                     <h1 className="adm-page-title">📦 Online Orders</h1>
                     <p className="adm-page-sub">Manage and track all online customer orders</p>
                 </div>
                 <div className="adm-header-actions">
-                    <button className="adm-btn-primary" onClick={() => setShowCreateModal(true)}>
-                        <BsPlus size={16} style={{ marginRight: 4 }} /> Create Order
+                    <button className="adm-btn-secondary" onClick={handleExportCSV} title="Export orders CSV">
+                        <BsDownload size={14} /> Export
                     </button>
-                    <button className="adm-btn-secondary" onClick={handleExportCSV}>
-                        <BsDownload size={14} /> Export CSV
+                    <button className="adm-btn-primary" onClick={() => { ensureCouponsLoaded(); handleCreateOrder(); }} title="Add order">
+                        <BsPlus size={16} /> Add
                     </button>
                 </div>
             </div>
@@ -2551,8 +2600,7 @@ const OrderManagement = () => {
                 <div style={{
                     display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                     background: '#ecfdf5', border: '1px solid #10b981', color: '#065f46',
-                    padding: '12px 16px', borderRadius: 8, marginBottom: 16, fontSize: 13, fontWeight: 600,
-                    boxShadow: '0 2px 4px rgba(16, 185, 129, 0.1)'
+                    padding: '10px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600,
                 }}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <BsCheckCircleFill size={16} color="#10b981" />
@@ -2565,27 +2613,15 @@ const OrderManagement = () => {
             )}
 
             {/* Stats */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}>
+            <div className="ec-kpi-row">
                 {stats.map((s, i) => (
                     <div
                         key={i}
-                        className="adm-kpi-card"
+                        className="ec-kpi-card"
                         id={s.label.toLowerCase().includes('delivered') ? 'order-delivered-kpi-card' : undefined}
-                        style={{
-                            padding: '14px 16px',
-                            filter: 'none',
-                            WebkitFilter: 'none',
-                            backdropFilter: 'none',
-                            WebkitBackdropFilter: 'none',
-                            opacity: 1,
-                            visibility: 'visible',
-                            textRendering: 'geometricPrecision',
-                            WebkitFontSmoothing: 'antialiased',
-                            userSelect: 'auto'
-                        }}
                     >
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                            <p style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', margin: 0 }}>{s.label}</p>
+                            <p className="ec-kpi-label">{s.label}</p>
                             {s.label.toLowerCase().includes('delivered') && (
                                 <span style={{
                                     display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
@@ -2595,7 +2631,7 @@ const OrderManagement = () => {
                                 </span>
                             )}
                         </div>
-                        <p style={{ fontSize: 26, fontWeight: 800, color: s.color, marginTop: 4, margin: 0, filter: 'none', letterSpacing: 'normal' }}>
+                        <p className="ec-kpi-value" style={{ color: s.color }}>
                             {Number(s.value || 0)}
                         </p>
                     </div>
@@ -2603,76 +2639,75 @@ const OrderManagement = () => {
             </div>
 
             {/* Filters */}
-            <div style={{ background: '#fff', border: '1px solid #e8eaf0', borderRadius: 12, padding: '14px 16px', display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="ec-toolbar-card">
                 <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
                     <BsSearch size={13} style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: '#9ca3af' }} />
                     <input className="ec-input" style={{ paddingLeft: 32 }} placeholder="Search by order ID or customer name..."
                         value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} />
                 </div>
-                <select className="ec-input" style={{ minWidth: 150 }} value={filterStatus}
+                <select className="ec-input" style={{ width: 'auto', minWidth: 150 }} value={filterStatus}
                     onChange={e => { setFilterStatus(e.target.value); setPage(1); }}>
                     {allStatuses.map(s => <option key={s}>{s}</option>)}
                 </select>
-                <select className="ec-input" style={{ minWidth: 150 }} value={filterPayment}
+                <select className="ec-input" style={{ width: 'auto', minWidth: 150 }} value={filterPayment}
                     onChange={e => { setFilterPayment(e.target.value); setPage(1); }}>
                     {allPayments.map(p => <option key={p}>{p}</option>)}
                 </select>
             </div>
 
             {/* Table */}
-            <div className="chart-card" style={{ padding: 0, overflow: 'hidden' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <div className="ec-table-card">
+                <div className="ec-table-scroll">
+                <table className="ec-table">
                     <thead>
-                        <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e8eaf0' }}>
+                        <tr>
                             {['Order ID', 'Customer', 'Date', 'Items', 'Total', 'Payment', 'Status', 'Actions'].map(h => (
-                                <th key={h} style={{ padding: '12px 16px', textAlign: 'left', fontSize: 11, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', whiteSpace: 'nowrap' }}>{h}</th>
+                                <th key={h} style={{ textAlign: h === 'Actions' ? 'right' : 'left' }}>{h}</th>
                             ))}
                         </tr>
                     </thead>
                     <tbody>
                         {loading ? (
-                            <tr><td colSpan={8} style={{ padding: 40, textAlign: 'center', color: '#6b7280', fontSize: 14 }}>Loading orders...</td></tr>
+                            <tr><td colSpan={8} style={{ padding: 40, textAlign: 'center', color: '#6b7280', fontSize: 13 }}>Loading orders...</td></tr>
                         ) : error ? (
-                            <tr><td colSpan={8} style={{ padding: 40, textAlign: 'center', color: '#ef4444', fontSize: 14 }}>{error}</td></tr>
+                            <tr><td colSpan={8} style={{ padding: 40, textAlign: 'center', color: '#ef4444', fontSize: 13 }}>{error}</td></tr>
                         ) : paginated.length === 0 ? (
-                            <tr><td colSpan={8} style={{ padding: 40, textAlign: 'center', color: '#9ca3af', fontSize: 14 }}>No orders found</td></tr>
+                            <tr><td colSpan={8} style={{ padding: 40, textAlign: 'center', color: '#9ca3af', fontSize: 13 }}>No orders found</td></tr>
                         ) : (
                             paginated.map((order, i) => {
                                 const sc = statusConfig[order.status] || { color: '#6b7280', bg: '#f9fafb', icon: null };
                                 return (
-                                    <tr key={i} style={{ borderBottom: '1px solid #f3f4f6' }}
-                                        onMouseEnter={e => e.currentTarget.style.background = '#fafafa'}
-                                        onMouseLeave={e => e.currentTarget.style.background = ''}>
-                                        <td style={{ padding: '12px 16px', fontFamily: 'monospace', fontWeight: 600, color: '#6b7280', fontSize: 12 }}>{order.id}</td>
-                                        <td style={{ padding: '12px 16px' }}>
-                                            <p style={{ fontSize: 13, fontWeight: 600, color: '#111827' }}>{order.customer}</p>
-                                            <p style={{ fontSize: 11, color: order.isWalkIn ? '#059669' : '#9ca3af', fontWeight: order.isWalkIn ? 600 : 400 }}>
-                                                {order.isWalkIn ? '🚶 Walk-in (In-store)' : order.city}
+                                    <tr key={order.id || i}>
+                                        <td style={{ fontFamily: 'monospace', fontWeight: 600, color: '#6b7280', fontSize: 12 }}>{order.id}</td>
+                                        <td>
+                                            <p style={{ fontSize: 13, fontWeight: 600, color: '#111827', margin: 0 }}>{order.customer}</p>
+                                            <p style={{ fontSize: 11, color: order.isWalkIn ? '#059669' : '#9ca3af', fontWeight: order.isWalkIn ? 600 : 400, margin: 0 }}>
+                                                {order.isWalkIn ? 'Walk-in (In-store)' : order.city}
                                             </p>
                                         </td>
-                                        <td style={{ padding: '12px 16px', fontSize: 12, color: '#6b7280' }}>{order.date}</td>
-                                        <td style={{ padding: '12px 16px', fontSize: 13, color: '#374151' }}>{order.items} {order.items === 1 ? 'item' : 'items'}</td>
-                                        <td style={{ padding: '12px 16px', fontWeight: 700, color: '#111827', fontSize: 13 }}>{fmt(order.total)}</td>
-                                        <td style={{ padding: '12px 16px' }}>
+                                        <td style={{ fontSize: 12, color: '#6b7280', whiteSpace: 'nowrap' }}>{order.date}</td>
+                                        <td style={{ fontSize: 13, color: '#374151', whiteSpace: 'nowrap' }}>{order.items} {order.items === 1 ? 'item' : 'items'}</td>
+                                        <td style={{ fontWeight: 700, color: '#111827', fontSize: 13, whiteSpace: 'nowrap' }}>{fmt(order.total)}</td>
+                                        <td>
                                             <span className="adm-mode-tag">{order.payment}</span>
                                         </td>
-                                        <td style={{ padding: '12px 16px' }}>
-                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: sc.bg, color: sc.color }}>
+                                        <td>
+                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 9px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: sc.bg, color: sc.color, whiteSpace: 'nowrap' }}>
                                                 {sc.icon} {order.status}
                                             </span>
                                         </td>
-                                        <td style={{ padding: '12px 16px' }}>
-                                            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                                                <button className="adm-btn-secondary" style={{ padding: '5px 10px', fontSize: 12 }}
-                                                    onClick={() => handleViewOrder(order)} disabled={detailLoading} title="View Order Details">
-                                                    <BsEye size={12} /> {detailLoading ? '…' : 'View'}
+                                        <td style={{ textAlign: 'right' }}>
+                                            <div className="ec-row-actions">
+                                                <button className="adm-action-btn"
+                                                    onClick={() => { ensureCouponsLoaded(); handleViewOrder(order); }} disabled={detailLoading} title="View">
+                                                    <BsEye size={13} />
                                                 </button>
-                                                <button className="adm-btn-secondary" style={{ padding: '5px 8px', fontSize: 12, color: '#4338ca', borderColor: '#c7d2fe' }}
-                                                    onClick={() => handleQuickReceipt(order)} disabled={detailLoading} title="🧾 View / Print Order Receipt (API: /orders/{order_id}/receipt)">
-                                                    <BsReceipt size={13} />
+                                                <button className="adm-action-btn"
+                                                    onClick={() => handleQuickReceipt(order)} disabled={detailLoading} title="Download Receipt">
+                                                    <BsDownload size={13} />
                                                 </button>
-                                                <button className="adm-btn-secondary" style={{ padding: '5px 8px', fontSize: 12, color: '#15803d', borderColor: '#bbf7d0' }}
-                                                    onClick={() => handleQuickThermal(order)} disabled={detailLoading} title="🖨️ Export 80mm POS Thermal Slip (API: /orders/{order_id}/thermal)">
+                                                <button className="adm-action-btn"
+                                                    onClick={() => handleQuickThermal(order)} disabled={detailLoading} title="Print Thermal Slip">
                                                     <BsPrinter size={13} />
                                                 </button>
                                             </div>
@@ -2683,32 +2718,37 @@ const OrderManagement = () => {
                         )}
                     </tbody>
                 </table>
+                </div>
 
                 {/* Pagination */}
-                {totalPages > 1 && (
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderTop: '1px solid #f3f4f6' }}>
-                        <span style={{ fontSize: 12, color: '#6b7280' }}>Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, filtered.length)} of {filtered.length}</span>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                            <button className="adm-btn-secondary" style={{ padding: '5px 10px' }} disabled={page === 1} onClick={() => setPage(p => p - 1)}>
-                                <BsChevronLeft size={12} />
+                <div className="ec-pagination">
+                    <span className="ec-pagination-info">
+                        {filtered.length === 0
+                            ? 'No orders'
+                            : `Showing ${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, filtered.length)} of ${filtered.length} orders`}
+                    </span>
+                    {totalPages > 1 && (
+                        <div className="ec-pagination-controls">
+                            <button className="ec-pg-btn" disabled={page === 1} onClick={() => setPage(p => p - 1)}>
+                                <BsChevronLeft size={11} /> Prev
                             </button>
                             {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-                                <button key={p} onClick={() => setPage(p)}
-                                    style={{ width: 30, height: 30, borderRadius: 6, border: `1.5px solid ${p === page ? '#6366f1' : '#e5e7eb'}`, background: p === page ? '#eef2ff' : '#fff', color: p === page ? '#6366f1' : '#6b7280', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                                <button key={p} onClick={() => setPage(p)} className={`ec-pg-btn ${p === page ? 'ec-pg-btn--active' : ''}`}>
                                     {p}
                                 </button>
                             ))}
-                            <button className="adm-btn-secondary" style={{ padding: '5px 10px' }} disabled={page === totalPages} onClick={() => setPage(p => p + 1)}>
-                                <BsChevronRight size={12} />
+                            <button className="ec-pg-btn" disabled={page === totalPages} onClick={() => setPage(p => p + 1)}>
+                                Next <BsChevronRight size={11} />
                             </button>
                         </div>
-                    </div>
-                )}
+                    )}
+                </div>
             </div>
 
             {selectedOrder && (
                 <OrderDetail
                     order={selectedOrder}
+                    coupons={liveCoupons}
                     onClose={() => setSelectedOrder(null)}
                     onOpenReceipt={handleOpenReceipt}
                     onOpenThermal={handleOpenThermal}
@@ -2750,6 +2790,7 @@ const OrderManagement = () => {
 
             {showCreateModal && (
                 <CreateOrderModal
+                    coupons={liveCoupons}
                     onClose={() => setShowCreateModal(false)}
                     onOrderCreated={(newOrder, message) => {
                         setShowCreateModal(false);

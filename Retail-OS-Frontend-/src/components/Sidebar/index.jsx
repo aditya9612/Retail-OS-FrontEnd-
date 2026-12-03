@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import { resolveUserInfo } from '../../utils/userHelpers';
+import { useStore } from '../../context/StoreContext';
 import {
     BsGrid1X2Fill,
     BsCartCheck,
@@ -109,14 +110,6 @@ export const menuGroups = [
         ],
     },
     {
-        id: 'people',
-        label: 'PEOPLE',
-        items: [
-            { name: 'Staff', icon: <BsPersonBadge />, path: '/employees' },
-            { name: 'Roles & Permissions', icon: <BsShieldLock />, path: '/roles-permissions' },
-        ],
-    },
-    {
         id: 'multi_store',
         label: 'MULTI-STORE',
         items: [
@@ -179,11 +172,9 @@ export const NO_COLLAPSE_ROUTES = [
 const Sidebar = ({ collapsed, onToggle, isMobile = false, mobileOpen = false, onCloseMobile }) => {
     const location = useLocation();
     const currentPath = location.pathname;
+    const { selectedStoreId, openStoreWarning } = useStore();
 
-    const isNoCollapseModule = NO_COLLAPSE_ROUTES.some(r =>
-        currentPath === r || currentPath.startsWith(r + '/')
-    );
-    const isEffectiveCollapsed = isMobile ? false : (isNoCollapseModule ? false : collapsed);
+    const isEffectiveCollapsed = isMobile ? false : collapsed;
 
     const [searchQuery, setSearchQuery] = useState('');
     const [collapsedGroups, setCollapsedGroups] = useState({});
@@ -377,16 +368,6 @@ const Sidebar = ({ collapsed, onToggle, isMobile = false, mobileOpen = false, on
                         <BsX size={18} />
                     </button>
                 )}
-                {!isMobile && !isEffectiveCollapsed && !isNoCollapseModule && (
-                    <button
-                        type="button"
-                        className="sidebar-toggle"
-                        onClick={onToggle}
-                        title="Collapse sidebar rail"
-                    >
-                        <BsLayoutSidebarInset size={15} />
-                    </button>
-                )}
             </div>
 
             {/* Quick Filter Search Bar (when expanded) */}
@@ -477,7 +458,12 @@ const Sidebar = ({ collapsed, onToggle, isMobile = false, mobileOpen = false, on
                                                         to={item.path}
                                                         end={Boolean(item.end || item.path === '/ecommerce' || item.path === '/dashboard' || item.path === '/')}
                                                         className={() => `sidebar-item ${active ? 'sidebar-item--active' : ''}`}
-                                                        onClick={() => {
+                                                        onClick={(e) => {
+                                                            if (!selectedStoreId && item.path !== '/dashboard') {
+                                                                e.preventDefault();
+                                                                openStoreWarning();
+                                                                return;
+                                                            }
                                                             if (isMobile && onCloseMobile) {
                                                                 onCloseMobile();
                                                             }
@@ -607,26 +593,6 @@ const Sidebar = ({ collapsed, onToggle, isMobile = false, mobileOpen = false, on
                             </span>
                         </div>
                     </Link>
-                    {!isNoCollapseModule && (
-                        <button
-                            type="button"
-                            onClick={onToggle}
-                            style={{
-                                background: '#f1f5f9',
-                                border: 'none',
-                                color: '#64748b',
-                                borderRadius: 6,
-                                padding: '4px 6px',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                flexShrink: 0,
-                            }}
-                            title="Collapse sidebar rail"
-                        >
-                            <BsLayoutSidebarInset size={14} />
-                        </button>
-                    )}
                 </div>
             ) : (
                 <div style={{ padding: '12px 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, borderTop: '1px solid var(--color-border)', background: '#fafafa' }}>
@@ -650,24 +616,6 @@ const Sidebar = ({ collapsed, onToggle, isMobile = false, mobileOpen = false, on
                     >
                         {userInfo.initials}
                     </Link>
-                    {!isNoCollapseModule && (
-                        <button
-                            type="button"
-                            onClick={onToggle}
-                            style={{
-                                background: 'transparent',
-                                border: 'none',
-                                color: '#64748b',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                            }}
-                            title="Expand sidebar"
-                        >
-                            <BsLayoutSidebarInset size={16} />
-                        </button>
-                    )}
                 </div>
             )}
         </aside>
