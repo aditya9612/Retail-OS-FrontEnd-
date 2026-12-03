@@ -71,9 +71,14 @@ import {
     BillingKpiCard,
     BillingPagination,
 } from '../../components/BillingGst/BillingGstCommon';
+import {
+    formatCompactCurrency,
+    formatExactCurrency,
+    COMPACT_AMOUNT_CELL_STYLE,
+} from '../../utils/currencyFormat';
 
 /* ── Standard Indian Currency Formatter ── */
-const fmt = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmt = (n) => formatExactCurrency(n);
 
 const Payments = () => {
     // ── Navigation Tabs ──
@@ -111,9 +116,9 @@ const Payments = () => {
     const [selectedSplit, setSelectedSplit] = useState(null);
 
     // ── Tab 3: UPI QR Generator ──
-    const [qrOrderId, setQrOrderId] = useState('101');
-    const [qrAmount, setQrAmount] = useState('1250.00');
-    const [qrUpiId, setQrUpiId] = useState('retailos@upi');
+    const [qrOrderId, setQrOrderId] = useState('');
+    const [qrAmount, setQrAmount] = useState('');
+    const [qrUpiId, setQrUpiId] = useState('');
     const [qrMode, setQrMode] = useState('json');
     const [qrResult, setQrResult] = useState(null);
     const [qrLoading, setQrLoading] = useState(false);
@@ -179,7 +184,7 @@ const Payments = () => {
     // Modal 6: Create Settlement (POST /api/v1/payments/settlements)
     const [showSettlementModal, setShowSettlementModal] = useState(false);
     const [settlementForm, setSettlementForm] = useState({
-        gateway_id: 1,
+        gateway_id: '',
         settlement_date: new Date().toISOString().slice(0, 10),
         total_amount: '',
         status: 'completed',
@@ -197,10 +202,10 @@ const Payments = () => {
     // Modal 8: Simulate / Create Webhook (POST /api/v1/payments/webhooks & POST /api/v1/payments/webhook)
     const [showWebhookModal, setShowWebhookModal] = useState(false);
     const [webhookForm, setWebhookForm] = useState({
-        event_type: 'payment.success',
+        event_type: '',
         transaction_id: '',
         status: 'received',
-        payload: '{\n  "payment_id": "PAY_982410",\n  "amount": 2499.00,\n  "currency": "INR",\n  "status": "captured"\n}',
+        payload: '',
     });
 
     // ── 1. Fetch Ledger Payments (GET /api/v1/payments OR GET /api/v1/payments/history) ──
@@ -240,7 +245,9 @@ const Payments = () => {
             const txnId = splitTxnFilter.trim() ? Number(splitTxnFilter) : null;
             const res = await getPaymentSplits(txnId);
             setSplits(Array.isArray(res) ? res : []);
-        } catch (_) { }
+        } catch (err) {
+            setErrorMsg(err.message || 'Failed to fetch payment splits.');
+        }
     }, [splitTxnFilter]);
 
     // ── 3. Fetch Gateways (GET /api/v1/payments/payment-gateways) ──
@@ -248,7 +255,9 @@ const Payments = () => {
         try {
             const res = await getPaymentGateways();
             setGateways(Array.isArray(res) ? res : []);
-        } catch (_) { }
+        } catch (err) {
+            setErrorMsg(err.message || 'Failed to fetch payment gateways.');
+        }
     }, []);
 
     // ── 4. Fetch Settlements (GET /api/v1/payments/settlements) ──
@@ -259,7 +268,9 @@ const Payments = () => {
             if (settleGatewayFilter) params.gateway_id = Number(settleGatewayFilter);
             const res = await getSettlements(params);
             setSettlements(Array.isArray(res) ? res : []);
-        } catch (_) { }
+        } catch (err) {
+            setErrorMsg(err.message || 'Failed to fetch settlements.');
+        }
     }, [settleStatusFilter, settleGatewayFilter]);
 
     // ── 5. Fetch Webhook Logs (GET /api/v1/payments/webhooks) ──
@@ -269,7 +280,9 @@ const Payments = () => {
             if (webhookStatusFilter !== 'all') params.status = webhookStatusFilter;
             const res = await getWebhookLogs(params);
             setWebhookLogs(Array.isArray(res) ? res : []);
-        } catch (_) { }
+        } catch (err) {
+            setErrorMsg(err.message || 'Failed to fetch webhook logs.');
+        }
     }, [webhookStatusFilter]);
 
     // Fetch tab-specific data on change
@@ -336,7 +349,7 @@ const Payments = () => {
                 amount: amount,
                 transaction_id: paymentForm.transaction_id ? paymentForm.transaction_id.trim() : undefined,
             });
-            setSuccessMsg(`Payment #${res.id} for Order #${res.order_id} recorded successfully!`);
+            setSuccessMsg(`Payment ${res.id} for Order ${res.order_id} recorded successfully!`);
             setShowCreatePaymentModal(false);
             setPaymentForm({ order_id: '', payment_method: 'cash', amount: '', transaction_id: '' });
             fetchPayments();
@@ -351,15 +364,20 @@ const Payments = () => {
     const handleVerifySubmit = async (e) => {
         e.preventDefault();
         if (!verifyingPayment) return;
+        const txnId = (verifyForm.transaction_id || verifyingPayment.transaction_id || '').trim();
+        if (!txnId) {
+            setErrorMsg('Transaction ID is required to verify payment.');
+            return;
+        }
         setActionLoading(true);
         setErrorMsg('');
         try {
             const res = await verifyPayment(verifyingPayment.id, {
-                transaction_id: verifyForm.transaction_id || verifyingPayment.transaction_id || `TXN-${Date.now().toString().slice(-6)}`,
+                transaction_id: txnId,
                 status: verifyForm.status,
                 gateway_response: verifyForm.gateway_response,
             });
-            setSuccessMsg(`Payment #${verifyingPayment.id} verified as ${res.status}!`);
+            setSuccessMsg(`Payment ${verifyingPayment.id} verified as ${res.status}!`);
             setShowVerifyModal(false);
             setVerifyingPayment(null);
             fetchPayments();
@@ -453,25 +471,35 @@ const Payments = () => {
     // ── Create Settlement Submit (POST /api/v1/payments/settlements) ──
     const handleCreateSettlementSubmit = async (e) => {
         e.preventDefault();
+        const gatewayId = Number(settlementForm.gateway_id);
         const amt = parseFloat(settlementForm.total_amount);
+        const referenceNo = settlementForm.reference_no.trim();
+        if (!gatewayId || gatewayId <= 0) {
+            setErrorMsg('Gateway ID must be a positive integer.');
+            return;
+        }
         if (!amt || amt < 1) {
             setErrorMsg('Total settlement amount must be at least ₹1.00.');
+            return;
+        }
+        if (!referenceNo) {
+            setErrorMsg('Reference No / Batch Slip is required.');
             return;
         }
         setActionLoading(true);
         setErrorMsg('');
         try {
             const res = await createSettlement({
-                gateway_id: Number(settlementForm.gateway_id),
+                gateway_id: gatewayId,
                 settlement_date: settlementForm.settlement_date,
                 total_amount: amt,
                 status: settlementForm.status,
-                reference_no: settlementForm.reference_no.trim() || `SETTLE-${Date.now().toString().slice(-6)}`,
+                reference_no: referenceNo,
             });
-            setSuccessMsg(`Settlement #${res.id} created successfully!`);
+            setSuccessMsg(`Settlement ${res.id} created successfully!`);
             setShowSettlementModal(false);
             setSettlementForm({
-                gateway_id: 1,
+                gateway_id: '',
                 settlement_date: new Date().toISOString().slice(0, 10),
                 total_amount: '',
                 status: 'completed',
@@ -506,7 +534,7 @@ const Payments = () => {
                 payment_method: splitForm.payment_method,
                 amount: amt,
             });
-            setSuccessMsg(`Payment split #${res.id} for Transaction #${res.transaction_id} recorded!`);
+            setSuccessMsg(`Payment split ${res.id} for Transaction ${res.transaction_id} recorded!`);
             setShowSplitModal(false);
             setSplitForm({ transaction_id: '', payment_method: 'cash', amount: '' });
             fetchSplits();
@@ -520,12 +548,17 @@ const Payments = () => {
     // ── Create / Simulate Webhook Submit (POST /api/v1/payments/webhooks) ──
     const handleCreateWebhookSubmit = async (e) => {
         e.preventDefault();
+        const txnId = webhookForm.transaction_id.trim();
+        if (!txnId) {
+            setErrorMsg('Transaction ID is required.');
+            return;
+        }
         setActionLoading(true);
         setErrorMsg('');
         try {
             await createWebhookLog({
                 event_type: webhookForm.event_type.trim(),
-                transaction_id: webhookForm.transaction_id.trim() || `TXN-${Date.now().toString().slice(-6)}`,
+                transaction_id: txnId,
                 payload: webhookForm.payload,
                 status: webhookForm.status,
             });
@@ -542,6 +575,11 @@ const Payments = () => {
     // ── Process Webhook (POST /api/v1/payments/webhook) ──
     const handleProcessWebhook = async (e) => {
         e.preventDefault();
+        const txnId = webhookForm.transaction_id.trim();
+        if (!txnId) {
+            setErrorMsg('Transaction ID is required.');
+            return;
+        }
         setActionLoading(true);
         setErrorMsg('');
         try {
@@ -553,7 +591,7 @@ const Payments = () => {
             }
             await processWebhook({
                 event_type: webhookForm.event_type.trim(),
-                transaction_id: webhookForm.transaction_id.trim() || `TXN-${Date.now().toString().slice(-6)}`,
+                transaction_id: txnId,
                 payload: parsedPayload,
                 status: webhookForm.status,
             });
@@ -577,7 +615,7 @@ const Payments = () => {
             const fresh = await getPaymentById(p.id);
             if (fresh) setSelectedPayment(fresh);
         } catch (err) {
-            console.warn('[Payments] getPaymentById fallback to table record:', err.message);
+            setErrorMsg(err.message || 'Failed to load full payment details.');
         } finally {
             setDetailLoading(false);
         }
@@ -785,7 +823,7 @@ const Payments = () => {
             )}
 
             {/* ── Navigation Tabs ── */}
-            <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid #e2e8f0', marginBottom: 22, overflowX: 'auto' }}>
+            <div className="bgst-tab-bar" style={{ borderBottom: '1px solid #e2e8f0', marginBottom: 22 }}>
                 <button
                     type="button"
                     onClick={() => setActiveTab('ledger')}
@@ -965,9 +1003,9 @@ const Payments = () => {
                     <div style={{ background: '#ffffff', border: '1px solid #e5e7eb', borderRadius: 12, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
                         {/* Search & Filters Toolbar */}
                         <div style={{ padding: '10px 16px', borderBottom: '1px solid #f3f4f6' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                            <div className="bgst-toolbar-row">
                                 {/* Search bar taking flexible remaining space */}
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 320 }}>
+                                <div className="bgst-search-box">
                                     <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
                                         <BsSearch size={14} style={{ position: 'absolute', left: 14, color: '#94a3b8', pointerEvents: 'none' }} />
                                         <input
@@ -997,7 +1035,7 @@ const Payments = () => {
                                                                 setShowPaymentDetailModal(true);
                                                             }
                                                         } catch (err) {
-                                                            setErrorMsg(err?.message || `Payment #${raw} not found.`);
+                                                            setErrorMsg(err?.message || `Payment ${raw} not found.`);
                                                         }
                                                     }
                                                 }
@@ -1038,7 +1076,7 @@ const Payments = () => {
                                                                     setShowPaymentDetailModal(true);
                                                                 }
                                                             } catch (err) {
-                                                                setErrorMsg(err?.message || `Payment #${raw} not found.`);
+                                                                setErrorMsg(err?.message || `Payment ${raw} not found.`);
                                                             }
                                                         }
                                                     }}
@@ -1063,7 +1101,7 @@ const Payments = () => {
                                 </div>
 
                                 {/* Dropdown Filters & Clear Filters Button (No labels) */}
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                                <div className="bgst-filter-group">
                                     <select
                                         value={ledgerMethodFilter}
                                         onChange={(e) => {
@@ -1142,9 +1180,9 @@ const Payments = () => {
                                         <th style={{ padding: '9px 14px' }}>Payment ID</th>
                                         <th style={{ padding: '9px 14px' }}>Order ID</th>
                                         <th style={{ padding: '9px 14px' }}>Method</th>
-                                        <th style={{ padding: '9px 14px' }}>Amount</th>
+                                        <th style={{ padding: '9px 14px', width: 110, minWidth: 110, maxWidth: 110, textAlign: 'right', whiteSpace: 'nowrap' }}>Amount</th>
                                         <th style={{ padding: '9px 14px' }}>Transaction ID</th>
-                                        <th style={{ padding: '9px 14px' }}>Tender / Change</th>
+                                        <th style={{ padding: '9px 14px', width: 155, minWidth: 155, maxWidth: 155, textAlign: 'right', whiteSpace: 'nowrap' }}>Tender / Change</th>
                                         <th style={{ padding: '9px 14px', textAlign: 'center' }}>Status</th>
                                         <th style={{ padding: '9px 14px' }}>Date</th>
                                         <th style={{ padding: '9px 14px', textAlign: 'center' }}>Available Actions</th>
@@ -1187,25 +1225,31 @@ const Payments = () => {
                                                         {serialNumber}
                                                     </td>
                                                     <td style={{ padding: '9px 14px', fontWeight: 700, color: '#4f46e5', fontSize: 13 }}>
-                                                        #{p.id}
+                                                        {p.id ?? '—'}
                                                     </td>
                                                     <td style={{ padding: '9px 14px', color: '#2563eb', fontWeight: 700, fontSize: 13 }}>
-                                                        Order #{p.order_id}
+                                                        {p.order_id ?? '—'}
                                                     </td>
                                                     <td style={{ padding: '9px 14px' }}>
                                                         <span style={{ padding: '2px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: '#f1f5f9', color: '#334155', textTransform: 'uppercase' }}>
                                                             {p.payment_method}
                                                         </span>
                                                     </td>
-                                                    <td style={{ padding: '9px 14px', fontWeight: 700, color: '#0f172a', fontSize: 13 }}>
-                                                        {fmt(p.amount)}
+                                                    <td
+                                                        title={fmt(p.amount)}
+                                                        style={{ padding: '9px 14px', fontWeight: 700, color: '#0f172a', fontSize: 13, width: 110, minWidth: 110, maxWidth: 110, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                                    >
+                                                        {formatCompactCurrency(p.amount)}
                                                     </td>
                                                     <td style={{ padding: '9px 14px', fontFamily: 'monospace', color: '#475569', fontSize: 12 }}>
                                                         {p.transaction_id || <span style={{ color: '#94a3b8' }}>—</span>}
                                                     </td>
-                                                    <td style={{ padding: '9px 14px', fontSize: 12, color: '#64748b' }}>
-                                                        {p.amount_tendered ? fmt(p.amount_tendered) : fmt(p.amount)}
-                                                        {p.change_due && parseFloat(p.change_due) > 0 ? ` (Change: ${fmt(p.change_due)})` : ''}
+                                                    <td
+                                                        title={`${p.amount_tendered ? fmt(p.amount_tendered) : fmt(p.amount)}${p.change_due && parseFloat(p.change_due) > 0 ? ` (Change: ${fmt(p.change_due)})` : ''}`}
+                                                        style={{ padding: '9px 14px', fontSize: 12, color: '#64748b', width: 155, minWidth: 155, maxWidth: 155, overflow: 'hidden', textOverflow: 'ellipsis', ...COMPACT_AMOUNT_CELL_STYLE }}
+                                                    >
+                                                        {p.amount_tendered ? formatCompactCurrency(p.amount_tendered) : formatCompactCurrency(p.amount)}
+                                                        {p.change_due && parseFloat(p.change_due) > 0 ? ` (${formatCompactCurrency(p.change_due)})` : ''}
                                                     </td>
                                                     <td style={{ padding: '9px 14px', textAlign: 'center' }}>
                                                         <span
@@ -1367,7 +1411,7 @@ const Payments = () => {
                                     <th style={{ padding: '9px 14px' }}>Split ID</th>
                                     <th style={{ padding: '9px 14px' }}>Transaction ID</th>
                                     <th style={{ padding: '9px 14px' }}>Tender Method</th>
-                                    <th style={{ padding: '9px 14px' }}>Amount</th>
+                                    <th style={{ padding: '9px 14px', width: 110, minWidth: 110, maxWidth: 110, textAlign: 'right', whiteSpace: 'nowrap' }}>Amount</th>
                                     <th style={{ padding: '9px 14px' }}>Status</th>
                                     <th style={{ padding: '9px 14px' }}>Created At</th>
                                     <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
@@ -1383,14 +1427,19 @@ const Payments = () => {
                                 ) : (
                                     splits.map(s => (
                                         <tr key={s.id} style={{ borderBottom: '1px solid #f3f4f6', transition: 'background-color 0.15s ease' }} onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f9fafb')} onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}>
-                                            <td style={{ padding: '9px 14px', fontWeight: 700 }}>#{s.id}</td>
-                                            <td style={{ padding: '9px 14px', color: '#2563eb', fontWeight: 700 }}>Txn #{s.transaction_id}</td>
+                                            <td style={{ padding: '9px 14px', fontWeight: 700 }}>{s.id ?? '—'}</td>
+                                            <td style={{ padding: '9px 14px', color: '#2563eb', fontWeight: 700 }}>{s.transaction_id ?? '—'}</td>
                                             <td style={{ padding: '9px 14px' }}>
                                                 <span style={{ padding: '2px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: '#f1f5f9', color: '#334155', textTransform: 'uppercase' }}>
                                                     {s.payment_method}
                                                 </span>
                                             </td>
-                                            <td style={{ padding: '9px 14px', fontWeight: 700, color: '#0f172a' }}>{fmt(s.amount)}</td>
+                                            <td
+                                                title={fmt(s.amount)}
+                                                style={{ padding: '9px 14px', fontWeight: 700, color: '#0f172a', width: 110, minWidth: 110, maxWidth: 110, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                            >
+                                                {formatCompactCurrency(s.amount)}
+                                            </td>
                                             <td style={{ padding: '9px 14px' }}>
                                                 <span style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: '#ecfdf5', color: '#059669' }}>
                                                     {s.status || 'completed'}
@@ -1436,7 +1485,7 @@ const Payments = () => {
             {/* TAB 3: UPI QR GENERATOR (GET /api/v1/payments/qr/{order_id})               */}
             {/* ========================================================================= */}
             {activeTab === 'qr' && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: 20 }}>
                     {/* Controls Card */}
                     <div style={{ background: '#ffffff', borderRadius: 16, padding: '24px', border: '1px solid #f1f5f9', boxShadow: '0 4px 16px -2px rgba(15, 23, 42, 0.05)' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
@@ -1519,10 +1568,10 @@ const Payments = () => {
                         {qrResult ? (
                             <div style={{ width: '100%', textAlign: 'center' }}>
                                 <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a', marginBottom: 4 }}>
-                                    Order #{qrResult.order_id} — {fmt(qrResult.amount)}
+                                    Order {qrResult.order_id} — {qrResult.amount != null ? fmt(qrResult.amount) : '—'}
                                 </div>
                                 <div style={{ fontSize: 11.5, color: '#64748b', marginBottom: 16 }}>
-                                    Payee: <strong>{qrResult.upi_id}</strong>
+                                    Payee: <strong>{qrResult.upi_id || '—'}</strong>
                                 </div>
 
                                 {/* QR Image Render */}
@@ -1698,7 +1747,7 @@ const Payments = () => {
                                     <th style={{ padding: '9px 14px' }}>Settlement ID</th>
                                     <th style={{ padding: '9px 14px' }}>Gateway ID</th>
                                     <th style={{ padding: '9px 14px' }}>Date</th>
-                                    <th style={{ padding: '9px 14px' }}>Total Amount</th>
+                                    <th style={{ padding: '9px 14px', width: 125, minWidth: 125, maxWidth: 125, textAlign: 'right', whiteSpace: 'nowrap' }}>Total Amount</th>
                                     <th style={{ padding: '9px 14px' }}>Reference No</th>
                                     <th style={{ padding: '9px 14px', textAlign: 'center' }}>Status</th>
                                     <th style={{ padding: '9px 14px' }}>Settled At</th>
@@ -1715,10 +1764,15 @@ const Payments = () => {
                                 ) : (
                                     settlements.map(s => (
                                         <tr key={s.id} style={{ borderBottom: '1px solid #f3f4f6', transition: 'background-color 0.15s ease' }} onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f9fafb')} onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}>
-                                            <td style={{ padding: '9px 14px', fontWeight: 700 }}>#{s.id}</td>
-                                            <td style={{ padding: '9px 14px', color: '#2563eb', fontWeight: 600 }}>Gateway #{s.gateway_id}</td>
+                                            <td style={{ padding: '9px 14px', fontWeight: 700 }}>{s.id ?? '—'}</td>
+                                            <td style={{ padding: '9px 14px', color: '#2563eb', fontWeight: 600 }}>{s.gateway_id ?? '—'}</td>
                                             <td style={{ padding: '9px 14px' }}>{s.settlement_date}</td>
-                                            <td style={{ padding: '9px 14px', fontWeight: 700, color: '#0f172a' }}>{fmt(s.total_amount)}</td>
+                                            <td
+                                                title={fmt(s.total_amount)}
+                                                style={{ padding: '9px 14px', fontWeight: 700, color: '#0f172a', width: 125, minWidth: 125, maxWidth: 125, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                            >
+                                                {formatCompactCurrency(s.total_amount)}
+                                            </td>
                                             <td style={{ padding: '9px 14px', fontFamily: 'monospace', fontSize: 12, color: '#475569' }}>{s.reference_no || '—'}</td>
                                             <td style={{ padding: '9px 14px', textAlign: 'center' }}>
                                                 <span style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: s.status === 'completed' ? '#ecfdf5' : '#fef3c7', color: s.status === 'completed' ? '#059669' : '#d97706' }}>
@@ -1811,7 +1865,7 @@ const Payments = () => {
                                 ) : (
                                     webhookLogs.map(w => (
                                         <tr key={w.id} style={{ borderBottom: '1px solid #f3f4f6', transition: 'background-color 0.15s ease' }} onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f9fafb')} onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}>
-                                            <td style={{ padding: '9px 14px', fontWeight: 700 }}>#{w.id}</td>
+                                            <td style={{ padding: '9px 14px', fontWeight: 700 }}>{w.id ?? '—'}</td>
                                             <td style={{ padding: '9px 14px', fontWeight: 600, color: '#7c3aed' }}>{w.event_type}</td>
                                             <td style={{ padding: '9px 14px', fontFamily: 'monospace', fontSize: 12 }}>{w.transaction_id}</td>
                                             <td style={{ padding: '9px 14px', maxWidth: 300 }}>
@@ -1943,15 +1997,15 @@ const Payments = () => {
                     <div style={{ background: '#ffffff', borderRadius: 18, width: '100%', maxWidth: 500, overflow: 'hidden', boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)' }} onClick={e => e.stopPropagation()}>
                         <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                             <div>
-                                <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Payment Record #{selectedPayment.id}</h3>
+                                <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Payment Record {selectedPayment.id}</h3>
                             </div>
                             <button type="button" onClick={() => setShowPaymentDetailModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
                         <div style={{ padding: '20px 22px' }}>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12, marginBottom: 14 }}>
+                            <div className="bgst-grid-2" style={{ marginBottom: 14 }}>
                                 <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                     <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>ORDER ID</div>
-                                    <div style={{ fontSize: 15, fontWeight: 800, color: '#2563eb', marginTop: 2 }}>Order #{selectedPayment.order_id}</div>
+                                    <div style={{ fontSize: 15, fontWeight: 800, color: '#2563eb', marginTop: 2 }}>{selectedPayment.order_id ?? '—'}</div>
                                 </div>
                                 <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                     <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>AMOUNT</div>
@@ -1974,11 +2028,11 @@ const Payments = () => {
                                 </div>
                             </div>
 
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8, fontSize: 11.5, color: '#64748b' }}>
+                            <div className="bgst-grid-2" style={{ gap: 8, fontSize: 11.5, color: '#64748b' }}>
                                 <div>Tendered: <strong>{selectedPayment.amount_tendered ? fmt(selectedPayment.amount_tendered) : fmt(selectedPayment.amount)}</strong></div>
                                 <div>Change Due: <strong>{selectedPayment.change_due ? fmt(selectedPayment.change_due) : '₹0.00'}</strong></div>
                                 <div>Date: <strong>{selectedPayment.created_at ? new Date(selectedPayment.created_at).toLocaleString() : '—'}</strong></div>
-                                <div>Tenant: <strong>#{selectedPayment.tenant_id ?? 1}</strong></div>
+                                <div>Tenant: <strong>{selectedPayment.tenant_id ?? '—'}</strong></div>
                             </div>
                         </div>
                         <div style={{ padding: '12px 22px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end' }}>
@@ -1996,7 +2050,7 @@ const Payments = () => {
                     <div style={{ background: '#ffffff', borderRadius: 18, width: '100%', maxWidth: 460, overflow: 'hidden', boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)' }} onClick={e => e.stopPropagation()}>
                         <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                             <div>
-                                <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Verify Payment #{verifyingPayment.id}</h3>
+                                <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Verify Payment {verifyingPayment.id}</h3>
                             </div>
                             <button type="button" onClick={() => setShowVerifyModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
@@ -2086,7 +2140,7 @@ const Payments = () => {
                                 />
                             </div>
 
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+                            <div className="bgst-grid-2" style={{ marginBottom: 14 }}>
                                 <div>
                                     <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Environment</label>
                                     <select
@@ -2186,6 +2240,7 @@ const Payments = () => {
                                 <input
                                     type="number"
                                     min={1}
+                                    placeholder="Enter Gateway ID"
                                     value={settlementForm.gateway_id}
                                     onChange={e => setSettlementForm(prev => ({ ...prev, gateway_id: e.target.value }))}
                                     required
@@ -2225,6 +2280,7 @@ const Payments = () => {
                                     placeholder="e.g. BATCH-2026-11-30"
                                     value={settlementForm.reference_no}
                                     onChange={e => setSettlementForm(prev => ({ ...prev, reference_no: e.target.value }))}
+                                    required
                                     style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
                                 />
                             </div>
@@ -2319,6 +2375,7 @@ const Payments = () => {
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Event Type *</label>
                                 <input
                                     type="text"
+                                    placeholder="e.g. payment.success"
                                     value={webhookForm.event_type}
                                     onChange={e => setWebhookForm(prev => ({ ...prev, event_type: e.target.value }))}
                                     required
@@ -2327,12 +2384,13 @@ const Payments = () => {
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Transaction ID</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Transaction ID *</label>
                                 <input
                                     type="text"
-                                    placeholder="e.g. TXN-109284"
+                                    placeholder="Enter Transaction ID"
                                     value={webhookForm.transaction_id}
                                     onChange={e => setWebhookForm(prev => ({ ...prev, transaction_id: e.target.value }))}
+                                    required
                                     style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
                                 />
                             </div>
@@ -2341,6 +2399,7 @@ const Payments = () => {
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>JSON Payload *</label>
                                 <textarea
                                     rows={4}
+                                    placeholder='{"payment_id": "...", "amount": 0, "status": "captured"}'
                                     value={webhookForm.payload}
                                     onChange={e => setWebhookForm(prev => ({ ...prev, payload: e.target.value }))}
                                     required
@@ -2370,15 +2429,15 @@ const Payments = () => {
                     <div style={{ background: '#ffffff', borderRadius: 18, width: '100%', maxWidth: 460, overflow: 'hidden', boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)' }} onClick={e => e.stopPropagation()}>
                         <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                             <div>
-                                <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Payment Split #{selectedSplit.id}</h3>
+                                <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Payment Split {selectedSplit.id}</h3>
                             </div>
                             <button type="button" onClick={() => setShowSplitDetailModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
                         <div style={{ padding: '20px 22px' }}>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12, marginBottom: 14 }}>
+                            <div className="bgst-grid-2" style={{ marginBottom: 14 }}>
                                 <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                     <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>TRANSACTION ID</div>
-                                    <div style={{ fontSize: 15, fontWeight: 800, color: '#2563eb', marginTop: 2 }}>Txn #{selectedSplit.transaction_id}</div>
+                                    <div style={{ fontSize: 15, fontWeight: 800, color: '#2563eb', marginTop: 2 }}>{selectedSplit.transaction_id ?? '—'}</div>
                                 </div>
                                 <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                     <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>SPLIT AMOUNT</div>
@@ -2412,15 +2471,15 @@ const Payments = () => {
                     <div style={{ background: '#ffffff', borderRadius: 18, width: '100%', maxWidth: 480, overflow: 'hidden', boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)' }} onClick={e => e.stopPropagation()}>
                         <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                             <div>
-                                <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Settlement Batch #{selectedSettlement.id}</h3>
+                                <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Settlement Batch {selectedSettlement.id}</h3>
                             </div>
                             <button type="button" onClick={() => setShowSettlementDetailModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
                         <div style={{ padding: '20px 22px' }}>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12, marginBottom: 14 }}>
+                            <div className="bgst-grid-2" style={{ marginBottom: 14 }}>
                                 <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                     <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>GATEWAY ID</div>
-                                    <div style={{ fontSize: 15, fontWeight: 800, color: '#2563eb', marginTop: 2 }}>Gateway #{selectedSettlement.gateway_id}</div>
+                                    <div style={{ fontSize: 15, fontWeight: 800, color: '#2563eb', marginTop: 2 }}>{selectedSettlement.gateway_id ?? '—'}</div>
                                 </div>
                                 <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                     <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>TOTAL SETTLED</div>
@@ -2458,12 +2517,12 @@ const Payments = () => {
                     <div style={{ background: '#ffffff', borderRadius: 18, width: '100%', maxWidth: 520, overflow: 'hidden', boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)' }} onClick={e => e.stopPropagation()}>
                         <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                             <div>
-                                <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Webhook Event #{selectedWebhook.id}</h3>
+                                <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Webhook Event {selectedWebhook.id}</h3>
                             </div>
                             <button type="button" onClick={() => setShowWebhookDetailModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
                         <div style={{ padding: '20px 22px' }}>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12, marginBottom: 14 }}>
+                            <div className="bgst-grid-2" style={{ marginBottom: 14 }}>
                                 <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                     <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>EVENT TYPE</div>
                                     <div style={{ fontSize: 14, fontWeight: 800, color: '#7c3aed', marginTop: 2 }}>{selectedWebhook.event_type}</div>
@@ -2513,12 +2572,12 @@ const Payments = () => {
                                     <div style={{ fontSize: 11, color: '#64748b' }}>OFFICIAL PAYMENT RECEIPT</div>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
-                                    <span style={{ color: '#64748b' }}>Receipt #:</span>
-                                    <span style={{ fontWeight: 700, color: '#0f172a' }}>REC-PAY-{receiptPayment.id}</span>
+                                    <span style={{ color: '#64748b' }}>Payment ID:</span>
+                                    <span style={{ fontWeight: 700, color: '#0f172a' }}>{receiptPayment.id ?? '—'}</span>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
-                                    <span style={{ color: '#64748b' }}>Order #:</span>
-                                    <span style={{ fontWeight: 700, color: '#2563eb' }}>#{receiptPayment.order_id}</span>
+                                    <span style={{ color: '#64748b' }}>Order ID:</span>
+                                    <span style={{ fontWeight: 700, color: '#2563eb' }}>{receiptPayment.order_id ?? '—'}</span>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
                                     <span style={{ color: '#64748b' }}>Date & Time:</span>
@@ -2588,7 +2647,7 @@ const Payments = () => {
                             <div>
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 5 }}>Message Preview</label>
                                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: 12, fontSize: 12, color: '#475569', lineHeight: 1.5 }}>
-                                    Dear Customer, your payment of <strong>{fmt(whatsAppPayment.amount)}</strong> for <strong>Order #{whatsAppPayment.order_id}</strong> via {whatsAppPayment.payment_method?.toUpperCase()} was recorded successfully. Receipt Ref: REC-PAY-{whatsAppPayment.id}. Thank you for shopping with us!
+                                    Dear Customer, your payment of <strong>{fmt(whatsAppPayment.amount)}</strong> for <strong>Order {whatsAppPayment.order_id}</strong> via {whatsAppPayment.payment_method?.toUpperCase()} was recorded successfully. Payment ID: {whatsAppPayment.id}. Thank you for shopping with us!
                                 </div>
                             </div>
                         </div>
@@ -2597,7 +2656,7 @@ const Payments = () => {
                             <button
                                 type="button"
                                 onClick={() => {
-                                    const msg = encodeURIComponent(`Dear Customer, your payment of ${fmt(whatsAppPayment.amount)} for Order #${whatsAppPayment.order_id} via ${whatsAppPayment.payment_method?.toUpperCase()} was recorded successfully. Receipt Ref: REC-PAY-${whatsAppPayment.id}. Thank you for shopping with us!`);
+                                    const msg = encodeURIComponent(`Dear Customer, your payment of ${fmt(whatsAppPayment.amount)} for Order ${whatsAppPayment.order_id} via ${whatsAppPayment.payment_method?.toUpperCase()} was recorded successfully. Payment ID: ${whatsAppPayment.id}. Thank you for shopping with us!`);
                                     const phone = whatsAppPhone.length === 10 ? `91${whatsAppPhone}` : '';
                                     const url = phone ? `https://wa.me/${phone}?text=${msg}` : `https://wa.me/?text=${msg}`;
                                     window.open(url, '_blank');

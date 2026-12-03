@@ -36,17 +36,10 @@ export const BillingPageHeader = ({
 }) => {
     return (
         <div
-            style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'flex-start',
-                marginBottom: 24,
-                flexWrap: 'wrap',
-                gap: 16,
-                ...style,
-            }}
+            className="bgst-page-header"
+            style={style}
         >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div className="bgst-page-header-main">
                 {icon && (
                     <div
                         style={{
@@ -66,18 +59,9 @@ export const BillingPageHeader = ({
                         {icon}
                     </div>
                 )}
-                <div>
+                <div className="bgst-page-header-text">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <h1
-                            style={{
-                                fontSize: 22,
-                                fontWeight: 800,
-                                margin: 0,
-                                color: '#0f172a',
-                                letterSpacing: '-0.02em',
-                                lineHeight: 1.2,
-                            }}
-                        >
+                        <h1 className="bgst-page-header-title">
                             {title}
                         </h1>
                         {badge}
@@ -91,7 +75,7 @@ export const BillingPageHeader = ({
             </div>
 
             {(actions || children) && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div className="bgst-page-header-actions">
                     {actions}
                     {children}
                 </div>
@@ -105,16 +89,16 @@ export const BillingPageHeader = ({
  * Uniform height, padding, borders, shadows, title/value typography, right icon badge.
  * STRICT REQUIREMENT: No subtitles or descriptive text below values/titles.
  */
-export const BillingKpiGrid = ({ children, columns, style = {} }) => {
+export const BillingKpiGrid = ({ children, columns, className = '', style = {} }) => {
+    const colsClass = columns === 4 || columns === 5 ? ` bgst-kpi-grid--cols-${columns}` : '';
+    const customColsStyle = columns && columns !== 4 && columns !== 5
+        ? { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }
+        : {};
     return (
         <div
+            className={`bgst-kpi-grid${colsClass} ${className}`.trim()}
             style={{
-                display: 'grid',
-                gridTemplateColumns: columns
-                    ? `repeat(${columns}, 1fr)`
-                    : 'repeat(auto-fit, minmax(210px, 1fr))',
-                gap: 16,
-                marginBottom: 24,
+                ...customColsStyle,
                 ...style,
             }}
         >
@@ -126,6 +110,7 @@ export const BillingKpiGrid = ({ children, columns, style = {} }) => {
 export const BillingKpiCard = ({
     title,
     value,
+    tooltip,
     icon,
     iconBg = '#eef2ff',
     iconColor = '#4f46e5',
@@ -135,45 +120,21 @@ export const BillingKpiCard = ({
 }) => {
     return (
         <div
+            className="bgst-kpi-card"
             onClick={onClick}
+            title={tooltip}
             style={{
-                background: '#ffffff',
-                borderRadius: 14,
-                padding: '18px 20px',
-                border: '1px solid #f1f5f9',
-                boxShadow: '0 2px 8px -2px rgba(15, 23, 42, 0.04)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                minHeight: 88,
-                boxSizing: 'border-box',
                 cursor: onClick ? 'pointer' : 'default',
-                transition: 'box-shadow 0.2s ease, transform 0.2s ease',
                 ...style,
             }}
         >
-            <div>
-                <div
-                    style={{
-                        fontSize: 12,
-                        fontWeight: 600,
-                        color: '#64748b',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.04em',
-                        lineHeight: 1.2,
-                    }}
-                >
+            <div className="bgst-kpi-card-body">
+                <div className="bgst-kpi-card-title">
                     {title}
                 </div>
                 <div
-                    style={{
-                        fontSize: 24,
-                        fontWeight: 800,
-                        color: valueColor,
-                        marginTop: 4,
-                        letterSpacing: '-0.02em',
-                        lineHeight: 1.2,
-                    }}
+                    className="bgst-kpi-card-value"
+                    style={{ color: valueColor }}
                 >
                     {value}
                 </div>
@@ -234,10 +195,10 @@ export const BillingSearchBar = ({
     placeholder = 'Search records...',
     onClear,
     style = {},
-    minWidth = 240,
+    minWidth = 200,
 }) => {
     return (
-        <div style={{ position: 'relative', flex: '1 1 240px', minWidth, ...style }}>
+        <div style={{ position: 'relative', flex: '1 1 220px', minWidth: `min(${minWidth}px, 100%)`, maxWidth: '100%', ...style }}>
             <BsSearch
                 size={14}
                 style={{
@@ -356,24 +317,15 @@ export const BillingPagination = ({
 
     return (
         <div
-            style={{
-                padding: '12px 20px',
-                borderTop: '1px solid #f1f5f9',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 12,
-                background: '#ffffff',
-                ...style,
-            }}
+            className="bgst-pagination"
+            style={style}
         >
             <div style={{ fontSize: 13, color: '#64748b' }}>
                 Showing <strong>{startRecord}</strong>–<strong>{endRecord}</strong> of{' '}
                 <strong>{totalCount}</strong> records
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+            <div className="bgst-pagination-controls">
                 {onPageSizeChange && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <span style={{ fontSize: 12, color: '#64748b', fontWeight: 500 }}>Rows per page:</span>
@@ -392,7 +344,7 @@ export const BillingPagination = ({
                     </div>
                 )}
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <div className="bgst-pagination-pages">
                     <button
                         type="button"
                         onClick={() => onPageChange(page - 1)}

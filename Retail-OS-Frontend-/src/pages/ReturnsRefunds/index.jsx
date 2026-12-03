@@ -44,6 +44,11 @@ import {
     getRefundThermalSlip,
     createExchangeOrder,
 } from '../../services/returnRefundService.js';
+import {
+    formatCompactCurrency,
+    formatExactCurrency,
+    COMPACT_AMOUNT_CELL_STYLE,
+} from '../../utils/currencyFormat.js';
 
 /* ── Fallback Seed Data when Backend has no return records ── */
 const SEED_RETURNS = [
@@ -850,8 +855,8 @@ export const ReturnsRefundsPage = () => {
                     </div>
                     <p className="adm-kpi-label">Total Return Requests</p>
                     <p className="adm-kpi-value">{stats.total_returns}</p>
-                    <p className="adm-kpi-sub">
-                        ₹{Number(stats.total_refund_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })} Total Value
+                    <p className="adm-kpi-sub" title={formatExactCurrency(stats.total_refund_amount || 0)}>
+                        {formatCompactCurrency(stats.total_refund_amount || 0)} Total Value
                     </p>
                 </div>
 
@@ -1048,7 +1053,7 @@ export const ReturnsRefundsPage = () => {
                                     <th style={{ padding: '9px 14px' }}>Customer ID</th>
                                     <th style={{ padding: '9px 14px' }}>Reason</th>
                                     <th style={{ padding: '9px 14px' }}>Type</th>
-                                    <th style={{ padding: '9px 14px' }}>Refund Value</th>
+                                    <th style={{ padding: '9px 14px', width: 120, minWidth: 120, maxWidth: 120, textAlign: 'right', whiteSpace: 'nowrap' }}>Refund Value</th>
                                     <th style={{ padding: '9px 14px' }}>Status</th>
                                     <th style={{ padding: '9px 14px' }}>Date</th>
                                     <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
@@ -1115,8 +1120,11 @@ export const ReturnsRefundsPage = () => {
                                                         {row.return_type || 'refund'}
                                                     </span>
                                                 </td>
-                                                <td style={{ padding: '9px 14px', fontWeight: 700, color: '#111827' }}>
-                                                    ₹{Number(row.refund_amount || row.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                <td
+                                                    title={formatExactCurrency(row.refund_amount || row.total_amount || 0)}
+                                                    style={{ padding: '9px 14px', fontWeight: 700, color: '#111827', width: 120, minWidth: 120, maxWidth: 120, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                                >
+                                                    {formatCompactCurrency(row.refund_amount || row.total_amount || 0)}
                                                 </td>
                                                 <td style={{ padding: '9px 14px' }}>
                                                     {renderStatusBadge(row.status)}
@@ -1356,7 +1364,7 @@ export const ReturnsRefundsPage = () => {
                                     <th style={{ padding: '9px 14px' }}>Refund ID</th>
                                     <th style={{ padding: '9px 14px' }}>Invoice #</th>
                                     <th style={{ padding: '9px 14px' }}>Customer</th>
-                                    <th style={{ padding: '9px 14px' }}>Amount</th>
+                                    <th style={{ padding: '9px 14px', width: 115, minWidth: 115, maxWidth: 115, textAlign: 'right', whiteSpace: 'nowrap' }}>Amount</th>
                                     <th style={{ padding: '9px 14px' }}>Method</th>
                                     <th style={{ padding: '9px 14px' }}>Credit Note #</th>
                                     <th style={{ padding: '9px 14px' }}>Status</th>
@@ -1407,8 +1415,11 @@ export const ReturnsRefundsPage = () => {
                                                 <td style={{ padding: '9px 14px', color: '#4b5563' }}>
                                                     {row.customer_name || (row.customer_id ? `Customer #${row.customer_id}` : 'Walk-in Customer')}
                                                 </td>
-                                                <td style={{ padding: '9px 14px', fontWeight: 700, color: '#111827' }}>
-                                                    ₹{Number(row.refund_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                <td
+                                                    title={formatExactCurrency(row.refund_amount || 0)}
+                                                    style={{ padding: '9px 14px', fontWeight: 700, color: '#111827', width: 115, minWidth: 115, maxWidth: 115, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                                >
+                                                    {formatCompactCurrency(row.refund_amount || 0)}
                                                 </td>
                                                 <td style={{ padding: '9px 14px' }}>
                                                     <span style={{
@@ -1668,8 +1679,11 @@ export const ReturnsRefundsPage = () => {
                                         <div style={{ fontSize: 13, color: '#374151', marginBottom: 4 }}>
                                             <strong>Customer:</strong> {item.customer_name || 'Walk-in Customer'}
                                         </div>
-                                        <div style={{ fontSize: 16, fontWeight: 700, color: '#111827', margin: '8px 0' }}>
-                                            ₹{Number(item.refund_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                        <div
+                                            title={formatExactCurrency(item.refund_amount || 0)}
+                                            style={{ fontSize: 16, fontWeight: 700, color: '#111827', margin: '8px 0', whiteSpace: 'nowrap' }}
+                                        >
+                                            {formatCompactCurrency(item.refund_amount || 0)}
                                         </div>
                                         <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 12 }}>
                                             {item.reason || 'No remarks provided'}

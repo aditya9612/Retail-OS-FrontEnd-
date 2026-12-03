@@ -26,7 +26,7 @@ import {
     sendCustomerLedgerPdf,
 } from '../../services/customer';
 import { createPayment, getQrPayload } from '../../services/paymentService';
-import { fmt, normalizeApiList, getApiErrorMessage, setStoredCustomerStatus } from './customerHelpers';
+import { fmt, fmtExact, normalizeApiList, getApiErrorMessage, setStoredCustomerStatus } from './customerHelpers';
 import {
     BsGift, BsWallet2, BsChatText, BsJournalText, BsEnvelope,
     BsCheckCircleFill, BsXCircleFill, BsPerson, BsPlus,
@@ -504,15 +504,15 @@ const CustomerDetailPanel = ({
                                                 { label: 'Phone', value: customer.phone || 'Not available' },
                                                 { label: 'City', value: customer.city || 'Not specified' },
                                                 { label: 'Total Orders', value: `${customer.orders ?? 0}` },
-                                                { label: 'Total Spent', value: fmt(customer.totalSpent) },
-                                                ...(!hideWallet ? [{ label: 'Wallet Balance', value: walletBalance > 0 ? fmt(walletBalance) : '₹0' }] : []),
+                                                { label: 'Total Spent', value: fmt(customer.totalSpent), tooltip: fmtExact(customer.totalSpent) },
+                                                ...(!hideWallet ? [{ label: 'Wallet Balance', value: walletBalance > 0 ? fmt(walletBalance) : '₹0', tooltip: fmtExact(walletBalance) }] : []),
                                                 ...(!hideLoyalty ? [{ label: 'Loyalty Points', value: `${points} pts` }] : []),
                                                 { label: 'Last Purchase', value: customer.lastOrder },
                                                 { label: 'Birthday', value: customer.birthday || 'Not set' },
                                             ].map((f, i) => (
-                                                <div key={i} style={{ background: '#f9fafb', border: '1px solid #f3f4f6', borderRadius: 10, padding: '10px 12px' }}>
+                                                <div key={i} title={f.tooltip} style={{ background: '#f9fafb', border: '1px solid #f3f4f6', borderRadius: 10, padding: '10px 12px' }}>
                                                     <p style={{ fontSize: 10, color: '#9ca3af', fontWeight: 700, textTransform: 'uppercase', margin: 0 }}>{f.label}</p>
-                                                    <p style={{ fontSize: 13, fontWeight: 700, color: '#111827', marginTop: 2, margin: 0 }}>{f.value}</p>
+                                                    <p style={{ fontSize: 13, fontWeight: 700, color: '#111827', marginTop: 2, margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{f.value}</p>
                                                 </div>
                                             ))}
                                         </div>
@@ -559,7 +559,7 @@ const CustomerDetailPanel = ({
                                                     </span>
                                                 </div>
                                                 <div style={{ textAlign: 'right' }}>
-                                                    <span style={{ fontWeight: 800, color: '#10b981' }}>{fmt(order.total_amount || order.total || order.amount || 0)}</span>
+                                                    <span title={fmtExact(order.total_amount || order.total || order.amount || 0)} style={{ fontWeight: 800, color: '#10b981', whiteSpace: 'nowrap' }}>{fmt(order.total_amount || order.total || order.amount || 0)}</span>
                                                     <span style={{ fontSize: 10, display: 'block', color: '#6b7280', textTransform: 'capitalize' }}>{order.status || 'Completed'}</span>
                                                 </div>
                                             </div>
@@ -804,7 +804,7 @@ const CustomerDetailPanel = ({
                                         <div style={{ background: '#eef2ff', border: '1px solid #c7d2fe', borderRadius: 12, padding: 16, marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                             <div>
                                                 <p style={{ fontSize: 11, color: '#6366f1', fontWeight: 700, textTransform: 'uppercase', margin: 0 }}>Wallet Balance</p>
-                                                <p style={{ fontSize: 24, fontWeight: 800, color: '#111827', marginTop: 2, margin: 0 }}>{fmt(walletBalance)}</p>
+                                                <p title={fmtExact(walletBalance)} style={{ fontSize: 24, fontWeight: 800, color: '#111827', marginTop: 2, margin: 0, whiteSpace: 'nowrap' }}>{fmt(walletBalance)}</p>
                                             </div>
                                             <BsWallet2 size={24} style={{ color: '#6366f1' }} />
                                         </div>
@@ -820,7 +820,7 @@ const CustomerDetailPanel = ({
                                                         <strong style={{ textTransform: 'capitalize' }}>{tx.type || tx.transaction_type || 'Adjustment'}</strong>
                                                         {tx.description && <span style={{ color: '#6b7280', display: 'block', fontSize: 11 }}>{tx.description}</span>}
                                                     </div>
-                                                    <span style={{ fontWeight: 700, color: tx.type === 'debit' ? '#ef4444' : '#10b981' }}>
+                                                    <span title={fmtExact(tx.amount || 0)} style={{ fontWeight: 700, color: tx.type === 'debit' ? '#ef4444' : '#10b981', whiteSpace: 'nowrap' }}>
                                                         {tx.type === 'debit' ? '-' : '+'}{fmt(tx.amount || 0)}
                                                     </span>
                                                 </div>

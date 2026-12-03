@@ -12,8 +12,9 @@ import {
     BsChevronLeft, BsChevronRight, BsQrCode
 } from 'react-icons/bs';
 
-import { createPayment, getQrPayload } from '../../services/paymentService';
-import { quickCreateCustomer } from '../../services/billingService';
+import { createPayment, getQrPayload, getPayments } from '../../services/paymentService';
+import { quickCreateCustomer, previewBilling } from '../../services/billingService';
+import { getOrders } from '../../services/orderService';
 import productService from '../../services/product';
 
 import {
@@ -46,6 +47,11 @@ import {
     BillingPagination,
     BillingActionMenu,
 } from '../../components/BillingGst/BillingGstCommon';
+import {
+    formatCompactCurrency,
+    formatExactCurrency,
+    COMPACT_AMOUNT_CELL_STYLE,
+} from '../../utils/currencyFormat';
 
 /* ── Status badges configuration ── */
 const statusConfig = {
@@ -54,10 +60,13 @@ const statusConfig = {
     partial: { color: '#8b5cf6', bg: '#f5f3ff', label: 'Partial', icon: <BsHourglassSplit size={11} /> },
     pending: { color: '#f59e0b', bg: '#fffbeb', label: 'Pending', icon: <BsHourglassSplit size={11} /> },
     cancelled: { color: '#ef4444', bg: '#fef2f2', label: 'Cancelled', icon: <BsXCircleFill size={11} /> },
+    void: { color: '#ef4444', bg: '#fef2f2', label: 'Void', icon: <BsXCircleFill size={11} /> },
     completed: { color: '#10b981', bg: '#ecfdf5', label: 'Completed', icon: <BsCheckCircleFill size={11} /> },
     returned: { color: '#ef4444', bg: '#fef2f2', label: 'Returned', icon: <BsXCircleFill size={11} /> },
+    refunded: { color: '#dc2626', bg: '#fef2f2', label: 'Refunded', icon: <BsXCircleFill size={11} /> },
     failed: { color: '#6b7280', bg: '#f3f4f6', label: 'Failed', icon: <BsXCircleFill size={11} /> },
     issued: { color: '#3b82f6', bg: '#eff6ff', label: 'Issued', icon: <BsCheckCircleFill size={11} /> },
+    draft: { color: '#64748b', bg: '#f1f5f9', label: 'Draft', icon: <BsHourglassSplit size={11} /> },
 };
 
 const getStatusBadge = (st) => {
@@ -89,18 +98,7 @@ const getStatusBadge = (st) => {
     );
 };
 
-const fmt = (n) => {
-    try {
-        const val = Number(n);
-        const safe = isNaN(val) ? 0 : val;
-        return '₹' + safe.toLocaleString('en-IN', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        });
-    } catch (_) {
-        return '₹0.00';
-    }
-};
+const fmt = (n) => formatExactCurrency(n);
 
 const formatDateOnly = (dateStr) => {
     if (!dateStr) return '—';
@@ -165,32 +163,31 @@ const BillingManagement = () => {
     // ── Invoices Data ──────────────────────────────────────────────────────
     const [invoices, setInvoices] = useState([]);
     const [serverInvoiceCounts, setServerInvoiceCounts] = useState(null);
+    const [kpiInvoices, setKpiInvoices] = useState([]);
+    const [kpiServerCounts, setKpiServerCounts] = useState(null);
+    const [paymentsByOrder, setPaymentsByOrder] = useState({});
+    const [ordersById, setOrdersById] = useState({});
     const [loadingInvoices, setLoadingInvoices] = useState(true);
     const [fetchError, setFetchError] = useState(null);
 
-    // ── Table Row Action Dropdown & Store Filter Dropdown State ───────────
+    // ── Table Row Action Dropdown State ───────────
     const [openActionMenuId, setOpenActionMenuId] = useState(null);
     const [actionMenuAnchor, setActionMenuAnchor] = useState(null);
     const closeActionMenu = useCallback(() => {
         setOpenActionMenuId(null);
         setActionMenuAnchor(null);
     }, []);
-    const [storeDropdownOpen, setStoreDropdownOpen] = useState(false);
     const [activeModalDropdown, setActiveModalDropdown] = useState(null);
 
-    // Close filter/modal dropdown menus on outside click or escape (row menu handles its own portal events)
+    // Close modal dropdown menus on outside click or escape (row menu handles its own portal events)
     useEffect(() => {
         const handleOutsideClick = (e) => {
-            if (!e.target.closest('.store-filter-dropdown-wrap')) {
-                setStoreDropdownOpen(false);
-            }
             if (!e.target.closest('.modal-custom-dropdown-wrap')) {
                 setActiveModalDropdown(null);
             }
         };
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
-                setStoreDropdownOpen(false);
                 setActiveModalDropdown(null);
             }
         };
@@ -221,8 +218,11 @@ const BillingManagement = () => {
         if (fallbackInv?.store_name) return fallbackInv.store_name;
         if (fallbackInv?.store?.name) return fallbackInv.store.name;
         if (storeId != null && storeNameMap[String(storeId)]) return storeNameMap[String(storeId)];
-        return storeId != null ? `Store #${storeId}` : '—';
-    }, [storeNameMap]);
+        const orderStoreId = fallbackInv?.order_id != null ? ordersById[String(fallbackInv.order_id)]?.store_id : null;
+        if (orderStoreId != null && storeNameMap[String(orderStoreId)]) return storeNameMap[String(orderStoreId)];
+        const resolvedId = storeId ?? orderStoreId;
+        return resolvedId != null ? `Store ${resolvedId}` : '—';
+    }, [storeNameMap, ordersById]);
 
     // ── Create Invoice Modal State (Strictly matching POST /api/v1/invoices) ──
     const [showCreateModal, setShowCreateModal] = useState(false);
@@ -419,27 +419,20 @@ const BillingManagement = () => {
         return () => clearTimeout(timer);
     }, [searchTerm]);
 
-    // ── Fetch Invoices List from Backend API ───────────────────────────────
+    // ── Fetch Invoices List from Backend API (+ Payments & Orders enrichment) ─
     const fetchInvoicesList = useCallback(async () => {
         setLoadingInvoices(true);
         setFetchError(null);
         try {
-            // Build backend query parameters strictly conforming to OpenAPI GET /api/v1/invoices
             const queryParams = {};
             if (searchFilters.store_id) queryParams.store_id = Number(searchFilters.store_id);
-
-            const allowedPaymentStatuses = ['paid', 'unpaid', 'partial', 'cancelled', 'completed', 'pending', 'failed'];
-            const pStatus = (searchFilters.payment_status || '').toLowerCase().trim();
-            if (pStatus && pStatus !== 'all' && allowedPaymentStatuses.includes(pStatus)) {
-                queryParams.payment_status = pStatus;
-            }
-            if (searchFilters.date_from) queryParams.date_from = searchFilters.date_from;
-            if (searchFilters.date_to) queryParams.date_to = searchFilters.date_to;
+            if (searchFilters.date_from) queryParams.date_from = `${searchFilters.date_from}T00:00:00`;
+            if (searchFilters.date_to) queryParams.date_to = `${searchFilters.date_to}T23:59:59`;
             if (searchFilters.gstin) queryParams.gstin = searchFilters.gstin;
 
             // Handle combined search input
             if (debouncedSearch) {
-                if (/^inv/i.test(debouncedSearch) || debouncedSearch.startsWith('#')) {
+                if (/^inv|^skt/i.test(debouncedSearch) || debouncedSearch.startsWith('#')) {
                     queryParams.invoice_number = debouncedSearch.replace('#', '');
                 } else if (/^\d{10}$/.test(debouncedSearch)) {
                     queryParams.mobile = debouncedSearch;
@@ -450,11 +443,63 @@ const BillingManagement = () => {
                 }
             }
 
-            const apiRes = await searchInvoices(queryParams);
+            const hasQueryScope = Object.keys(queryParams).length > 0;
+
+            const [apiResResult, paymentsResult, ordersResult, kpiBaselineResult] = await Promise.allSettled([
+                searchInvoices(queryParams),
+                getPayments({ page_size: 500 }),
+                getOrders({ page_size: 500 }),
+                hasQueryScope ? searchInvoices({}) : Promise.resolve(null),
+            ]);
+
+            if (apiResResult.status === 'rejected') {
+                throw apiResResult.reason;
+            }
+
+            const apiRes = apiResResult.value;
             const list = Array.isArray(apiRes) ? apiRes : (apiRes?.items || apiRes?.data || []);
+
+            // Index real backend payments by order_id
+            const nextPayMap = {};
+            if (paymentsResult.status === 'fulfilled' && paymentsResult.value) {
+                const payItems = Array.isArray(paymentsResult.value)
+                    ? paymentsResult.value
+                    : (paymentsResult.value?.items || paymentsResult.value?.data || []);
+                payItems.forEach((p) => {
+                    if (p?.order_id == null) return;
+                    const key = String(p.order_id);
+                    if (!nextPayMap[key]) nextPayMap[key] = [];
+                    nextPayMap[key].push(p);
+                });
+            }
+            setPaymentsByOrder(nextPayMap);
+
+            // Index real backend orders by id
+            const nextOrderMap = {};
+            if (ordersResult.status === 'fulfilled' && ordersResult.value) {
+                const orderItems = Array.isArray(ordersResult.value)
+                    ? ordersResult.value
+                    : (ordersResult.value?.items || ordersResult.value?.data || []);
+                orderItems.forEach((ord) => {
+                    if (ord?.id != null) {
+                        nextOrderMap[String(ord.id)] = ord;
+                    }
+                });
+            }
+            setOrdersById(nextOrderMap);
 
             setInvoices(list);
             setServerInvoiceCounts(apiRes?.counts || null);
+
+            if (!hasQueryScope) {
+                setKpiInvoices(list);
+                setKpiServerCounts(apiRes?.counts || null);
+            } else if (kpiBaselineResult.status === 'fulfilled' && kpiBaselineResult.value) {
+                const kpiRes = kpiBaselineResult.value;
+                const kpiList = Array.isArray(kpiRes) ? kpiRes : (kpiRes?.items || kpiRes?.data || []);
+                setKpiInvoices(kpiList);
+                setKpiServerCounts(kpiRes?.counts || null);
+            }
         } catch (err) {
             console.warn('[Invoices] API error:', err.message);
             setFetchError(err.message || 'Could not load invoices from server.');
@@ -463,7 +508,7 @@ const BillingManagement = () => {
         } finally {
             setLoadingInvoices(false);
         }
-    }, [searchFilters, debouncedSearch]);
+    }, [searchFilters.store_id, searchFilters.date_from, searchFilters.date_to, searchFilters.gstin, debouncedSearch]);
 
     useEffect(() => {
         fetchInvoicesList();
@@ -696,7 +741,7 @@ const BillingManagement = () => {
         setDownloadingId(invId);
         try {
             await downloadInvoicePdf(invId, { document_type: docType, invoiceNumber: invNumber });
-            showAlert(`Downloaded ${docType === 'bill' ? 'POS Bill' : 'Tax Invoice'} PDF for #${invNumber || invId}!`, 'success');
+            showAlert(`Downloaded ${docType === 'bill' ? 'POS Bill' : 'Tax Invoice'} PDF for ${invNumber || invId}!`, 'success');
         } catch (err) {
             showAlert(err.message || 'Error downloading PDF.', 'error');
         } finally {
@@ -905,7 +950,7 @@ const BillingManagement = () => {
         setVoidLoading(true);
         try {
             const updated = await voidInvoice(voidTargetInvoice.id, voidReason);
-            showAlert(`Invoice #${voidTargetInvoice.invoice_number || voidTargetInvoice.id} successfully cancelled and voided!`, 'success');
+            showAlert(`Invoice ${voidTargetInvoice.invoice_number || voidTargetInvoice.id} successfully cancelled and voided!`, 'success');
             setShowVoidModal(false);
             
             // Refresh list from server and update local state
@@ -941,7 +986,7 @@ const BillingManagement = () => {
         setWhatsAppLoading(true);
         try {
             const res = await sendInvoiceWhatsApp(whatsAppInvoice.id, whatsAppPhone.trim() || null);
-            showAlert(res?.message || `Invoice #${whatsAppInvoice.invoice_number || whatsAppInvoice.id} queued for WhatsApp delivery!`, 'success');
+            showAlert(res?.message || `Invoice ${whatsAppInvoice.invoice_number || whatsAppInvoice.id} queued for WhatsApp delivery!`, 'success');
             setShowWhatsAppModal(false);
         } catch (err) {
             showAlert(err.message || 'Failed to dispatch WhatsApp message.', 'error');
@@ -1125,7 +1170,51 @@ const BillingManagement = () => {
         }
     };
 
-    // Live Totals Calculations for Create Invoice Form
+    const [createPreview, setCreatePreview] = useState(null);
+
+    // Live Backend Preview (POST /api/v1/billing/preview) when editing Create Invoice items
+    useEffect(() => {
+        if (!showCreateModal) {
+            setCreatePreview(null);
+            return;
+        }
+        const validItems = (newInvoiceData.items || []).filter(
+            (it) => Number(it.product_id) > 0 && Number(it.quantity) > 0
+        );
+        if (validItems.length === 0) {
+            setCreatePreview(null);
+            return;
+        }
+        let cancelled = false;
+        const timer = setTimeout(async () => {
+            try {
+                const res = await previewBilling({
+                    store_id: Number(newInvoiceData.store_id) || undefined,
+                    customer_id: newInvoiceData.customer_id ? Number(newInvoiceData.customer_id) : null,
+                    same_state: newInvoiceData.same_state !== false,
+                    discount_amount: 0,
+                    items: validItems.map((it) => ({
+                        product_id: Number(it.product_id),
+                        variant_id: it.variant_id ? Number(it.variant_id) : null,
+                        quantity: Number(it.quantity) || 1,
+                        unit_price: Number(it.unit_price) || 0,
+                        discount: Number(it.discount || 0),
+                    })),
+                });
+                if (!cancelled && res) {
+                    setCreatePreview(res);
+                }
+            } catch (_) {
+                if (!cancelled) setCreatePreview(null);
+            }
+        }, 350);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [showCreateModal, newInvoiceData.store_id, newInvoiceData.customer_id, newInvoiceData.same_state, newInvoiceData.items]);
+
+    // Live Totals Calculations for Create Invoice Form (backed by POST /api/v1/billing/preview when available)
     const createTotals = useMemo(() => {
         let itemsSubtotal = 0;
         let totalDiscount = 0;
@@ -1145,20 +1234,37 @@ const BillingManagement = () => {
         });
 
         // Backend order total calculation: sum(qty * price - disc) + line_tax (GST)
-        const taxableAmount = Math.max(0, itemsSubtotal - totalDiscount);
-        const roundedTax = Math.round(totalTax * 100) / 100;
-        const grandTotal = Math.round((taxableAmount + roundedTax) * 100) / 100;
+        const localTaxableAmount = Math.max(0, itemsSubtotal - totalDiscount);
+        const localRoundedTax = Math.round(totalTax * 100) / 100;
+        const localGrandTotal = Math.round((localTaxableAmount + localRoundedTax) * 100) / 100;
 
-        const cgst = newInvoiceData.same_state ? Math.round((roundedTax / 2) * 100) / 100 : 0;
-        const sgst = newInvoiceData.same_state ? Math.round((roundedTax / 2) * 100) / 100 : 0;
-        const igst = newInvoiceData.same_state ? 0 : roundedTax;
+        const numOr = (val, fallback) => {
+            const n = Number(val);
+            return val != null && Number.isFinite(n) ? n : fallback;
+        };
+
+        const srvSubtotal = createPreview ? numOr(createPreview.subtotal ?? createPreview.sub_total, itemsSubtotal) : itemsSubtotal;
+        const srvDiscount = createPreview ? numOr(createPreview.discount_amount ?? createPreview.discount, totalDiscount) : totalDiscount;
+        const taxableAmount = createPreview ? numOr(createPreview.taxable_amount ?? createPreview.taxable_value ?? createPreview.taxable, localTaxableAmount) : localTaxableAmount;
+        const roundedTax = createPreview ? numOr(createPreview.total_gst ?? createPreview.gst_amount ?? createPreview.tax_amount ?? createPreview.total_tax, localRoundedTax) : localRoundedTax;
+        const grandTotal = createPreview ? numOr(createPreview.grand_total ?? createPreview.total_amount ?? createPreview.net_total ?? createPreview.total, localGrandTotal) : localGrandTotal;
+
+        const cgst = createPreview
+            ? numOr(createPreview.cgst_amount ?? createPreview.cgst, newInvoiceData.same_state ? Math.round((roundedTax / 2) * 100) / 100 : 0)
+            : (newInvoiceData.same_state ? Math.round((roundedTax / 2) * 100) / 100 : 0);
+        const sgst = createPreview
+            ? numOr(createPreview.sgst_amount ?? createPreview.sgst, newInvoiceData.same_state ? Math.round((roundedTax / 2) * 100) / 100 : 0)
+            : (newInvoiceData.same_state ? Math.round((roundedTax / 2) * 100) / 100 : 0);
+        const igst = createPreview
+            ? numOr(createPreview.igst_amount ?? createPreview.igst, newInvoiceData.same_state ? 0 : roundedTax)
+            : (newInvoiceData.same_state ? 0 : roundedTax);
 
         const totalPayments = newInvoiceData.payments.reduce((s, p) => s + Number(p.amount || 0), 0);
         const paymentDifference = Math.round((totalPayments - grandTotal) * 100) / 100;
 
         return {
-            itemsSubtotal,
-            totalDiscount,
+            itemsSubtotal: srvSubtotal,
+            totalDiscount: srvDiscount,
             taxableAmount,
             cgst,
             sgst,
@@ -1168,7 +1274,7 @@ const BillingManagement = () => {
             totalPayments,
             paymentDifference,
         };
-    }, [newInvoiceData.items, newInvoiceData.payments, newInvoiceData.same_state, getProductTaxRate]);
+    }, [newInvoiceData.items, newInvoiceData.payments, newInvoiceData.same_state, getProductTaxRate, createPreview]);
 
     const handleCreateInvoiceSubmit = async (e) => {
         e.preventDefault();
@@ -1237,7 +1343,7 @@ const BillingManagement = () => {
             };
 
             const created = await createInvoice(payload);
-            showAlert(`Tax Invoice #${created?.invoice_number || created?.id} created successfully!`, 'success');
+            showAlert(`Tax Invoice ${created?.invoice_number || created?.id} created successfully!`, 'success');
             setShowCreateModal(false);
 
             if (created) {
@@ -1283,7 +1389,7 @@ const BillingManagement = () => {
                 amount: amt,
                 transaction_id: payTxnId.trim() || undefined,
             });
-            showAlert(`Payment of ₹${amt.toLocaleString('en-IN', { minimumFractionDigits: 2 })} recorded successfully for Invoice #${payInvoice.invoice_number || payInvoice.id}!`, 'success');
+            showAlert(`Payment of ₹${amt.toLocaleString('en-IN', { minimumFractionDigits: 2 })} recorded successfully for Invoice ${payInvoice.invoice_number || payInvoice.id}!`, 'success');
             setShowPayModal(false);
             fetchInvoicesList();
         } catch (err) {
@@ -1314,99 +1420,178 @@ const BillingManagement = () => {
         }
     };
 
+    // ── Unified Real Status Resolver (Invoices + Orders + Payments APIs) ─
+    const resolveDisplayStatus = useCallback((inv) => {
+        if (!inv) return 'unpaid';
+        const rawStatus = String(inv.status || '').toLowerCase().trim();
+        const rawPayStatus = String(inv.payment_status || '').toLowerCase().trim();
+        const linkedOrder = inv.order_id != null ? ordersById[String(inv.order_id)] : null;
+        const orderStatus = String(linkedOrder?.status || '').toLowerCase().trim();
+        const orderPayStatus = String(linkedOrder?.payment_status || '').toLowerCase().trim();
+
+        // 1. Explicit invoice-level status / payment_status take top precedence
+        if (['cancelled', 'void'].includes(rawStatus)) return rawStatus;
+        if (['cancelled', 'void'].includes(rawPayStatus)) return rawPayStatus;
+        if (['unpaid', 'partial', 'pending', 'failed', 'refunded', 'returned'].includes(rawStatus)) return rawStatus;
+        if (rawPayStatus && rawPayStatus !== 'issued') return rawPayStatus;
+
+        // 2. Explicit order cancellation / return status
+        if (['cancelled', 'void'].includes(orderStatus)) return orderStatus;
+
+        // 3. Payment ledger records (GET /api/v1/payments)
+        const orderPays = inv.order_id != null ? (paymentsByOrder[String(inv.order_id)] || []) : [];
+        if (orderPays.length > 0) {
+            const totalAmt = Number(inv.total_amount || 0);
+            const paidAmt = orderPays
+                .filter(p => ['completed', 'success', 'paid'].includes(String(p?.status || '').toLowerCase().trim()))
+                .reduce((s, p) => s + (Number(p?.amount || 0)), 0);
+            if (paidAmt > 0) {
+                if (totalAmt > 0 && paidAmt + 0.01 < totalAmt) return 'partial';
+                return rawStatus === 'completed' ? 'completed' : 'paid';
+            }
+            if (orderPays.some(p => String(p?.status || '').toLowerCase().trim() === 'pending')) return 'pending';
+            if (orderPays.some(p => String(p?.status || '').toLowerCase().trim() === 'failed')) return 'failed';
+            if (orderPays.some(p => String(p?.status || '').toLowerCase().trim() === 'refunded')) return 'refunded';
+            if (orderPays.some(p => String(p?.status || '').toLowerCase().trim() === 'cancelled')) return 'cancelled';
+        }
+
+        // 4. Inline invoice payments array
+        if (Array.isArray(inv.payments) && inv.payments.length > 0) {
+            const totalAmt = Number(inv.total_amount || 0);
+            const validPaidPayments = inv.payments.filter(p => {
+                const st = String(p?.status || '').toLowerCase().trim();
+                return !st || ['completed', 'success', 'paid'].includes(st);
+            });
+            const paidAmt = validPaidPayments.reduce((s, p) => s + (Number(p?.amount || 0)), 0);
+            if (paidAmt > 0) {
+                if (totalAmt > 0 && paidAmt + 0.01 < totalAmt) return 'partial';
+                return rawStatus === 'completed' ? 'completed' : 'paid';
+            }
+            if (inv.payments.some(p => String(p?.status || '').toLowerCase().trim() === 'pending')) return 'pending';
+            if (inv.payments.some(p => String(p?.status || '').toLowerCase().trim() === 'failed')) return 'failed';
+            if (inv.payments.some(p => String(p?.status || '').toLowerCase().trim() === 'refunded')) return 'refunded';
+        }
+
+        // 5. Fallback to order status/payment_status or remaining invoice status
+        if (['returned', 'refunded'].includes(orderStatus)) return orderStatus;
+        if (orderPayStatus && orderPayStatus !== 'issued') return orderPayStatus;
+        if (rawStatus && rawStatus !== 'issued') return rawStatus;
+        return 'unpaid';
+    }, [ordersById, paymentsByOrder]);
+
     // ── Filtered & Paginated Invoices ──────────────────────────────────────
     const filteredInvoices = useMemo(() => {
         return invoices.filter((inv) => {
             const invNum = String(inv.invoice_number || inv.id || '').toLowerCase();
-            const custName = String(inv.customer_name || inv.customer || '').toLowerCase();
+            const linkedOrder = inv.order_id != null ? ordersById[String(inv.order_id)] : null;
+            const custName = String(inv.customer_name || inv.customer || linkedOrder?.customer_name || '').toLowerCase();
             const phone = String(inv.customer_phone || inv.mobile || inv.phone || '');
             const gstin = String(inv.customer_gstin || inv.gstin || '').toLowerCase();
-            const status = String(inv.status || '').toLowerCase();
 
             if (debouncedSearch) {
-                const s = debouncedSearch.toLowerCase();
+                const s = debouncedSearch.toLowerCase().replace(/^#/, '');
                 const matchesNum = invNum.includes(s);
+                const matchesOrder = String(inv.order_id || '').toLowerCase().includes(s);
                 const matchesCust = custName.includes(s);
                 const matchesPhone = phone.includes(s);
-                if (!matchesNum && !matchesCust && !matchesPhone) return false;
+                if (!matchesNum && !matchesOrder && !matchesCust && !matchesPhone) return false;
             }
 
             if (searchFilters.invoice_number && !invNum.includes(searchFilters.invoice_number.toLowerCase())) return false;
             if (searchFilters.customer_name && !custName.includes(searchFilters.customer_name.toLowerCase())) return false;
             if (searchFilters.mobile && !phone.includes(searchFilters.mobile)) return false;
             if (searchFilters.gstin && !gstin.includes(searchFilters.gstin.toLowerCase())) return false;
+
             if (searchFilters.payment_status && searchFilters.payment_status.toLowerCase() !== 'all') {
                 const targetStatus = searchFilters.payment_status.toLowerCase();
-                const invPaymentStatus = String(
-                    inv.payment_status || (inv.payments && inv.payments.length > 0 ? 'paid' : (inv.status === 'cancelled' ? 'cancelled' : 'paid'))
-                ).toLowerCase();
-                if (invPaymentStatus !== targetStatus) return false;
+                const effectiveStatus = resolveDisplayStatus(inv);
+                const rawStatus = String(inv.status || '').toLowerCase().trim();
+                const rawPayStatus = String(inv.payment_status || '').toLowerCase().trim();
+                const orderPays = inv.order_id != null ? (paymentsByOrder[String(inv.order_id)] || []) : [];
+
+                if (targetStatus === 'cancelled') {
+                    if (!['cancelled', 'void'].includes(effectiveStatus) && !['cancelled', 'void'].includes(rawStatus)) {
+                        return false;
+                    }
+                } else if (targetStatus === 'paid') {
+                    if (!['paid', 'completed'].includes(effectiveStatus)) {
+                        return false;
+                    }
+                } else if (targetStatus === 'completed') {
+                    const hasCompletedPayment = orderPays.some(p => String(p?.status || '').toLowerCase().trim() === 'completed');
+                    if (
+                        effectiveStatus !== 'completed' &&
+                        rawStatus !== 'completed' &&
+                        rawPayStatus !== 'completed' &&
+                        !(hasCompletedPayment && !['cancelled', 'void', 'returned', 'refunded'].includes(effectiveStatus))
+                    ) {
+                        return false;
+                    }
+                } else {
+                    const hasMatchingPayment = orderPays.some(p => String(p?.status || '').toLowerCase().trim() === targetStatus);
+                    if (
+                        effectiveStatus !== targetStatus &&
+                        rawStatus !== targetStatus &&
+                        rawPayStatus !== targetStatus &&
+                        !hasMatchingPayment
+                    ) {
+                        return false;
+                    }
+                }
             }
-            if (searchFilters.store_id && String(inv.store_id) !== String(searchFilters.store_id)) return false;
+            if (searchFilters.store_id && String(inv.store_id ?? linkedOrder?.store_id ?? '') !== String(searchFilters.store_id)) return false;
 
             return true;
         });
-    }, [invoices, debouncedSearch, searchFilters]);
+    }, [invoices, ordersById, paymentsByOrder, debouncedSearch, searchFilters, resolveDisplayStatus]);
 
     const totalPages = Math.max(1, Math.ceil(filteredInvoices.length / perPage));
     const paginatedInvoices = filteredInvoices.slice((page - 1) * perPage, page * perPage);
 
-    // ── Dashboard Summary Cards (KPIs from Actual API Data & InvoiceCounts) ─
+    // ── Dashboard Summary Cards (KPIs from Unfiltered Backend Data & Counts) ─
     const kpiSummary = useMemo(() => {
-        const resolveStatusBucket = (inv) => {
-            const rawStatus = String(inv.status || '').toLowerCase().trim();
-            const rawPayStatus = String(inv.payment_status || '').toLowerCase().trim();
-
-            if (rawStatus === 'cancelled' || rawStatus === 'void' || rawPayStatus === 'cancelled' || rawStatus === 'returned') {
-                return 'cancelled';
-            }
-            if (rawPayStatus === 'unpaid' || rawPayStatus === 'pending' || rawPayStatus === 'failed' || rawPayStatus === 'partial') {
-                return rawPayStatus === 'partial' ? 'partial' : 'unpaid';
-            }
-            if (rawStatus === 'unpaid' || rawStatus === 'pending' || rawStatus === 'failed' || rawStatus === 'partial') {
-                return rawStatus === 'partial' ? 'partial' : 'unpaid';
-            }
-            if (rawPayStatus === 'paid' || rawPayStatus === 'completed' || rawStatus === 'paid' || rawStatus === 'completed') {
-                return 'paid';
-            }
-            if (Array.isArray(inv.payments) && inv.payments.length > 0) {
-                return 'paid';
-            }
-            return rawStatus === 'issued' ? 'paid' : 'unpaid';
-        };
+        const sourceInvoices = kpiInvoices.length > 0 ? kpiInvoices : invoices;
+        const activeCounts = kpiServerCounts || serverInvoiceCounts;
 
         let localPaid = 0;
         let localUnpaid = 0;
         let localCancelled = 0;
         let totalBilledAmount = 0;
 
-        invoices.forEach((inv) => {
-            const bucket = resolveStatusBucket(inv);
-            if (bucket === 'cancelled') {
+        sourceInvoices.forEach((inv) => {
+            const resolved = resolveDisplayStatus(inv);
+            if (['cancelled', 'void'].includes(resolved)) {
                 localCancelled += 1;
             } else {
-                if (bucket === 'paid') localPaid += 1;
-                else localUnpaid += 1;
+                if (['paid', 'completed'].includes(resolved)) {
+                    localPaid += 1;
+                } else if (['unpaid', 'partial', 'pending', 'failed', 'draft'].includes(resolved)) {
+                    localUnpaid += 1;
+                }
                 totalBilledAmount += Number(inv.total_amount || 0);
             }
         });
 
-        const hasServerCounts = serverInvoiceCounts && typeof serverInvoiceCounts.total === 'number';
-        const paidCount = hasServerCounts ? Number(serverInvoiceCounts.paid ?? localPaid) : localPaid;
-        const unpaidCount = hasServerCounts
-            ? Number(serverInvoiceCounts.unpaid ?? 0) + Number(serverInvoiceCounts.partial ?? 0)
+        const hasServerCounts = activeCounts && typeof activeCounts.total === 'number';
+        const srvTotal = hasServerCounts ? Number(activeCounts.total) : sourceInvoices.length;
+        const srvPaid = hasServerCounts
+            ? Number(activeCounts.paid ?? 0) + Number(activeCounts.completed ?? 0)
+            : localPaid;
+        const srvUnpaid = hasServerCounts
+            ? Number(activeCounts.unpaid ?? 0) + Number(activeCounts.partial ?? 0) + Number(activeCounts.pending ?? 0) + Number(activeCounts.failed ?? 0)
             : localUnpaid;
-        const cancelledCount = hasServerCounts ? Number(serverInvoiceCounts.cancelled ?? localCancelled) : localCancelled;
-        const totalCount = hasServerCounts ? Number(serverInvoiceCounts.total ?? invoices.length) : invoices.length;
+        const srvCancelled = hasServerCounts
+            ? Number(activeCounts.cancelled ?? 0) + Number(activeCounts.void ?? 0)
+            : localCancelled;
 
         return {
-            totalInvoices: totalCount,
-            paidInvoices: paidCount,
-            unpaidInvoices: unpaidCount,
-            cancelledInvoices: cancelledCount,
+            totalInvoices: srvTotal || sourceInvoices.length,
+            paidInvoices: hasServerCounts ? srvPaid : localPaid,
+            unpaidInvoices: hasServerCounts ? srvUnpaid : localUnpaid,
+            cancelledInvoices: sourceInvoices.length > 0 ? localCancelled : srvCancelled,
             totalBilledAmount: Math.round(totalBilledAmount * 100) / 100,
         };
-    }, [invoices, serverInvoiceCounts]);
+    }, [kpiInvoices, invoices, kpiServerCounts, serverInvoiceCounts, resolveDisplayStatus]);
 
     // CSV / Report Export
     const handleExportCsv = async () => {
@@ -1419,18 +1604,18 @@ const BillingManagement = () => {
 
         const headers = ['Invoice Number', 'Invoice ID', 'Order ID', 'Customer Name', 'Date', 'Store ID', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Grand Total', 'Status'];
         const rows = filteredInvoices.map((inv) => [
-            `"${inv.invoice_number || `INV-${inv.id}`}"`,
+            `"${inv.invoice_number || inv.id}"`,
             inv.id,
-            inv.order_id || '—',
+            inv.order_id ?? '—',
             `"${inv.customer_name || 'Walk-in Customer'}"`,
             `"${inv.created_at || ''}"`,
-            inv.store_id || 1,
+            inv.store_id ?? '—',
             inv.subtotal || 0,
             inv.cgst_amount || 0,
             inv.sgst_amount || 0,
             inv.igst_amount || 0,
             inv.total_amount || 0,
-            inv.status || 'issued',
+            resolveDisplayStatus(inv),
         ]);
         const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
         const encodedUri = encodeURI(csvContent);
@@ -1502,8 +1687,8 @@ const BillingManagement = () => {
                                 borderColor: selectedTableInvoiceId ? '#10b981' : '#cbd5e1',
                             }}
                             title={selectedTableInvoiceId 
-                                ? `Download Tax Invoice PDF for Selected #${selectedTableInvoice?.invoice_number || selectedTableInvoiceId}`
-                                : "Download Invoice PDF or Lookup by Number (GET /invoices/by-number)"}
+                                ? `Download Tax Invoice PDF for Selected ${selectedTableInvoice?.invoice_number || selectedTableInvoiceId}`
+                                : "Download Invoice PDF or Lookup by Number"}
                         >
                             <BsDownload size={14} color={selectedTableInvoiceId ? '#059669' : '#4f46e5'} />
                             Download Invoice
@@ -1516,7 +1701,7 @@ const BillingManagement = () => {
                                     borderRadius: 999, 
                                     fontWeight: 700 
                                 }}>
-                                    Selected #{selectedTableInvoice?.invoice_number ? selectedTableInvoice.invoice_number.slice(-6) : selectedTableInvoiceId}
+                                    Selected {selectedTableInvoice?.invoice_number ? selectedTableInvoice.invoice_number.slice(-6) : selectedTableInvoiceId}
                                 </span>
                             )}
                         </button>
@@ -1532,7 +1717,7 @@ const BillingManagement = () => {
             />
 
             {/* ── Standardized KPI Summary Cards (Minimal, No subtitles) ── */}
-            <BillingKpiGrid style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))' }}>
+            <BillingKpiGrid columns={5}>
                 <BillingKpiCard
                     title="Total Invoices"
                     value={kpiSummary.totalInvoices}
@@ -1566,7 +1751,8 @@ const BillingManagement = () => {
                 />
                 <BillingKpiCard
                     title="Total Billed Amount"
-                    value={fmt(kpiSummary.totalBilledAmount)}
+                    value={formatCompactCurrency(kpiSummary.totalBilledAmount)}
+                    tooltip={fmt(kpiSummary.totalBilledAmount)}
                     icon={<BsCurrencyRupee />}
                     iconBg="#f0f9ff"
                     iconColor="#0ea5e9"
@@ -1591,11 +1777,11 @@ const BillingManagement = () => {
                             </div>
                             <div>
                                 <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#1e293b' }}>
-                                    Active POS Cart: {liveCart.items.length} item{liveCart.items.length !== 1 ? 's' : ''} ({fmt(liveCart.grand_total)})
+                                    Active POS Cart: {liveCart.items.length} item{liveCart.items.length !== 1 ? 's' : ''} ({formatCompactCurrency(liveCart.grand_total)})
                                 </h3>
                                 <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>
                                     {getStoreLabel(liveCart.store_id, liveCart)} &nbsp;·&nbsp;
-                                    Subtotal: {fmt(liveCart.subtotal)} | Tax: {fmt(liveCart.gst_amount)}
+                                    Subtotal: {formatCompactCurrency(liveCart.subtotal)} | Tax: {formatCompactCurrency(liveCart.gst_amount)}
                                 </p>
                             </div>
                         </div>
@@ -1621,15 +1807,15 @@ const BillingManagement = () => {
                 {/* Search & Filters Toolbar */}
                 <div style={{ padding: '10px 16px', borderBottom: '1px solid #f3f4f6' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                    <div className="bgst-toolbar-row">
                         {/* Unified Smart Search: table filtering + direct ID lookup */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 320 }}>
+                        <div className="bgst-search-box">
                             <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
                                 <BsSearch size={14} style={{ position: 'absolute', left: 14, color: '#94a3b8', pointerEvents: 'none' }} />
                                 <input
                                     ref={searchInputRef}
                                     id="invoice-search-filter-input"
-                                    placeholder="Search by invoice #, order ID, or customer name…"
+                                    placeholder="Search by invoice number, order ID, or customer name…"
                                     value={searchTerm}
                                     onChange={(e) => {
                                         setSearchTerm(e.target.value);
@@ -1686,7 +1872,7 @@ const BillingManagement = () => {
                         </div>
 
                         {/* Payment Status Dropdown Filter */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <div className="bgst-filter-group">
                             <select
                                 id="payment-status-select"
                                 className="bgst-filter-select"
@@ -1695,7 +1881,7 @@ const BillingManagement = () => {
                                     setSearchFilters((prev) => ({ ...prev, payment_status: e.target.value }));
                                     setPage(1);
                                 }}
-                                style={{ minWidth: 150 }}
+                                style={{ minWidth: 165 }}
                             >
                                 <option value="All">All Payment Statuses</option>
                                 <option value="paid">Paid</option>
@@ -1703,137 +1889,10 @@ const BillingManagement = () => {
                                 <option value="unpaid">Unpaid</option>
                                 <option value="partial">Partial</option>
                                 <option value="completed">Completed</option>
-                                <option value="cancelled">Cancelled</option>
+                                <option value="cancelled">Cancelled / Void</option>
+                                <option value="refunded">Refunded</option>
                                 <option value="failed">Failed</option>
                             </select>
-
-                            {/* Store Filter (Custom downward dropdown) */}
-                            <div className="store-filter-dropdown-wrap" style={{ position: 'relative' }}>
-                                <button
-                                    id="store-filter-select"
-                                    type="button"
-                                    className="bgst-filter-select"
-                                    aria-haspopup="listbox"
-                                    aria-expanded={storeDropdownOpen}
-                                    onClick={() => setStoreDropdownOpen((prev) => !prev)}
-                                    style={{
-                                        minWidth: 165,
-                                        maxWidth: 230,
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'space-between',
-                                        gap: 8,
-                                        textAlign: 'left',
-                                        borderColor: storeDropdownOpen ? '#4f46e5' : undefined,
-                                    }}
-                                >
-                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                        {searchFilters.store_id
-                                            ? (storeNameMap[String(searchFilters.store_id)] || `Store #${searchFilters.store_id}`)
-                                            : 'All Stores'}
-                                    </span>
-                                    <svg
-                                        width="12"
-                                        height="12"
-                                        viewBox="0 0 12 12"
-                                        fill="none"
-                                        style={{
-                                            flexShrink: 0,
-                                            transform: storeDropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                                            transition: 'transform 0.15s ease',
-                                            color: '#64748b',
-                                        }}
-                                    >
-                                        <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                                    </svg>
-                                </button>
-                                {storeDropdownOpen && (
-                                    <div
-                                        role="listbox"
-                                        className="custom-scrollbar"
-                                        style={{
-                                            position: 'absolute',
-                                            top: 'calc(100% + 6px)',
-                                            left: 0,
-                                            minWidth: 220,
-                                            maxWidth: 280,
-                                            maxHeight: 260,
-                                            overflowY: 'auto',
-                                            background: '#ffffff',
-                                            border: '1px solid #cbd5e1',
-                                            borderRadius: 10,
-                                            boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.14), 0 4px 10px -2px rgba(15, 23, 42, 0.06)',
-                                            padding: 4,
-                                            zIndex: 60,
-                                        }}
-                                    >
-                                        <button
-                                            type="button"
-                                            role="option"
-                                            aria-selected={!searchFilters.store_id}
-                                            onClick={() => {
-                                                setSearchFilters((prev) => ({ ...prev, store_id: '' }));
-                                                setPage(1);
-                                                setStoreDropdownOpen(false);
-                                            }}
-                                            style={{
-                                                width: '100%',
-                                                textAlign: 'left',
-                                                padding: '7px 10px',
-                                                borderRadius: 7,
-                                                border: 'none',
-                                                background: !searchFilters.store_id ? '#eef2ff' : 'transparent',
-                                                color: !searchFilters.store_id ? '#4338ca' : '#334155',
-                                                fontSize: 13,
-                                                fontWeight: !searchFilters.store_id ? 700 : 500,
-                                                cursor: 'pointer',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                justifyContent: 'space-between',
-                                            }}
-                                        >
-                                            <span>All Stores</span>
-                                        </button>
-                                        {availableStores.map(st => {
-                                            const label = st.name || st.store_name || st.title || `Store #${st.id}`;
-                                            const isSelected = String(searchFilters.store_id) === String(st.id);
-                                            return (
-                                                <button
-                                                    key={st.id}
-                                                    type="button"
-                                                    role="option"
-                                                    aria-selected={isSelected}
-                                                    title={label}
-                                                    onClick={() => {
-                                                        setSearchFilters((prev) => ({ ...prev, store_id: String(st.id) }));
-                                                        setPage(1);
-                                                        setStoreDropdownOpen(false);
-                                                    }}
-                                                    style={{
-                                                        width: '100%',
-                                                        textAlign: 'left',
-                                                        padding: '7px 10px',
-                                                        borderRadius: 7,
-                                                        border: 'none',
-                                                        background: isSelected ? '#eef2ff' : 'transparent',
-                                                        color: isSelected ? '#4338ca' : '#334155',
-                                                        fontSize: 13,
-                                                        fontWeight: isSelected ? 700 : 500,
-                                                        cursor: 'pointer',
-                                                        overflow: 'hidden',
-                                                        textOverflow: 'ellipsis',
-                                                        whiteSpace: 'nowrap',
-                                                    }}
-                                                    onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
-                                                    onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
-                                                >
-                                                    {label}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                )}
-                            </div>
 
                             {/* Expandable Advanced Filters Toggle */}
                             <button
@@ -2012,9 +2071,9 @@ const BillingManagement = () => {
                                 <th style={{ padding: '9px 14px' }}>Customer Name</th>
                                 <th style={{ padding: '9px 14px' }}>Invoice Date</th>
                                 <th style={{ padding: '9px 14px' }}>Store</th>
-                                <th style={{ padding: '9px 14px' }}>Taxable Amount</th>
-                                <th style={{ padding: '9px 14px' }}>GST</th>
-                                <th style={{ padding: '9px 14px' }}>Grand Total</th>
+                                <th style={{ padding: '9px 14px', width: 120, minWidth: 120, maxWidth: 120, textAlign: 'right', whiteSpace: 'nowrap' }}>Taxable Amount</th>
+                                <th style={{ padding: '9px 14px', width: 90, minWidth: 90, maxWidth: 90, textAlign: 'right', whiteSpace: 'nowrap' }}>GST</th>
+                                <th style={{ padding: '9px 14px', width: 110, minWidth: 110, maxWidth: 110, textAlign: 'right', whiteSpace: 'nowrap' }}>Grand Total</th>
                                 <th style={{ padding: '9px 14px' }}>Payment Status</th>
                                 <th style={{ padding: '9px 14px', textAlign: 'center' }}>Available Actions</th>
                             </tr>
@@ -2055,7 +2114,9 @@ const BillingManagement = () => {
                             ) : (
                                 paginatedInvoices.map((inv, idx) => {
                                     const invId = inv.id;
-                                    const invNumber = inv.invoice_number || `INV-${inv.id}`;
+                                    const invNumber = inv.invoice_number || String(inv.id ?? '—');
+                                    const linkedOrder = inv.order_id != null ? ordersById[String(inv.order_id)] : null;
+                                    const resolvedStatus = resolveDisplayStatus(inv);
                                     const dateStr = formatDateOnly(inv.created_at || inv.date);
                                     const cgst = Number(inv.cgst_amount || 0);
                                     const sgst = Number(inv.sgst_amount || 0);
@@ -2092,7 +2153,7 @@ const BillingManagement = () => {
                                             <td style={{ padding: '9px 14px' }}>
                                                 <div style={{ display: 'flex', flexDirection: 'column' }}>
                                                     <span style={{ fontWeight: 600, color: '#1e293b', fontSize: 13 }}>
-                                                        {inv.customer_name || inv.customer || 'Walk-in Customer'}
+                                                        {inv.customer_name || inv.customer || linkedOrder?.customer_name || 'Walk-in Customer'}
                                                     </span>
                                                     {inv.customer_phone && inv.customer_phone !== '—' && (
                                                         <span style={{ fontSize: 10, color: '#64748b' }}>📞 {inv.customer_phone}</span>
@@ -2115,31 +2176,38 @@ const BillingManagement = () => {
                                             </td>
 
                                             {/* Taxable Amount */}
-                                            <td style={{ padding: '9px 14px' }}>
+                                            <td
+                                                title={fmt(inv.subtotal)}
+                                                style={{ padding: '9px 14px', width: 120, minWidth: 120, maxWidth: 120, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                            >
                                                 <span style={{ fontWeight: 600, color: '#1e293b' }}>
-                                                    {fmt(inv.subtotal)}
+                                                    {formatCompactCurrency(inv.subtotal)}
                                                 </span>
                                             </td>
 
                                             {/* GST */}
-                                            <td style={{ padding: '9px 14px' }}>
+                                            <td
+                                                title={fmt(totalGst)}
+                                                style={{ padding: '9px 14px', width: 90, minWidth: 90, maxWidth: 90, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                            >
                                                 <span style={{ fontWeight: 600, color: '#0ea5e9', fontSize: 12 }}>
-                                                    {fmt(totalGst)}
+                                                    {formatCompactCurrency(totalGst)}
                                                 </span>
                                             </td>
 
                                             {/* Grand Total */}
-                                            <td style={{ padding: '9px 14px' }}>
+                                            <td
+                                                title={fmt(inv.total_amount)}
+                                                style={{ padding: '9px 14px', width: 110, minWidth: 110, maxWidth: 110, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                            >
                                                 <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 13 }}>
-                                                    {fmt(inv.total_amount)}
+                                                    {formatCompactCurrency(inv.total_amount)}
                                                 </span>
                                             </td>
 
                                             {/* Payment Status */}
                                             <td style={{ padding: '9px 14px' }}>
-                                                {getStatusBadge(
-                                                    inv.payment_status || (inv.payments && inv.payments.length > 0 ? 'paid' : (inv.status === 'cancelled' ? 'cancelled' : 'paid'))
-                                                )}
+                                                {getStatusBadge(resolvedStatus)}
                                             </td>
 
                                             {/* Available Actions */}
@@ -2608,119 +2676,8 @@ const BillingManagement = () => {
                                 </div>
                             )}
 
-                            {/* Section 1: Store & Customer Details */}
+                            {/* Section 1: Customer Details */}
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 14 }}>
-                                {/* Store Selector (Custom bounded dropdown) */}
-                                <div className="modal-custom-dropdown-wrap" style={{ position: 'relative' }}>
-                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4 }}>
-                                        Store *
-                                    </label>
-                                    {availableStores.length > 0 ? (
-                                        <>
-                                            <button
-                                                id="modal-store-select"
-                                                type="button"
-                                                aria-haspopup="listbox"
-                                                aria-expanded={activeModalDropdown === 'store'}
-                                                onClick={() => setActiveModalDropdown(prev => prev === 'store' ? null : 'store')}
-                                                style={{
-                                                    width: '100%',
-                                                    padding: '8px 12px',
-                                                    fontSize: 13,
-                                                    borderRadius: 8,
-                                                    border: `1px solid ${activeModalDropdown === 'store' ? '#4f46e5' : '#cbd5e1'}`,
-                                                    background: '#ffffff',
-                                                    color: '#0f172a',
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    justifyContent: 'space-between',
-                                                    gap: 8,
-                                                    cursor: 'pointer',
-                                                    textAlign: 'left',
-                                                    boxSizing: 'border-box',
-                                                }}
-                                            >
-                                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                    {(() => {
-                                                        const sel = availableStores.find(st => Number(st.id) === Number(newInvoiceData.store_id));
-                                                        return sel ? (sel.name || sel.store_name || sel.title || `Store #${sel.id}`) : `Store #${newInvoiceData.store_id}`;
-                                                    })()}
-                                                </span>
-                                                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0, color: '#64748b', transform: activeModalDropdown === 'store' ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }}>
-                                                    <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                                                </svg>
-                                            </button>
-                                            {activeModalDropdown === 'store' && (
-                                                <div
-                                                    role="listbox"
-                                                    className="custom-scrollbar"
-                                                    style={{
-                                                        position: 'absolute',
-                                                        top: 'calc(100% + 4px)',
-                                                        left: 0,
-                                                        right: 0,
-                                                        maxHeight: 200,
-                                                        overflowY: 'auto',
-                                                        background: '#ffffff',
-                                                        border: '1px solid #cbd5e1',
-                                                        borderRadius: 8,
-                                                        boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.16)',
-                                                        padding: 4,
-                                                        zIndex: 80,
-                                                    }}
-                                                >
-                                                    {availableStores.map(st => {
-                                                        const label = st.name || st.store_name || st.title || `Store #${st.id}`;
-                                                        const isSelected = Number(newInvoiceData.store_id) === Number(st.id);
-                                                        return (
-                                                            <button
-                                                                key={st.id}
-                                                                type="button"
-                                                                role="option"
-                                                                aria-selected={isSelected}
-                                                                onClick={() => {
-                                                                    setNewInvoiceData({ ...newInvoiceData, store_id: Number(st.id) });
-                                                                    setActiveModalDropdown(null);
-                                                                }}
-                                                                style={{
-                                                                    width: '100%',
-                                                                    textAlign: 'left',
-                                                                    padding: '7px 10px',
-                                                                    borderRadius: 6,
-                                                                    border: 'none',
-                                                                    background: isSelected ? '#eef2ff' : 'transparent',
-                                                                    color: isSelected ? '#4338ca' : '#334155',
-                                                                    fontSize: 13,
-                                                                    fontWeight: isSelected ? 700 : 500,
-                                                                    cursor: 'pointer',
-                                                                    overflow: 'hidden',
-                                                                    textOverflow: 'ellipsis',
-                                                                    whiteSpace: 'nowrap',
-                                                                }}
-                                                                onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
-                                                                onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
-                                                            >
-                                                                {label}
-                                                            </button>
-                                                        );
-                                                    })}
-                                                </div>
-                                            )}
-                                        </>
-                                    ) : (
-                                        <input
-                                            id="modal-store-input"
-                                            type="number"
-                                            required
-                                            min="1"
-                                            value={newInvoiceData.store_id}
-                                            onChange={(e) => setNewInvoiceData({ ...newInvoiceData, store_id: Number(e.target.value) })}
-                                            placeholder="Store ID (e.g. 1)"
-                                            style={{ width: '100%', padding: '8px 12px', fontSize: 13, borderRadius: 8, border: '1px solid #cbd5e1' }}
-                                        />
-                                    )}
-                                </div>
-
                                 {/* Customer Selector (Searchable dropdown + Inline Quick Add) */}
                                 <div className="modal-custom-dropdown-wrap" style={{ position: 'relative' }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
@@ -2781,8 +2738,8 @@ const BillingManagement = () => {
                                                     {(() => {
                                                         if (!newInvoiceData.customer_id) return 'Walk-in Customer (None)';
                                                         const c = availableCustomers.find(x => Number(x.id) === Number(newInvoiceData.customer_id));
-                                                        if (!c) return `Customer #${newInvoiceData.customer_id}`;
-                                                        const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || `Customer #${c.id}`;
+                                                        if (!c) return `Customer ${newInvoiceData.customer_id}`;
+                                                        const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || `Customer ${c.id}`;
                                                         return `${nm}${c.phone ? ` (${c.phone})` : ''}`;
                                                     })()}
                                                 </span>
@@ -2865,7 +2822,7 @@ const BillingManagement = () => {
                                                                 </div>
                                                             ) : (
                                                                 filteredCustomers.map(c => {
-                                                                    const label = `${c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || `Customer #${c.id}`}${c.phone ? ` (${c.phone})` : ''}`;
+                                                                    const label = `${c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || `Customer ${c.id}`}${c.phone ? ` (${c.phone})` : ''}`;
                                                                     const isSelected = Number(newInvoiceData.customer_id) === Number(c.id);
                                                                     return (
                                                                         <button
@@ -2941,7 +2898,7 @@ const BillingManagement = () => {
                                                     {quickCustError}
                                                 </div>
                                             )}
-                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 6 }}>
+                                            <div className="bgst-grid-2" style={{ gap: 6, marginBottom: 6 }}>
                                                 <input
                                                     type="text"
                                                     placeholder="Customer Name *"
@@ -3053,6 +3010,8 @@ const BillingManagement = () => {
                                     </div>
                                 </div>
 
+                                <div className="bgst-lineitems-scroll">
+                                <div className="bgst-lineitems-min">
                                 <div style={{ display: 'grid', gridTemplateColumns: '2.25fr 72px 98px 86px 105px 28px', gap: 8, padding: '4px 8px', fontSize: 11, fontWeight: 600, color: '#64748b' }}>
                                     <span>Product &amp; Variant *</span>
                                     <span>Qty *</span>
@@ -3128,7 +3087,7 @@ const BillingManagement = () => {
                                                                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                                         {selectedProd
                                                                             ? `${selectedProd.name} (₹${selectedProd.price || selectedProd.selling_price || 0})`
-                                                                            : `Product #${item.product_id}`}
+                                                                            : `Product ${item.product_id}`}
                                                                     </span>
                                                                     <svg width="11" height="11" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0, color: '#64748b', transform: activeModalDropdown === productDropdownKey ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }}>
                                                                         <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -3256,7 +3215,7 @@ const BillingManagement = () => {
                                                                 >
                                                                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                                         {selectedVariant
-                                                                            ? (selectedVariant.variant_name || selectedVariant.sku || `Variant #${selectedVariant.id}`)
+                                                                            ? (selectedVariant.variant_name || selectedVariant.sku || `Variant ${selectedVariant.id}`)
                                                                             : 'Select Variant'}
                                                                     </span>
                                                                     <svg width="11" height="11" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0, color: '#64748b', transform: activeModalDropdown === variantDropdownKey ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }}>
@@ -3317,7 +3276,7 @@ const BillingManagement = () => {
                                                                             const isVarSelected = Number(item.variant_id) === Number(v.id);
                                                                             const vPrice = resolveVariantPrice(v, selectedProd);
                                                                             const meta = [v.size, v.color, v.sku].filter(Boolean).join(' · ');
-                                                                            const vName = v.variant_name || `Variant #${v.id}`;
+                                                                            const vName = v.variant_name || `Variant ${v.id}`;
                                                                             return (
                                                                                 <button
                                                                                     key={v.id}
@@ -3449,6 +3408,8 @@ const BillingManagement = () => {
                                         );
                                     })}
                                 </div>
+                                </div>
+                                </div>
                             </div>
 
                             {/* Section 3: Split Payments Management */}
@@ -3496,6 +3457,8 @@ const BillingManagement = () => {
                                     </div>
                                 </div>
 
+                                <div className="bgst-lineitems-scroll">
+                                <div className="bgst-lineitems-min">
                                 <div style={{ display: 'grid', gridTemplateColumns: '140px 140px 1fr 36px', gap: 10, padding: '4px 8px', fontSize: 11, fontWeight: 600, color: '#64748b' }}>
                                     <span>Payment Mode *</span>
                                     <span>Amount (₹) *</span>
@@ -3663,6 +3626,8 @@ const BillingManagement = () => {
                                         </div>
                                     ))}
                                 </div>
+                                </div>
+                                </div>
                             </div>
 
                             {/* Section 4: Live Calculated Summary */}
@@ -3783,15 +3748,12 @@ const BillingManagement = () => {
                                 </div>
                                 <div>
                                     <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#0f172a' }}>
-                                        Invoice #{selectedInvoice.invoice_number || selectedInvoice.id}
+                                        Invoice {selectedInvoice.invoice_number || selectedInvoice.id}
                                     </h2>
-                                    <p style={{ margin: 0, fontSize: 11, color: '#64748b' }}>
-                                        Order #{selectedInvoice.order_id || selectedInvoice.id} &nbsp;·&nbsp; Store #{selectedInvoice.store_id || 1}
-                                    </p>
                                 </div>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                {getStatusBadge(selectedInvoice.status)}
+                                {getStatusBadge(resolveDisplayStatus(selectedInvoice))}
                                 <button
                                     onClick={() => setShowDetailModal(false)}
                                     style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
@@ -3905,7 +3867,7 @@ const BillingManagement = () => {
                                                     <tbody>
                                                         {selectedInvoice.items.map((it, idx) => (
                                                             <tr key={it.id || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                                                <td style={{ padding: '6px 10px', fontWeight: 600 }}>{it.product_name || `Item #${it.product_id}`}</td>
+                                                                <td style={{ padding: '6px 10px', fontWeight: 600 }}>{it.product_name || `Item ${it.product_id}`}</td>
                                                                 <td style={{ padding: '6px 10px', textAlign: 'right' }}>{it.quantity}</td>
                                                                 <td style={{ padding: '6px 10px', textAlign: 'right' }}>{fmt(it.unit_price)}</td>
                                                                 <td style={{ padding: '6px 10px', textAlign: 'right', color: Number(it.discount) > 0 ? '#ef4444' : '#94a3b8' }}>
@@ -3921,7 +3883,7 @@ const BillingManagement = () => {
                                     )}
 
                                     {/* Metadata Details */}
-                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, fontSize: 13 }}>
+                                    <div className="bgst-grid-2" style={{ fontSize: 13 }}>
                                         <div style={{ background: '#f8fafc', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                             <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Customer Info</span>
                                             <p style={{ margin: '4px 0 0', fontWeight: 600 }}>{selectedInvoice.customer_name || 'Walk-in Customer'}</p>
@@ -3930,14 +3892,13 @@ const BillingManagement = () => {
                                         <div style={{ background: '#f8fafc', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                             <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Billing Date &amp; Timestamp</span>
                                             <p style={{ margin: '4px 0 0', fontWeight: 600 }}>{formatDate(selectedInvoice.created_at)}</p>
-                                            <p style={{ margin: '2px 0 0', fontSize: 11, color: '#64748b' }}>Invoice ID: #{selectedInvoice.id}</p>
                                         </div>
                                     </div>
 
                                     {/* Payment Details Section */}
                                     {(() => {
-                                        const pMode = selectedInvoice.payment_mode || selectedInvoice.payments?.[0]?.payment_mode || 'Cash';
-                                        const pStatus = selectedInvoice.payment_status || (selectedInvoice.status === 'issued' ? 'Paid' : 'Paid');
+                                        const pMode = selectedInvoice.payment_mode || selectedInvoice.payments?.[0]?.payment_mode || paymentsByOrder[String(selectedInvoice.order_id)]?.[0]?.payment_mode || paymentsByOrder[String(selectedInvoice.order_id)]?.[0]?.payment_method || 'Cash';
+                                        const pStatus = resolveDisplayStatus(selectedInvoice);
                                         const tVal = selectedInvoice.cashTendered ?? selectedInvoice.payments?.[0]?.amount_tendered ?? null;
                                         const cVal = selectedInvoice.changeDue ?? selectedInvoice.payments?.[0]?.change_due ?? null;
                                         return (
@@ -4105,7 +4066,7 @@ const BillingManagement = () => {
                                     Void / Cancel Tax Invoice
                                 </h3>
                                 <p style={{ margin: 0, fontSize: 12, color: '#64748b' }}>
-                                    Invoice #{voidTargetInvoice.invoice_number || voidTargetInvoice.id}
+                                    Invoice {voidTargetInvoice.invoice_number || voidTargetInvoice.id}
                                 </p>
                             </div>
                         </div>
@@ -4210,7 +4171,7 @@ const BillingManagement = () => {
                                     Send Invoice via WhatsApp
                                 </h3>
                                 <p style={{ margin: 0, fontSize: 12, color: '#64748b' }}>
-                                    Invoice #{whatsAppInvoice.invoice_number || whatsAppInvoice.id}
+                                    Invoice {whatsAppInvoice.invoice_number || whatsAppInvoice.id}
                                 </p>
                             </div>
                         </div>
@@ -4401,12 +4362,12 @@ const BillingManagement = () => {
                                 <div>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                         <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
-                                            Invoice #{pdfPreviewInvoice.invoice_number || pdfPreviewInvoice.id}
+                                            Invoice {pdfPreviewInvoice.invoice_number || pdfPreviewInvoice.id}
                                         </h2>
-                                        {getStatusBadge(pdfPreviewInvoice.status)}
+                                        {getStatusBadge(resolveDisplayStatus(pdfPreviewInvoice))}
                                     </div>
                                     <p style={{ margin: 0, fontSize: 11, color: '#64748b' }}>
-                                        Order #{pdfPreviewInvoice.order_id || pdfPreviewInvoice.id} &nbsp;·&nbsp; Total: {fmt(pdfPreviewInvoice.total_amount)}
+                                        Total: {fmt(pdfPreviewInvoice.total_amount)}
                                     </p>
                                 </div>
                             </div>
@@ -4676,7 +4637,7 @@ const BillingManagement = () => {
                             {/* Search by Number (GET /invoices/by-number/{invoice_number}) */}
                             <div style={{ marginBottom: 18 }}>
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                                    Lookup Invoice by Number (GET /invoices/by-number)
+                                    Lookup Invoice by Number
                                 </label>
                                 <div style={{ display: 'flex', gap: 8 }}>
                                     <input
@@ -4724,15 +4685,15 @@ const BillingManagement = () => {
                                 >
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                                         <span style={{ fontWeight: 700, color: '#4f46e5', fontSize: 15 }}>
-                                            #{downloadLookupResult.invoice_number}
+                                            {downloadLookupResult.invoice_number || downloadLookupResult.id}
                                         </span>
-                                        {getStatusBadge(downloadLookupResult.status)}
+                                        {getStatusBadge(resolveDisplayStatus(downloadLookupResult))}
                                     </div>
-                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12, color: '#475569', marginBottom: 14 }}>
+                                    <div className="bgst-grid-2" style={{ gap: 8, fontSize: 12, color: '#475569', marginBottom: 14 }}>
                                         <div>Date: <b>{formatDate(downloadLookupResult.created_at)}</b></div>
                                         <div>Total: <b style={{ color: '#0f172a' }}>{fmt(downloadLookupResult.total_amount)}</b></div>
-                                        <div>Order ID: #{downloadLookupResult.order_id || '—'}</div>
-                                        <div>Store ID: #{downloadLookupResult.store_id || 1}</div>
+                                        <div>Order ID: {downloadLookupResult.order_id ?? '—'}</div>
+                                        <div>Store ID: {downloadLookupResult.store_id ?? '—'}</div>
                                     </div>
 
                                     {/* Format Selection */}
@@ -4815,7 +4776,7 @@ const BillingManagement = () => {
                                         <option value="">-- Choose an invoice ({invoices.length} loaded) --</option>
                                         {invoices.map((inv) => (
                                             <option key={inv.id} value={inv.id}>
-                                                #{inv.invoice_number || inv.id} — {fmt(inv.total_amount)} ({inv.customer_name || 'Walk-in'})
+                                                {inv.invoice_number || inv.id} — {fmt(inv.total_amount)} ({inv.customer_name || 'Walk-in'})
                                             </option>
                                         ))}
                                     </select>
@@ -4932,7 +4893,7 @@ const BillingManagement = () => {
                                         )}
                                     </div>
                                     <p style={{ margin: 0, fontSize: 12, color: '#64748b' }}>
-                                        Invoice #{thermalInvoice.invoice_number || thermalInvoice.id} · GET /invoices/{thermalInvoice.id}/thermal
+                                        Invoice {thermalInvoice.invoice_number || thermalInvoice.id}
                                     </p>
                                 </div>
                             </div>
@@ -5099,9 +5060,8 @@ const BillingManagement = () => {
                                 <BsCreditCard style={{ color: '#059669' }} size={18} />
                                 <div>
                                     <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>
-                                        Record Payment — Invoice #{payInvoice.invoice_number || payInvoice.id}
+                                        Record Payment — Invoice {payInvoice.invoice_number || payInvoice.id}
                                     </h3>
-                                    <p style={{ fontSize: 11, color: '#64748b', margin: '2px 0 0 0' }}>POST /api/v1/payments</p>
                                 </div>
                             </div>
                             <button type="button" onClick={() => setShowPayModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}>
@@ -5116,14 +5076,14 @@ const BillingManagement = () => {
                                 </div>
                             )}
 
-                            <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: 10, border: '1px solid #e2e8f0', marginBottom: 16, display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, fontSize: 12 }}>
+                            <div className="bgst-grid-2" style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: 10, border: '1px solid #e2e8f0', marginBottom: 16, gap: 10, fontSize: 12 }}>
                                 <div>
                                     <span style={{ color: '#64748b', fontSize: 11 }}>Customer:</span>
                                     <div style={{ fontWeight: 700, color: '#0f172a', marginTop: 1 }}>{payInvoice.customer_name || payInvoice.customer || 'Walk-in Customer'}</div>
                                 </div>
                                 <div>
                                     <span style={{ color: '#64748b', fontSize: 11 }}>Order ID:</span>
-                                    <div style={{ fontWeight: 700, color: '#2563eb', marginTop: 1 }}>#{payInvoice.order_id || payInvoice.id}</div>
+                                    <div style={{ fontWeight: 700, color: '#2563eb', marginTop: 1 }}>{payInvoice.order_id ?? '—'}</div>
                                 </div>
                                 <div>
                                     <span style={{ color: '#64748b', fontSize: 11 }}>Invoice Total:</span>
@@ -5131,7 +5091,7 @@ const BillingManagement = () => {
                                 </div>
                                 <div>
                                     <span style={{ color: '#64748b', fontSize: 11 }}>Payment Status:</span>
-                                    <div style={{ fontWeight: 700, color: payInvoice.status === 'paid' ? '#059669' : '#d97706', marginTop: 1, textTransform: 'capitalize' }}>{payInvoice.payment_status || payInvoice.status || 'Unpaid'}</div>
+                                    <div style={{ fontWeight: 700, color: resolveDisplayStatus(payInvoice) === 'paid' ? '#059669' : '#d97706', marginTop: 1, textTransform: 'capitalize' }}>{resolveDisplayStatus(payInvoice)}</div>
                                 </div>
                             </div>
 
@@ -5232,9 +5192,8 @@ const BillingManagement = () => {
                                 <BsQrCode style={{ color: '#4f46e5' }} size={18} />
                                 <div>
                                     <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#0f172a' }}>
-                                        Invoice #{qrInvoice.invoice_number || qrInvoice.id} — UPI QR
+                                        Invoice {qrInvoice.invoice_number || qrInvoice.id} — UPI QR
                                     </h3>
-                                    <p style={{ fontSize: 11, color: '#64748b', margin: '2px 0 0 0' }}>GET /api/v1/payments/qr/{qrInvoice.order_id || qrInvoice.id}</p>
                                 </div>
                             </div>
                             <button type="button" onClick={() => setShowQrModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}>
@@ -5285,7 +5244,7 @@ const BillingManagement = () => {
                                             {fmt(qrData.amount || qrInvoice.total_amount || qrInvoice.total)}
                                         </div>
                                         <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-                                            Payee UPI: <strong style={{ color: '#4f46e5' }}>{qrData.upi_id || 'merchant@retailos.in'}</strong>
+                                            Payee UPI: <strong style={{ color: '#4f46e5' }}>{qrData.upi_id || '—'}</strong>
                                         </div>
                                         <p style={{ margin: '8px 0 0', fontSize: 10.5, color: '#94a3b8' }}>
                                             Scan using any UPI App (GPay, PhonePe, Paytm, BHIM, Cred)

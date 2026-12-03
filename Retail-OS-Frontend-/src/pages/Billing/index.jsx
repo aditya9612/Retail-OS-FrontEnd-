@@ -88,10 +88,10 @@ export { resolveProductImage };
 // ── Systematic Product Name Formatter ────────────────────────────────────
 export const formatSystematicProductName = (name, fallbackId) => {
     if (!name || typeof name !== 'string') {
-        return fallbackId ? `Product #${fallbackId}` : 'Unnamed Product';
+        return fallbackId ? `Product ${fallbackId}` : 'Unnamed Product';
     }
     const cleaned = name.trim().replace(/\s+/g, ' ');
-    if (!cleaned) return fallbackId ? `Product #${fallbackId}` : 'Unnamed Product';
+    if (!cleaned) return fallbackId ? `Product ${fallbackId}` : 'Unnamed Product';
 
     // Title case with proper retail unit and acronym preservation
     return cleaned.split(' ').map(word => {
@@ -413,7 +413,7 @@ const Billing = () => {
 
     const runValidateCartStock = useCallback(async (overrideStoreId = null) => {
         const targetStoreId = Number(overrideStoreId ?? selectedStoreId) || getActiveStoreId();
-        const storeLabel = stores.find(s => Number(s.id) === targetStoreId)?.name || `Store #${targetStoreId}`;
+        const storeLabel = stores.find(s => Number(s.id) === targetStoreId)?.name || `Store ${targetStoreId}`;
         setStockValidation(prev => ({ ...prev, status: 'loading' }));
         try {
             const stockCheck = await validateCartStock(targetStoreId);
@@ -422,7 +422,7 @@ const Billing = () => {
             ) || [];
             if (stockCheck && (stockCheck.has_insufficient_stock || stockCheck.valid === false || shortages.length > 0)) {
                 const desc = shortages.length > 0
-                    ? shortages.map(s => s.product_name || `Product #${s.product_id}`).join(', ')
+                    ? shortages.map(s => s.product_name || `Product ${s.product_id}`).join(', ')
                     : 'one or more cart items';
                 const msg = `Insufficient stock in ${storeLabel} for: ${desc}. Please adjust quantities.`;
                 setStockValidation({ status: 'invalid', message: msg, shortages });
@@ -470,7 +470,7 @@ const Billing = () => {
         try {
             await holdCart({
                 store_id: selectedStoreId,
-                notes: `Parked at POS - Bill #${invoiceNo}`,
+                notes: `Parked at POS - Bill ${invoiceNo}`,
                 customer_name: customer.name.trim() || selectedCustomer?.name || 'Walk-in Customer',
                 customer_phone: customer.phone.trim() || selectedCustomer?.phone || null,
                 customer_id: selectedCustomer?.id || null,
@@ -647,7 +647,7 @@ const Billing = () => {
                     if (s && Number.isFinite(id) && id > 0 && s.is_active !== false) {
                         storeMap.set(id, {
                             id,
-                            name: s.name || s.store_name || `Store #${id}`,
+                            name: s.name || s.store_name || `Store ${id}`,
                             is_main: Boolean(s.is_main),
                         });
                     }
@@ -664,7 +664,7 @@ const Billing = () => {
                         if (!storeMap.has(sid)) {
                             storeMap.set(sid, {
                                 id: sid,
-                                name: row?.store_name || row?.store?.name || `Store #${sid}`,
+                                name: row?.store_name || row?.store?.name || `Store ${sid}`,
                                 is_main: false,
                             });
                         }
@@ -705,7 +705,7 @@ const Billing = () => {
 
     const selectedStoreName = useMemo(() => {
         const matched = stores.find(s => Number(s.id) === Number(selectedStoreId));
-        return matched?.name || `Store #${selectedStoreId}`;
+        return matched?.name || `Store ${selectedStoreId}`;
     }, [stores, selectedStoreId]);
 
     const handleStoreChange = useCallback((nextValue) => {
@@ -1957,8 +1957,8 @@ const Billing = () => {
             if (typeof errDetail === 'string') {
                 const invMatch = errDetail.match(/inventory record for product with ID (\d+) in store with ID (\d+) not found/i);
                 if (invMatch) {
-                    const prodName = cart.find(i => String(i.id) === String(invMatch[1]))?.name || `Product #${invMatch[1]}`;
-                    errDetail = `"${prodName}" is not stocked in Store #${invMatch[2]} yet. Please add stock in Inventory → Stock In before billing.`;
+                    const prodName = cart.find(i => String(i.id) === String(invMatch[1]))?.name || `Product ${invMatch[1]}`;
+                    errDetail = `"${prodName}" is not stocked in Store ${invMatch[2]} yet. Please add stock in Inventory → Stock In before billing.`;
                 } else if (/insufficient stock/i.test(errDetail)) {
                     errDetail = 'Insufficient stock available in this store to fulfill the order.';
                 }
@@ -2032,7 +2032,7 @@ const Billing = () => {
                 status: 'completed',
                 transaction_id: txnRef || `POS-CASH-${Date.now().toString().slice(-6)}`,
                 gateway_name: paymentMode === 'Card'
-                    ? (cardRrn ? `EDC Slip RRN #${cardRrn}` : 'Pine Labs / Card EDC')
+                    ? (cardRrn ? `EDC Slip RRN ${cardRrn}` : 'Pine Labs / Card EDC')
                     : paymentMode === 'UPI'
                         ? (qrData?.upi_id ? `Dynamic UPI QR (${qrData.upi_id})` : 'PhonePe Counter QR')
                         : 'Counter Drawer 1',
@@ -2081,7 +2081,7 @@ const Billing = () => {
                     credit_note_no: String(creditNoteData.credit_note_number || creditNoteData.note_number || creditNoteInput.trim()),
                     amount_to_redeem: creditNoteDeduction,
                     invoice_id: serverRes?.id || null,
-                    notes: `Redeemed at POS for Invoice #${resolvedInvoiceId}`
+                    notes: `Redeemed at POS for Invoice ${resolvedInvoiceId}`
                 });
             } catch (cnErr) {
                 console.warn('[Billing] Credit note redemption warning:', cnErr?.message || cnErr);
@@ -2110,7 +2110,7 @@ const Billing = () => {
                         customer_id: activeCustomerId,
                         points: earnedPts,
                         invoice_id: serverRes?.id || null,
-                        reason: `POS Invoice #${resolvedInvoiceId} Reward`
+                        reason: `POS Invoice ${resolvedInvoiceId} Reward`
                     });
                 } catch (loyErr) {
                     console.warn('[Billing] Loyalty earn error:', loyErr?.message || loyErr);
@@ -2127,7 +2127,7 @@ const Billing = () => {
                         customer_id: activeCustomerId,
                         channel: 'whatsapp',
                         communication_type: 'WHATSAPP',
-                        message: `Dear ${customer.name || 'Shopper'}, your tax invoice #${resolvedInvoiceId} of ₹${finalGrandTotal.toLocaleString('en-IN')} has been successfully generated at ${storeDisplayName}. You earned ${earnedPts} loyalty points on this order! Your total loyalty balance is ${remainingBalance} pts (Worth ₹${(remainingBalance * 0.10).toFixed(2)} store credit). Thank you for shopping with us! 🙏`
+                        message: `Dear ${customer.name || 'Shopper'}, your tax invoice ${resolvedInvoiceId} of ₹${finalGrandTotal.toLocaleString('en-IN')} has been successfully generated at ${storeDisplayName}. You earned ${earnedPts} loyalty points on this order! Your total loyalty balance is ${remainingBalance} pts (Worth ₹${(remainingBalance * 0.10).toFixed(2)} store credit). Thank you for shopping with us! 🙏`
                     });
                 } catch (wErr) {
                     console.warn('[Billing] WhatsApp receipt error:', wErr?.message || wErr);
@@ -2434,27 +2434,30 @@ const Billing = () => {
                         </div>
                     </div>
                     <div className="pos-search-row" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                        <PosFilterDropdown
-                            id="pos-store-dropdown"
-                            ariaLabel="Select store for billing"
-                            value={selectedStoreId}
-                            label={stores.length > 0
-                                ? selectedStoreName
-                                : (storesLoading ? 'Loading stores…' : `Store #${selectedStoreId}`)}
-                            options={stores.length > 0
-                                ? stores.map(store => ({ value: store.id, label: store.name }))
-                                : [{ value: selectedStoreId, label: storesLoading ? 'Loading stores…' : `Store #${selectedStoreId}` }]}
-                            isOpen={openToolbarDropdown === 'store'}
-                            onToggle={() => setOpenToolbarDropdown(prev => prev === 'store' ? null : 'store')}
-                            onSelect={(val) => {
-                                handleStoreChange(val);
-                                setOpenToolbarDropdown(null);
-                            }}
-                            disabled={storesLoading && stores.length === 0}
-                            icon={<BsShop size={14} color="#4f46e5" style={{ flexShrink: 0 }} />}
-                            minWidth={145}
-                            maxWidth={210}
-                        />
+                        {/* 1. Search Product */}
+                        <div className="pos-search-wrap">
+                            <BsSearch className="pos-search-icon" size={13} />
+                            <input
+                                type="text"
+                                className="pos-search-input"
+                                placeholder="Search Product"
+                                value={searchQuery}
+                                onChange={e => setSearchQuery(e.target.value)}
+                            />
+                            {searchQuery && (
+                                <button
+                                    type="button"
+                                    className="pos-search-clear-btn"
+                                    onClick={() => setSearchQuery('')}
+                                    title="Clear search"
+                                    aria-label="Clear product search"
+                                >
+                                    <BsX size={15} />
+                                </button>
+                            )}
+                        </div>
+
+                        {/* 2. All Categories */}
                         <PosFilterDropdown
                             id="pos-category-dropdown"
                             ariaLabel="Filter products by category"
@@ -2469,8 +2472,9 @@ const Billing = () => {
                             }}
                             minWidth={145}
                             maxWidth={210}
-                            alignRight
                         />
+
+                        {/* 3. Hold Bill / Held Bills */}
                         <button
                             type="button"
                             className="pos-toolbar-action-btn"
@@ -2514,6 +2518,8 @@ const Billing = () => {
                                 </span>
                             )}
                         </button>
+
+                        {/* 4. Create Order / Current Order */}
                         {!isOrderPanelOpen && (
                             <button
                                 type="button"
@@ -2538,27 +2544,8 @@ const Billing = () => {
                                 )}
                             </button>
                         )}
-                        <div className="pos-search-wrap">
-                            <BsSearch className="pos-search-icon" size={13} />
-                            <input
-                                type="text"
-                                className="pos-search-input"
-                                placeholder="Search products by name"
-                                value={searchQuery}
-                                onChange={e => setSearchQuery(e.target.value)}
-                            />
-                            {searchQuery && (
-                                <button
-                                    type="button"
-                                    className="pos-search-clear-btn"
-                                    onClick={() => setSearchQuery('')}
-                                    title="Clear search"
-                                    aria-label="Clear product search"
-                                >
-                                    <BsX size={15} />
-                                </button>
-                            )}
-                        </div>
+
+                        {/* 5. Scan Barcode */}
                         <button
                             type="button"
                             id="pos-scan-barcode-btn"
@@ -2771,15 +2758,15 @@ const Billing = () => {
                                         {product.discount > 0 ? (
                                             <>
                                                 <span className="pos-product-price" style={{ color: '#10b981', fontSize: 14.5, fontWeight: 800, whiteSpace: 'nowrap' }}>
-                                                    ₹{(product.price - product.discount).toLocaleString()}
+                                                    ₹{(product.price - product.discount).toLocaleString('en-IN')}
                                                 </span>
                                                 <span style={{ fontSize: 10.5, color: '#9ca3af', textDecoration: 'line-through', whiteSpace: 'nowrap' }}>
-                                                    ₹{product.price.toLocaleString()}
+                                                    ₹{product.price.toLocaleString('en-IN')}
                                                 </span>
                                             </>
                                         ) : (
                                             <span className="pos-product-price" style={{ fontSize: 14.5, fontWeight: 800, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                                                ₹{product.price.toLocaleString()}
+                                                ₹{product.price.toLocaleString('en-IN')}
                                             </span>
                                         )}
                                     </div>
@@ -2940,7 +2927,7 @@ const Billing = () => {
                                         border: '1px solid #c7d2fe',
                                         letterSpacing: '0.03em',
                                     }}>
-                                        Bill #{invoiceNo}
+                                        Bill {invoiceNo}
                                     </span>
                                 )}
                             </div>
@@ -2995,7 +2982,7 @@ const Billing = () => {
                                     {selectedCustomer ? (
                                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                                             <span style={{ fontSize: 10, color: '#059669', background: '#ecfdf5', padding: '2px 7px', borderRadius: 999, fontWeight: 700, border: '1px solid #a7f3d0' }}>
-                                                ✓ Linked #{selectedCustomer.id || selectedCustomer.backendId}
+                                                ✓ Linked {selectedCustomer.id || selectedCustomer.backendId}
                                             </span>
                                             <button
                                                 type="button"
@@ -3305,7 +3292,7 @@ const Billing = () => {
                                             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, width: '100%' }}>
                                                 {/* Serial number */}
                                                 <span
-                                                    title={`Line item #${index + 1}`}
+                                                    title={`Line item ${index + 1}`}
                                                     style={{
                                                         width: 20, height: 20, borderRadius: 5,
                                                         background: '#f1f5f9', color: '#475569',
@@ -3314,7 +3301,7 @@ const Billing = () => {
                                                         flexShrink: 0, marginTop: 2, border: '1px solid #e2e8f0',
                                                     }}
                                                 >
-                                                    #{index + 1}
+                                                    {index + 1}
                                                 </span>
 
                                                 {/* Product Image Thumbnail */}
@@ -4110,7 +4097,7 @@ const Billing = () => {
                                             <option value="">Default Counter EDC (Pine Labs / Card Swipe)</option>
                                             {availableGateways.map(gw => (
                                                 <option key={gw.id} value={gw.id}>
-                                                    {gw.gateway_name} ({gw.environment || 'LIVE'}) - ID #{gw.id}
+                                                    {gw.gateway_name} ({gw.environment || 'LIVE'}) - ID {gw.id}
                                                 </option>
                                             ))}
                                         </select>
@@ -4478,7 +4465,7 @@ const Billing = () => {
 
                             {/* Line items with sequential numbers */}
                             <div className="pos-receipt-items">
-                                <div className="pos-receipt-item-header" style={{ display: 'grid', gridTemplateColumns: '26px 1fr 100px 90px', gap: 6 }}>
+                                <div className="pos-receipt-item-header">
                                     <span>#</span>
                                     <span>Item / HSN</span>
                                     <span style={{ textAlign: 'center' }}>Qty × Price</span>
@@ -4486,11 +4473,11 @@ const Billing = () => {
                                 </div>
                                 {cart.map((item, idx) => (
                                     <div key={item.id} className="pos-receipt-item-row" style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '5px 0' }}>
-                                        <div style={{ display: 'grid', gridTemplateColumns: '26px 1fr 100px 90px', gap: 6, width: '100%', alignItems: 'center' }}>
-                                            <span style={{ fontSize: 11, fontWeight: 700, color: '#6366f1' }}>#{idx + 1}</span>
+                                        <div className="pos-receipt-item-cols">
+                                            <span style={{ fontSize: 11, fontWeight: 700, color: '#6366f1' }}>{idx + 1}</span>
                                             <span className="pos-receipt-item-name" style={{ fontWeight: 600 }}>{item.name}</span>
                                             <span className="pos-receipt-item-qty" style={{ textAlign: 'center' }}>
-                                                {item.qty} × ₹{item.price.toLocaleString()}
+                                                {item.qty} × ₹{item.price.toLocaleString('en-IN')}
                                             </span>
                                             <span className="pos-receipt-item-amt" style={{ textAlign: 'right', fontWeight: 600 }}>
                                                 ₹{((item.price - (item.discountPerItem || 0)) * item.qty).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -4510,50 +4497,50 @@ const Billing = () => {
                             <div className="pos-receipt-summary">
                                 <div className="pos-receipt-sum-row">
                                     <span>Subtotal</span>
-                                    <span>₹{totals.subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                    <span>₹{summaryTotals.subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                 </div>
-                                {totals.discountAmount > 0 && (
+                                {summaryTotals.discountAmount > 0 && (
                                     <div className="pos-receipt-sum-row" style={{ color: '#ef4444' }}>
                                         <span>Discount</span>
-                                        <span>−₹{totals.discountAmount.toFixed(2)}</span>
+                                        <span>−₹{summaryTotals.discountAmount.toFixed(2)}</span>
                                     </div>
                                 )}
-                                {totals.loyaltyDiscount > 0 && (
+                                {summaryTotals.loyaltyDiscount > 0 && (
                                     <div className="pos-receipt-sum-row" style={{ color: '#d97706', fontWeight: 600 }}>
                                         <span>🪙 Loyalty Discount ({loyaltyPointsRedeemed} pts)</span>
-                                        <span>−₹{totals.loyaltyDiscount.toFixed(2)}</span>
+                                        <span>−₹{summaryTotals.loyaltyDiscount.toFixed(2)}</span>
                                     </div>
                                 )}
                                 <div className="pos-receipt-sum-row" style={{ fontWeight: 600 }}>
                                     <span>Taxable Value</span>
-                                    <span>₹{totals.taxable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                    <span>₹{summaryTotals.taxable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                 </div>
                                 <div className="pos-receipt-sum-row">
-                                    <span>GST Total ({totals.isItemWiseGst ? `Item-wise (~${totals.gstRate}%)` : `${totals.gstRate}%`})</span>
-                                    <span>₹{totals.totalGST.toFixed(2)}</span>
+                                    <span>GST Total ({summaryTotals.isItemWiseGst ? `Item-wise (~${summaryTotals.gstRate}%)` : `${summaryTotals.gstRate}%`})</span>
+                                    <span>₹{summaryTotals.totalGST.toFixed(2)}</span>
                                 </div>
-                                {totals.totalGST > 0 && (
+                                {summaryTotals.totalGST > 0 && (
                                     <div className="pos-receipt-sum-row" style={{ fontSize: 10, color: '#6b7280', marginTop: -4 }}>
-                                        <span>CGST: ₹{totals.cgstAmount.toFixed(2)} | SGST: ₹{totals.sgstAmount.toFixed(2)}</span>
+                                        <span>CGST: ₹{summaryTotals.cgstAmount.toFixed(2)} | SGST: ₹{summaryTotals.sgstAmount.toFixed(2)}</span>
                                     </div>
                                 )}
-                                {totals.igstAmount > 0 && (
+                                {summaryTotals.igstAmount > 0 && (
                                     <div className="pos-receipt-sum-row" style={{ fontSize: 10, color: '#6b7280', marginTop: -4 }}>
-                                        <span>IGST: ₹{totals.igstAmount.toFixed(2)}</span>
+                                        <span>IGST: ₹{summaryTotals.igstAmount.toFixed(2)}</span>
                                     </div>
                                 )}
-                                {totals.creditNoteApplied > 0 && (
+                                {summaryTotals.creditNoteApplied > 0 && (
                                     <div className="pos-receipt-sum-row" style={{ color: '#059669', fontWeight: 600 }}>
                                         <span>Credit Note Applied</span>
-                                        <span>−₹{totals.creditNoteApplied.toFixed(2)}</span>
+                                        <span>−₹{summaryTotals.creditNoteApplied.toFixed(2)}</span>
                                     </div>
                                 )}
                             </div>
 
                             <div className="pos-receipt-total-box">
-                                <span>{totals.creditNoteApplied > 0 ? 'NET PAYABLE' : 'TOTAL PAYABLE'}</span>
+                                <span>{summaryTotals.creditNoteApplied > 0 ? 'NET PAYABLE' : 'TOTAL PAYABLE'}</span>
                                 <span className="pos-receipt-total-amount">
-                                    ₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    ₹{(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </span>
                             </div>
 
@@ -4579,7 +4566,7 @@ const Billing = () => {
                                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#334155' }}>
                                     <span style={{ color: '#64748b' }}>Total Payable:</span>
                                     <span style={{ fontWeight: 800, color: '#0f172a' }}>
-                                        ₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        ₹{(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                     </span>
                                 </div>
                                 {paymentMode === 'Cash' ? (
@@ -4587,7 +4574,7 @@ const Billing = () => {
                                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#1e40af' }}>
                                             <span style={{ color: '#64748b' }}>Cash Received:</span>
                                             <span style={{ fontWeight: 800 }}>
-                                                ₹{(cashTendered ? Number(cashTendered) : (totals.netPayable != null ? totals.netPayable : totals.grandTotal)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                ₹{(cashTendered ? Number(cashTendered) : (summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                             </span>
                                         </div>
                                         <div style={{
@@ -4608,12 +4595,12 @@ const Billing = () => {
                                 ) : (
                                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#065f46', fontWeight: 700 }}>
                                         <span style={{ color: '#64748b' }}>Amount Tendered:</span>
-                                        <span>₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                        <span>₹{(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                     </div>
                                 )}
                             </div>
 
-                            {selectedCustomer && Math.floor(totals.grandTotal / 100) > 0 && (
+                            {selectedCustomer && Math.floor(summaryTotals.grandTotal / 100) > 0 && (
                                 <div style={{
                                     marginTop: 6,
                                     padding: '5px 10px',
@@ -4807,7 +4794,7 @@ const Billing = () => {
                                                         {p.name}
                                                     </div>
                                                     <div style={{ fontSize: 11, color: '#64748b' }}>
-                                                        ₹{p.price.toLocaleString()} • {p.category}
+                                                        ₹{p.price.toLocaleString('en-IN')} • {p.category}
                                                     </div>
                                                 </div>
                                             </div>
@@ -5202,7 +5189,7 @@ const Billing = () => {
                                                         {h.customer_phone && <span style={{ fontSize: 11, color: '#64748b', marginLeft: 6 }}>({h.customer_phone})</span>}
                                                     </div>
                                                     <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
-                                                        Hold #{holdId} • {h.items?.length || h.item_count || 1} items
+                                                        Hold {holdId} • {h.items?.length || h.item_count || 1} items
                                                         {h.total_amount != null && (
                                                             <strong style={{ color: '#059669', marginLeft: 6 }}>
                                                                 ₹{Number(h.total_amount).toFixed(2)}
@@ -5272,13 +5259,13 @@ const Billing = () => {
                                                     fontSize: 11.5,
                                                 }}>
                                                     {detailItems.length === 0 ? (
-                                                        <div style={{ color: '#64748b' }}>No line items returned for Hold #{holdId}.</div>
+                                                        <div style={{ color: '#64748b' }}>No line items returned for Hold {holdId}.</div>
                                                     ) : (
                                                         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                                             {detailItems.map((it, itemIdx) => (
                                                                 <div key={it.id || it.product_id || itemIdx} style={{ display: 'flex', justifyContent: 'space-between', color: '#334155' }}>
                                                                     <span>
-                                                                        <strong>{it.product_name || it.name || `Product #${it.product_id}`}</strong> × {it.quantity ?? it.qty ?? 1}
+                                                                        <strong>{it.product_name || it.name || `Product ${it.product_id}`}</strong> × {it.quantity ?? it.qty ?? 1}
                                                                     </span>
                                                                     <span style={{ fontWeight: 700 }}>
                                                                         ₹{Number((it.line_total ?? it.total) ?? (Number(it.unit_price || 0) * Number(it.quantity || 1))).toFixed(2)}

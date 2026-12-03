@@ -33,6 +33,8 @@ import ExportDirectoryModal from '../../components/customers/ExportDirectoryModa
 import { BillingKpiGrid, BillingKpiCard } from '../../components/BillingGst/BillingGstCommon';
 import {
     fmt,
+    fmtExact,
+    COMPACT_AMOUNT_CELL_STYLE,
     normalizeApiList,
     formatCustomerRecord,
     getApiErrorMessage,
@@ -1210,7 +1212,7 @@ const Customers = () => {
                                                 {c.name}
                                             </span>
                                         </div>
-                                        <span style={{ fontWeight: 700, color: '#10b981', flexShrink: 0, marginLeft: 6 }}>
+                                        <span title={fmtExact(c.spend)} style={{ fontWeight: 700, color: '#10b981', flexShrink: 0, marginLeft: 6, whiteSpace: 'nowrap' }}>
                                             {fmt(c.spend)}
                                         </span>
                                     </div>
@@ -1282,7 +1284,7 @@ const Customers = () => {
                                                 {c.name}
                                             </span>
                                         </div>
-                                        <span style={{ fontWeight: 700, color: '#8b5cf6', flexShrink: 0, marginLeft: 6 }}>
+                                        <span title={fmtExact(c.ltv)} style={{ fontWeight: 700, color: '#8b5cf6', flexShrink: 0, marginLeft: 6, whiteSpace: 'nowrap' }}>
                                             {fmt(c.ltv)}
                                         </span>
                                     </div>
@@ -1548,7 +1550,7 @@ const Customers = () => {
                                 <th style={{ padding: '9px 14px' }}>Phone</th>
                                 <th style={{ padding: '9px 14px' }}>Address</th>
                                 <th style={{ padding: '9px 14px', textAlign: 'center' }}>Orders</th>
-                                <th style={{ padding: '9px 14px' }}>Total Spent</th>
+                                <th style={{ padding: '9px 14px', width: 115, minWidth: 115, maxWidth: 115, textAlign: 'right', whiteSpace: 'nowrap' }}>Total Spent</th>
                                 <th style={{ padding: '9px 14px' }}>Status</th>
                                 <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
                             </tr>
@@ -1619,7 +1621,10 @@ const Customers = () => {
                                                 {cust.orders ?? 0}
                                             </td>
 
-                                            <td style={{ padding: '9px 14px', fontWeight: 800, color: '#10b981' }}>
+                                            <td
+                                                title={fmtExact(cust.totalSpent)}
+                                                style={{ padding: '9px 14px', fontWeight: 800, color: '#10b981', width: 115, minWidth: 115, maxWidth: 115, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                            >
                                                 {fmt(cust.totalSpent)}
                                             </td>
 

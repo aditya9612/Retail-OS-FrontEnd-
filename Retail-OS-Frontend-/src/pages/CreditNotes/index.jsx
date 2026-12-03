@@ -37,6 +37,11 @@ import {
     BillingActionMenu,
 } from '../../components/BillingGst/BillingGstCommon';
 import {
+    formatCompactCurrency,
+    formatExactCurrency,
+    COMPACT_AMOUNT_CELL_STYLE,
+} from '../../utils/currencyFormat';
+import {
     getCreditNotes,
     createCreditNote,
     getCreditNoteById,
@@ -57,6 +62,8 @@ export const CreditNotesPage = () => {
 
     // ── State: Data & Loading ────────────────────────────────────────────────
     const [creditNotes, setCreditNotes] = useState([]);
+    const [kpiCreditNotes, setKpiCreditNotes] = useState([]);
+    const [kpiServerMeta, setKpiServerMeta] = useState(null);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState(null);
 
@@ -138,10 +145,14 @@ export const CreditNotesPage = () => {
     const [showDetailModal, setShowDetailModal] = useState(false);
     const [loadingDetail, setLoadingDetail] = useState(false);
 
-    // ── State: PDF Preview Modal ─────────────────────────────────────────────
+    // ── State: PDF & Thermal Print Preview Modal ─────────────────────────────
+    const previewIframeRef = useRef(null);
     const [pdfPreview, setPdfPreview] = useState({
         open: false,
         url: null,
+        contentType: '',
+        textContent: '',
+        docType: 'pdf',
         title: '',
         creditNoteId: null,
         loading: false,
@@ -158,6 +169,8 @@ export const CreditNotesPage = () => {
         notes: '',
     });
     const [selectedInvoiceObj, setSelectedInvoiceObj] = useState(null);
+    const [loadingInvoiceTax, setLoadingInvoiceTax] = useState(false);
+    const fetchedInvoiceTaxIdRef = useRef(null);
     const [submittingCreate, setSubmittingCreate] = useState(false);
     const [createFormError, setCreateFormError] = useState('');
 
@@ -186,9 +199,36 @@ export const CreditNotesPage = () => {
                 params.invoice_id = invoiceIdFilter;
             }
 
-            const data = await getCreditNotes(params);
-            const notes = Array.isArray(data) ? data : (data?.data || data?.items || data?.credit_notes || []);
+            const hasInvoiceScope = Boolean(params.invoice_id);
+            const [filteredRes, overviewRes] = await Promise.allSettled([
+                getCreditNotes(params),
+                hasInvoiceScope ? getCreditNotes({}) : Promise.resolve(null),
+            ]);
+
+            if (filteredRes.status === 'rejected') {
+                throw filteredRes.reason;
+            }
+
+            const data = filteredRes.value;
+            const notes = Array.isArray(data) ? data : (data?.items || data?.data || data?.credit_notes || []);
             setCreditNotes(notes);
+
+            if (!hasInvoiceScope) {
+                setKpiCreditNotes(notes);
+                setKpiServerMeta(Array.isArray(data) ? { total: notes.length, counts: null } : {
+                    total: Number(data?.counts?.total ?? data?.total ?? notes.length),
+                    counts: data?.counts || null,
+                });
+            } else if (overviewRes.status === 'fulfilled' && overviewRes.value) {
+                const ov = overviewRes.value;
+                const ovNotes = Array.isArray(ov) ? ov : (ov?.items || ov?.data || ov?.credit_notes || []);
+                setKpiCreditNotes(ovNotes);
+                setKpiServerMeta(Array.isArray(ov) ? { total: ovNotes.length, counts: null } : {
+                    total: Number(ov?.counts?.total ?? ov?.total ?? ovNotes.length),
+                    counts: ov?.counts || null,
+                });
+            }
+
             if (silent) setFetchError(null);
         } catch (err) {
             console.error('[CreditNotes] Error loading notes:', err);
@@ -271,13 +311,13 @@ export const CreditNotesPage = () => {
             setCreateForm({
                 invoice_id: invId,
                 refund_amount: amt || '',
-                reason: reason || `Statutory Credit Note issued for Invoice #${invNum || invId}`,
+                reason: reason || `Statutory Credit Note issued for Invoice ${invNum || invId}`,
                 refund_method: 'store_credit',
                 valid_days: '90',
                 notes: '',
             });
             setShowCreateModal(true);
-            showAlert(`Pre-filled Credit Note against Invoice #${invNum || invId}`, 'info');
+            showAlert(`Pre-filled Credit Note against Invoice ${invNum || invId}`, 'info');
         }
     }, [searchParams]);
 
@@ -298,7 +338,8 @@ export const CreditNotesPage = () => {
                 .filter(v => v !== undefined && v !== null && String(v).trim() !== '')
                 .map(v => String(v).trim().toLowerCase())
         );
-        const alreadyCredited = creditNotes
+        const sourceForCreditCheck = kpiCreditNotes.length > 0 ? kpiCreditNotes : creditNotes;
+        const alreadyCredited = sourceForCreditCheck
             .filter(cn => {
                 const status = String(cn?.status || '').toLowerCase();
                 if (status === 'cancelled' || status === 'void' || status === 'rejected') return false;
@@ -315,18 +356,24 @@ export const CreditNotesPage = () => {
             alreadyCredited: roundedCredited,
             remaining,
         };
-    }, [creditNotes]);
+    }, [kpiCreditNotes, creditNotes]);
 
     const invoiceCreditSummary = useMemo(
         () => getInvoiceCreditSummary(selectedInvoiceObj),
         [getInvoiceCreditSummary, selectedInvoiceObj]
     );
 
-    // Sync selectedInvoiceObj when createForm.invoice_id is pre-filled or typed manually
+    // Sync selectedInvoiceObj when createForm.invoice_id is pre-filled or typed manually,
+    // and ensure full backend GST fields (cgst_amount, sgst_amount, igst_amount) are fetched
     useEffect(() => {
+        if (!showCreateModal) {
+            fetchedInvoiceTaxIdRef.current = null;
+            return;
+        }
         const rawInv = String(createForm.invoice_id || '').trim();
         if (!rawInv) {
             if (selectedInvoiceObj) setSelectedInvoiceObj(null);
+            fetchedInvoiceTaxIdRef.current = null;
             return;
         }
         const matched = invoicesMap[rawInv] || availableInvoices.find(
@@ -335,7 +382,85 @@ export const CreditNotesPage = () => {
         if (matched && (!selectedInvoiceObj || String(selectedInvoiceObj.id) !== String(matched.id))) {
             setSelectedInvoiceObj(matched);
         }
-    }, [createForm.invoice_id, availableInvoices, invoicesMap, selectedInvoiceObj]);
+
+        const targetId = matched?.id ?? (/^\d+$/.test(rawInv) && Number(rawInv) > 0 ? Number(rawInv) : null);
+        if (!targetId) return;
+
+        const hasTaxFields = matched && (
+            matched.cgst_amount != null ||
+            matched.sgst_amount != null ||
+            matched.igst_amount != null
+        );
+        if (hasTaxFields || fetchedInvoiceTaxIdRef.current === String(targetId)) return;
+
+        let cancelled = false;
+        fetchedInvoiceTaxIdRef.current = String(targetId);
+        setLoadingInvoiceTax(true);
+        getInvoiceById(targetId)
+            .then((fullInv) => {
+                if (cancelled || !fullInv) return;
+                setSelectedInvoiceObj((prev) => ({ ...(prev || {}), ...fullInv }));
+                setInvoicesMap((prev) => ({
+                    ...prev,
+                    [fullInv.id]: { ...(prev[fullInv.id] || {}), ...fullInv },
+                    ...(fullInv.invoice_number ? { [fullInv.invoice_number]: { ...(prev[fullInv.invoice_number] || {}), ...fullInv } } : {}),
+                }));
+            })
+            .catch(() => { })
+            .finally(() => {
+                if (!cancelled) setLoadingInvoiceTax(false);
+            });
+        return () => { cancelled = true; };
+    }, [showCreateModal, createForm.invoice_id, availableInvoices, invoicesMap, selectedInvoiceObj]);
+
+    // Calculate live proportional CGST / SGST / IGST for the entered refund amount
+    const proportionalGstPreview = useMemo(() => {
+        if (!selectedInvoiceObj) return null;
+        const invoiceTotal = Number(selectedInvoiceObj.total_amount ?? selectedInvoiceObj.grand_total ?? selectedInvoiceObj.total ?? 0) || 0;
+        const itemsList = Array.isArray(selectedInvoiceObj.items)
+            ? selectedInvoiceObj.items
+            : (Array.isArray(selectedInvoiceObj.order_items) ? selectedInvoiceObj.order_items : []);
+
+        let invCgst = Number(selectedInvoiceObj.cgst_amount ?? selectedInvoiceObj.cgst ?? 0) || 0;
+        let invSgst = Number(selectedInvoiceObj.sgst_amount ?? selectedInvoiceObj.sgst ?? 0) || 0;
+        let invIgst = Number(selectedInvoiceObj.igst_amount ?? selectedInvoiceObj.igst ?? 0) || 0;
+
+        if (invCgst === 0 && invSgst === 0 && invIgst === 0 && itemsList.length > 0) {
+            invCgst = itemsList.reduce((sum, it) => sum + (Number(it.cgst_amount ?? it.cgst ?? 0) || 0), 0);
+            invSgst = itemsList.reduce((sum, it) => sum + (Number(it.sgst_amount ?? it.sgst ?? 0) || 0), 0);
+            invIgst = itemsList.reduce((sum, it) => sum + (Number(it.igst_amount ?? it.igst ?? 0) || 0), 0);
+        }
+
+        const headerTotalTax = Number(selectedInvoiceObj.gst_amount ?? selectedInvoiceObj.tax_amount ?? selectedInvoiceObj.total_tax ?? 0) || 0;
+        const enteredAmt = parseFloat(createForm.refund_amount);
+        const validAmt = !isNaN(enteredAmt) && enteredAmt > 0 ? enteredAmt : 0;
+        const boundedAmt = invoiceTotal > 0 ? Math.min(validAmt, invoiceTotal) : validAmt;
+        const ratio = invoiceTotal > 0 ? boundedAmt / invoiceTotal : 0;
+
+        let cgst = Math.round(invCgst * ratio * 100) / 100;
+        let sgst = Math.round(invSgst * ratio * 100) / 100;
+        let igst = Math.round(invIgst * ratio * 100) / 100;
+
+        if (invCgst === 0 && invSgst === 0 && invIgst === 0 && headerTotalTax > 0) {
+            const totalProp = Math.round(headerTotalTax * ratio * 100) / 100;
+            if (selectedInvoiceObj.same_state === false) {
+                igst = totalProp;
+            } else {
+                cgst = Math.round((totalProp / 2) * 100) / 100;
+                sgst = Math.round((totalProp - cgst) * 100) / 100;
+            }
+        }
+
+        const totalTax = Math.round((cgst + sgst + igst) * 100) / 100;
+        return {
+            cgst,
+            sgst,
+            igst,
+            totalTax,
+            ratio,
+            invoiceTaxTotal: Math.round(((invCgst + invSgst + invIgst) || headerTotalTax) * 100) / 100,
+        };
+    }, [selectedInvoiceObj, createForm.refund_amount]);
 
     // ── Handle Filter by Invoice ID ──────────────────────────────────────────
     const handleApplyInvoiceFilter = (e) => {
@@ -383,7 +508,7 @@ export const CreditNotesPage = () => {
             const data = await getRefundById(refundId);
             setRefundDetail(data || null);
         } catch (err) {
-            setRefundError(err?.message || `Unable to load details for Refund #${refundId}.`);
+            setRefundError(err?.message || `Unable to load details for Refund ${refundId}.`);
         } finally {
             setRefundLoading(false);
         }
@@ -394,7 +519,7 @@ export const CreditNotesPage = () => {
         setRefundPdfLoading(true);
         try {
             await getRefundReceiptPdf(refundId, 'download');
-            showAlert(`Refund Receipt #${refundId} PDF downloaded.`, 'success');
+            showAlert(`Refund Receipt ${refundId} PDF downloaded.`, 'success');
         } catch (err) {
             showAlert(err?.message || 'Unable to download refund receipt PDF.', 'error');
         } finally {
@@ -416,7 +541,7 @@ export const CreditNotesPage = () => {
             }
         } catch (err) {
             if (!invoicesMap[invoiceId]) {
-                setInvoiceDetailError(err?.message || `Unable to load Invoice #${invoiceId}.`);
+                setInvoiceDetailError(err?.message || `Unable to load Invoice ${invoiceId}.`);
             }
         } finally {
             setInvoiceDetailLoading(false);
@@ -428,7 +553,7 @@ export const CreditNotesPage = () => {
         setInvoicePdfLoading(true);
         try {
             await downloadInvoicePdf(inv.id, { invoiceNumber: inv.invoice_number });
-            showAlert(`Invoice ${inv.invoice_number || `#${inv.id}`} PDF downloaded.`, 'success');
+            showAlert(`Invoice ${inv.invoice_number || inv.id} PDF downloaded.`, 'success');
         } catch (err) {
             showAlert(err?.message || 'Unable to download invoice PDF.', 'error');
         } finally {
@@ -499,15 +624,17 @@ export const CreditNotesPage = () => {
     const totalPages = Math.max(1, Math.ceil(filteredCreditNotes.length / pageSize));
     const paginatedCreditNotes = filteredCreditNotes.slice((page - 1) * pageSize, page * pageSize);
 
-    // ── Real Dynamic KPIs from Backend Data ──────────────────────────────────
+    // ── Real Dynamic KPIs from Complete Live Backend Data ────────────────────
     const kpiStats = useMemo(() => {
-        const totalCredited = creditNotes.reduce((acc, curr) => acc + (parseFloat(curr.refund_amount) || 0), 0);
-        const totalCgst = creditNotes.reduce((acc, curr) => acc + (parseFloat(curr.cgst_amount) || 0), 0);
-        const totalSgst = creditNotes.reduce((acc, curr) => acc + (parseFloat(curr.sgst_amount) || 0), 0);
-        const totalIgst = creditNotes.reduce((acc, curr) => acc + (parseFloat(curr.igst_amount) || 0), 0);
+        const sourceNotes = kpiCreditNotes.length > 0 ? kpiCreditNotes : creditNotes;
+        const totalCredited = sourceNotes.reduce((acc, curr) => acc + (parseFloat(curr.refund_amount) || 0), 0);
+        const totalCgst = sourceNotes.reduce((acc, curr) => acc + (parseFloat(curr.cgst_amount) || 0), 0);
+        const totalSgst = sourceNotes.reduce((acc, curr) => acc + (parseFloat(curr.sgst_amount) || 0), 0);
+        const totalIgst = sourceNotes.reduce((acc, curr) => acc + (parseFloat(curr.igst_amount) || 0), 0);
         const totalGstAdjusted = totalCgst + totalSgst + totalIgst;
-        const totalNotes = creditNotes.length;
-        const avgNoteValue = totalNotes > 0 ? totalCredited / totalNotes : 0;
+        const serverTotal = Number(kpiServerMeta?.counts?.total ?? kpiServerMeta?.total ?? 0);
+        const totalNotes = serverTotal > 0 ? Math.max(serverTotal, sourceNotes.length) : sourceNotes.length;
+        const avgNoteValue = sourceNotes.length > 0 ? totalCredited / sourceNotes.length : 0;
 
         return {
             totalCredited,
@@ -515,7 +642,7 @@ export const CreditNotesPage = () => {
             totalGstAdjusted,
             avgNoteValue,
         };
-    }, [creditNotes]);
+    }, [kpiCreditNotes, creditNotes, kpiServerMeta]);
 
     // ── View Credit Note Details Action ──────────────────────────────────────
     const handleViewDetails = async (creditNoteId) => {
@@ -533,28 +660,61 @@ export const CreditNotesPage = () => {
         }
     };
 
-    // ── Preview PDF Action ───────────────────────────────────────────────────
-    const handlePreviewPdf = async (creditNoteId, creditNoteNo = '') => {
-        // If an existing preview URL exists, revoke it
+    // ── Unified In-App Preview & Print Loader (Thermal 80mm / A4 PDF) ────────
+    const loadPrintPreview = async (creditNoteId, creditNoteNo = '', docType = 'pdf') => {
         if (pdfPreview.url) {
             window.URL.revokeObjectURL(pdfPreview.url);
         }
 
+        const resolvedTitle = creditNoteNo || `Credit Note ${creditNoteId}`;
         setPdfPreview({
             open: true,
             url: null,
-            title: creditNoteNo || `Credit Note #${creditNoteId}`,
+            contentType: '',
+            textContent: '',
+            docType,
+            title: resolvedTitle,
             creditNoteId,
             loading: true,
             error: null,
         });
 
         try {
+            if (docType === 'thermal') {
+                const res = await getCreditNoteThermal(creditNoteId, { mode: 'preview' });
+                if (res?.url) {
+                    setPdfPreview((prev) => ({
+                        ...prev,
+                        url: res.url,
+                        contentType: res.contentType || 'image/png',
+                        textContent: '',
+                        loading: false,
+                    }));
+                    return;
+                }
+                const rawText = typeof res === 'string'
+                    ? res
+                    : (res?.receipt_text || res?.text || res?.content || (res ? JSON.stringify(res, null, 2) : ''));
+                if (rawText) {
+                    setPdfPreview((prev) => ({
+                        ...prev,
+                        url: null,
+                        contentType: 'text/plain',
+                        textContent: rawText,
+                        loading: false,
+                    }));
+                    return;
+                }
+                throw new Error('No thermal slip content returned from server.');
+            }
+
             const res = await previewCreditNotePdf(creditNoteId);
             if (res?.url) {
                 setPdfPreview((prev) => ({
                     ...prev,
                     url: res.url,
+                    contentType: 'application/pdf',
+                    textContent: '',
                     loading: false,
                 }));
             } else {
@@ -564,10 +724,15 @@ export const CreditNotesPage = () => {
             setPdfPreview((prev) => ({
                 ...prev,
                 loading: false,
-                error: err.message || 'Unable to load PDF preview.',
+                error: err.message || 'Unable to load preview.',
             }));
-            showAlert(`PDF Preview error: ${err.message}`, 'error');
+            showAlert(`Preview error: ${err.message}`, 'error');
         }
+    };
+
+    // ── Preview PDF Action ───────────────────────────────────────────────────
+    const handlePreviewPdf = (creditNoteId, creditNoteNo = '') => {
+        loadPrintPreview(creditNoteId, creditNoteNo, 'pdf');
     };
 
     const handleClosePdfPreview = () => {
@@ -577,11 +742,88 @@ export const CreditNotesPage = () => {
         setPdfPreview({
             open: false,
             url: null,
+            contentType: '',
+            textContent: '',
+            docType: 'pdf',
             title: '',
             creditNoteId: null,
             loading: false,
             error: null,
         });
+    };
+
+    // ── In-Page Print Handler (No new tab) ───────────────────────────────────
+    const handlePrintCurrentDocument = () => {
+        if (pdfPreview.url && !pdfPreview.contentType?.startsWith('image/') && previewIframeRef.current?.contentWindow) {
+            try {
+                previewIframeRef.current.contentWindow.focus();
+                previewIframeRef.current.contentWindow.print();
+                return;
+            } catch (_) {
+                // Fallback below
+            }
+        }
+
+        if (!pdfPreview.url && !pdfPreview.textContent) return;
+
+        const printFrame = document.createElement('iframe');
+        printFrame.style.position = 'fixed';
+        printFrame.style.right = '0';
+        printFrame.style.bottom = '0';
+        printFrame.style.width = '0';
+        printFrame.style.height = '0';
+        printFrame.style.border = '0';
+        printFrame.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(printFrame);
+
+        const cleanup = () => {
+            setTimeout(() => {
+                if (printFrame.parentNode) printFrame.parentNode.removeChild(printFrame);
+            }, 1000);
+        };
+
+        const frameDoc = printFrame.contentWindow?.document;
+        if (!frameDoc) {
+            cleanup();
+            return;
+        }
+
+        if (pdfPreview.contentType?.startsWith('image/') && pdfPreview.url) {
+            frameDoc.open();
+            frameDoc.write(`<!DOCTYPE html><html><head><title>${pdfPreview.title}</title><style>@page{margin:8mm;}body{margin:0;display:flex;justify-content:center;align-items:flex-start;background:#fff;}img{max-width:100%;height:auto;display:block;}</style></head><body><img id="slip-img" src="${pdfPreview.url}" /></body></html>`);
+            frameDoc.close();
+            const imgEl = frameDoc.getElementById('slip-img');
+            const triggerPrint = () => {
+                printFrame.contentWindow?.focus();
+                printFrame.contentWindow?.print();
+                cleanup();
+            };
+            if (imgEl && !imgEl.complete) {
+                imgEl.onload = triggerPrint;
+                imgEl.onerror = cleanup;
+            } else {
+                triggerPrint();
+            }
+            return;
+        }
+
+        if (pdfPreview.textContent) {
+            const escaped = pdfPreview.textContent.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+            frameDoc.open();
+            frameDoc.write(`<!DOCTYPE html><html><head><title>${pdfPreview.title}</title><style>@page{margin:6mm;}body{margin:0;font-family:monospace;font-size:12px;white-space:pre-wrap;padding:8px;}</style></head><body>${escaped}</body></html>`);
+            frameDoc.close();
+            printFrame.contentWindow?.focus();
+            printFrame.contentWindow?.print();
+            cleanup();
+            return;
+        }
+
+        printFrame.onload = () => {
+            printFrame.contentWindow?.focus();
+            printFrame.contentWindow?.print();
+            cleanup();
+        };
+        printFrame.src = pdfPreview.url;
     };
 
     // ── Download PDF Action ──────────────────────────────────────────────────
@@ -595,31 +837,40 @@ export const CreditNotesPage = () => {
         }
     };
 
-    // ── Thermal Slip Action ──────────────────────────────────────────────────
-    const handleThermalSlip = async (creditNoteId) => {
-        try {
-            showAlert('Generating 80mm ESC/POS thermal receipt slip...', 'info');
-            const res = await getCreditNoteThermal(creditNoteId, { mode: 'preview' });
-            if (res?.url) {
-                window.open(res.url, '_blank', 'noopener,noreferrer');
-                showAlert('Thermal receipt slip preview opened.', 'success');
-                return;
-            }
-            const rawText = typeof res === 'string'
-                ? res
-                : (res?.receipt_text || res?.text || res?.content || (res ? JSON.stringify(res, null, 2) : ''));
-            if (rawText) {
-                const textBlob = new Blob([rawText], { type: 'text/plain;charset=utf-8' });
-                const blobUrl = window.URL.createObjectURL(textBlob);
-                window.open(blobUrl, '_blank', 'noopener,noreferrer');
-                setTimeout(() => window.URL.revokeObjectURL(blobUrl), 5000);
-                showAlert('Thermal receipt slip preview opened.', 'success');
-                return;
-            }
-            showAlert('No thermal slip content returned from server.', 'info');
-        } catch (err) {
-            showAlert(`Thermal slip generation failed: ${err.message}`, 'error');
+    const handleDownloadCurrentPreview = async () => {
+        if (!pdfPreview.creditNoteId) return;
+        if (pdfPreview.docType === 'pdf') {
+            await handleDownloadPdf(pdfPreview.creditNoteId);
+            return;
         }
+        if (pdfPreview.url) {
+            const ext = pdfPreview.contentType?.includes('pdf') ? 'pdf' : 'png';
+            const link = document.createElement('a');
+            link.href = pdfPreview.url;
+            link.download = `${pdfPreview.title || `credit-note-${pdfPreview.creditNoteId}`}-thermal.${ext}`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            showAlert('Thermal receipt slip downloaded.', 'success');
+            return;
+        }
+        if (pdfPreview.textContent) {
+            const textBlob = new Blob([pdfPreview.textContent], { type: 'text/plain;charset=utf-8' });
+            const url = window.URL.createObjectURL(textBlob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `${pdfPreview.title || `credit-note-${pdfPreview.creditNoteId}`}-thermal.txt`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+            showAlert('Thermal receipt slip downloaded.', 'success');
+        }
+    };
+
+    // ── Thermal Slip Action (In-app Preview & Print Modal) ───────────────────
+    const handleThermalSlip = (creditNoteId, creditNoteNo = '') => {
+        loadPrintPreview(creditNoteId, creditNoteNo, 'thermal');
     };
 
     // ── Create Modal Handlers ────────────────────────────────────────────────
@@ -677,7 +928,7 @@ export const CreditNotesPage = () => {
         if (creditSummary) {
             if (creditSummary.remaining <= 0) {
                 setCreateFormError(
-                    `This invoice (${matchedInv?.invoice_number || `#${rawInvId}`}) has already been fully credited (${formatCurrency(creditSummary.invoiceTotal)} total, ₹0.00 remaining).`
+                    `This invoice (${matchedInv?.invoice_number || rawInvId}) has already been fully credited (${formatCurrency(creditSummary.invoiceTotal)} total, ₹0.00 remaining).`
                 );
                 return;
             }
@@ -744,6 +995,10 @@ export const CreditNotesPage = () => {
 
             if (newNote && (newNote.id || newNote.credit_note_no || newNote.credit_note_number)) {
                 setCreditNotes((prev) => {
+                    const exists = prev.some((n) => n.id && n.id === newNote.id);
+                    return exists ? prev : [newNote, ...prev];
+                });
+                setKpiCreditNotes((prev) => {
                     const exists = prev.some((n) => n.id && n.id === newNote.id);
                     return exists ? prev : [newNote, ...prev];
                 });
@@ -911,7 +1166,7 @@ export const CreditNotesPage = () => {
             payout_method: 'cash',
             amount: rawAmt ? String(rawAmt) : '',
             reference: `REFUND-${cn?.credit_note_no || Date.now()}`,
-            notes: `Cash/bank refund payout for Credit Note #${cn?.credit_note_no}`,
+            notes: `Cash/bank refund payout for Credit Note ${cn?.credit_note_no}`,
         });
         setPayoutError('');
         setShowPayoutModal(true);
@@ -969,10 +1224,7 @@ export const CreditNotesPage = () => {
     };
 
     // ── Currency and Date formatters ─────────────────────────────────────────
-    const formatCurrency = (val) => {
-        const num = parseFloat(val) || 0;
-        return `₹${num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    };
+    const formatCurrency = (val) => formatExactCurrency(val);
 
     const formatDateOnly = (isoString) => {
         if (!isoString) return '—';
@@ -1065,7 +1317,7 @@ export const CreditNotesPage = () => {
                             onClick={handleOpenCreateModal}
                             className="bgst-btn-primary"
                         >
-                            <BsPlus size={16} /> Generate Credit Note
+                            <BsPlus size={16} /> Create Credit Note
                         </button>
                     </>
                 }
@@ -1075,7 +1327,8 @@ export const CreditNotesPage = () => {
             <BillingKpiGrid columns={4}>
                 <BillingKpiCard
                     title="Total Credit Issued"
-                    value={formatCurrency(kpiStats.totalCredited)}
+                    value={formatCompactCurrency(kpiStats.totalCredited)}
+                    tooltip={formatCurrency(kpiStats.totalCredited)}
                     icon={<BsReceiptCutoff />}
                     iconBg="#eef2ff"
                     iconColor="#4f46e5"
@@ -1090,7 +1343,8 @@ export const CreditNotesPage = () => {
                 />
                 <BillingKpiCard
                     title="Total GST Adjusted"
-                    value={formatCurrency(kpiStats.totalGstAdjusted)}
+                    value={formatCompactCurrency(kpiStats.totalGstAdjusted)}
+                    tooltip={formatCurrency(kpiStats.totalGstAdjusted)}
                     valueColor="#0ea5e9"
                     icon={<BsPercent />}
                     iconBg="#f0f9ff"
@@ -1098,7 +1352,8 @@ export const CreditNotesPage = () => {
                 />
                 <BillingKpiCard
                     title="Average Note Value"
-                    value={formatCurrency(kpiStats.avgNoteValue)}
+                    value={formatCompactCurrency(kpiStats.avgNoteValue)}
+                    tooltip={formatCurrency(kpiStats.avgNoteValue)}
                     valueColor="#a855f7"
                     icon={<BsCurrencyRupee />}
                     iconBg="#fdf4ff"
@@ -1113,9 +1368,9 @@ export const CreditNotesPage = () => {
                 {/* Search & Filters Toolbar */}
                 <div style={{ padding: '10px 16px', borderBottom: '1px solid #f3f4f6' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                        <div className="bgst-toolbar-row">
                             {/* Unified Smart Search: table filtering + direct ID lookup */}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 320 }}>
+                            <div className="bgst-search-box">
                                 <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
                                     <BsSearch size={14} style={{ position: 'absolute', left: 14, color: '#94a3b8', pointerEvents: 'none' }} />
                                     <input
@@ -1173,7 +1428,7 @@ export const CreditNotesPage = () => {
                             </div>
 
                             {/* Dropdown Filters & Controls */}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                            <div className="bgst-filter-group">
                                 {/* Invoice Filter Dropdown (bounded downward menu) */}
                                 <div className="invoice-filter-dropdown-wrap" style={{ position: 'relative' }}>
                                     <button
@@ -1198,7 +1453,7 @@ export const CreditNotesPage = () => {
                                             {appliedInvoiceFilter
                                                 ? (invoicesMap[appliedInvoiceFilter]?.invoice_number ||
                                                     availableInvoices.find((i) => String(i.id) === String(appliedInvoiceFilter))?.invoice_number ||
-                                                    `Invoice #${appliedInvoiceFilter}`)
+                                                    appliedInvoiceFilter)
                                                 : 'All Invoices'}
                                         </span>
                                         <svg
@@ -1263,7 +1518,7 @@ export const CreditNotesPage = () => {
                                                 All Invoices
                                             </button>
                                             {availableInvoices.map((inv) => {
-                                                const label = inv.invoice_number || `Invoice #${inv.id}`;
+                                                const label = inv.invoice_number || `Invoice ${inv.id}`;
                                                 const isSelected = String(appliedInvoiceFilter) === String(inv.id);
                                                 return (
                                                     <button
@@ -1486,8 +1741,11 @@ export const CreditNotesPage = () => {
                                 <th style={{ padding: '9px 14px' }}>Credit Note #</th>
                                 <th style={{ padding: '9px 14px' }}>Original Invoice</th>
                                 <th style={{ padding: '9px 14px' }}>Refund Ref</th>
-                                <th style={{ padding: '9px 14px' }}>Refund Amount</th>
-                                <th style={{ padding: '9px 14px' }}>GST</th>
+                                <th style={{ padding: '9px 14px', width: 125, minWidth: 125, maxWidth: 125, textAlign: 'right', whiteSpace: 'nowrap' }}>Refund Amount</th>
+                                <th style={{ padding: '9px 12px', width: 85, minWidth: 85, maxWidth: 85, textAlign: 'right', whiteSpace: 'nowrap' }}>CGST</th>
+                                <th style={{ padding: '9px 12px', width: 85, minWidth: 85, maxWidth: 85, textAlign: 'right', whiteSpace: 'nowrap' }}>SGST</th>
+                                <th style={{ padding: '9px 12px', width: 85, minWidth: 85, maxWidth: 85, textAlign: 'right', whiteSpace: 'nowrap' }}>IGST</th>
+                                <th style={{ padding: '9px 12px', width: 95, minWidth: 95, maxWidth: 95, textAlign: 'right', whiteSpace: 'nowrap' }}>Total GST</th>
                                 <th style={{ padding: '9px 14px' }}>Date Issued</th>
                                 <th style={{ padding: '9px 14px' }}>Status</th>
                                 <th style={{ padding: '9px 14px', textAlign: 'center' }}>Available Actions</th>
@@ -1496,7 +1754,7 @@ export const CreditNotesPage = () => {
                         <tbody>
                             {loading ? (
                                 <tr>
-                                    <td colSpan="9" style={{ padding: '36px 20px', textAlign: 'center', color: '#6b7280' }}>
+                                    <td colSpan="12" style={{ padding: '36px 20px', textAlign: 'center', color: '#6b7280' }}>
                                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
                                             <BsArrowClockwise size={24} className="spin" style={{ color: '#6366f1' }} />
                                             <span>Loading backend credit notes...</span>
@@ -1505,7 +1763,7 @@ export const CreditNotesPage = () => {
                                 </tr>
                             ) : paginatedCreditNotes.length === 0 ? (
                                 <tr>
-                                    <td colSpan="9" style={{ padding: '48px 20px', textAlign: 'center' }}>
+                                    <td colSpan="12" style={{ padding: '48px 20px', textAlign: 'center' }}>
                                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
                                             <div
                                                 style={{
@@ -1562,7 +1820,7 @@ export const CreditNotesPage = () => {
                                                             cursor: 'pointer',
                                                         }}
                                                     >
-                                                        <BsPlus size={16} /> Generate First Credit Note
+                                                        <BsPlus size={16} /> Create First Credit Note
                                                     </button>
                                                 )}
                                             </div>
@@ -1639,7 +1897,7 @@ export const CreditNotesPage = () => {
                                                         onMouseEnter={e => { e.currentTarget.style.color = '#4f46e5'; }}
                                                         onMouseLeave={e => { e.currentTarget.style.color = '#1e293b'; }}
                                                     >
-                                                        {linkedInvoice?.invoice_number ? linkedInvoice.invoice_number : `Invoice #${cn.invoice_id}`}
+                                                        {linkedInvoice?.invoice_number ? linkedInvoice.invoice_number : cn.invoice_id}
                                                     </button>
                                                 ) : (
                                                     <span style={{ fontWeight: 600, color: '#64748b', fontSize: 13 }}>—</span>
@@ -1652,7 +1910,7 @@ export const CreditNotesPage = () => {
                                                     <button
                                                         type="button"
                                                         onClick={() => handleOpenRefundModal(cn.refund_id)}
-                                                        title={`Inspect Refund #${cn.refund_id} status & receipt`}
+                                                        title={`Inspect Refund ${cn.refund_id} status & receipt`}
                                                         style={{
                                                             background: '#f1f5f9',
                                                             color: '#475569',
@@ -1677,7 +1935,7 @@ export const CreditNotesPage = () => {
                                                             e.currentTarget.style.borderColor = '#e2e8f0';
                                                         }}
                                                     >
-                                                        REF #{cn.refund_id}
+                                                        {cn.refund_id}
                                                     </button>
                                                 ) : (
                                                     <span style={{ fontSize: 11, color: '#94a3b8' }}>—</span>
@@ -1685,16 +1943,52 @@ export const CreditNotesPage = () => {
                                             </td>
 
                                             {/* Refund Amount */}
-                                            <td style={{ padding: '9px 14px' }}>
+                                            <td
+                                                title={formatCurrency(cn.refund_amount)}
+                                                style={{ padding: '9px 14px', width: 125, minWidth: 125, maxWidth: 125, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                            >
                                                 <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 13 }}>
-                                                    {formatCurrency(cn.refund_amount)}
+                                                    {formatCompactCurrency(cn.refund_amount)}
                                                 </span>
                                             </td>
 
-                                            {/* GST */}
-                                            <td style={{ padding: '9px 14px' }}>
+                                            {/* CGST */}
+                                            <td
+                                                title={formatCurrency(cgstNum)}
+                                                style={{ padding: '9px 12px', width: 85, minWidth: 85, maxWidth: 85, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                            >
+                                                <span style={{ fontWeight: 500, color: '#475569', fontSize: 12 }}>
+                                                    {formatCompactCurrency(cgstNum)}
+                                                </span>
+                                            </td>
+
+                                            {/* SGST */}
+                                            <td
+                                                title={formatCurrency(sgstNum)}
+                                                style={{ padding: '9px 12px', width: 85, minWidth: 85, maxWidth: 85, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                            >
+                                                <span style={{ fontWeight: 500, color: '#475569', fontSize: 12 }}>
+                                                    {formatCompactCurrency(sgstNum)}
+                                                </span>
+                                            </td>
+
+                                            {/* IGST */}
+                                            <td
+                                                title={formatCurrency(igstNum)}
+                                                style={{ padding: '9px 12px', width: 85, minWidth: 85, maxWidth: 85, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                            >
+                                                <span style={{ fontWeight: 500, color: '#475569', fontSize: 12 }}>
+                                                    {formatCompactCurrency(igstNum)}
+                                                </span>
+                                            </td>
+
+                                            {/* Total GST */}
+                                            <td
+                                                title={formatCurrency(totalGst)}
+                                                style={{ padding: '9px 12px', width: 95, minWidth: 95, maxWidth: 95, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                            >
                                                 <span style={{ fontWeight: 600, color: '#0ea5e9', fontSize: 12 }}>
-                                                    {formatCurrency(totalGst)}
+                                                    {formatCompactCurrency(totalGst)}
                                                 </span>
                                             </td>
 
@@ -1764,12 +2058,12 @@ export const CreditNotesPage = () => {
                                                         <BsEye size={13} />
                                                     </button>
 
-                                                    {/* 2. Print Thermal Slip */}
+                                                    {/* 2. Print / Preview Thermal Slip & PDF */}
                                                     <button
                                                         id={`btn-thermal-${cn.id}`}
                                                         type="button"
-                                                        onClick={() => handleThermalSlip(cn.id)}
-                                                        title="Preview 80mm ESC/POS Thermal Slip"
+                                                        onClick={() => handleThermalSlip(cn.id, cn.credit_note_no || cn.credit_note_number)}
+                                                        title="Preview & Print Credit Note"
                                                         style={{
                                                             width: 28,
                                                             height: 28,
@@ -2051,7 +2345,7 @@ export const CreditNotesPage = () => {
                                     <BsReceiptCutoff />
                                 </div>
                                 <h2 style={{ fontSize: 17, fontWeight: 700, margin: 0, color: '#111827' }}>
-                                    Generate Credit Note
+                                    Create Credit Note
                                 </h2>
                             </div>
                             <button
@@ -2108,7 +2402,7 @@ export const CreditNotesPage = () => {
                                         <option value="">-- Select an Invoice from Store --</option>
                                         {availableInvoices.map((inv) => (
                                             <option key={inv.id} value={inv.id}>
-                                                {inv.invoice_number || `Invoice #${inv.id}`} — {formatCurrency(inv.total_amount)} ({inv.status || 'paid'})
+                                                {inv.invoice_number || `Invoice ${inv.id}`} — {formatCurrency(inv.total_amount)} ({inv.status || 'paid'})
                                             </option>
                                         ))}
                                     </select>
@@ -2265,9 +2559,61 @@ export const CreditNotesPage = () => {
                                                     : `Credit amount exceeds remaining balance (${formatCurrency(invoiceCreditSummary.remaining)} left of ${formatCurrency(invoiceCreditSummary.invoiceTotal)}).`}
                                             </span>
                                         ) : (
-                                            <span style={{ fontSize: 11.5, color: '#6b7280', marginTop: 4, display: 'block' }}>
-                                                GST components (CGST, SGST, IGST) will be proportionately calculated and credited.
-                                            </span>
+                                            <>
+                                                <span style={{ fontSize: 11.5, color: '#6b7280', marginTop: 4, display: 'block' }}>
+                                                    GST components (CGST, SGST, IGST) will be proportionately calculated and credited.
+                                                </span>
+                                                {selectedInvoiceObj && proportionalGstPreview && (
+                                                    <div
+                                                        style={{
+                                                            marginTop: 8,
+                                                            padding: '10px 12px',
+                                                            background: '#f8fafc',
+                                                            border: '1px solid #e2e8f0',
+                                                            borderRadius: 8,
+                                                        }}
+                                                    >
+                                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 6, flexWrap: 'wrap' }}>
+                                                            <span style={{ fontSize: 11.5, fontWeight: 700, color: '#334155' }}>
+                                                                Proportional GST Credit Breakup
+                                                            </span>
+                                                            <span style={{ fontSize: 11, fontWeight: 600, color: '#6366f1' }}>
+                                                                {loadingInvoiceTax
+                                                                    ? 'Loading invoice tax…'
+                                                                    : proportionalGstPreview.ratio > 0
+                                                                        ? `${(proportionalGstPreview.ratio * 100).toFixed(1)}% of invoice tax`
+                                                                        : 'Enter amount to preview'}
+                                                            </span>
+                                                        </div>
+                                                        <div className="bgst-grid-4">
+                                                            <div style={{ background: '#ffffff', border: '1px solid #e5e7eb', borderRadius: 6, padding: '6px 8px' }}>
+                                                                <div style={{ fontSize: 10.5, color: '#6b7280', fontWeight: 600 }}>CGST</div>
+                                                                <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a', marginTop: 2, whiteSpace: 'nowrap' }}>
+                                                                    {formatCurrency(proportionalGstPreview.cgst)}
+                                                                </div>
+                                                            </div>
+                                                            <div style={{ background: '#ffffff', border: '1px solid #e5e7eb', borderRadius: 6, padding: '6px 8px' }}>
+                                                                <div style={{ fontSize: 10.5, color: '#6b7280', fontWeight: 600 }}>SGST</div>
+                                                                <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a', marginTop: 2, whiteSpace: 'nowrap' }}>
+                                                                    {formatCurrency(proportionalGstPreview.sgst)}
+                                                                </div>
+                                                            </div>
+                                                            <div style={{ background: '#ffffff', border: '1px solid #e5e7eb', borderRadius: 6, padding: '6px 8px' }}>
+                                                                <div style={{ fontSize: 10.5, color: '#6b7280', fontWeight: 600 }}>IGST</div>
+                                                                <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a', marginTop: 2, whiteSpace: 'nowrap' }}>
+                                                                    {formatCurrency(proportionalGstPreview.igst)}
+                                                                </div>
+                                                            </div>
+                                                            <div style={{ background: '#eef2ff', border: '1px solid #c7d2fe', borderRadius: 6, padding: '6px 8px' }}>
+                                                                <div style={{ fontSize: 10.5, color: '#4338ca', fontWeight: 600 }}>Total GST</div>
+                                                                <div style={{ fontSize: 12.5, fontWeight: 800, color: '#4338ca', marginTop: 2, whiteSpace: 'nowrap' }}>
+                                                                    {formatCurrency(proportionalGstPreview.totalTax)}
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </>
                                         )}
                                     </div>
                                 );
@@ -2323,7 +2669,7 @@ export const CreditNotesPage = () => {
                             </div>
 
                             {/* Refund Method & Validity Period */}
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
+                            <div className="bgst-grid-2" style={{ marginBottom: 16 }}>
                                 <div>
                                     <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
                                         Refund Method
@@ -2467,7 +2813,7 @@ export const CreditNotesPage = () => {
                                         >
                                             {submittingCreate ? (
                                                 <>
-                                                    <BsArrowClockwise size={14} className="spin" /> Generating...
+                                                    <BsArrowClockwise size={14} className="spin" /> Creating...
                                                 </>
                                             ) : (
                                                 'Create Credit Note'
@@ -2737,7 +3083,7 @@ export const CreditNotesPage = () => {
                                             </span>
                                         </div>
 
-                                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, background: '#ffffff', borderRadius: 8, padding: '10px 12px', border: '1px solid #e5e7eb' }}>
+                                        <div className="bgst-grid-3" style={{ background: '#ffffff', borderRadius: 8, padding: '10px 12px', border: '1px solid #e5e7eb' }}>
                                             <div>
                                                 <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 500 }}>Available Balance</div>
                                                 <div style={{ fontSize: 13.5, fontWeight: 700, color: '#111827', marginTop: 2 }}>
@@ -3055,7 +3401,7 @@ export const CreditNotesPage = () => {
                                 >
                                     <option value="">-- Counter Adjustment / No Specific Invoice --</option>
                                     {availableInvoices.map((inv) => {
-                                        const invLabel = inv.invoice_number || inv.invoice_no || `Invoice #${inv.id}`;
+                                        const invLabel = inv.invoice_number || inv.invoice_no || `Invoice ${inv.id}`;
                                         const amtLabel = formatCurrency(inv.total_amount ?? inv.grand_total ?? 0);
                                         const stLabel = inv.status ? ` (${inv.status})` : '';
                                         return (
@@ -3205,7 +3551,7 @@ export const CreditNotesPage = () => {
                                     Credit Note Details
                                 </h2>
                                 <span style={{ fontSize: 11.5, color: '#6b7280' }}>
-                                    Credit Note #{selectedCreditNote?.credit_note_number || selectedCreditNote?.credit_note_no || selectedCreditNote?.id || ''}
+                                    Credit Note {selectedCreditNote?.credit_note_number || selectedCreditNote?.credit_note_no || selectedCreditNote?.id || ''}
                                 </span>
                             </div>
                             <button
@@ -3277,9 +3623,8 @@ export const CreditNotesPage = () => {
 
                                     {/* Core Fields Grid */}
                                     <div
+                                        className="bgst-grid-2"
                                         style={{
-                                            display: 'grid',
-                                            gridTemplateColumns: 'repeat(2, 1fr)',
                                             gap: 10,
                                             marginBottom: 12,
                                         }}
@@ -3310,7 +3655,7 @@ export const CreditNotesPage = () => {
                                                             textAlign: 'left',
                                                         }}
                                                     >
-                                                        {invoicesMap[selectedCreditNote.invoice_id]?.invoice_number || `Invoice #${selectedCreditNote.invoice_id}`}
+                                                        {invoicesMap[selectedCreditNote.invoice_id]?.invoice_number || selectedCreditNote.invoice_id}
                                                     </button>
                                                 ) : '—'}
                                             </p>
@@ -3323,7 +3668,7 @@ export const CreditNotesPage = () => {
                                                     <button
                                                         type="button"
                                                         onClick={() => handleOpenRefundModal(selectedCreditNote.refund_id)}
-                                                        title={`Inspect Refund #${selectedCreditNote.refund_id}`}
+                                                        title={`Inspect Refund ${selectedCreditNote.refund_id}`}
                                                         style={{
                                                             background: 'none',
                                                             border: 'none',
@@ -3335,9 +3680,9 @@ export const CreditNotesPage = () => {
                                                             textAlign: 'left',
                                                         }}
                                                     >
-                                                        REF #{selectedCreditNote.refund_id}
+                                                        {selectedCreditNote.refund_id}
                                                     </button>
-                                                ) : 'REF #—'}
+                                                ) : '—'}
                                             </p>
                                         </div>
 
@@ -3418,7 +3763,7 @@ export const CreditNotesPage = () => {
                                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                                     <button
                                         type="button"
-                                        onClick={() => handleThermalSlip(selectedCreditNote.id)}
+                                        onClick={() => handleThermalSlip(selectedCreditNote.id, selectedCreditNote.credit_note_no || selectedCreditNote.credit_note_number)}
                                         style={{
                                             padding: '7px 11px',
                                             background: '#ffffff',
@@ -3540,37 +3885,77 @@ export const CreditNotesPage = () => {
                                         {pdfPreview.title}
                                     </h3>
                                     <span style={{ fontSize: 11.5, color: '#6b7280' }}>
-                                        Branded Coral Red GST Credit Note PDF
+                                        {pdfPreview.docType === 'thermal'
+                                            ? '80mm ESC/POS Thermal Slip'
+                                            : 'Branded GST Credit Note PDF'}
                                     </span>
                                 </div>
                             </div>
 
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                {pdfPreview.url && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                {/* Document Format Toggle (Thermal vs A4 PDF, matching Invoices modal) */}
+                                <div style={{ display: 'flex', background: '#e2e8f0', padding: 3, borderRadius: 8 }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => loadPrintPreview(pdfPreview.creditNoteId, pdfPreview.title, 'thermal')}
+                                        style={{
+                                            padding: '4px 10px',
+                                            border: 'none',
+                                            borderRadius: 6,
+                                            background: pdfPreview.docType === 'thermal' ? '#fff' : 'transparent',
+                                            color: pdfPreview.docType === 'thermal' ? '#0f172a' : '#64748b',
+                                            fontWeight: pdfPreview.docType === 'thermal' ? 700 : 500,
+                                            fontSize: 11,
+                                            cursor: 'pointer',
+                                            boxShadow: pdfPreview.docType === 'thermal' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
+                                        }}
+                                    >
+                                        Thermal Slip (80mm)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => loadPrintPreview(pdfPreview.creditNoteId, pdfPreview.title, 'pdf')}
+                                        style={{
+                                            padding: '4px 10px',
+                                            border: 'none',
+                                            borderRadius: 6,
+                                            background: pdfPreview.docType === 'pdf' ? '#fff' : 'transparent',
+                                            color: pdfPreview.docType === 'pdf' ? '#0f172a' : '#64748b',
+                                            fontWeight: pdfPreview.docType === 'pdf' ? 700 : 500,
+                                            fontSize: 11,
+                                            cursor: 'pointer',
+                                            boxShadow: pdfPreview.docType === 'pdf' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
+                                        }}
+                                    >
+                                        Credit Note PDF (A4)
+                                    </button>
+                                </div>
+
+                                {(pdfPreview.url || pdfPreview.textContent) && (
                                     <>
-                                        <a
-                                            href={pdfPreview.url}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
+                                        <button
+                                            type="button"
+                                            onClick={handlePrintCurrentDocument}
                                             style={{
-                                                padding: '7px 12px',
-                                                background: '#fff',
-                                                border: '1px solid #d1d5db',
+                                                padding: '7px 14px',
+                                                background: '#2563eb',
+                                                color: '#fff',
+                                                border: 'none',
                                                 borderRadius: 7,
                                                 fontSize: 12,
                                                 fontWeight: 600,
-                                                color: '#374151',
-                                                textDecoration: 'none',
+                                                cursor: 'pointer',
                                                 display: 'flex',
                                                 alignItems: 'center',
                                                 gap: 5,
                                             }}
                                         >
-                                            <BsBoxArrowUpRight size={12} /> Open in Tab
-                                        </a>
+                                            <BsPrinter size={13} /> Print
+                                        </button>
 
                                         <button
-                                            onClick={() => handleDownloadPdf(pdfPreview.creditNoteId)}
+                                            type="button"
+                                            onClick={handleDownloadCurrentPreview}
                                             style={{
                                                 padding: '7px 14px',
                                                 background: '#4f46e5',
@@ -3591,6 +3976,7 @@ export const CreditNotesPage = () => {
                                 )}
 
                                 <button
+                                    type="button"
                                     onClick={handleClosePdfPreview}
                                     style={{
                                         background: 'none',
@@ -3606,8 +3992,8 @@ export const CreditNotesPage = () => {
                             </div>
                         </div>
 
-                        {/* PDF Modal Content */}
-                        <div style={{ flex: 1, position: 'relative', background: '#525659' }}>
+                        {/* Preview Content Stage */}
+                        <div style={{ flex: 1, position: 'relative', background: '#525659', overflow: 'auto' }}>
                             {pdfPreview.loading ? (
                                 <div
                                     style={{
@@ -3622,7 +4008,9 @@ export const CreditNotesPage = () => {
                                     }}
                                 >
                                     <BsArrowClockwise size={32} className="spin" style={{ color: '#6366f1', marginBottom: 12 }} />
-                                    <p style={{ fontWeight: 600, margin: 0 }}>Rendering Credit Note PDF...</p>
+                                    <p style={{ fontWeight: 600, margin: 0 }}>
+                                        {pdfPreview.docType === 'thermal' ? 'Rendering 80mm Thermal Slip...' : 'Rendering Credit Note PDF...'}
+                                    </p>
                                     <span style={{ fontSize: 12, color: '#9ca3af', marginTop: 4 }}>
                                         Loading preview document...
                                     </span>
@@ -3642,12 +4030,13 @@ export const CreditNotesPage = () => {
                                     }}
                                 >
                                     <BsXCircleFill size={36} color="#ef4444" style={{ marginBottom: 12 }} />
-                                    <h4 style={{ margin: '0 0 6px 0', color: '#111827' }}>Failed to Load PDF Preview</h4>
+                                    <h4 style={{ margin: '0 0 6px 0', color: '#111827' }}>Failed to Load Preview</h4>
                                     <p style={{ color: '#ef4444', fontSize: 13, maxWidth: 440, margin: '0 0 16px 0' }}>
                                         {pdfPreview.error}
                                     </p>
                                     <button
-                                        onClick={() => handlePreviewPdf(pdfPreview.creditNoteId, pdfPreview.title)}
+                                        type="button"
+                                        onClick={() => loadPrintPreview(pdfPreview.creditNoteId, pdfPreview.title, pdfPreview.docType)}
                                         style={{
                                             padding: '8px 18px',
                                             background: '#4f46e5',
@@ -3662,10 +4051,47 @@ export const CreditNotesPage = () => {
                                         Try Again
                                     </button>
                                 </div>
+                            ) : pdfPreview.url && pdfPreview.contentType?.startsWith('image/') ? (
+                                <div style={{ minHeight: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, boxSizing: 'border-box' }}>
+                                    <img
+                                        src={pdfPreview.url}
+                                        alt={`80mm Thermal Slip - ${pdfPreview.title}`}
+                                        style={{
+                                            maxWidth: '100%',
+                                            maxHeight: '100%',
+                                            background: '#ffffff',
+                                            borderRadius: 8,
+                                            boxShadow: '0 10px 30px rgba(0,0,0,0.3)',
+                                            objectFit: 'contain',
+                                        }}
+                                    />
+                                </div>
+                            ) : pdfPreview.textContent ? (
+                                <div style={{ minHeight: '100%', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: 20, boxSizing: 'border-box' }}>
+                                    <pre
+                                        style={{
+                                            background: '#ffffff',
+                                            color: '#0f172a',
+                                            padding: 20,
+                                            borderRadius: 8,
+                                            fontFamily: 'monospace',
+                                            fontSize: 12,
+                                            lineHeight: 1.5,
+                                            maxWidth: 420,
+                                            width: '100%',
+                                            whiteSpace: 'pre-wrap',
+                                            boxShadow: '0 10px 30px rgba(0,0,0,0.3)',
+                                            margin: 0,
+                                        }}
+                                    >
+                                        {pdfPreview.textContent}
+                                    </pre>
+                                </div>
                             ) : pdfPreview.url ? (
                                 <iframe
+                                    ref={previewIframeRef}
                                     src={pdfPreview.url}
-                                    title={`Credit Note PDF Preview - ${pdfPreview.title}`}
+                                    title={`Credit Note Preview - ${pdfPreview.title}`}
                                     style={{
                                         width: '100%',
                                         height: '100%',
@@ -3712,9 +4138,9 @@ export const CreditNotesPage = () => {
                                 <BsCashStack style={{ color: '#059669' }} size={18} />
                                 <div>
                                     <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>
-                                        Process Refund Payout — #{payoutTargetNote.credit_note_no}
+                                        Process Refund Payout — {payoutTargetNote.credit_note_no}
                                     </h3>
-                                    <p style={{ fontSize: 11, color: '#64748b', margin: '2px 0 0 0' }}>POST /api/v1/payments (Disburse credit refund to customer)</p>
+                                    <p style={{ fontSize: 11, color: '#64748b', margin: '2px 0 0 0' }}>Disburse credit refund to customer</p>
                                 </div>
                             </div>
                             <button type="button" onClick={() => setShowPayoutModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}>
@@ -3729,14 +4155,14 @@ export const CreditNotesPage = () => {
                                 </div>
                             )}
 
-                            <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: 10, border: '1px solid #e2e8f0', marginBottom: 16, display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, fontSize: 12 }}>
+                            <div className="bgst-grid-2" style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: 10, border: '1px solid #e2e8f0', marginBottom: 16, gap: 10, fontSize: 12 }}>
                                 <div>
                                     <span style={{ color: '#64748b', fontSize: 11 }}>Customer:</span>
                                     <div style={{ fontWeight: 700, color: '#0f172a', marginTop: 1 }}>{payoutTargetNote.customer_name || payoutTargetNote.customer || 'Walk-in Customer'}</div>
                                 </div>
                                 <div>
                                     <span style={{ color: '#64748b', fontSize: 11 }}>Linked Invoice:</span>
-                                    <div style={{ fontWeight: 700, color: '#2563eb', marginTop: 1 }}>Invoice #{payoutTargetNote.invoice_id}</div>
+                                    <div style={{ fontWeight: 700, color: '#2563eb', marginTop: 1 }}>{payoutTargetNote.invoice_id}</div>
                                 </div>
                                 <div>
                                     <span style={{ color: '#64748b', fontSize: 11 }}>Refund Balance:</span>
@@ -3858,7 +4284,7 @@ export const CreditNotesPage = () => {
                                 </div>
                                 <div>
                                     <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 700, color: '#0f172a' }}>
-                                        Refund Allocation #{refundDetail?.id || 'Details'}
+                                        Refund Allocation {refundDetail?.id || 'Details'}
                                     </h3>
                                     <span style={{ fontSize: 11.5, color: '#64748b' }}>Linked Refund & Payout Status</span>
                                 </div>
@@ -3882,7 +4308,7 @@ export const CreditNotesPage = () => {
                                         </div>
                                     )}
                                     {refundDetail && (
-                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                        <div className="bgst-grid-2" style={{ gap: 10 }}>
                                             <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                                 <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Refund Amount</div>
                                                 <div style={{ fontSize: 16, fontWeight: 800, color: '#059669', marginTop: 2 }}>
@@ -3982,7 +4408,7 @@ export const CreditNotesPage = () => {
                                 </div>
                                 <div>
                                     <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 700, color: '#0f172a' }}>
-                                        {invoiceDetail?.invoice_number || `Invoice #${invoiceDetail?.id || ''}`}
+                                        {invoiceDetail?.invoice_number || invoiceDetail?.id || ''}
                                     </h3>
                                     <span style={{ fontSize: 11.5, color: '#64748b' }}>
                                         {invoiceDetail?.customer_name || 'Walk-in Customer'}
@@ -4046,7 +4472,7 @@ export const CreditNotesPage = () => {
                                                         {items.map((it, i) => (
                                                             <tr key={it.id || i} style={{ borderBottom: '1px solid #f1f5f9' }}>
                                                                 <td style={{ padding: '8px 10px', fontWeight: 600, color: '#0f172a' }}>
-                                                                    {it.product_name || it.name || `Item #${it.product_id || i + 1}`}
+                                                                    {it.product_name || it.name || `Item ${it.product_id || i + 1}`}
                                                                 </td>
                                                                 <td style={{ padding: '8px 10px', textAlign: 'center', color: '#475569' }}>
                                                                     {it.quantity ?? it.qty ?? 1}

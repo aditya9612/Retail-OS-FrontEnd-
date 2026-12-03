@@ -48,10 +48,12 @@ export const handleApiError = async (error) => {
    ========================================================================== */
 
 /**
- * 1. GET /api/v1/credit-notes - List Credit Notes
+ * 1. GET /api/v1/credit-notes - List Credit Notes (fetches all live backend pages)
  * @param {Object} [params]
  * @param {number} [params.invoice_id] - Optional filter by original invoice ID
- * @returns {Promise<Array>} List of CreditNoteResponse
+ * @param {number} [params.page] - Optional single page
+ * @param {number} [params.page_size] - Optional page size (1..100)
+ * @returns {Promise<{items: Array, total: number, counts: Object|null}>}
  */
 export const getCreditNotes = async (params = {}) => {
     try {
@@ -60,13 +62,105 @@ export const getCreditNotes = async (params = {}) => {
             cleanParams.invoice_id = Number(params.invoice_id);
         }
 
-        const response = await apiClient.get('/credit-notes', {
-            params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
-        });
+        const unwrapList = (payload) => {
+            if (Array.isArray(payload)) return payload;
+            if (Array.isArray(payload?.items)) return payload.items;
+            if (Array.isArray(payload?.data)) return payload.data;
+            if (Array.isArray(payload?.credit_notes)) return payload.credit_notes;
+            return [];
+        };
 
-        return Array.isArray(response.data)
-            ? response.data
-            : (response.data?.data || response.data?.items || response.data?.credit_notes || []);
+        const requestedPageSize = Math.min(100, Math.max(1, Number(params.page_size) || 100));
+
+        // If caller explicitly requests a single page
+        if (params.page && Number(params.page) >= 1) {
+            const response = await apiClient.get('/credit-notes', {
+                params: { ...cleanParams, page: Number(params.page), page_size: requestedPageSize },
+            });
+            const data = response.data;
+            const items = unwrapList(data);
+            return {
+                items,
+                total: Number(data?.counts?.total ?? data?.total ?? items.length),
+                counts: data?.counts || null,
+            };
+        }
+
+        // First page request (fall back to cleanParams if backend rejects page/page_size query params)
+        let firstData;
+        let paginationSupported = true;
+        try {
+            const firstRes = await apiClient.get('/credit-notes', {
+                params: { ...cleanParams, page: 1, page_size: requestedPageSize },
+            });
+            firstData = firstRes.data;
+        } catch (err) {
+            const status = err?.response?.status;
+            if (status === 400 || status === 422) {
+                paginationSupported = false;
+                const fallbackRes = await apiClient.get('/credit-notes', {
+                    params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
+                });
+                firstData = fallbackRes.data;
+            } else {
+                throw err;
+            }
+        }
+
+        const firstItems = unwrapList(firstData);
+        if (Array.isArray(firstData) || !paginationSupported) {
+            return {
+                items: firstItems,
+                total: Number(firstData?.counts?.total ?? firstData?.total ?? firstItems.length),
+                counts: firstData?.counts || null,
+            };
+        }
+
+        const totalFromServer = Number(firstData?.counts?.total ?? firstData?.total ?? firstItems.length);
+        const reportedPageSize = Number(firstData?.page_size) || firstItems.length || requestedPageSize;
+        const totalPages = Math.max(
+            1,
+            Number(firstData?.total_pages) || (reportedPageSize > 0 ? Math.ceil(totalFromServer / reportedPageSize) : 1)
+        );
+
+        const seenKeys = new Set();
+        const allItems = [];
+        const appendUnique = (arr) => {
+            let added = 0;
+            arr.forEach((cn) => {
+                if (!cn) return;
+                const key = cn.id != null ? `id:${cn.id}` : `no:${cn.credit_note_no || JSON.stringify(cn)}`;
+                if (!seenKeys.has(key)) {
+                    seenKeys.add(key);
+                    allItems.push(cn);
+                    added += 1;
+                }
+            });
+            return added;
+        };
+
+        appendUnique(firstItems);
+
+        // Fetch remaining pages until all records are loaded
+        const maxPages = Math.min(50, Math.max(totalPages, 1));
+        for (let p = 2; p <= maxPages; p++) {
+            if (totalFromServer > 0 && allItems.length >= totalFromServer && p > totalPages) break;
+            const nextRes = await apiClient.get('/credit-notes', {
+                params: { ...cleanParams, page: p, page_size: reportedPageSize },
+            });
+            const nextItems = unwrapList(nextRes.data);
+            if (nextItems.length === 0) break;
+            const addedCount = appendUnique(nextItems);
+            // Stop immediately if backend ignored ?page and returned duplicate records
+            if (addedCount === 0) break;
+            if (nextItems.length < reportedPageSize && allItems.length >= totalFromServer) break;
+        }
+
+        return {
+            items: allItems,
+            total: Math.max(totalFromServer, allItems.length),
+            counts: firstData?.counts || null,
+        };
     } catch (e) {
         return await handleApiError(e);
     }
