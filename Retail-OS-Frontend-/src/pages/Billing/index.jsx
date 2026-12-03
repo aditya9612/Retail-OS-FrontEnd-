@@ -36,6 +36,7 @@ import {
 } from '../../services/customer';
 import productService from '../../services/product';
 import { inventoryService, clearInventoryCache } from '../../services/inventoryService';
+import { useStore } from '../../context/StoreContext';
 import { resolveProductImage, LOCAL_PRODUCT_IMAGES } from '../../utils/productImages';
 import {
     BsSearch,
@@ -180,6 +181,7 @@ const isProductInStock = (p, stockCount) => {
 };
 
 const Billing = () => {
+    const { selectedStoreId } = useStore();
     const [customer, setCustomer] = useState({ name: '', phone: '', gstin: '' });
     const [cart, setCart] = useState([]);
     const [serverCart, setServerCart] = useState(null); // last server cart response
@@ -195,7 +197,7 @@ const Billing = () => {
             window.removeEventListener('online', handleOnline);
             window.removeEventListener('offline', handleOffline);
         };
-    }, []);
+    }, [selectedStoreId]);
     const [searchQuery, setSearchQuery] = useState('');
     const [categories, setCategories] = useState([]);
     const [selectedCategory, setSelectedCategory] = useState('all'); // 'all' or String(category_id)
@@ -245,7 +247,7 @@ const Billing = () => {
             setStockWarning(`"${productName}" is currently Out of Stock.`);
         }
         setTimeout(() => setStockWarning(''), 3000);
-    }, []);
+    }, [selectedStoreId]);
 
     // ── Hold & Recall (Parked Bills) State ─────────────────────────────────
     const [heldCarts, setHeldCarts] = useState([]);
@@ -264,7 +266,7 @@ const Billing = () => {
         } finally {
             setHeldLoading(false);
         }
-    }, []);
+    }, [selectedStoreId]);
 
     useEffect(() => {
         loadHeldCarts();
@@ -372,7 +374,7 @@ const Billing = () => {
         };
         loadSettings();
         return () => { isMounted = false; };
-    }, []);
+    }, [selectedStoreId]);
 
     // Reset logo error state when preview opens or logo URL changes
     useEffect(() => {
@@ -400,13 +402,20 @@ const Billing = () => {
         setProductsLoading(true);
         setProductsError(null);
         try {
+            const activeStoreId = Number(selectedStoreId) || getActiveStoreId();
+            if (!activeStoreId) {
+                setProductsError('No active store selected. Please select a store or ensure your user account is assigned to a store.');
+                setProducts([]);
+                setProductsLoading(false);
+                return;
+            }
             clearInventoryCache();
 
-            // Fetch ALL backend product pages, categories, and store inventory in parallel
+            // Fetch ALL backend product pages, categories, and store-specific paginated inventory in parallel
             const [prodRes, catRes, invRes] = await Promise.allSettled([
                 productService.getAllPages(true),
                 productService.getCategories(),
-                inventoryService.getAll(),
+                inventoryService.getAllByStore(activeStoreId),
             ]);
 
             // Build dynamic categories state & lookup map (id -> name) from backend API
@@ -447,9 +456,9 @@ const Billing = () => {
             });
 
             // Build store inventory stock map (product_id -> summed quantity for active store)
-            const activeStoreId = getActiveStoreId();
             const inventoryMap = {};
-            if (invRes.status === 'fulfilled') {
+            const hasStoreInvList = invRes.status === 'fulfilled';
+            if (hasStoreInvList) {
                 const invBody = invRes.value?.data ?? invRes.value;
                 const invList = Array.isArray(invBody)
                     ? invBody
@@ -459,10 +468,17 @@ const Billing = () => {
                             ? invBody.data
                             : [];
                 invList.forEach(row => {
-                    const pid = row?.product_id;
-                    const sid = row?.store_id;
+                    const pid = row?.product_id ?? row?.productId ?? row?.product?.id;
+                    const sid = row?.store_id ?? row?.storeId ?? row?.store?.id;
                     if (pid != null && (sid == null || Number(sid) === Number(activeStoreId))) {
-                        const qty = Number(row.quantity ?? row.stock ?? row.available_stock ?? 0);
+                        const qty = Number(
+                            row.quantity ??
+                            row.available_quantity ??
+                            row.available_stock ??
+                            row.current_stock ??
+                            row.stock ??
+                            0
+                        );
                         if (!isNaN(qty)) {
                             inventoryMap[String(pid)] = (inventoryMap[String(pid)] ?? 0) + Math.max(0, qty);
                         }
@@ -515,9 +531,13 @@ const Billing = () => {
                     const barcodeVal = p.barcode || p.barcode_number || p.barcodeNumber || p.sku || String(p.id);
 
                     const hasStoreInv = Object.prototype.hasOwnProperty.call(inventoryMap, String(p.id));
-                    const stockVal = hasStoreInv ? inventoryMap[String(p.id)] : extractProductStock(p);
-                    const inStock = p.is_active === false ? false : (hasStoreInv ? stockVal > 0 : isProductInStock(p, stockVal));
-                    const finalStock = inStock ? Math.max(stockVal, 1) : stockVal;
+                    const stockVal = hasStoreInvList
+                        ? (hasStoreInv ? inventoryMap[String(p.id)] : 0)
+                        : extractProductStock(p);
+                    const inStock = p.is_active === false
+                        ? false
+                        : (hasStoreInvList ? stockVal > 0 : isProductInStock(p, stockVal));
+                    const finalStock = hasStoreInvList ? stockVal : (inStock ? Math.max(stockVal, 1) : stockVal);
                     const formattedName = formatSystematicProductName(p.name || p.title || p.product_name, p.id);
 
                     return {
@@ -553,17 +573,18 @@ const Billing = () => {
         } finally {
             setProductsLoading(false);
         }
-    }, []);
+    }, [selectedStoreId]);
 
     useEffect(() => {
         loadProducts();
-    }, [loadProducts]);
+    }, [loadProducts, selectedStoreId]);
 
     // Automatically reflect category and product changes from backend when window/tab regains focus
     useEffect(() => {
         const handleRefreshOnFocus = () => {
             if (document.visibilityState === 'visible' && Date.now() - lastCatalogFetchRef.current > 3000) {
-                loadProducts();
+                clearInventoryCache();
+            loadProducts();
             }
         };
         window.addEventListener('focus', handleRefreshOnFocus);
@@ -683,7 +704,7 @@ const Billing = () => {
         fetchCart();
         return () => { cancelled = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [selectedStoreId]);
     // ────────────────────────────────────────────────────────────────────────
 
     const syncCartWithServer = useCallback((responseItems) => {
@@ -725,7 +746,7 @@ const Billing = () => {
     const showQtyLimitWarning = useCallback((productName) => {
         setQtyLimitWarning(`"${productName}" has reached the maximum limit of ${MAX_QTY} units per item.`);
         setTimeout(() => setQtyLimitWarning(''), 3000);
-    }, []);
+    }, [selectedStoreId]);
 
     const addToCart = useCallback(async (product) => {
         // Automatically open Current Order panel on the right
@@ -1051,7 +1072,7 @@ const Billing = () => {
         };
         loadPaymentGateways();
         return () => { mounted = false; };
-    }, []);
+    }, [selectedStoreId]);
 
     // Numeric keypad press handler
     const handleNumpadPress = (val) => {
@@ -1310,6 +1331,7 @@ const Billing = () => {
         let serverRes = null;
         try {
             serverRes = await createInvoice(invoicePayload);
+            clearInventoryCache();
             clearInventoryCache();
             loadProducts();
         } catch (err) {
@@ -1573,7 +1595,7 @@ const Billing = () => {
                 setTimeout(cleanup, 1000);
             }, 60);
         });
-    }, []);
+    }, [selectedStoreId]);
 
     // ── Export GSTR-1 Report directly from POS Billing ─────────────────────
     const handleDownloadGstr1 = async () => {
@@ -1694,7 +1716,7 @@ const Billing = () => {
         setDiscountApplied(false);
         // Remove discount from server cart totals by resetting to raw cart
         setServerCart(prev => prev ? { ...prev, discount_amount: '0.00', coupon_code: null } : prev);
-    }, []);
+    }, [selectedStoreId]);
     // ──────────────────────────────────────────────────────────────────────
 
     return (

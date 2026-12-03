@@ -171,7 +171,8 @@ export const searchInvoices = async (params = {}) => {
 
         // Backend requires at least one parameter to prevent unbounded queries
         if (Object.keys(cleanParams).length === 0) {
-            cleanParams.store_id = getActiveStoreId();
+            const activeStoreId = getActiveStoreId();
+            if (activeStoreId) cleanParams.store_id = activeStoreId;
         }
 
         const response = await apiClient.get('/invoices', { params: cleanParams });

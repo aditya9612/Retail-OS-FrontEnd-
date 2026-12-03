@@ -136,6 +136,50 @@ export const inventoryService = {
         });
     },
 
+    getAllByStore: async (storeId) => {
+        const validStoreId = Number(storeId);
+        if (!Number.isInteger(validStoreId) || validStoreId <= 0) {
+            throw new Error("getAllByStore requires a valid positive store_id");
+        }
+        const pageSize = 100;
+        const maxPages = 50;
+        const cacheKey = `/inventory?store_id=${validStoreId}&all_pages=true`;
+
+        return deduplicateGet(cacheKey, async () => {
+            const allItems = [];
+            for (let page = 1; page <= maxPages; page++) {
+                const params = { store_id: validStoreId, page, page_size: pageSize };
+
+                const response = await apiClient.get("/inventory", { params });
+                const body = response?.data;
+                const pageItems = Array.isArray(body)
+                    ? body
+                    : Array.isArray(body?.items)
+                        ? body.items
+                        : Array.isArray(body?.data)
+                            ? body.data
+                            : Array.isArray(body?.results)
+                                ? body.results
+                                : [];
+
+                const storeFiltered = pageItems.filter((row) => {
+                    const rowStoreId = row?.store_id ?? row?.storeId ?? row?.store?.id;
+                    return rowStoreId == null || Number(rowStoreId) === validStoreId;
+                });
+                allItems.push(...storeFiltered);
+
+                const totalPages = Number(body?.total_pages);
+                if (Array.isArray(body)) break;
+                if (Number.isFinite(totalPages) && totalPages > 0) {
+                    if (page >= totalPages) break;
+                } else if (pageItems.length < pageSize) {
+                    break;
+                }
+            }
+            return allItems;
+        });
+    },
+
     getLowStock: async (storeId) => {
         const rawId =
             typeof storeId === "object" && storeId !== null

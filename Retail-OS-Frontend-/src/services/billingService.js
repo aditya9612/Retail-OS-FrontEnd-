@@ -1,22 +1,42 @@
 import { getAccessToken } from "../utils/tokenStorage";
+import { getSelectedStoreId } from "../context/StoreContext";
 // Billing Service — Cart & POS Billing APIs (Aligned with OpenAPI / Swagger)
 import apiClient from './api';
 
 
 /**
- * Resolves active store ID dynamically from logged-in user profile or context
- * Falls back to 1 if not configured
+ * Resolves active store ID dynamically from StoreContext or authenticated user profile.
+ * Returns null if no valid store is selected or assigned (never hardcodes Store #1).
  */
 export const getActiveStoreId = () => {
+    const contextStoreId = getSelectedStoreId();
+    if (contextStoreId) {
+        const num = Number(contextStoreId);
+        if (Number.isInteger(num) && num > 0) return num;
+    }
     try {
         const stored = localStorage.getItem('user');
         if (stored) {
             const parsed = JSON.parse(stored);
-            if (parsed?.store_id) return Number(parsed.store_id);
-            if (parsed?.store?.id) return Number(parsed.store.id);
+            const userStoreId = Number(parsed?.store_id ?? parsed?.store?.id);
+            if (Number.isInteger(userStoreId) && userStoreId > 0) return userStoreId;
         }
     } catch (_) {}
-    return 1;
+    return null;
+};
+
+/**
+ * Resolves a required positive store_id or throws a meaningful error.
+ */
+const requireActiveStoreId = (store_id = null) => {
+    const explicitId = store_id != null ? Number(store_id) : null;
+    const resolved = explicitId && Number.isInteger(explicitId) && explicitId > 0
+        ? explicitId
+        : getActiveStoreId();
+    if (!resolved || !Number.isInteger(resolved) || resolved <= 0) {
+        throw new Error('No active store selected. Please select a store or ensure your user account is assigned to a store.');
+    }
+    return resolved;
 };
 
 /**
@@ -94,7 +114,7 @@ const request = async (url, options = {}) => {
  * @returns {Promise<Object>} cart response from server
  */
 export const addCartItem = async ({ product_id, quantity, unit_price, discount = 0, store_id = null, same_state = true }) => {
-    const activeStoreId = store_id || getActiveStoreId();
+    const activeStoreId = requireActiveStoreId(store_id);
     try {
         const payload = {
             product_id: Number(product_id),
@@ -150,7 +170,7 @@ export const removeCartItem = async (product_id) => {
  * GET /api/v1/billing/cart
  */
 export const getCart = async (store_id = null) => {
-    const activeStoreId = store_id || getActiveStoreId();
+    const activeStoreId = requireActiveStoreId(store_id);
     try {
         const response = await apiClient.get('/billing/cart', {
             params: { store_id: activeStoreId }
@@ -183,9 +203,11 @@ export const applyDiscount = async ({ discount_type, value, coupon_code = null }
  * Hold current billing cart.
  * POST /api/v1/billing/cart/hold
  */
-export const holdCart = async ({ notes = null, customer_name = null, customer_phone = null, customer_id = null } = {}) => {
+export const holdCart = async ({ store_id = null, notes = null, customer_name = null, customer_phone = null, customer_id = null } = {}) => {
+    const activeStoreId = requireActiveStoreId(store_id);
     try {
         const response = await apiClient.post('/billing/cart/hold', {
+            store_id: activeStoreId,
             notes: notes || null,
             customer_name: customer_name || null,
             customer_phone: customer_phone || null,
@@ -202,7 +224,7 @@ export const holdCart = async ({ notes = null, customer_name = null, customer_ph
 export const getHeldCarts = async (params = {}) => {
     try {
         const cleanParams = {
-            store_id: params.store_id || getActiveStoreId(),
+            store_id: requireActiveStoreId(params.store_id),
             status: params.status || 'held',
             page: params.page || 1,
             page_size: params.page_size || 20,
@@ -475,7 +497,8 @@ export const getInvoices = async (params = {}) => {
             cleanParams.date_to = params.date_to;
         }
         if (Object.keys(cleanParams).length === 0) {
-            cleanParams.store_id = getActiveStoreId();
+            const activeStoreId = getActiveStoreId();
+            if (activeStoreId) cleanParams.store_id = activeStoreId;
         }
         const response = await apiClient.get('/invoices', { params: cleanParams });
         return response.data;
@@ -487,7 +510,7 @@ export const getInvoices = async (params = {}) => {
  * DELETE /api/v1/billing/cart/clear
  */
 export const clearCart = async (store_id = null) => {
-    const activeStoreId = store_id || getActiveStoreId();
+    const activeStoreId = requireActiveStoreId(store_id);
     try {
         const response = await apiClient.delete('/billing/cart/clear', {
             params: { store_id: Number(activeStoreId) }
@@ -501,7 +524,7 @@ export const clearCart = async (store_id = null) => {
  * POST /api/v1/billing/cart/scan
  */
 export const scanCartItem = async ({ barcode, quantity = 1, store_id = null, same_state = true }) => {
-    const activeStoreId = store_id || getActiveStoreId();
+    const activeStoreId = requireActiveStoreId(store_id);
     try {
         const payload = {
             barcode: String(barcode).trim(),
@@ -522,7 +545,7 @@ export const scanCartItem = async ({ barcode, quantity = 1, store_id = null, sam
  * POST /api/v1/billing/cart/customer
  */
 export const setCartCustomer = async ({ customer_id, store_id = null }) => {
-    const activeStoreId = store_id || getActiveStoreId();
+    const activeStoreId = requireActiveStoreId(store_id);
     try {
         const response = await apiClient.post('/billing/cart/customer', {
             customer_id: Number(customer_id)
@@ -538,7 +561,7 @@ export const setCartCustomer = async ({ customer_id, store_id = null }) => {
  * DELETE /api/v1/billing/cart/customer
  */
 export const removeCartCustomer = async (store_id = null) => {
-    const activeStoreId = store_id || getActiveStoreId();
+    const activeStoreId = requireActiveStoreId(store_id);
     try {
         const response = await apiClient.delete('/billing/cart/customer', {
             params: { store_id: Number(activeStoreId) }
@@ -552,7 +575,7 @@ export const removeCartCustomer = async (store_id = null) => {
  * GET /api/v1/billing/cart/validate-stock
  */
 export const validateCartStock = async (store_id = null) => {
-    const activeStoreId = store_id || getActiveStoreId();
+    const activeStoreId = requireActiveStoreId(store_id);
     try {
         const response = await apiClient.get('/billing/cart/validate-stock', {
             params: { store_id: Number(activeStoreId) }
@@ -610,7 +633,7 @@ export const processBillingReturn = async (payload) => {
  * POST /api/v1/billing/voice-command
  */
 export const processVoiceCommand = async ({ command, store_id = null }) => {
-    const activeStoreId = store_id || getActiveStoreId();
+    const activeStoreId = requireActiveStoreId(store_id);
     try {
         const response = await apiClient.post('/billing/voice-command', {
             command: String(command).trim(),
@@ -625,7 +648,7 @@ export const processVoiceCommand = async ({ command, store_id = null }) => {
  * POST /api/v1/billing/voice-command/audio
  */
 export const processVoiceAudio = async (audioBlob, store_id = null) => {
-    const activeStoreId = store_id || getActiveStoreId();
+    const activeStoreId = requireActiveStoreId(store_id);
     try {
         const formData = new FormData();
         formData.append('audio', audioBlob, 'voice_command.wav');
