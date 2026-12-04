@@ -26,8 +26,14 @@ export const getActiveStoreId = () => {
         const stored = localStorage.getItem('user');
         if (stored) {
             const parsed = JSON.parse(stored);
-            const userStoreId = Number(parsed?.store_id ?? parsed?.store?.id);
-            if (Number.isInteger(userStoreId) && userStoreId > 0) return userStoreId;
+            if (parsed?.store_id) {
+                const n = Number(parsed.store_id);
+                if (Number.isInteger(n) && n > 0) return n;
+            }
+            if (parsed?.store?.id) {
+                const n = Number(parsed.store.id);
+                if (Number.isInteger(n) && n > 0) return n;
+            }
         }
     } catch (_) {}
     return null;
