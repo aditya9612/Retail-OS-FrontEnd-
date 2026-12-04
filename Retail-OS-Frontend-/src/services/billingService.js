@@ -5,8 +5,9 @@ import apiClient from './api';
 
 
 /**
- * Resolves active store ID dynamically from StoreContext or authenticated user profile.
- * Returns null if no valid store is selected or assigned (never hardcodes Store #1).
+ * Resolves active store ID from global StoreContext (header selection),
+ * then logged-in user profile. Never hardcodes store 1.
+ * @returns {number|null}
  */
 export const getActiveStoreId = () => {
     const contextStoreId = getSelectedStoreId();
@@ -14,6 +15,13 @@ export const getActiveStoreId = () => {
         const num = Number(contextStoreId);
         if (Number.isInteger(num) && num > 0) return num;
     }
+    try {
+        const fromContext = getSelectedStoreId();
+        if (fromContext) {
+            const n = Number(fromContext);
+            if (Number.isInteger(n) && n > 0) return n;
+        }
+    } catch (_) {}
     try {
         const stored = localStorage.getItem('user');
         if (stored) {
@@ -59,7 +67,10 @@ export const handleApiError = (error) => {
     if (!message) {
         message = error?.message || 'An unexpected API error occurred.';
     }
-    throw new Error(message);
+    const wrapped = new Error(message);
+    wrapped.status = error?.response?.status;
+    wrapped.response = error?.response;
+    throw wrapped;
 };
 
 /**
@@ -299,14 +310,24 @@ export const searchCustomers = async (searchQuery) => {
 };
 
 /**
- * Quick create a customer on the fly during checkout.
- * POST /api/v1/customers
+ * Quick create a customer on the fly during checkout / invoice creation.
+ * POST /api/v1/customers (CustomerCreate requires: name, phone, address, credit_limit)
  */
-export const quickCreateCustomer = async ({ name, phone, email = null, gstin = null }) => {
+export const quickCreateCustomer = async ({
+    name,
+    phone,
+    address = 'Store Walk-in',
+    credit_limit = 0,
+    email = null,
+    gstin = null,
+}) => {
     try {
+        const cleanAddress = String(address || '').trim();
         const response = await apiClient.post('/customers', {
-            name: String(name).trim(),
-            phone: String(phone).trim().replace(/\D/g, ''),
+            name: String(name || '').trim(),
+            phone: String(phone || '').trim().replace(/\D/g, '').slice(-10),
+            address: cleanAddress.length >= 3 ? cleanAddress : 'Store Walk-in',
+            credit_limit: Number(credit_limit) >= 0 ? Number(credit_limit) : 0,
             email: email ? String(email).trim() : null,
             gstin: gstin ? String(gstin).trim().toUpperCase() : null,
             sms_opt_in: true,
@@ -656,6 +677,43 @@ export const processVoiceAudio = async (audioBlob, store_id = null) => {
         const response = await apiClient.post('/billing/voice-command/audio', formData, {
             headers: { 'Content-Type': 'multipart/form-data' }
         });
+        return response.data;
+    } catch (e) { handleApiError(e); }
+};
+
+/**
+ * Preview billing summary, discounts, and GST breakdown before checkout.
+ * POST /api/v1/billing/preview
+ */
+export const previewBilling = async ({
+    store_id = null,
+    customer_id = null,
+    same_state = true,
+    discount_amount = 0,
+    coupon_code = null,
+    items = [],
+} = {}) => {
+    const activeStoreId = store_id || getActiveStoreId();
+    try {
+        const payload = {
+            store_id: Number(activeStoreId),
+            same_state: Boolean(same_state),
+            discount_amount: Number(discount_amount || 0),
+            items: (items || []).map(it => ({
+                product_id: Number(it.product_id ?? it.id),
+                ...(it.variant_id ? { variant_id: Number(it.variant_id) } : {}),
+                quantity: Number(it.quantity ?? it.qty ?? 1),
+                unit_price: Number(it.unit_price ?? it.price ?? 0),
+                discount: Number(it.discount || 0),
+            })),
+        };
+        if (customer_id != null && Number(customer_id) > 0) {
+            payload.customer_id = Number(customer_id);
+        }
+        if (coupon_code && String(coupon_code).trim()) {
+            payload.coupon_code = String(coupon_code).trim().toUpperCase();
+        }
+        const response = await apiClient.post('/billing/preview', payload);
         return response.data;
     } catch (e) { handleApiError(e); }
 };

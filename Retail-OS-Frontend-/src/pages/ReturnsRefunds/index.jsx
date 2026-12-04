@@ -44,6 +44,13 @@ import {
     getRefundThermalSlip,
     createExchangeOrder,
 } from '../../services/returnRefundService.js';
+import { searchInvoices } from '../../services/invoiceService.js';
+import { useStore } from '../../context/StoreContext';
+import {
+    formatCompactCurrency,
+    formatExactCurrency,
+    COMPACT_AMOUNT_CELL_STYLE,
+} from '../../utils/currencyFormat.js';
 
 /* ── Fallback Seed Data when Backend has no return records ── */
 const SEED_RETURNS = [
@@ -134,24 +141,33 @@ const SEED_REFUNDS = [
 export const ReturnsRefundsPage = () => {
     const [searchParams] = useSearchParams();
     const navigate = useNavigate();
+    const { selectedStoreId: globalStoreId } = useStore();
 
     // ── Active Tab ────────────────────────────────────────────────────────────
     // 'returns' = Order Returns & RMAs | 'refunds' = Financial Refunds | 'pending' = Approvals Queue
     const [activeTab, setActiveTab] = useState('returns');
 
-    // ── Available Invoices (for selection) ────────────────────────────────────
+    // ── Available Invoices (for selection) — store-scoped from backend ─────────
     const [availableInvoices, setAvailableInvoices] = useState([]);
     useEffect(() => {
-        try {
-            const stored = localStorage.getItem('gst_invoices');
-            if (stored) {
-                const parsed = JSON.parse(stored);
-                if (Array.isArray(parsed) && parsed.length > 0) {
-                    setAvailableInvoices(parsed);
-                }
+        let cancelled = false;
+        const loadStoreInvoices = async () => {
+            const storeId = Number(globalStoreId);
+            if (!Number.isInteger(storeId) || storeId <= 0) {
+                if (!cancelled) setAvailableInvoices([]);
+                return;
             }
-        } catch (_) {}
-    }, []);
+            try {
+                const data = await searchInvoices({ store_id: storeId });
+                const list = Array.isArray(data) ? data : (data?.items || data?.data || []);
+                if (!cancelled) setAvailableInvoices(list);
+            } catch (_) {
+                if (!cancelled) setAvailableInvoices([]);
+            }
+        };
+        loadStoreInvoices();
+        return () => { cancelled = true; };
+    }, [globalStoreId]);
 
     // ── Data States ───────────────────────────────────────────────────────────
     const [returnsList, setReturnsList] = useState([]);
@@ -264,18 +280,21 @@ export const ReturnsRefundsPage = () => {
         }
     }, [searchParams]);
 
-    // ── Fetch All Data ────────────────────────────────────────────────────────
+    // ── Fetch All Data (scoped to selected store) ─────────────────────────────
     const fetchData = useCallback(async () => {
         setLoading(true);
+        const storeId = Number(globalStoreId);
+        const storeParams = Number.isInteger(storeId) && storeId > 0 ? { store_id: storeId } : {};
         try {
-            // 1. Fetch Order Returns
-            const returnsPromise = getOrderReturns({ limit: 100 }).catch(() => null);
-            // 2. Fetch Refunds
-            const refundsPromise = getRefunds({ page_size: 100 }).catch(() => null);
-            // 3. Fetch Pending Refunds
-            const pendingPromise = getPendingRefunds().catch(() => null);
-            // 4. Fetch Returns Stats
-            const statsPromise = getOrderReturnStats().catch(() => null);
+            // Clear previous store data before loading
+            setReturnsList([]);
+            setRefundsList([]);
+            setPendingList([]);
+
+            const returnsPromise = getOrderReturns({ limit: 100, ...storeParams }).catch(() => null);
+            const refundsPromise = getRefunds({ page_size: 100, ...storeParams }).catch(() => null);
+            const pendingPromise = getPendingRefunds(storeParams).catch(() => null);
+            const statsPromise = getOrderReturnStats(storeParams).catch(() => null);
 
             const [returnsRes, refundsRes, pendingRes, statsRes] = await Promise.all([
                 returnsPromise,
@@ -284,45 +303,47 @@ export const ReturnsRefundsPage = () => {
                 statsPromise,
             ]);
 
-            // Load locally saved returns & refunds buffer
-            let localReturns = [];
-            let localRefunds = [];
-            try {
-                const sRet = localStorage.getItem('retail_order_returns');
-                if (sRet) localReturns = JSON.parse(sRet) || [];
-                const sRef = localStorage.getItem('retail_refunds');
-                if (sRef) localRefunds = JSON.parse(sRef) || [];
-            } catch (_) {}
-
             let mergedReturns = [];
             let retStatus = 'api';
             if (returnsRes !== null && Array.isArray(returnsRes)) {
-                // Real API responded! Use real data exclusively, never mix seed data.
-                mergedReturns = returnsRes;
+                mergedReturns = storeId
+                    ? returnsRes.filter((r) => {
+                        const sid = r?.store_id ?? r?.storeId;
+                        return sid == null || Number(sid) === storeId;
+                    })
+                    : returnsRes;
                 retStatus = 'api';
             } else {
-                // Backend API unavailable / 404, fall back to local buffer or seed
-                retStatus = localReturns.length > 0 ? 'local' : 'seed';
-                mergedReturns = localReturns.length > 0 ? localReturns : SEED_RETURNS;
+                // Do not fall back to seed/mock data — show empty for this store
+                retStatus = 'empty';
+                mergedReturns = [];
             }
 
             let mergedRefunds = [];
             let refStatus = 'api';
             if (refundsRes !== null && Array.isArray(refundsRes)) {
-                // Real API responded!
-                mergedRefunds = refundsRes;
+                mergedRefunds = storeId
+                    ? refundsRes.filter((r) => {
+                        const sid = r?.store_id ?? r?.storeId;
+                        return sid == null || Number(sid) === storeId;
+                    })
+                    : refundsRes;
                 refStatus = 'api';
             } else {
-                // Fall back to local buffer or seed
-                refStatus = localRefunds.length > 0 ? 'local' : 'seed';
-                mergedRefunds = localRefunds.length > 0 ? localRefunds : SEED_REFUNDS;
+                refStatus = 'empty';
+                mergedRefunds = [];
             }
 
             setBackendStatus({ returns: retStatus, refunds: refStatus });
 
             let pendingItems = [];
             if (pendingRes !== null && Array.isArray(pendingRes)) {
-                pendingItems = pendingRes;
+                pendingItems = storeId
+                    ? pendingRes.filter((r) => {
+                        const sid = r?.store_id ?? r?.storeId;
+                        return sid == null || Number(sid) === storeId;
+                    })
+                    : pendingRes;
             } else {
                 pendingItems = mergedRefunds.filter(r => String(r.status).toLowerCase() === 'pending');
             }
@@ -331,23 +352,33 @@ export const ReturnsRefundsPage = () => {
             setRefundsList(mergedRefunds);
             setPendingList(pendingItems);
 
-            const totalRefundAmt = mergedReturns.reduce((sum, r) => sum + (Number(r.refund_amount || r.total_amount) || 0), 0);
-
-            setStats({
-                total_returns: mergedReturns.length,
-                requested_count: mergedReturns.filter(r => String(r.status).toLowerCase() === 'requested').length,
-                approved_count: mergedReturns.filter(r => String(r.status).toLowerCase() === 'approved').length,
-                completed_count: mergedReturns.filter(r => String(r.status).toLowerCase() === 'completed').length,
-                rejected_count: mergedReturns.filter(r => String(r.status).toLowerCase() === 'rejected').length,
-                total_refund_amount: totalRefundAmt.toFixed(2),
-            });
+            if (statsRes && typeof statsRes === 'object' && !Array.isArray(statsRes)) {
+                setStats({
+                    total_returns: Number(statsRes.total_returns ?? mergedReturns.length) || 0,
+                    requested_count: Number(statsRes.requested_count ?? 0) || 0,
+                    approved_count: Number(statsRes.approved_count ?? 0) || 0,
+                    completed_count: Number(statsRes.completed_count ?? 0) || 0,
+                    rejected_count: Number(statsRes.rejected_count ?? 0) || 0,
+                    total_refund_amount: Number(statsRes.total_refund_amount ?? 0).toFixed(2),
+                });
+            } else {
+                const totalRefundAmt = mergedReturns.reduce((sum, r) => sum + (Number(r.refund_amount || r.total_amount) || 0), 0);
+                setStats({
+                    total_returns: mergedReturns.length,
+                    requested_count: mergedReturns.filter(r => String(r.status).toLowerCase() === 'requested').length,
+                    approved_count: mergedReturns.filter(r => String(r.status).toLowerCase() === 'approved').length,
+                    completed_count: mergedReturns.filter(r => String(r.status).toLowerCase() === 'completed').length,
+                    rejected_count: mergedReturns.filter(r => String(r.status).toLowerCase() === 'rejected').length,
+                    total_refund_amount: totalRefundAmt.toFixed(2),
+                });
+            }
         } catch (err) {
             showToast(err.message || 'Error loading returns data', 'error');
         } finally {
             setLoading(false);
             setStatsLoading(false);
         }
-    }, []);
+    }, [globalStoreId]);
 
     useEffect(() => {
         fetchData();
@@ -850,8 +881,8 @@ export const ReturnsRefundsPage = () => {
                     </div>
                     <p className="adm-kpi-label">Total Return Requests</p>
                     <p className="adm-kpi-value">{stats.total_returns}</p>
-                    <p className="adm-kpi-sub">
-                        ₹{Number(stats.total_refund_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })} Total Value
+                    <p className="adm-kpi-sub" title={formatExactCurrency(stats.total_refund_amount || 0)}>
+                        {formatCompactCurrency(stats.total_refund_amount || 0)} Total Value
                     </p>
                 </div>
 
@@ -1048,7 +1079,7 @@ export const ReturnsRefundsPage = () => {
                                     <th style={{ padding: '9px 14px' }}>Customer ID</th>
                                     <th style={{ padding: '9px 14px' }}>Reason</th>
                                     <th style={{ padding: '9px 14px' }}>Type</th>
-                                    <th style={{ padding: '9px 14px' }}>Refund Value</th>
+                                    <th style={{ padding: '9px 14px', width: 120, minWidth: 120, maxWidth: 120, textAlign: 'right', whiteSpace: 'nowrap' }}>Refund Value</th>
                                     <th style={{ padding: '9px 14px' }}>Status</th>
                                     <th style={{ padding: '9px 14px' }}>Date</th>
                                     <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
@@ -1115,8 +1146,11 @@ export const ReturnsRefundsPage = () => {
                                                         {row.return_type || 'refund'}
                                                     </span>
                                                 </td>
-                                                <td style={{ padding: '9px 14px', fontWeight: 700, color: '#111827' }}>
-                                                    ₹{Number(row.refund_amount || row.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                <td
+                                                    title={formatExactCurrency(row.refund_amount || row.total_amount || 0)}
+                                                    style={{ padding: '9px 14px', fontWeight: 700, color: '#111827', width: 120, minWidth: 120, maxWidth: 120, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                                >
+                                                    {formatCompactCurrency(row.refund_amount || row.total_amount || 0)}
                                                 </td>
                                                 <td style={{ padding: '9px 14px' }}>
                                                     {renderStatusBadge(row.status)}
@@ -1356,7 +1390,7 @@ export const ReturnsRefundsPage = () => {
                                     <th style={{ padding: '9px 14px' }}>Refund ID</th>
                                     <th style={{ padding: '9px 14px' }}>Invoice #</th>
                                     <th style={{ padding: '9px 14px' }}>Customer</th>
-                                    <th style={{ padding: '9px 14px' }}>Amount</th>
+                                    <th style={{ padding: '9px 14px', width: 115, minWidth: 115, maxWidth: 115, textAlign: 'right', whiteSpace: 'nowrap' }}>Amount</th>
                                     <th style={{ padding: '9px 14px' }}>Method</th>
                                     <th style={{ padding: '9px 14px' }}>Credit Note #</th>
                                     <th style={{ padding: '9px 14px' }}>Status</th>
@@ -1407,8 +1441,11 @@ export const ReturnsRefundsPage = () => {
                                                 <td style={{ padding: '9px 14px', color: '#4b5563' }}>
                                                     {row.customer_name || (row.customer_id ? `Customer #${row.customer_id}` : 'Walk-in Customer')}
                                                 </td>
-                                                <td style={{ padding: '9px 14px', fontWeight: 700, color: '#111827' }}>
-                                                    ₹{Number(row.refund_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                <td
+                                                    title={formatExactCurrency(row.refund_amount || 0)}
+                                                    style={{ padding: '9px 14px', fontWeight: 700, color: '#111827', width: 115, minWidth: 115, maxWidth: 115, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                                >
+                                                    {formatCompactCurrency(row.refund_amount || 0)}
                                                 </td>
                                                 <td style={{ padding: '9px 14px' }}>
                                                     <span style={{
@@ -1668,8 +1705,11 @@ export const ReturnsRefundsPage = () => {
                                         <div style={{ fontSize: 13, color: '#374151', marginBottom: 4 }}>
                                             <strong>Customer:</strong> {item.customer_name || 'Walk-in Customer'}
                                         </div>
-                                        <div style={{ fontSize: 16, fontWeight: 700, color: '#111827', margin: '8px 0' }}>
-                                            ₹{Number(item.refund_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                        <div
+                                            title={formatExactCurrency(item.refund_amount || 0)}
+                                            style={{ fontSize: 16, fontWeight: 700, color: '#111827', margin: '8px 0', whiteSpace: 'nowrap' }}
+                                        >
+                                            {formatCompactCurrency(item.refund_amount || 0)}
                                         </div>
                                         <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 12 }}>
                                             {item.reason || 'No remarks provided'}

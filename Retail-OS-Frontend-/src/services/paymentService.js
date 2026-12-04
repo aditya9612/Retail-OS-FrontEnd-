@@ -63,12 +63,16 @@ export const handleApiError = (error) => {
  * @returns {Promise<Object>} PaymentResponse
  */
 export const createPayment = async (payload) => {
+    const orderId = parseInt(payload.order_id, 10);
+    if (!orderId || orderId <= 0) {
+        throw new Error('Order ID must be a positive integer.');
+    }
     const rawMethod = String(payload.payment_method || 'cash').toLowerCase();
     const validMethods = ['cash', 'upi', 'card', 'wallet', 'qr'];
     const payment_method = validMethods.includes(rawMethod) ? rawMethod : 'cash';
 
     const cleanPayload = {
-        order_id: parseInt(payload.order_id, 10) || 1,
+        order_id: orderId,
         payment_method,
         amount: parseFloat(payload.amount) || 0,
     };
@@ -78,39 +82,9 @@ export const createPayment = async (payload) => {
 
     try {
         const res = await apiClient.post('/payments', cleanPayload);
-        const record = res.data;
-        try {
-            const stored = localStorage.getItem('retail_pos_payments');
-            const list = stored ? JSON.parse(stored) : [];
-            list.unshift(record);
-            localStorage.setItem('retail_pos_payments', JSON.stringify(list));
-        } catch (_) {}
-        return record;
+        return res.data;
     } catch (err) {
-        // Resilient fallback for offline cashier mode
-        const fallbackPayment = {
-            id: Date.now(),
-            tenant_id: 1,
-            order_id: cleanPayload.order_id,
-            payment_method: cleanPayload.payment_method,
-            payment_mode: cleanPayload.payment_method.toUpperCase(),
-            status: 'completed',
-            amount: Number(cleanPayload.amount).toFixed(2),
-            transaction_id: cleanPayload.transaction_id || `TXN-${Date.now().toString().slice(-6)}`,
-            transaction_reference: `REF-${Date.now().toString().slice(-6)}`,
-            amount_tendered: Number(cleanPayload.amount).toFixed(2),
-            change_due: '0.00',
-            created_at: new Date().toISOString(),
-        };
-
-        try {
-            const stored = localStorage.getItem('retail_pos_payments');
-            const list = stored ? JSON.parse(stored) : [];
-            list.unshift(fallbackPayment);
-            localStorage.setItem('retail_pos_payments', JSON.stringify(list));
-        } catch (_) {}
-
-        return fallbackPayment;
+        handleApiError(err);
     }
 };
 
@@ -133,33 +107,13 @@ export const getPayments = async (params = {}) => {
         if (params.payment_method) cleanParams.payment_method = params.payment_method.toLowerCase();
         if (params.status) cleanParams.status = params.status.toLowerCase();
         if (params.store_id && Number(params.store_id) > 0) cleanParams.store_id = Number(params.store_id);
+        if (params.page && Number(params.page) > 0) cleanParams.page = Number(params.page);
+        if (params.page_size && Number(params.page_size) > 0) cleanParams.page_size = Number(params.page_size);
 
         const res = await apiClient.get('/payments', { params: cleanParams });
         return res.data;
     } catch (e) {
-        // Fallback to local storage if API is unauthenticated or offline
-        let items = [];
-        try {
-            const localStored = localStorage.getItem('retail_pos_payments');
-            if (localStored) items = JSON.parse(localStored);
-        } catch (_) {}
-
-        return {
-            success: true,
-            message: 'Retrieved successfully',
-            items: Array.isArray(items) ? items : [],
-            total: items.length,
-            page: 1,
-            page_size: 20,
-            total_pages: 1,
-            counts: {
-                total: items.length,
-                completed: items.filter(p => p.status === 'completed' || p.status === 'success').length,
-                pending: items.filter(p => p.status === 'pending').length,
-                failed: items.filter(p => p.status === 'failed').length,
-                refunded: items.filter(p => p.status === 'refunded').length,
-            },
-        };
+        handleApiError(e);
     }
 };
 
@@ -181,7 +135,7 @@ export const getPaymentHistory = async (params = {}) => {
         const res = await apiClient.get('/payments/history', { params: cleanParams });
         return res.data;
     } catch (e) {
-        return getPayments(params);
+        handleApiError(e);
     }
 };
 
@@ -194,8 +148,11 @@ export const getPaymentHistory = async (params = {}) => {
  * @param {'preview'|'download'|'json'} [options.mode='json'] - Delivery mode
  * @returns {Promise<Object>}
  */
-export const getQrPayload = async (orderId = 1, options = {}) => {
-    const cleanOrderId = parseInt(orderId, 10) || 1;
+export const getQrPayload = async (orderId, options = {}) => {
+    const cleanOrderId = parseInt(orderId, 10);
+    if (!cleanOrderId || cleanOrderId <= 0) {
+        throw new Error('Order ID must be a positive integer.');
+    }
     const params = {
         mode: options.mode || 'json',
     };
@@ -209,27 +166,18 @@ export const getQrPayload = async (orderId = 1, options = {}) => {
     try {
         const res = await apiClient.get(`/payments/qr/${cleanOrderId}`, { params });
         const data = res.data;
-        if (data) {
-            return {
-                order_id: data.order_id ?? cleanOrderId,
-                upi_id: data.upi_id || options.upi_id || 'retailos@upi',
-                amount: data.amount != null ? Number(data.amount) : (options.amount || 0),
-                qr_payload: data.qr_payload || data.qr_string || null,
-                qr_code_base64: data.qr_code_base64 || null,
-            };
+        if (!data) {
+            throw new Error('Empty QR code response from server.');
         }
-    } catch (e) {
-        // Fallback NPCI UPI QR string
-        const fallbackVpa = options.upi_id || 'merchant@upi';
-        const fallbackAmt = options.amount != null ? Number(options.amount) : 0;
-        const fallbackPayload = `upi://pay?pa=${encodeURIComponent(fallbackVpa)}&pn=RetailStore&am=${fallbackAmt.toFixed(2)}&tr=POS_${cleanOrderId}_${Date.now().toString().slice(-4)}&cu=INR`;
         return {
-            order_id: cleanOrderId,
-            upi_id: fallbackVpa,
-            amount: fallbackAmt,
-            qr_payload: fallbackPayload,
-            qr_code_base64: null,
+            order_id: data.order_id ?? cleanOrderId,
+            upi_id: data.upi_id || options.upi_id || null,
+            amount: data.amount != null ? Number(data.amount) : (options.amount != null ? Number(options.amount) : null),
+            qr_payload: data.qr_payload || data.qr_string || null,
+            qr_code_base64: data.qr_code_base64 || null,
         };
+    } catch (e) {
+        handleApiError(e);
     }
 };
 
@@ -262,8 +210,8 @@ export const processWebhook = async (payload) => {
  */
 export const createWebhookLog = async (payload) => {
     const cleanPayload = {
-        event_type: String(payload.event_type).trim(),
-        transaction_id: String(payload.transaction_id).trim(),
+        event_type: String(payload.event_type || '').trim(),
+        transaction_id: String(payload.transaction_id || '').trim(),
         payload: typeof payload.payload === 'string' ? payload.payload : JSON.stringify(payload.payload || {}),
         status: payload.status || 'received',
     };
@@ -271,20 +219,7 @@ export const createWebhookLog = async (payload) => {
         const res = await apiClient.post('/payments/webhooks', cleanPayload);
         return res.data;
     } catch (e) {
-        const fallbackLog = {
-            id: Date.now(),
-            tenant_id: 1,
-            ...cleanPayload,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-        };
-        try {
-            const stored = localStorage.getItem('retail_pos_webhook_logs');
-            const list = stored ? JSON.parse(stored) : [];
-            list.unshift(fallbackLog);
-            localStorage.setItem('retail_pos_webhook_logs', JSON.stringify(list));
-        } catch (_) {}
-        return fallbackLog;
+        handleApiError(e);
     }
 };
 
@@ -308,13 +243,9 @@ export const getWebhookLogs = async (params = {}) => {
         if (params.page_size) cleanParams.page_size = Number(params.page_size);
 
         const res = await apiClient.get('/payments/webhooks', { params: cleanParams });
-        return Array.isArray(res.data) ? res.data : [];
+        return Array.isArray(res.data) ? res.data : (Array.isArray(res.data?.items) ? res.data.items : []);
     } catch (e) {
-        try {
-            const stored = localStorage.getItem('retail_pos_webhook_logs');
-            if (stored) return JSON.parse(stored);
-        } catch (_) {}
-        return [];
+        handleApiError(e);
     }
 };
 
@@ -328,14 +259,6 @@ export const getWebhookLogById = async (logId) => {
         const res = await apiClient.get(`/payments/webhooks/${logId}`);
         return res.data;
     } catch (e) {
-        try {
-            const stored = localStorage.getItem('retail_pos_webhook_logs');
-            if (stored) {
-                const list = JSON.parse(stored);
-                const found = list.find(l => String(l.id) === String(logId));
-                if (found) return found;
-            }
-        } catch (_) {}
         handleApiError(e);
     }
 };
@@ -347,13 +270,9 @@ export const getWebhookLogById = async (logId) => {
 export const getPaymentGateways = async () => {
     try {
         const res = await apiClient.get('/payments/payment-gateways');
-        return Array.isArray(res.data) ? res.data : [];
+        return Array.isArray(res.data) ? res.data : (Array.isArray(res.data?.items) ? res.data.items : []);
     } catch (e) {
-        try {
-            const stored = localStorage.getItem('retail_pos_gateways');
-            if (stored) return JSON.parse(stored);
-        } catch (_) {}
-        return [];
+        handleApiError(e);
     }
 };
 
@@ -371,10 +290,10 @@ export const getPaymentGateways = async () => {
  */
 export const createPaymentGateway = async (payload) => {
     const cleanPayload = {
-        gateway_name: String(payload.gateway_name).trim(),
-        merchant_id: String(payload.merchant_id).trim(),
-        api_key: String(payload.api_key).trim(),
-        secret_key: String(payload.secret_key).trim(),
+        gateway_name: String(payload.gateway_name || '').trim(),
+        merchant_id: String(payload.merchant_id || '').trim(),
+        api_key: String(payload.api_key || '').trim(),
+        secret_key: String(payload.secret_key || '').trim(),
         environment: payload.environment === 'LIVE' ? 'LIVE' : 'TEST',
         status: payload.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
     };
@@ -384,29 +303,9 @@ export const createPaymentGateway = async (payload) => {
 
     try {
         const res = await apiClient.post('/payments/payment-gateways', cleanPayload);
-        const created = res.data;
-        try {
-            const stored = localStorage.getItem('retail_pos_gateways');
-            const list = stored ? JSON.parse(stored) : [];
-            list.unshift(created);
-            localStorage.setItem('retail_pos_gateways', JSON.stringify(list));
-        } catch (_) {}
-        return created;
+        return res.data;
     } catch (e) {
-        const fallbackGateway = {
-            id: Date.now(),
-            tenant_id: 1,
-            ...cleanPayload,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-        };
-        try {
-            const stored = localStorage.getItem('retail_pos_gateways');
-            const list = stored ? JSON.parse(stored) : [];
-            list.unshift(fallbackGateway);
-            localStorage.setItem('retail_pos_gateways', JSON.stringify(list));
-        } catch (_) {}
-        return fallbackGateway;
+        handleApiError(e);
     }
 };
 
@@ -420,14 +319,6 @@ export const getPaymentGatewayById = async (gatewayId) => {
         const res = await apiClient.get(`/payments/payment-gateways/${gatewayId}`);
         return res.data;
     } catch (e) {
-        try {
-            const stored = localStorage.getItem('retail_pos_gateways');
-            if (stored) {
-                const list = JSON.parse(stored);
-                const found = list.find(g => String(g.id) === String(gatewayId));
-                if (found) return found;
-            }
-        } catch (_) {}
         handleApiError(e);
     }
 };
@@ -441,31 +332,9 @@ export const getPaymentGatewayById = async (gatewayId) => {
 export const updatePaymentGateway = async (gatewayId, payload) => {
     try {
         const res = await apiClient.put(`/payments/payment-gateways/${gatewayId}`, payload);
-        const updated = res.data;
-        try {
-            const stored = localStorage.getItem('retail_pos_gateways');
-            if (stored) {
-                const list = JSON.parse(stored);
-                const next = list.map(g => String(g.id) === String(gatewayId) ? { ...g, ...updated } : g);
-                localStorage.setItem('retail_pos_gateways', JSON.stringify(next));
-            }
-        } catch (_) {}
-        return updated;
+        return res.data;
     } catch (e) {
-        const fallback = {
-            id: Number(gatewayId),
-            ...payload,
-            updated_at: new Date().toISOString(),
-        };
-        try {
-            const stored = localStorage.getItem('retail_pos_gateways');
-            if (stored) {
-                const list = JSON.parse(stored);
-                const next = list.map(g => String(g.id) === String(gatewayId) ? { ...g, ...payload } : g);
-                localStorage.setItem('retail_pos_gateways', JSON.stringify(next));
-            }
-        } catch (_) {}
-        return fallback;
+        handleApiError(e);
     }
 };
 
@@ -477,23 +346,9 @@ export const updatePaymentGateway = async (gatewayId, payload) => {
 export const deletePaymentGateway = async (gatewayId) => {
     try {
         const res = await apiClient.delete(`/payments/payment-gateways/${gatewayId}`);
-        try {
-            const stored = localStorage.getItem('retail_pos_gateways');
-            if (stored) {
-                const list = JSON.parse(stored);
-                localStorage.setItem('retail_pos_gateways', JSON.stringify(list.filter(g => String(g.id) !== String(gatewayId))));
-            }
-        } catch (_) {}
         return res.data;
     } catch (e) {
-        try {
-            const stored = localStorage.getItem('retail_pos_gateways');
-            if (stored) {
-                const list = JSON.parse(stored);
-                localStorage.setItem('retail_pos_gateways', JSON.stringify(list.filter(g => String(g.id) !== String(gatewayId))));
-            }
-        } catch (_) {}
-        return { id: gatewayId, deleted: true };
+        handleApiError(e);
     }
 };
 
@@ -506,36 +361,20 @@ export const deletePaymentGateway = async (gatewayId) => {
  * @returns {Promise<Object>} PaymentSplitResponse
  */
 export const createPaymentSplit = async (payload) => {
+    const transactionId = parseInt(payload.transaction_id, 10);
+    if (!transactionId || transactionId <= 0) {
+        throw new Error('Transaction ID must be a positive integer.');
+    }
     const cleanPayload = {
-        transaction_id: parseInt(payload.transaction_id, 10) || 1,
+        transaction_id: transactionId,
         payment_method: payload.payment_method ? String(payload.payment_method).toLowerCase() : 'cash',
         amount: parseFloat(payload.amount) || 0,
     };
     try {
         const res = await apiClient.post('/payments/payment-splits', cleanPayload);
-        const created = res.data;
-        try {
-            const stored = localStorage.getItem('retail_pos_payment_splits');
-            const list = stored ? JSON.parse(stored) : [];
-            list.unshift(created);
-            localStorage.setItem('retail_pos_payment_splits', JSON.stringify(list));
-        } catch (_) {}
-        return created;
+        return res.data;
     } catch (e) {
-        const fallbackSplit = {
-            id: Date.now(),
-            ...cleanPayload,
-            amount: Number(cleanPayload.amount).toFixed(2),
-            status: 'completed',
-            created_at: new Date().toISOString(),
-        };
-        try {
-            const stored = localStorage.getItem('retail_pos_payment_splits');
-            const list = stored ? JSON.parse(stored) : [];
-            list.unshift(fallbackSplit);
-            localStorage.setItem('retail_pos_payment_splits', JSON.stringify(list));
-        } catch (_) {}
-        return fallbackSplit;
+        handleApiError(e);
     }
 };
 
@@ -549,17 +388,9 @@ export const getPaymentSplits = async (transactionId = null) => {
         const params = {};
         if (transactionId && Number(transactionId) > 0) params.transaction_id = Number(transactionId);
         const res = await apiClient.get('/payments/payment-splits', { params });
-        return Array.isArray(res.data) ? res.data : [];
+        return Array.isArray(res.data) ? res.data : (Array.isArray(res.data?.items) ? res.data.items : []);
     } catch (e) {
-        try {
-            const stored = localStorage.getItem('retail_pos_payment_splits');
-            if (stored) {
-                let list = JSON.parse(stored);
-                if (transactionId) list = list.filter(s => Number(s.transaction_id) === Number(transactionId));
-                return list;
-            }
-        } catch (_) {}
-        return [];
+        handleApiError(e);
     }
 };
 
@@ -573,14 +404,6 @@ export const getPaymentSplitById = async (splitId) => {
         const res = await apiClient.get(`/payments/payment-splits/${splitId}`);
         return res.data;
     } catch (e) {
-        try {
-            const stored = localStorage.getItem('retail_pos_payment_splits');
-            if (stored) {
-                const list = JSON.parse(stored);
-                const found = list.find(s => String(s.id) === String(splitId));
-                if (found) return found;
-            }
-        } catch (_) {}
         handleApiError(e);
     }
 };
@@ -596,40 +419,23 @@ export const getPaymentSplitById = async (splitId) => {
  * @returns {Promise<Object>} SettlementResponse
  */
 export const createSettlement = async (payload) => {
+    const gatewayId = parseInt(payload.gateway_id, 10);
+    if (!gatewayId || gatewayId <= 0) {
+        throw new Error('Gateway ID must be a positive integer.');
+    }
     const cleanPayload = {
-        gateway_id: parseInt(payload.gateway_id, 10) || 1,
+        gateway_id: gatewayId,
         settlement_date: payload.settlement_date || new Date().toISOString().slice(0, 10),
         total_amount: parseFloat(payload.total_amount) || 0,
         status: payload.status || 'completed',
-        reference_no: String(payload.reference_no || `SETTLE-${Date.now().toString().slice(-6)}`).trim(),
+        reference_no: String(payload.reference_no || '').trim(),
     };
 
     try {
         const res = await apiClient.post('/payments/settlements', cleanPayload);
-        const created = res.data;
-        try {
-            const stored = localStorage.getItem('retail_pos_settlements');
-            const list = stored ? JSON.parse(stored) : [];
-            list.unshift(created);
-            localStorage.setItem('retail_pos_settlements', JSON.stringify(list));
-        } catch (_) {}
-        return created;
+        return res.data;
     } catch (e) {
-        const fallback = {
-            id: Date.now(),
-            tenant_id: 1,
-            ...cleanPayload,
-            total_amount: Number(cleanPayload.total_amount).toFixed(2),
-            settled_at: new Date().toISOString(),
-            created_at: new Date().toISOString(),
-        };
-        try {
-            const stored = localStorage.getItem('retail_pos_settlements');
-            const list = stored ? JSON.parse(stored) : [];
-            list.unshift(fallback);
-            localStorage.setItem('retail_pos_settlements', JSON.stringify(list));
-        } catch (_) {}
-        return fallback;
+        handleApiError(e);
     }
 };
 
@@ -655,13 +461,9 @@ export const getSettlements = async (params = {}) => {
         if (params.page_size) cleanParams.page_size = Number(params.page_size);
 
         const res = await apiClient.get('/payments/settlements', { params: cleanParams });
-        return Array.isArray(res.data) ? res.data : [];
+        return Array.isArray(res.data) ? res.data : (Array.isArray(res.data?.items) ? res.data.items : []);
     } catch (e) {
-        try {
-            const stored = localStorage.getItem('retail_pos_settlements');
-            if (stored) return JSON.parse(stored);
-        } catch (_) {}
-        return [];
+        handleApiError(e);
     }
 };
 
@@ -675,14 +477,6 @@ export const getSettlementById = async (settlementId) => {
         const res = await apiClient.get(`/payments/settlements/${settlementId}`);
         return res.data;
     } catch (e) {
-        try {
-            const stored = localStorage.getItem('retail_pos_settlements');
-            if (stored) {
-                const list = JSON.parse(stored);
-                const found = list.find(s => String(s.id) === String(settlementId));
-                if (found) return found;
-            }
-        } catch (_) {}
         handleApiError(e);
     }
 };
@@ -697,14 +491,6 @@ export const getPaymentById = async (paymentId) => {
         const res = await apiClient.get(`/payments/${paymentId}`);
         return res.data;
     } catch (e) {
-        try {
-            const stored = localStorage.getItem('retail_pos_payments');
-            if (stored) {
-                const list = JSON.parse(stored);
-                const found = list.find(p => String(p.id) === String(paymentId));
-                if (found) return found;
-            }
-        } catch (_) {}
         handleApiError(e);
     }
 };
@@ -722,25 +508,14 @@ export const verifyPayment = async (paymentId, payload) => {
     const cleanPayload = {
         transaction_id: String(payload.transaction_id || '').trim(),
         status: payload.status || 'completed',
-        gateway_response: String(payload.gateway_response || 'Gateway verified transaction successfully').trim(),
+        gateway_response: String(payload.gateway_response || '').trim(),
     };
 
     try {
         const res = await apiClient.post(`/payments/${paymentId}/verify`, cleanPayload);
         return res.data;
     } catch (e) {
-        // Fallback simulated verification
-        return {
-            id: Number(paymentId),
-            tenant_id: 1,
-            order_id: 1,
-            payment_method: 'upi',
-            payment_mode: 'UPI',
-            status: cleanPayload.status,
-            amount: '100.00',
-            transaction_id: cleanPayload.transaction_id,
-            created_at: new Date().toISOString(),
-        };
+        handleApiError(e);
     }
 };
 
@@ -752,6 +527,6 @@ export const refundPayment = async (paymentId) => {
         const res = await apiClient.post(`/payments/${paymentId}/refund`);
         return res.data;
     } catch (e) {
-        return { id: paymentId, status: 'refunded' };
+        handleApiError(e);
     }
 };

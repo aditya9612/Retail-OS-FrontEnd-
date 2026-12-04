@@ -1820,62 +1820,6 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                     <label style={{ fontSize: 12, fontWeight: 600, color: '#01050c' }}>
                                         Barcode Number <span style={{ color: 'red' }}>*</span>
                                     </label>
-                                    <button
-                                        type="button"
-                                        disabled={generatingBarcode}
-                                        onClick={async () => {
-                                            if (generatingBarcode) return;
-                                            if (!isNew && effectiveProduct?.id) {
-                                                setGeneratingBarcode(true);
-                                                try {
-                                                    const res = await productService.generateBarcode(effectiveProduct.id, true);
-                                                    const candidateBarcode = (
-                                                        res?.data?.barcode ||
-                                                        res?.data?.data?.barcode ||
-                                                        res?.data?.product?.barcode ||
-                                                        res?.barcode ||
-                                                        (typeof res?.data === 'string' ? res.data : null)
-                                                    );
-                                                    if (candidateBarcode) {
-                                                        set('barcode', candidateBarcode);
-                                                        if (errors.barcode) setErrors(prev => ({ ...prev, barcode: null }));
-                                                    }
-                                                } catch (err) {
-                                                    console.error('Failed to generate barcode via API:', err);
-                                                    const msg = err?.response?.data?.message ||
-                                                        (typeof err?.response?.data?.detail === 'string' ? err?.response?.data?.detail : err?.response?.data?.detail?.message) ||
-                                                        err?.message || 'Failed to generate barcode';
-                                                    notificationService.error(`Failed to generate barcode: ${msg}`);
-                                                } finally {
-                                                    setGeneratingBarcode(false);
-                                                }
-                                            } else {
-                                                const existingBarcodes = new Set(
-                                                    (existingProducts || []).map(p => String(p?.barcode || '').trim()).filter(Boolean)
-                                                );
-                                                let nextBarcode = generateEAN13();
-                                                let attempts = 0;
-                                                while (existingBarcodes.has(nextBarcode) && attempts < 20) {
-                                                    nextBarcode = generateEAN13();
-                                                    attempts++;
-                                                }
-                                                set('barcode', nextBarcode);
-                                                if (errors.barcode) setErrors(prev => ({ ...prev, barcode: null }));
-                                            }
-                                        }}
-                                        style={{
-                                            background: 'none',
-                                            border: 'none',
-                                            color: '#6366f1',
-                                            fontSize: 11,
-                                            fontWeight: 600,
-                                            cursor: generatingBarcode ? 'wait' : 'pointer',
-                                            padding: 0,
-                                            opacity: generatingBarcode ? 0.7 : 1
-                                        }}
-                                    >
-                                        {generatingBarcode ? 'Generating...' : 'Auto-generate'}
-                                    </button>
                                 </div>
                                 <input
                                     className="adm-search"
@@ -1904,17 +1848,20 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
 
                             <div>
                                 <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                    Unit
+                                    Unit <span style={{ color: 'red' }}>*</span>
                                 </label>
                                 <select
                                     value={form.unit}
-                                    onChange={e => set('unit', e.target.value)}
+                                    onChange={e => {
+                                        set('unit', e.target.value);
+                                        if (errors.unit) setErrors(prev => ({ ...prev, unit: undefined }));
+                                    }}
                                     style={{
                                         width: '100%',
                                         marginTop: 4,
                                         padding: '8px 10px',
                                         borderRadius: 6,
-                                        border: '1px solid #e5e7eb',
+                                        border: errors.unit ? '1px solid #dc2626' : '1px solid #e5e7eb',
                                         boxSizing: 'border-box'
                                     }}
                                 >
@@ -1923,6 +1870,11 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                         <option key={u} value={u}>{u}</option>
                                     ))}
                                 </select>
+                                {errors.unit && (
+                                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
+                                        {errors.unit}
+                                    </div>
+                                )}
                                 {errors.unit && (
                                     <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
                                         {errors.unit}
@@ -1988,9 +1940,6 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                         boxSizing: 'border-box'
                                     }}
                                 />
-                                <span style={{ fontSize: 11, color: '#6b7280', marginTop: 3, display: 'block' }}>
-                                    Maximum Retail Price (inclusive of all taxes / GST)
-                                </span>
                                 {errors.mrp && (
                                     <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
                                         {errors.mrp}
@@ -2027,9 +1976,6 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                         boxSizing: 'border-box'
                                     }}
                                 />
-                                <span style={{ fontSize: 11, color: '#6b7280', marginTop: 3, display: 'block' }}>
-                                    Base selling price (exclusive of GST; tax is added at billing)
-                                </span>
                                 {errors.sellingPrice && (
                                     <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
                                         {errors.sellingPrice}
@@ -2384,14 +2330,20 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
 
                         {/* Description */}
                         <div>
-                            <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                Description
-                            </label>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
+                                    Description
+                                </label>
+                                <span style={{ fontSize: 11, fontWeight: 600, color: '#2563eb' }}>
+                                    {(form.description || '').length}/200
+                                </span>
+                            </div>
                             <textarea
                                 name="product_description"
                                 autoComplete="off"
+                                maxLength={200}
                                 value={form.description}
-                                onChange={e => set('description', e.target.value)}
+                                onChange={e => set('description', e.target.value.slice(0, 200))}
                                 rows={3}
                                 style={{
                                     width: '100%',
@@ -4031,7 +3983,7 @@ const Products = () => {
                         style={{
                             border: 'none',
                             outline: 'none',
-                            width: '100%',
+                            width: 'auto',
                             fontSize: 13,
                             color: '#111827',
                             background: 'transparent'
@@ -4064,14 +4016,14 @@ const Products = () => {
 
                 {/* Status Filter Dropdown (immediately to the RIGHT of Search Bar) */}
                 <div style={{
-                    flex: '1 1 160px',
-                    minWidth: 140,
+                    flex: '0 0 155px',
+                    width: 155,
                     display: 'flex',
                     alignItems: 'center',
                     background: '#ffffff',
                     border: '1px solid #e5e7eb',
                     borderRadius: 10,
-                    padding: '0 12px',
+                    padding: '0 10px',
                     height: 42,
                     boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
                     boxSizing: 'border-box'
@@ -4087,6 +4039,7 @@ const Products = () => {
                             outline: 'none',
                             width: '100%',
                             fontSize: 13,
+                            lineHeight: '20px',
                             color: statusFilter === 'all' ? '#4b5563' : '#111827',
                             background: 'transparent',
                             cursor: 'pointer',
@@ -4094,21 +4047,21 @@ const Products = () => {
                         }}
                     >
                         <option value="all">All Statuses</option>
-                        <option value="active">Active Only</option>
-                        <option value="inactive">Inactive Only</option>
+                        <option value="active">Active</option>
+                        <option value="inactive">Inactive</option>
                     </select>
                 </div>
 
                 {/* Category Filter Dropdown */}
                 <div style={{
-                    flex: '0 1 240px',
-                    minWidth: 180,
+                    flex: '0 0 155px',
+                    width: 155,
                     display: 'flex',
                     alignItems: 'center',
                     background: '#ffffff',
                     border: '1px solid #e5e7eb',
                     borderRadius: 10,
-                    padding: '0 14px',
+                    padding: '0 10px',
                     height: 42,
                     boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
                     boxSizing: 'border-box'
@@ -4124,6 +4077,7 @@ const Products = () => {
                             outline: 'none',
                             width: '100%',
                             fontSize: 13,
+                            lineHeight: '20px',
                             color: selectedCategory === 'All' ? '#6b7280' : '#111827',
                             background: 'transparent',
                             cursor: 'pointer',

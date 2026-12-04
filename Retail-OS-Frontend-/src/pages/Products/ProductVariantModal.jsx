@@ -14,7 +14,8 @@ import {
     BsLayers,
     BsCheck2,
     BsToggleOn,
-    BsToggleOff
+    BsToggleOff,
+    BsEye
 } from 'react-icons/bs';
 import productService from '../../services/product';
 import categoryService from '../../services/categoryService';
@@ -142,6 +143,12 @@ export const ProductVariantModal = ({
     products = [],
     onRefresh
 }) => {
+    const [showColumnMenu, setShowColumnMenu] = useState(false);
+    const [visibleColumns, setVisibleColumns] = useState({
+        sku: false,
+        sizeColor: false,
+        attributes: false,
+    });
     const responsiveFilterStyles = `
         @media (max-width: 992px) {
             .variant-horizontal-filter-bar {
@@ -1270,22 +1277,6 @@ export const ProductVariantModal = ({
                                 >
                                     {autoAssigningBarcodes ? 'Assigning...' : 'Auto-assign Missing Barcodes'}
                                 </button>
-                                <button
-                                    type="button"
-                                    onClick={() => fetchVariantsList(page)}
-                                    className="adm-btn-secondary"
-                                    title="Refresh Variants"
-                                    style={{
-                                        padding: '6px 10px',
-                                        fontSize: 12,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 4
-                                    }}
-                                >
-                                    <BsArrowClockwise size={12} className={listLoading ? 'spin' : ''} />
-                                    Refresh
-                                </button>
                             </>
                         )}
                     </div>
@@ -1417,65 +1408,6 @@ export const ProductVariantModal = ({
                                         </button>
                                     </form>
                                 </div>
-
-                                {/* 3. Size */}
-                                <div style={{ flex: '0.9 1 110px', minWidth: 100 }}>
-                                    <label style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', display: 'block', marginBottom: 4 }}>
-                                        Size
-                                    </label>
-                                    <select
-                                        value={filterSize}
-                                        onChange={e => {
-                                            setFilterSize(e.target.value);
-                                            setPage(1);
-                                        }}
-                                        style={{
-                                            width: '100%',
-                                            height: 38,
-                                            padding: '0 10px',
-                                            borderRadius: 6,
-                                            border: '1px solid #d1d5db',
-                                            fontSize: 12,
-                                            background: '#ffffff',
-                                            boxSizing: 'border-box'
-                                        }}
-                                    >
-                                        <option value="">All Sizes</option>
-                                        {availableSizesList.map(sz => (
-                                            <option key={sz} value={sz}>{sz}</option>
-                                        ))}
-                                    </select>
-                                </div>
-
-                                {/* 4. Color */}
-                                <div style={{ flex: '0.9 1 110px', minWidth: 100 }}>
-                                    <label style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', display: 'block', marginBottom: 4 }}>
-                                        Color
-                                    </label>
-                                    <select
-                                        value={filterColor}
-                                        onChange={e => {
-                                            setFilterColor(e.target.value);
-                                            setPage(1);
-                                        }}
-                                        style={{
-                                            width: '100%',
-                                            height: 38,
-                                            padding: '0 10px',
-                                            borderRadius: 6,
-                                            border: '1px solid #d1d5db',
-                                            fontSize: 12,
-                                            background: '#ffffff',
-                                            boxSizing: 'border-box'
-                                        }}
-                                    >
-                                        <option value="">All Colors</option>
-                                        {availableColorsList.map(col => (
-                                            <option key={col} value={col}>{col}</option>
-                                        ))}
-                                    </select>
-                                </div>
-
                                 {/* 5. Status */}
                                 <div style={{ flex: '1 1 120px', minWidth: 110 }}>
                                     <label style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', display: 'block', marginBottom: 4 }}>
@@ -1513,6 +1445,74 @@ export const ProductVariantModal = ({
                                         <span> for <em>{productMap.get(Number(filterProduct)).name}</em></span>
                                     )}
                                 </div>
+                                <div style={{ position: 'relative' }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowColumnMenu(prev => !prev)}
+                                        title="Column Visibility"
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 6,
+                                            padding: '6px 10px',
+                                            borderRadius: 6,
+                                            border: '1px solid #d1d5db',
+                                            background: '#ffffff',
+                                            color: '#374151',
+                                            fontSize: 12,
+                                            fontWeight: 600,
+                                            cursor: 'pointer'
+                                        }}
+                                    >
+                                        <BsEye size={14} />
+                                        <span>Columns</span>
+                                    </button>
+                                    {showColumnMenu && (
+                                        <div
+                                            style={{
+                                                position: 'absolute',
+                                                right: 0,
+                                                top: '100%',
+                                                marginTop: 4,
+                                                background: '#ffffff',
+                                                border: '1px solid #e5e7eb',
+                                                borderRadius: 8,
+                                                boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)',
+                                                padding: '8px 12px',
+                                                zIndex: 50,
+                                                minWidth: 160,
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: 6
+                                            }}
+                                        >
+                                            {[
+                                                { key: 'sku', label: 'SKU' },
+                                                { key: 'sizeColor', label: 'Size & Color' },
+                                                { key: 'attributes', label: 'Attributes' },
+                                            ].map(col => (
+                                                <label
+                                                    key={col.key}
+                                                    style={{
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        gap: 8,
+                                                        fontSize: 12,
+                                                        color: '#374151',
+                                                        cursor: 'pointer'
+                                                    }}
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={visibleColumns[col.key]}
+                                                        onChange={() => setVisibleColumns(prev => ({ ...prev, [col.key]: !prev[col.key] }))}
+                                                    />
+                                                    {col.label}
+                                                </label>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
 
                             {/* Variants Table */}
@@ -1520,15 +1520,15 @@ export const ProductVariantModal = ({
                                 <table style={{ width: '100%', minWidth: 980, borderCollapse: 'collapse', textAlign: 'left', fontSize: 12 }}>
                                     <thead>
                                         <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontWeight: 600 }}>
-                                            <th style={{ padding: '10px 14px' }}>Variant Name</th>
-                                            <th style={{ padding: '10px 14px' }}>Parent Product</th>
-                                            <th style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>SKU</th>
-                                            <th style={{ padding: '10px 14px' }}>Barcode</th>
-                                            <th style={{ padding: '10px 14px' }}>Size & Color</th>
-                                            <th style={{ padding: '10px 14px' }}>Attributes</th>
-                                            <th style={{ padding: '10px 14px' }}>Price (Sell / Cost)</th>
-                                            <th style={{ padding: '10px 14px' }}>Status</th>
-                                            <th style={{ padding: '10px 14px', textAlign: 'right' }}>Actions</th>
+                                            <th style={{ padding: '10px 12px', minWidth: 160 }}>Variant Name</th>
+                                            <th style={{ padding: '10px 12px', minWidth: 140 }}>Parent Product</th>
+                                            {visibleColumns.sku && <th style={{ padding: '10px 12px', whiteSpace: 'nowrap', minWidth: 120 }}>SKU</th>}
+                                            <th style={{ padding: '10px 12px', minWidth: 130 }}>Barcode</th>
+                                            {visibleColumns.sizeColor && <th style={{ padding: '10px 12px', minWidth: 110 }}>Size & Color</th>}
+                                            {visibleColumns.attributes && <th style={{ padding: '10px 12px', minWidth: 130 }}>Attributes</th>}
+                                            <th style={{ padding: '10px 12px', textAlign: 'right', whiteSpace: 'nowrap', width: 110 }}>Selling Price</th>
+                                            <th style={{ padding: '10px 12px', textAlign: 'right', whiteSpace: 'nowrap', width: 110 }}>Cost Price</th>
+                                            <th style={{ padding: '10px 12px', textAlign: 'right', whiteSpace: 'nowrap', width: 130 }}>Actions</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -1597,7 +1597,8 @@ export const ProductVariantModal = ({
                                                                 <span style={{ fontSize: 10, color: '#9ca3af' }}>{parent.category_name}</span>
                                                             )}
                                                         </td>
-                                                        <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>
+                                                        {visibleColumns.sku && (
+                                                        <td style={{ padding: '10px 12px', whiteSpace: 'nowrap', verticalAlign: 'middle' }}>
                                                             <span style={{
                                                                 background: '#f3f4f6',
                                                                 padding: '2px 6px',
@@ -1611,6 +1612,7 @@ export const ProductVariantModal = ({
                                                                 {v.sku}
                                                             </span>
                                                         </td>
+                                                        )}
                                                         <td style={{ padding: '10px 14px' }}>
                                                             {v.barcode ? (
                                                                 <span style={{ fontFamily: 'monospace', fontSize: 11, color: '#059669', fontWeight: 600 }}>
@@ -1653,7 +1655,8 @@ export const ProductVariantModal = ({
                                                                 </button>
                                                             )}
                                                         </td>
-                                                        <td style={{ padding: '10px 14px' }}>
+                                                        {visibleColumns.sizeColor && (
+                                                        <td style={{ padding: '10px 12px', verticalAlign: 'middle' }}>
                                                             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                                                                 {v.size && (
                                                                     <span style={{
@@ -1682,7 +1685,9 @@ export const ProductVariantModal = ({
                                                                 {!v.size && !v.color && <span style={{ color: '#d1d5db' }}>—</span>}
                                                             </div>
                                                         </td>
-                                                        <td style={{ padding: '10px 14px' }}>
+                                                        )}
+                                                        {visibleColumns.attributes && (
+                                                        <td style={{ padding: '10px 12px', verticalAlign: 'middle' }}>
                                                             {attrEntries.length > 0 ? (
                                                                 <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', maxWidth: 160 }}>
                                                                     {attrEntries.slice(0, 2).map(([k, val]) => (
@@ -1704,65 +1709,63 @@ export const ProductVariantModal = ({
                                                                 <span style={{ color: '#d1d5db' }}>—</span>
                                                             )}
                                                         </td>
-                                                        <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>
-                                                            {(() => {
-                                                                const rawSellingPrice = (v.effective_selling_price !== null && v.effective_selling_price !== undefined && Number(v.effective_selling_price) > 0)
-                                                                    ? v.effective_selling_price
-                                                                    : (v.selling_price !== null && v.selling_price !== undefined && Number(v.selling_price) > 0)
-                                                                        ? v.selling_price
-                                                                        : (v.price !== null && v.price !== undefined && Number(v.price) > 0)
-                                                                            ? v.price
-                                                                            : (parent?.selling_price ?? parent?.price ?? parent?.mrp ?? null);
+                                                        )}
+                                                        {(() => {
+                                                            const rawSellingPrice = (v.effective_selling_price !== null && v.effective_selling_price !== undefined && Number(v.effective_selling_price) > 0)
+                                                                ? v.effective_selling_price
+                                                                : (v.selling_price !== null && v.selling_price !== undefined && Number(v.selling_price) > 0)
+                                                                    ? v.selling_price
+                                                                    : (v.price !== null && v.price !== undefined && Number(v.price) > 0)
+                                                                        ? v.price
+                                                                        : (parent?.selling_price ?? parent?.price ?? parent?.mrp ?? null);
 
-                                                                const rawCostPrice = (v.effective_cost_price !== null && v.effective_cost_price !== undefined && Number(v.effective_cost_price) > 0)
-                                                                    ? v.effective_cost_price
-                                                                    : (v.cost_price !== null && v.cost_price !== undefined && Number(v.cost_price) > 0)
-                                                                        ? v.cost_price
-                                                                        : (v.cost !== null && v.cost !== undefined && Number(v.cost) > 0)
-                                                                            ? v.cost
-                                                                            : (parent?.cost_price ?? parent?.cost ?? null);
+                                                            const rawCostPrice = (v.effective_cost_price !== null && v.effective_cost_price !== undefined && Number(v.effective_cost_price) > 0)
+                                                                ? v.effective_cost_price
+                                                                : (v.cost_price !== null && v.cost_price !== undefined && Number(v.cost_price) > 0)
+                                                                    ? v.cost_price
+                                                                    : (v.cost !== null && v.cost !== undefined && Number(v.cost) > 0)
+                                                                        ? v.cost
+                                                                        : (parent?.cost_price ?? parent?.cost ?? null);
 
-                                                                return (
-                                                                    <>
-                                                                        <div style={{ fontWeight: 600, color: '#111827' }}>
-                                                                            {fmt(rawSellingPrice)}
-                                                                        </div>
-                                                                        <div style={{ fontSize: 10, color: '#6b7280' }}>
-                                                                            Cost: {rawCostPrice !== null && rawCostPrice !== undefined && Number(rawCostPrice) > 0 ? fmt(rawCostPrice) : '—'}
-                                                                        </div>
-                                                                    </>
-                                                                );
-                                                            })()}
-                                                        </td>
-                                                        <td style={{ padding: '10px 14px' }}>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleToggleVariantStatus(v)}
-                                                                disabled={isTogglingThis}
-                                                                title={v.is_active ? "Active (Click to deactivate)" : "Inactive (Click to activate)"}
-                                                                style={{
-                                                                    display: 'inline-flex',
-                                                                    alignItems: 'center',
-                                                                    justifyContent: 'center',
-                                                                    width: 32,
-                                                                    height: 28,
-                                                                    borderRadius: 6,
-                                                                    border: '1px solid #e5e7eb',
-                                                                    background: '#fff',
-                                                                    cursor: isTogglingThis ? 'wait' : 'pointer'
-                                                                }}
-                                                            >
-                                                                {isTogglingThis ? (
-                                                                    <BsArrowClockwise size={12} className="spin" color="#6366f1" />
-                                                                ) : v.is_active ? (
-                                                                    <BsToggleOn size={18} color="#10b981" />
-                                                                ) : (
-                                                                    <BsToggleOff size={18} color="#9ca3af" />
-                                                                )}
-                                                            </button>
-                                                        </td>
-                                                        <td style={{ padding: '10px 14px', textAlign: 'right' }}>
+                                                            return (
+                                                                <>
+                                                                    <td style={{ padding: '10px 12px', whiteSpace: 'nowrap', textAlign: 'right', verticalAlign: 'middle', fontWeight: 600, color: '#111827' }}>
+                                                                        {fmt(rawSellingPrice)}
+                                                                    </td>
+                                                                    <td style={{ padding: '10px 12px', whiteSpace: 'nowrap', textAlign: 'right', verticalAlign: 'middle', color: '#4b5563' }}>
+                                                                        {rawCostPrice !== null && rawCostPrice !== undefined && Number(rawCostPrice) > 0 ? fmt(rawCostPrice) : '—'}
+                                                                    </td>
+                                                                </>
+                                                            );
+                                                        })()}
+                                                        <td style={{ padding: '10px 12px', textAlign: 'right', verticalAlign: 'middle' }}>
                                                             <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                                                                {/* Status Toggle */}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleToggleVariantStatus(v)}
+                                                                    disabled={isTogglingThis}
+                                                                    title={v.is_active ? "Active (Click to deactivate)" : "Inactive (Click to activate)"}
+                                                                    style={{
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        justifyContent: 'center',
+                                                                        width: 32,
+                                                                        height: 28,
+                                                                        borderRadius: 6,
+                                                                        border: '1px solid #e5e7eb',
+                                                                        background: '#fff',
+                                                                        cursor: isTogglingThis ? 'wait' : 'pointer'
+                                                                    }}
+                                                                >
+                                                                    {isTogglingThis ? (
+                                                                        <BsArrowClockwise size={12} className="spin" color="#6366f1" />
+                                                                    ) : v.is_active ? (
+                                                                        <BsToggleOn size={18} color="#10b981" />
+                                                                    ) : (
+                                                                        <BsToggleOff size={18} color="#9ca3af" />
+                                                                    )}
+                                                                </button>
                                                                 {/* Edit Variant */}
                                                                 <button
                                                                     type="button"

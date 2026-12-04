@@ -31,6 +31,8 @@ import { EditCustomerModal } from '../Customers';
 import { BillingKpiGrid, BillingKpiCard } from '../../components/BillingGst/BillingGstCommon';
 import {
     fmt,
+    fmtExact,
+    COMPACT_AMOUNT_CELL_STYLE,
     normalizeApiList,
     formatCustomerRecord,
     getApiErrorMessage,
@@ -449,7 +451,7 @@ export const CustomerLoyaltyPage = () => {
                 });
                 setNotification({
                     type: 'success',
-                    message: `Successfully redeemed ${pts} points for ${modalTargetCustomer.name} (Value: ${fmt(pts * POINTS_TO_INR_RATE)})!`
+                    message: `Successfully redeemed ${pts} points for ${modalTargetCustomer.name} (Value: ${fmtExact(pts * POINTS_TO_INR_RATE)})!`
                 });
             } else if (modalMode === 'adjust') {
                 await addLoyalty(targetBackendId, pts);
@@ -465,7 +467,7 @@ export const CustomerLoyaltyPage = () => {
                     const actionTxt = modalMode === 'earn'
                         ? `credited with ${pts} bonus loyalty points`
                         : modalMode === 'redeem'
-                            ? `redeemed ${pts} loyalty points (-${fmt(pts * POINTS_TO_INR_RATE)})`
+                            ? `redeemed ${pts} loyalty points (-${fmtExact(pts * POINTS_TO_INR_RATE)})`
                             : `adjusted by ${pts} points`;
 
                     const oldBal = Number(modalTargetCustomer.loyaltyPoints) || 0;
@@ -479,7 +481,7 @@ export const CustomerLoyaltyPage = () => {
                         customer_id: targetBackendId,
                         channel: 'whatsapp',
                         communication_type: 'WHATSAPP',
-                        message: `Hello ${modalTargetCustomer.name}, your loyalty account at Shekru Retail was just ${actionTxt}. Your new balance is ${newBal} pts (Worth ${fmt(newBal * POINTS_TO_INR_RATE)} store credit). Thank you! 🙏`
+                        message: `Hello ${modalTargetCustomer.name}, your loyalty account at Shekru Retail was just ${actionTxt}. Your new balance is ${newBal} pts (Worth ${fmtExact(newBal * POINTS_TO_INR_RATE)} store credit). Thank you! 🙏`
                     });
                 } catch (waErr) {
                     console.warn('WhatsApp alert dispatch failed:', waErr);
@@ -1223,7 +1225,7 @@ export const CustomerLoyaltyPage = () => {
                                                         {c.name || c.customer_name || 'Customer'}
                                                     </span>
                                                 </div>
-                                                <span style={{ fontWeight: 700, color: '#8b5cf6' }}>
+                                                <span title={fmtExact(c.ltv || c.lifetime_value || c.total_spend || c.totalSpent || 0)} style={{ fontWeight: 700, color: '#8b5cf6', whiteSpace: 'nowrap' }}>
                                                     {fmt(c.ltv || c.lifetime_value || c.total_spend || c.totalSpent || 0)}
                                                 </span>
                                             </div>
@@ -1259,7 +1261,7 @@ export const CustomerLoyaltyPage = () => {
                             </div>
                             <div style={{ fontSize: 11, color: '#6b7280', marginTop: 6, display: 'flex', justifyContent: 'space-between' }}>
                                 <span>Store Value Liability</span>
-                                <span style={{ fontWeight: 700, color: '#111827' }}>
+                                <span title={fmtExact(totalPointsPool * POINTS_TO_INR_RATE)} style={{ fontWeight: 700, color: '#111827', whiteSpace: 'nowrap' }}>
                                     {fmt(totalPointsPool * POINTS_TO_INR_RATE)}
                                 </span>
                             </div>
@@ -1492,9 +1494,9 @@ export const CustomerLoyaltyPage = () => {
                                 <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 14px', minWidth: 135, whiteSpace: 'nowrap' }}>Phone</th>
                                 <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 14px', minWidth: 170, width: 180 }}>Address</th>
                                 <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 12px', width: 80, minWidth: 80, textAlign: 'center', whiteSpace: 'nowrap' }}>Orders</th>
-                                <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 14px', minWidth: 125, textAlign: 'right', whiteSpace: 'nowrap' }}>Total Spent</th>
-                                <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 14px', minWidth: 165, textAlign: 'left', whiteSpace: 'nowrap' }}>Loyalty Balance</th>
-                                <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 14px', minWidth: 140, textAlign: 'left', whiteSpace: 'nowrap' }}>Wallet Balance</th>
+                                <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 14px', width: 120, minWidth: 120, maxWidth: 120, textAlign: 'right', whiteSpace: 'nowrap' }}>Total Spent</th>
+                                <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 14px', width: 165, minWidth: 165, maxWidth: 165, textAlign: 'left', whiteSpace: 'nowrap' }}>Loyalty Balance</th>
+                                <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 14px', width: 130, minWidth: 130, maxWidth: 130, textAlign: 'right', whiteSpace: 'nowrap' }}>Wallet Balance</th>
                                 <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 14px', width: 110, minWidth: 110, textAlign: 'center', whiteSpace: 'nowrap' }}>Status</th>
                                 <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 14px', width: 220, minWidth: 220, textAlign: 'center', whiteSpace: 'nowrap' }}>Actions</th>
                             </tr>
@@ -1613,12 +1615,15 @@ export const CustomerLoyaltyPage = () => {
                                                 {cust.orders ?? 0}
                                             </td>
 
-                                            <td style={{ padding: '9px 14px', fontWeight: 800, color: '#10b981', fontSize: 13, textAlign: 'right', whiteSpace: 'nowrap', borderBottom: '1px solid #f3f4f6' }}>
+                                            <td
+                                                title={fmtExact(cust.totalSpent)}
+                                                style={{ padding: '9px 14px', fontWeight: 800, color: '#10b981', fontSize: 13, width: 120, minWidth: 120, maxWidth: 120, borderBottom: '1px solid #f3f4f6', ...COMPACT_AMOUNT_CELL_STYLE }}
+                                            >
                                                 {fmt(cust.totalSpent)}
                                             </td>
 
                                             {/* Loyalty Points Balance */}
-                                            <td style={{ padding: '9px 14px', borderBottom: '1px solid #f3f4f6', whiteSpace: 'nowrap' }}>
+                                            <td style={{ padding: '9px 14px', width: 165, minWidth: 165, maxWidth: 165, borderBottom: '1px solid #f3f4f6', whiteSpace: 'nowrap' }}>
                                                 <div style={{ fontSize: 12.5 }}>
                                                     {points === 0 ? (
                                                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 7px', borderRadius: 6, background: '#f3f4f6', color: '#9ca3af', fontWeight: 600, fontSize: 11.5 }}>
@@ -1636,16 +1641,22 @@ export const CustomerLoyaltyPage = () => {
                                                             <span>{points.toLocaleString('en-IN')} pts</span>
                                                         </div>
                                                     )}
-                                                    <div style={{ fontSize: 11, color: points > 0 ? '#059669' : '#9ca3af', fontWeight: 600, marginTop: 2 }}>
+                                                    <div
+                                                        title={points > 0 ? fmtExact(rupeeVal) : undefined}
+                                                        style={{ fontSize: 11, color: points > 0 ? '#059669' : '#9ca3af', fontWeight: 600, marginTop: 2, whiteSpace: 'nowrap' }}
+                                                    >
                                                         {points > 0 ? `Worth ${fmt(rupeeVal)}` : 'No points yet'}
                                                     </div>
                                                 </div>
                                             </td>
 
                                             {/* Wallet Balance Column */}
-                                            <td style={{ padding: '9px 14px', borderBottom: '1px solid #f3f4f6', whiteSpace: 'nowrap' }}>
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                                    <BsWallet2 size={13} style={{ color: '#6366f1' }} />
+                                            <td
+                                                title={fmtExact(cust.credit || cust.wallet_balance || 0)}
+                                                style={{ padding: '9px 14px', width: 130, minWidth: 130, maxWidth: 130, borderBottom: '1px solid #f3f4f6', ...COMPACT_AMOUNT_CELL_STYLE }}
+                                            >
+                                                <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
+                                                    <BsWallet2 size={13} style={{ color: '#6366f1', flexShrink: 0 }} />
                                                     <span style={{ fontWeight: 700, color: '#111827', fontSize: 13 }}>
                                                         {fmt(cust.credit || cust.wallet_balance || 0)}
                                                     </span>
@@ -1983,8 +1994,8 @@ export const CustomerLoyaltyPage = () => {
                                         </div>
                                         <div style={{ textAlign: 'right' }}>
                                             <span style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>Rupee Value:</span>
-                                            <div style={{ fontSize: 15, fontWeight: 800, color: '#10b981' }}>
-                                                {fmt((modalTargetCustomer.loyaltyPoints || 0) * POINTS_TO_INR_RATE)}
+                                            <div title={fmtExact((modalTargetCustomer.loyaltyPoints || 0) * POINTS_TO_INR_RATE)} style={{ fontSize: 15, fontWeight: 800, color: '#10b981', whiteSpace: 'nowrap' }}>
+                                                {fmtExact((modalTargetCustomer.loyaltyPoints || 0) * POINTS_TO_INR_RATE)}
                                             </div>
                                         </div>
                                     </div>
@@ -2009,8 +2020,8 @@ export const CustomerLoyaltyPage = () => {
                                 {formPoints && !isNaN(parseInt(formPoints, 10)) && (
                                     <p style={{ fontSize: 11, color: modalMode === 'redeem' ? '#10b981' : '#6366f1', fontWeight: 600, marginTop: 4 }}>
                                         {modalMode === 'redeem'
-                                            ? `Redeeming ${formPoints} pts will apply a ${fmt(parseInt(formPoints, 10) * POINTS_TO_INR_RATE)} bill discount.`
-                                            : `Worth ${fmt(parseInt(formPoints, 10) * POINTS_TO_INR_RATE)} in customer rewards value.`}
+                                            ? `Redeeming ${formPoints} pts will apply a ${fmtExact(parseInt(formPoints, 10) * POINTS_TO_INR_RATE)} bill discount.`
+                                            : `Worth ${fmtExact(parseInt(formPoints, 10) * POINTS_TO_INR_RATE)} in customer rewards value.`}
                                     </p>
                                 )}
                             </div>

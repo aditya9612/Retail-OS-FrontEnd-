@@ -44,6 +44,7 @@ import {
     BillingSearchBar,
     BillingPagination,
 } from '../../components/BillingGst/BillingGstCommon';
+import { useStore } from '../../context/StoreContext';
 
 /* ── Standard Indian Statutory Retail GST Slabs (OpenAPI Schema Valid Slabs) ── */
 const STATUTORY_GST_SLABS = [
@@ -58,6 +59,10 @@ const STATUTORY_GST_SLABS = [
 ];
 
 const GSTManagement = () => {
+    // GST rates are organization/tenant-wide in the backend (no store_id on gst-rates APIs).
+    // Store context is used only so store switches remount/refresh consistently with Billing & GST.
+    const { selectedStoreId: globalStoreId } = useStore();
+
     // ── Data States ──
     const [rates, setRates] = useState([]);
     const [totalCount, setTotalCount] = useState(0);
@@ -154,6 +159,14 @@ const GSTManagement = () => {
     useEffect(() => {
         fetchRates();
     }, [fetchRates]);
+
+    // Remount/store switch: refresh tenant GST rates (still org-wide, not store-specific)
+    useEffect(() => {
+        if (globalStoreId) {
+            fetchRates();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [globalStoreId]);
 
     // Auto-dismiss alert banners
     useEffect(() => {
@@ -596,9 +609,9 @@ const GSTManagement = () => {
                 {/* Search & Filters Toolbar */}
                 <div style={{ padding: '10px 16px', borderBottom: '1px solid #f3f4f6' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                        <div className="bgst-toolbar-row">
                             {/* Search bar taking flexible remaining space */}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 320 }}>
+                            <div className="bgst-search-box">
                                 <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
                                     <BsSearch size={14} style={{ position: 'absolute', left: 14, color: '#94a3b8', pointerEvents: 'none' }} />
                                     <input
@@ -658,7 +671,7 @@ const GSTManagement = () => {
                             </div>
 
                             {/* Dropdown Filters & Clear Filters Button (No cluttering labels) */}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                            <div className="bgst-filter-group">
                                 <select
                                     value={codeTypeFilter}
                                     onChange={(e) => {
@@ -1102,7 +1115,7 @@ const GSTManagement = () => {
                                 </div>
                             )}
                             {/* Code Type & HSN Code Row */}
-                            <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: 12, marginBottom: 16 }}>
+                            <div className="bgst-grid-code" style={{ marginBottom: 16 }}>
                                 <div>
                                     <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
                                         Type
@@ -1192,7 +1205,7 @@ const GSTManagement = () => {
                                 <div style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', marginBottom: 8 }}>
                                     Statutory Tax Breakdown Preview:
                                 </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, textAlign: 'center' }}>
+                                <div className="bgst-grid-3" style={{ gap: 8, textAlign: 'center' }}>
                                     <div style={{ background: '#ffffff', padding: '6px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
                                         <div style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>CGST (Intra)</div>
                                         <div style={{ fontSize: 13, fontWeight: 800, color: '#0f172a' }}>{calculatedModalTax.cgst}%</div>
@@ -1553,7 +1566,7 @@ const GSTManagement = () => {
                                     <span>{errorMsg}</span>
                                 </div>
                             )}
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 150px', gap: 10, marginBottom: 14 }}>
+                            <div className="bgst-grid-lookup" style={{ marginBottom: 14 }}>
                                 <div>
                                     <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
                                         HSN/SAC Code
@@ -1623,7 +1636,7 @@ const GSTManagement = () => {
                                         {lookupResult.description || 'No description provided'}
                                     </div>
 
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, textAlign: 'center' }}>
+                                    <div className="bgst-grid-3" style={{ gap: 8, textAlign: 'center' }}>
                                         <div style={{ background: '#ffffff', padding: '6px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
                                             <div style={{ fontSize: 10, color: '#64748b' }}>CGST</div>
                                             <div style={{ fontSize: 13, fontWeight: 700 }}>{parseFloat(lookupResult.cgst || 0).toFixed(2)}%</div>
@@ -1691,9 +1704,9 @@ const GSTManagement = () => {
                         </div>
 
                         {/* Content */}
-                        <div style={{ padding: '20px 24px' }}>
+                        <div style={{ padding: '20px 24px', maxHeight: '72dvh', overflowY: 'auto' }}>
                             {/* Supply Type Query Parameter Selector */}
-                            <div style={{ marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <div style={{ marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                                 <span style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>
                                     Supply Type Mode:
                                 </span>
@@ -1709,7 +1722,7 @@ const GSTManagement = () => {
                             </div>
 
                             {/* Key Fields Grid */}
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12, marginBottom: 16 }}>
+                            <div className="bgst-grid-2" style={{ marginBottom: 16 }}>
                                 <div style={{ background: '#f8fafc', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                                     <div style={{ fontSize: 10.5, color: '#64748b', fontWeight: 600 }}>HSN/SAC CODE</div>
                                     <div style={{ fontSize: 15, fontWeight: 800, color: '#0f172a', marginTop: 2 }}>
@@ -1748,7 +1761,7 @@ const GSTManagement = () => {
                             </div>
 
                             {/* System Metadata */}
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, fontSize: 11, color: '#64748b' }}>
+                            <div className="bgst-grid-2" style={{ gap: 10, fontSize: 11, color: '#64748b' }}>
                                 <div>Rate ID: <strong>{detailRate.id}</strong></div>
                                 <div>Tenant ID: <strong>{detailRate.tenant_id ?? '1'}</strong></div>
                                 <div>Created: <strong>{detailRate.created_at ? new Date(detailRate.created_at).toLocaleDateString() : '—'}</strong></div>

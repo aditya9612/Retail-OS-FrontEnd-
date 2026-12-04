@@ -1,4 +1,12 @@
-export const fmt = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');
+import {
+    formatCompactCurrency,
+    formatExactCurrency,
+    COMPACT_AMOUNT_CELL_STYLE,
+} from '../../utils/currencyFormat';
+
+export const fmt = (n) => formatCompactCurrency(n);
+export const fmtExact = (n) => formatExactCurrency(n);
+export { COMPACT_AMOUNT_CELL_STYLE };
 
 export const normalizeApiList = (data) => {
     if (Array.isArray(data)) return data;
