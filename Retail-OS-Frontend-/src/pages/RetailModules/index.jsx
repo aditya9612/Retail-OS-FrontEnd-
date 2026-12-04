@@ -17,6 +17,7 @@ import './Warehouse.css';
 import './StoreTransfers.css';
 import { getStoreTransfers, getStoreTransfersSummary, getStoreTransferById, approveStoreTransfer, rejectStoreTransfer, dispatchStoreTransfer, receiveStoreTransfer, receiveStoreTransferWithDiscrepancy, checkStoreActiveStatus } from '../../services/storeTransferService';
 import notificationService from '../../utils/notificationService';
+import { getSelectedStoreId } from '../../context/StoreContext';
 import '../../components/Common/PageComponents.css';
 import '../../components/Categories/CategoryCards.css';
 import {
@@ -1903,7 +1904,14 @@ export const WarehousesPage = () => {
         // Load available stores on mount for store filter dropdown
         listStores()
             .then((res) => {
-                const list = res?.data?.data || res?.data || (Array.isArray(res) ? res : []);
+                const list =
+                    (Array.isArray(res?.data?.data) && res.data.data) ||
+                    (Array.isArray(res?.data?.items) && res.data.items) ||
+                    (Array.isArray(res?.data?.stores) && res.data.stores) ||
+                    (Array.isArray(res?.data) && res.data) ||
+                    (Array.isArray(res?.items) && res.items) ||
+                    (Array.isArray(res?.stores) && res.stores) ||
+                    (Array.isArray(res) ? res : []);
                 setAvailableStores(list);
             })
             .catch((err) => {
@@ -3110,11 +3118,8 @@ export const WarehousesPage = () => {
                                 </div>
                                 <div>
                                     <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
-                                        Warehouse Details #{selectedWarehouseId}
+                                        Warehouse Details
                                     </h3>
-                                    <span style={{ fontSize: 12, color: '#6b7280' }}>
-                                        GET /api/v1/warehouses/{selectedWarehouseId}
-                                    </span>
                                 </div>
                             </div>
                             <button
@@ -3129,7 +3134,7 @@ export const WarehousesPage = () => {
                                     padding: '4px 8px'
                                 }}
                             >
-                                Ã¢Å“â€¢
+                                <BsX size={20} />
                             </button>
                         </div>
 
@@ -3234,10 +3239,6 @@ export const WarehousesPage = () => {
                                             </strong>
                                         </div>
                                         <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 14px' }}>
-                                            <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Warehouse ID</span>
-                                            <strong style={{ fontSize: 14, color: '#0f172a' }}>#{selectedWarehouse.id}</strong>
-                                        </div>
-                                        <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 14px' }}>
                                             <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Tenant ID</span>
                                             <strong style={{ fontSize: 14, color: '#10b981' }}>#{selectedWarehouse.tenant_id}</strong>
                                         </div>
@@ -3274,30 +3275,7 @@ export const WarehousesPage = () => {
                                                 <h5 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#111827', display: 'flex', alignItems: 'center', gap: 6 }}>
                                                     <BsBoxSeam size={15} color="#0284c7" /> Warehouse Stock
                                                 </h5>
-                                                <span style={{ fontSize: 11.5, color: '#6b7280' }}>
-                                                    GET /api/v1/warehouses/{selectedWarehouseId}/stock?page=1&amp;page_size=50
-                                                </span>
                                             </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => fetchStockForWarehouse(selectedWarehouseId, 1)}
-                                                disabled={warehouseStockLoading}
-                                                style={{
-                                                    background: '#f8fafc',
-                                                    color: '#334155',
-                                                    border: '1px solid #cbd5e1',
-                                                    padding: '5px 10px',
-                                                    borderRadius: 6,
-                                                    fontSize: 12,
-                                                    fontWeight: 600,
-                                                    cursor: warehouseStockLoading ? 'not-allowed' : 'pointer',
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    gap: 5
-                                                }}
-                                            >
-                                                <BsArrowRepeat size={13} /> Refresh Stock
-                                            </button>
                                         </div>
 
                                         {warehouseStockLoading ? (
@@ -3406,10 +3384,11 @@ export const WarehousesPage = () => {
                                                 <h5 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#111827', display: 'flex', alignItems: 'center', gap: 6 }}>
                                                     <BsArrowLeftRight size={15} color="#6366f1" /> Warehouse Transfers
                                                 </h5>
-                                                <span style={{ fontSize: 11.5, color: '#6b7280' }}>
-                                                    GET /api/v1/warehouses/{selectedWarehouseId}/transfers?limit=50
-                                                    {warehouseTransfersMeta ? ` • ${warehouseTransfersMeta.warehouse_name || selectedWarehouse.warehouse_name || selectedWarehouse.name || ''} (Total: ${warehouseTransfersMeta.total_transfers ?? warehouseTransfers.length})` : ''}
-                                                </span>
+                                                {warehouseTransfersMeta && (
+                                                    <span style={{ fontSize: 11.5, color: '#6b7280' }}>
+                                                        {warehouseTransfersMeta.warehouse_name || selectedWarehouse.warehouse_name || selectedWarehouse.name || ''} (Total: {warehouseTransfersMeta.total_transfers ?? warehouseTransfers.length})
+                                                    </span>
+                                                )}
                                             </div>
                                             <button
                                                 type="button"
@@ -3691,9 +3670,6 @@ export const WarehousesPage = () => {
                                     <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#991b1b' }}>
                                         Confirm Warehouse Deletion
                                     </h3>
-                                    <span style={{ fontSize: 11.5, color: '#b91c1c' }}>
-                                        DELETE /api/v1/warehouses/{warehouseToDelete.id}
-                                    </span>
                                 </div>
                             </div>
                             <button
@@ -3863,13 +3839,28 @@ export const WarehousesPage = () => {
                                                 style={{ flex: 1, minWidth: 220, height: 36, padding: '0 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
                                             >
                                                 <option value="">-- Select Destination Store --</option>
-                                                {(availableStores || [])
-                                                    .filter((st) => Number(st?.id) !== Number(warehouseToDelete?.store_id ?? warehouseToDelete?.storeId))
-                                                    .map((st) => (
-                                                        <option key={st.id} value={String(st.id)}>
-                                                            {st.name || st.store_name || `Store #${st.id}`} (ID: {st.id})
-                                                        </option>
-                                                    ))}
+                                                {(() => {
+                                                    const sourceStoreId = Number(warehouseToDelete?.store_id ?? warehouseToDelete?.storeId);
+                                                    const storeList = (availableStores && availableStores.length > 0)
+                                                        ? availableStores
+                                                        : Array.from(
+                                                            new Map(
+                                                                (rawWarehouses || [])
+                                                                    .map((w) => {
+                                                                        const sid = Number(w?.store_id ?? w?.storeId);
+                                                                        return sid > 0 ? [sid, { id: sid, name: w?.store_name || w?.storeName || `Store #${sid}` }] : null;
+                                                                    })
+                                                                    .filter(Boolean)
+                                                            ).values()
+                                                        );
+                                                    return storeList
+                                                        .filter((st) => Number(st?.id) !== sourceStoreId)
+                                                        .map((st) => (
+                                                            <option key={st.id} value={String(st.id)}>
+                                                                {st.name || st.store_name || `Store #${st.id}`} (ID: {st.id})
+                                                            </option>
+                                                        ));
+                                                })()}
                                             </select>
                                             <button
                                                 type="button"
@@ -4384,30 +4375,10 @@ export const WarehousesPage = () => {
                                 </div>
                                 <div>
                                     <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
-                                        Edit Warehouse #{editingWarehouse.id}
+                                        Edit Warehouse
                                     </h3>
-                                    <span style={{ fontSize: 12, color: '#6b7280' }}>
-                                        PATCH /api/v1/warehouses/{editingWarehouse.id}
-                                    </span>
                                 </div>
                             </div>
-                            <button
-                                type="button"
-                                onClick={handleCloseEditModal}
-                                disabled={isSubmittingEdit}
-                                style={{
-                                    background: 'transparent',
-                                    border: 'none',
-                                    fontSize: 20,
-                                    lineHeight: 1,
-                                    cursor: isSubmittingEdit ? 'not-allowed' : 'pointer',
-                                    color: '#9ca3af',
-                                    padding: '4px 8px'
-                                }}
-                                title="Close"
-                            >
-                                Ã¢Å“â€¢
-                            </button>
                         </div>
 
                         {/* Modal Body / Form */}
@@ -9231,7 +9202,7 @@ export const GRNPage = () => {
                                 <div>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                         <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#1e293b' }}>
-                                            Goods Received Note: {selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : 'Ã¢â‚¬â€')}
+                                            Goods Received Note
                                         </h3>
                                         {detailLoading && (
                                             <span style={{ fontSize: 11, background: '#eff6ff', color: '#2563eb', padding: '2px 8px', borderRadius: 10, display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 600 }}>
@@ -11059,8 +11030,10 @@ export const StoreTransfersPage = () => {
     // Inactive store IDs tracked to disable invalid transfer approvals
     const [inactiveStoreIds, setInactiveStoreIds] = useState(new Set());
 
-    // Determine initial store ID dynamically from authorized user context (no hardcoded store_id=1)
+    // Determine initial store ID dynamically from StoreContext or authorized user context
     const [selectedStoreId, setSelectedStoreId] = useState(() => {
+        const ctxStoreId = getSelectedStoreId();
+        if (ctxStoreId && Number(ctxStoreId) > 0) return String(ctxStoreId);
         try {
             const user = JSON.parse(localStorage.getItem("user") || "{}");
             const id = user.store_id || user.storeId || user.store?.id;
@@ -11117,12 +11090,25 @@ export const StoreTransfersPage = () => {
             }
         } catch (err) {
             console.error(`Failed to fetch store transfer #${transferId} details:`, err);
-            const msg =
+            const status = err?.response?.status;
+            const rawDetail = err?.response?.data?.detail;
+            const arrayDetail = Array.isArray(rawDetail)
+                ? rawDetail.map((d) => d?.msg || (typeof d === "string" ? d : JSON.stringify(d))).filter(Boolean).join("; ")
+                : null;
+            let msg =
                 err?.response?.data?.message ||
                 err?.response?.data?.detail?.message ||
-                (typeof err?.response?.data?.detail === "string" ? err.response.data.detail : null) ||
+                (typeof rawDetail === "string" ? rawDetail : null) ||
+                arrayDetail ||
                 err?.message ||
                 "Failed to load store transfer details";
+            if (!err?.response) {
+                msg = "Network error: Unable to load transfer details. Please check your connection.";
+            } else if (status === 401) {
+                msg = "Unauthorized (401): Invalid or expired token. Please log in again.";
+            } else if (status === 422) {
+                msg = `Validation error (422): ${msg}`;
+            }
             setDetailsError(msg);
         } finally {
             setDetailsLoading(false);
@@ -11238,8 +11224,24 @@ export const StoreTransfersPage = () => {
         try {
             const result = await approveStoreTransfer(trId);
             console.log("APPROVE RESULT =>", result);
+            const updatedStatus = result?.status || result?.data?.status || "Approved";
+            setTransfers((prev) =>
+                Array.isArray(prev)
+                    ? prev.map((t) =>
+                          t.id === trId
+                              ? {
+                                    ...t,
+                                    ...(result && typeof result === "object" ? result : {}),
+                                    status: updatedStatus,
+                                }
+                              : t
+                      )
+                    : prev
+            );
             setConfirmApproveTransfer(null);
-            setApproveSuccessMsg(`Store Transfer ${trNum} approved successfully!`);
+            const successText = `Store Transfer ${trNum} approved successfully!`;
+            setApproveSuccessMsg(successText);
+            notificationService.success(successText);
 
             // Refresh list and summary after successful approval
             fetchTransfers();
@@ -11298,6 +11300,7 @@ export const StoreTransfersPage = () => {
                 backendDetail: rawMsg,
                 status: status || 400
             });
+            notificationService.error(userFriendlyMsg);
             setConfirmApproveTransfer(null);
         } finally {
             setApprovingTransferId(null);
@@ -11316,6 +11319,31 @@ export const StoreTransfersPage = () => {
 
     const handleRequestReject = (transfer) => {
         if (!transfer || rejectingTransferId || approvingTransferId) return;
+        const trId = Number(transfer.id);
+        if (!Number.isSafeInteger(trId) || trId <= 0) {
+            const msg = "Invalid transfer ID. Store transfer ID must be a positive integer.";
+            setRejectError({
+                transferId: transfer.id,
+                transferNumber: transfer.transfer_number || "",
+                message: msg,
+                status: 400,
+            });
+            notificationService.error(msg);
+            return;
+        }
+        const normalized = normalizeStatus(transfer.status);
+        if (normalized !== "pending") {
+            const trNum = transfer.transfer_number || `#${trId}`;
+            const msg = `Cannot reject transfer ${trNum}: Only pending transfers can be rejected (current status is "${transfer.status || "Unknown"}").`;
+            setRejectError({
+                transferId: trId,
+                transferNumber: trNum,
+                message: msg,
+                status: 400,
+            });
+            notificationService.error(msg);
+            return;
+        }
         setRejectError(null);
         setRejectReasonError("");
         setRejectionReason("");
@@ -11330,7 +11358,11 @@ export const StoreTransfersPage = () => {
         }
 
         const transfer = confirmRejectTransfer;
-        const trId = transfer.id;
+        const trId = Number(transfer.id);
+        if (!Number.isSafeInteger(trId) || trId <= 0) {
+            setRejectReasonError("Invalid transfer ID.");
+            return;
+        }
         const trNum = transfer.transfer_number || `#${trId}`;
 
         isRejectingRef.current = true;
@@ -11341,9 +11373,25 @@ export const StoreTransfersPage = () => {
         try {
             const result = await rejectStoreTransfer(trId, rejectionReason);
             console.log("REJECT RESULT =>", result);
+            const updatedStatus = result?.status || result?.data?.status || "Rejected";
+            setTransfers((prev) =>
+                Array.isArray(prev)
+                    ? prev.map((t) =>
+                          t.id === trId
+                              ? {
+                                    ...t,
+                                    ...(result && typeof result === "object" ? result : {}),
+                                    status: updatedStatus,
+                                }
+                              : t
+                      )
+                    : prev
+            );
             setConfirmRejectTransfer(null);
             setRejectionReason("");
-            setRejectSuccessMsg(`Store Transfer ${trNum} rejected successfully!`);
+            const successText = `Store Transfer ${trNum} rejected successfully!`;
+            setRejectSuccessMsg(successText);
+            notificationService.success(successText);
 
             // Refresh list and summary after successful rejection
             fetchTransfers();
@@ -11357,28 +11405,36 @@ export const StoreTransfersPage = () => {
             console.error(`Rejection failed for transfer #${trId}:`, err);
             const status = err?.response?.status;
             const data = err?.response?.data;
+            const arrayDetail = Array.isArray(data?.detail)
+                ? data.detail.map((d) => d?.msg || (typeof d === "string" ? d : JSON.stringify(d))).filter(Boolean).join("; ")
+                : null;
             const rawMsg =
                 data?.message ||
                 data?.detail?.message ||
                 (typeof data?.detail === "string" ? data.detail : null) ||
+                arrayDetail ||
                 err?.message ||
                 "Failed to reject store transfer";
 
             let userFriendlyMsg = rawMsg;
             const lowerMsg = String(rawMsg || '').toLowerCase();
 
-            if (lowerMsg.includes("only pending transfers can be rejected") || (status === 400 && lowerMsg.includes("pending"))) {
-                userFriendlyMsg = "Cannot reject this transfer because it is no longer in Pending status. Please refresh the transfer details.";
+            if (!err?.response) {
+                userFriendlyMsg = "Network error: Unable to reject store transfer. Please check your connection.";
+            } else if (lowerMsg.includes("only pending transfers can be rejected") || (status === 400 && lowerMsg.includes("pending"))) {
+                userFriendlyMsg = "Only pending transfers can be rejected.";
             } else if (status === 400) {
                 userFriendlyMsg = `Rejection validation failed: ${rawMsg}`;
-            } else if (status === 401 || status === 403) {
-                userFriendlyMsg = "Authentication or permission error: You are not authorized to reject store transfers.";
+            } else if (status === 401) {
+                userFriendlyMsg = "Unauthorized (401): Invalid or expired token. Please log in again.";
+            } else if (status === 403) {
+                userFriendlyMsg = "Permission denied (403): You are not authorized to reject store transfers.";
             } else if (status === 404) {
                 userFriendlyMsg = `Store transfer #${trId} not found on the server.`;
             } else if (status === 409) {
                 userFriendlyMsg = `Conflict: ${rawMsg}`;
             } else if (status === 422) {
-                userFriendlyMsg = `Validation error: ${rawMsg}`;
+                userFriendlyMsg = `Validation error (422): ${rawMsg}`;
             }
 
             setRejectError({
@@ -11388,6 +11444,7 @@ export const StoreTransfersPage = () => {
                 backendDetail: rawMsg,
                 status: status || 400
             });
+            notificationService.error(userFriendlyMsg);
             setConfirmRejectTransfer(null);
             setRejectionReason("");
         } finally {
@@ -11928,14 +11985,21 @@ export const StoreTransfersPage = () => {
         } catch (err) {
             console.error("Failed to fetch store transfers:", err);
             const status = err?.response?.status;
+            const rawDetail = err?.response?.data?.detail;
+            const arrayDetail = Array.isArray(rawDetail)
+                ? rawDetail.map((d) => d?.msg || (typeof d === "string" ? d : JSON.stringify(d))).filter(Boolean).join("; ")
+                : null;
             let errorDetail =
                 err?.response?.data?.message ||
                 err?.response?.data?.detail?.message ||
-                (typeof err?.response?.data?.detail === "string" ? err.response.data.detail : null) ||
+                (typeof rawDetail === "string" ? rawDetail : null) ||
+                arrayDetail ||
                 err?.message ||
                 "Failed to load store transfers";
 
-            if (status === 401 || status === 403) {
+            if (!err?.response) {
+                errorDetail = "Network error: Unable to load store transfers. Please check your connection.";
+            } else if (status === 401 || status === 403) {
                 errorDetail = "Authentication error: Please log in to view store transfers.";
             } else if (status === 422) {
                 errorDetail = `Validation error: ${errorDetail}`;
@@ -13138,106 +13202,98 @@ export const StoreTransfersPage = () => {
                                                     </button>
 
                                                     {/* Subtle visual divider before status progression buttons */}
-                                                    {['pending', 'approved', 'dispatched'].includes(statusNorm) && (
-                                                        <span className="st-action-divider" />
-                                                    )}
+                                                    <span className="st-action-divider" />
 
-                                                    {/* 2. Status-based Workflow Progression Actions */}
-                                                    {/* Pending transfers: Approve */}
-                                                    {statusNorm === 'pending' && (
-                                                        <button
-                                                            type="button"
-                                                            className="store-transfer-action-btn store-transfer-btn-approve"
-                                                            onClick={() => handleRequestApprove(tr)}
-                                                            disabled={isSrcInactive || approvingTransferId === trId || rejectingTransferId === trId || dispatchingTransferId === trId || receivingTransferId === trId}
-                                                            data-tooltip={isSrcInactive ? "Cannot approve: Source store is inactive" : "Approve Transfer"}
-                                                            title={isSrcInactive ? "Cannot approve this transfer because its source store is inactive or has been deleted." : "Approve this stock transfer"}
-                                                            aria-label="Approve this stock transfer"
-                                                            style={isSrcInactive ? { background: '#f3f4f6', color: '#9ca3af', borderColor: '#e5e7eb', cursor: 'not-allowed' } : {}}
-                                                        >
-                                                            {approvingTransferId === trId ? (
-                                                                <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
-                                                            ) : (
-                                                                <BsCheckCircle size={14} />
-                                                            )}
-                                                        </button>
-                                                    )}
+                                                    {/* 2. Status-based Workflow Progression Actions (always visible, disabled when not applicable) */}
+                                                    {/* Approve (Pending transfers) */}
+                                                    <button
+                                                        type="button"
+                                                        className="store-transfer-action-btn store-transfer-btn-approve"
+                                                        onClick={() => handleRequestApprove(tr)}
+                                                        disabled={statusNorm !== 'pending' || isSrcInactive || approvingTransferId === trId || rejectingTransferId === trId || dispatchingTransferId === trId || receivingTransferId === trId}
+                                                        data-tooltip={isSrcInactive ? "Cannot approve: Source store is inactive" : statusNorm !== 'pending' ? `Approve (Only for Pending transfers)` : "Approve Transfer"}
+                                                        title={isSrcInactive ? "Cannot approve this transfer because its source store is inactive or has been deleted." : statusNorm !== 'pending' ? "Only pending transfers can be approved" : "Approve this stock transfer"}
+                                                        aria-label="Approve this stock transfer"
+                                                        style={(statusNorm !== 'pending' || isSrcInactive) ? { opacity: 0.45, cursor: 'not-allowed' } : {}}
+                                                    >
+                                                        {approvingTransferId === trId ? (
+                                                            <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+                                                        ) : (
+                                                            <BsCheckCircle size={14} />
+                                                        )}
+                                                    </button>
 
-                                                    {/* Pending transfers: Reject */}
-                                                    {statusNorm === 'pending' && (
-                                                        <button
-                                                            type="button"
-                                                            className="store-transfer-action-btn store-transfer-btn-reject"
-                                                            onClick={() => handleRequestReject(tr)}
-                                                            disabled={rejectingTransferId === trId || approvingTransferId === trId || dispatchingTransferId === trId || receivingTransferId === trId}
-                                                            data-tooltip="Reject Transfer"
-                                                            title="Reject this stock transfer"
-                                                            aria-label="Reject this stock transfer"
-                                                        >
-                                                            {rejectingTransferId === trId ? (
-                                                                <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
-                                                            ) : (
-                                                                <BsXCircle size={14} />
-                                                            )}
-                                                        </button>
-                                                    )}
+                                                    {/* Reject (Pending transfers) */}
+                                                    <button
+                                                        type="button"
+                                                        className="store-transfer-action-btn store-transfer-btn-reject"
+                                                        onClick={() => handleRequestReject(tr)}
+                                                        disabled={statusNorm !== 'pending' || rejectingTransferId === trId || approvingTransferId === trId || dispatchingTransferId === trId || receivingTransferId === trId}
+                                                        data-tooltip={statusNorm !== 'pending' ? "Reject (Only for Pending transfers)" : "Reject Transfer"}
+                                                        title={statusNorm !== 'pending' ? "Only pending transfers can be rejected" : "Reject this stock transfer"}
+                                                        aria-label="Reject this stock transfer"
+                                                        style={statusNorm !== 'pending' ? { opacity: 0.45, cursor: 'not-allowed' } : {}}
+                                                    >
+                                                        {rejectingTransferId === trId ? (
+                                                            <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+                                                        ) : (
+                                                            <BsXCircle size={14} />
+                                                        )}
+                                                    </button>
 
-                                                    {/* Approved transfers: Dispatch */}
-                                                    {statusNorm === 'approved' && (
-                                                        <button
-                                                            type="button"
-                                                            className="store-transfer-action-btn store-transfer-btn-dispatch"
-                                                            onClick={() => handleRequestDispatch(tr)}
-                                                            disabled={dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId || receivingTransferId === trId}
-                                                            data-tooltip="Dispatch Transfer"
-                                                            title="Dispatch this approved stock transfer"
-                                                            aria-label="Dispatch this approved stock transfer"
-                                                        >
-                                                            {dispatchingTransferId === trId ? (
-                                                                <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
-                                                            ) : (
-                                                                <BsTruck size={14} />
-                                                            )}
-                                                        </button>
-                                                    )}
+                                                    {/* Dispatch (Approved transfers) */}
+                                                    <button
+                                                        type="button"
+                                                        className="store-transfer-action-btn store-transfer-btn-dispatch"
+                                                        onClick={() => handleRequestDispatch(tr)}
+                                                        disabled={statusNorm !== 'approved' || dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId || receivingTransferId === trId}
+                                                        data-tooltip={statusNorm !== 'approved' ? "Dispatch (Only for Approved transfers)" : "Dispatch Transfer"}
+                                                        title={statusNorm !== 'approved' ? "Only approved transfers can be dispatched" : "Dispatch this approved stock transfer"}
+                                                        aria-label="Dispatch this approved stock transfer"
+                                                        style={statusNorm !== 'approved' ? { opacity: 0.45, cursor: 'not-allowed' } : {}}
+                                                    >
+                                                        {dispatchingTransferId === trId ? (
+                                                            <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+                                                        ) : (
+                                                            <BsTruck size={14} />
+                                                        )}
+                                                    </button>
 
-                                                    {/* Dispatched transfers: Receive */}
-                                                    {statusNorm === 'dispatched' && (
-                                                        <button
-                                                            type="button"
-                                                            className="store-transfer-action-btn store-transfer-btn-receive"
-                                                            onClick={() => handleRequestReceive(tr)}
-                                                            disabled={receivingTransferId === trId || dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId || receivingDiscrepancyTransferId === trId || verifyingDiscrepancyStatusId === trId}
-                                                            data-tooltip="Receive Transfer"
-                                                            title="Receive this dispatched stock transfer"
-                                                            aria-label="Receive this dispatched stock transfer"
-                                                        >
-                                                            {receivingTransferId === trId ? (
-                                                                <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
-                                                            ) : (
-                                                                <BsBoxSeam size={14} />
-                                                            )}
-                                                        </button>
-                                                    )}
+                                                    {/* Receive (Dispatched transfers) */}
+                                                    <button
+                                                        type="button"
+                                                        className="store-transfer-action-btn store-transfer-btn-receive"
+                                                        onClick={() => handleRequestReceive(tr)}
+                                                        disabled={statusNorm !== 'dispatched' || receivingTransferId === trId || dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId || receivingDiscrepancyTransferId === trId || verifyingDiscrepancyStatusId === trId}
+                                                        data-tooltip={statusNorm !== 'dispatched' ? "Receive (Only for Dispatched transfers)" : "Receive Transfer"}
+                                                        title={statusNorm !== 'dispatched' ? "Only dispatched transfers can be received" : "Receive this dispatched stock transfer"}
+                                                        aria-label="Receive this dispatched stock transfer"
+                                                        style={statusNorm !== 'dispatched' ? { opacity: 0.45, cursor: 'not-allowed' } : {}}
+                                                    >
+                                                        {receivingTransferId === trId ? (
+                                                            <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+                                                        ) : (
+                                                            <BsBoxSeam size={14} />
+                                                        )}
+                                                    </button>
 
-                                                    {/* Dispatched transfers: Receive With Discrepancy */}
-                                                    {statusNorm === 'dispatched' && (
-                                                        <button
-                                                            type="button"
-                                                            className="store-transfer-action-btn store-transfer-btn-discrepancy"
-                                                            onClick={() => handleRequestReceiveWithDiscrepancy(tr)}
-                                                            disabled={receivingDiscrepancyTransferId === trId || verifyingDiscrepancyStatusId === trId || receivingTransferId === trId || dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId}
-                                                            data-tooltip="Receive with Discrepancy"
-                                                            title="Receive this dispatched transfer with discrepancy breakdown (good, damaged, missing)"
-                                                            aria-label="Receive this dispatched transfer with discrepancy breakdown"
-                                                        >
-                                                            {verifyingDiscrepancyStatusId === trId || receivingDiscrepancyTransferId === trId ? (
-                                                                <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
-                                                            ) : (
-                                                                <BsExclamationTriangle size={14} />
-                                                            )}
-                                                        </button>
-                                                    )}
+                                                    {/* Receive With Discrepancy (Dispatched transfers) */}
+                                                    <button
+                                                        type="button"
+                                                        className="store-transfer-action-btn store-transfer-btn-discrepancy"
+                                                        onClick={() => handleRequestReceiveWithDiscrepancy(tr)}
+                                                        disabled={statusNorm !== 'dispatched' || receivingDiscrepancyTransferId === trId || verifyingDiscrepancyStatusId === trId || receivingTransferId === trId || dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId}
+                                                        data-tooltip={statusNorm !== 'dispatched' ? "Receive with Discrepancy (Only for Dispatched transfers)" : "Receive with Discrepancy"}
+                                                        title={statusNorm !== 'dispatched' ? "Only dispatched transfers can be received with discrepancy" : "Receive this dispatched transfer with discrepancy breakdown (good, damaged, missing)"}
+                                                        aria-label="Receive this dispatched transfer with discrepancy breakdown"
+                                                        style={statusNorm !== 'dispatched' ? { opacity: 0.45, cursor: 'not-allowed' } : {}}
+                                                    >
+                                                        {verifyingDiscrepancyStatusId === trId || receivingDiscrepancyTransferId === trId ? (
+                                                            <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+                                                        ) : (
+                                                            <BsExclamationTriangle size={14} />
+                                                        )}
+                                                    </button>
                                                 </div>
                                             </td>
                                         </tr>
@@ -13384,11 +13440,8 @@ export const StoreTransfersPage = () => {
                                 </div>
                                 <div>
                                     <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
-                                        Transfer Details {detailsData?.transfer_number ? `— ${detailsData.transfer_number}` : (selectedDetailsTransferId ? `— #${selectedDetailsTransferId}` : '')}
+                                        Transfer Details
                                     </h3>
-                                    <p style={{ margin: '2px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                        Complete transfer details and itemized product breakdown
-                                    </p>
                                 </div>
                             </div>
                             <button

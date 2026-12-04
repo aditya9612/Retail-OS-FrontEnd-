@@ -227,7 +227,7 @@ const InventoryTable = ({
             <th>SKU</th>
             <th>Category</th>
             <th>Supplier</th>
-            <th>Store ID</th>
+            <th style={{ textAlign: "center" }}>Store ID</th>
             <th>Available Qty</th>
             <th>Reorder Level</th>
             <th>Expiry Date</th>
@@ -611,7 +611,7 @@ const InventoryTable = ({
                    STORE ID
                 ================================================= */}
 
-                <td>{storeId}</td>
+                <td style={{ textAlign: "center" }}>{storeId}</td>
 
                 {/* =================================================
                    AVAILABLE STOCK

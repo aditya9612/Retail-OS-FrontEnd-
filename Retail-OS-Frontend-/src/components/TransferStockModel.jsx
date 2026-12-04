@@ -480,8 +480,10 @@ export const TransferStockModal = ({
         setError(`Invalid Request (400): ${backendMsg}`);
       } else if (status === 409) {
         setError(`Conflict (409): ${backendMsg}`);
-      } else if (status === 401 || status === 403) {
-        setError("Authentication or permission error. Please verify your login session.");
+      } else if (status === 401) {
+        setError(backendMsg || "Unauthorized (401): Invalid or expired token. Please log in again.");
+      } else if (status === 403) {
+        setError(backendMsg || "Forbidden (403): You do not have permission to create stock transfers.");
       } else {
         setError(backendMsg || "An unexpected error occurred while creating the stock transfer.");
       }

@@ -3343,14 +3343,6 @@ const Purchases = () => {
     (p) => p.status === "Approved"
   ).length;
 
-  const STATUS_TABS = [
-    { key: "All", label: "All Purchases", count: purchases.length, dotColor: "#6366f1" },
-    { key: "Pending", label: "Pending", count: pendingCount, dotColor: "#f59e0b" },
-    { key: "Approved", label: "Approved", count: approvedCount, dotColor: "#2563eb" },
-    { key: "Received", label: "Received", count: receivedCount, dotColor: "#10b981" },
-    { key: "Cancelled", label: "Cancelled", count: cancelledCount, dotColor: "#ef4444" },
-  ];
-
   const kpis = [
     {
       label: "Total Purchases",
@@ -3597,30 +3589,6 @@ const Purchases = () => {
         icon={<BsCart3 />}
         iconVariant="blue"
         className="purchase-table-container"
-        headerActions={
-          <div className="purchase-status-tabs" role="tablist" aria-label="Filter purchases by status">
-            {STATUS_TABS.map((tab) => {
-              const isActive = filterStatus === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  className={`purchase-status-tab ${isActive ? "active" : ""}`}
-                  onClick={() => {
-                    setFilterStatus(tab.key);
-                    setPage(1);
-                  }}
-                  title={`Filter by ${tab.label}`}
-                >
-                  <span>{tab.label}</span>
-                  <span className="purchase-status-tab-count">{tab.count}</span>
-                </button>
-              );
-            })}
-          </div>
-        }
       >
         <div className="dashboard-table-wrap purchase-table-wrap">
           <table
@@ -3819,12 +3787,8 @@ const Purchases = () => {
                         }}
                       >
                         {(() => {
-                          const pStatus = getPurchaseStatus(purchase);
-                          const isApproved = pStatus === "approved";
-
-                          // Keep all primary action buttons visible on every row
+                          // Keep primary action buttons visible on every row
                           // (click handlers enforce status validation and show clear feedback)
-                          const showView = true;
                           const showEdit = true;
                           const showApprove = true;
                           const showReceive = true;
@@ -3847,29 +3811,12 @@ const Purchases = () => {
                                 flexWrap: "nowrap",
                               }}
                             >
-                              {/* VIEW */}
-                              {showView && (
-                                <button
-                                  type="button"
-                                  className="adm-btn-action adm-btn-view"
-                                  data-tooltip="View Purchase Order"
-                                  title="View Purchase Order"
-                                  aria-label="View Purchase Order"
-                                  onClick={() =>
-                                    handleViewPurchase(purchase)
-                                  }
-                                >
-                                  <BsEye size={14} />
-                                </button>
-                              )}
-
                               {/* EDIT */}
                               {showEdit && (
                                 <button
                                   type="button"
                                   className="adm-btn-action adm-btn-edit"
                                   data-tooltip="Edit Purchase Order"
-                                  title="Edit Purchase Order"
                                   aria-label="Edit Purchase Order"
                                   onClick={() =>
                                     handleEditPurchase(purchase)
@@ -3885,7 +3832,6 @@ const Purchases = () => {
                                   type="button"
                                   className="adm-btn-action adm-btn-approve"
                                   data-tooltip="Approve Purchase Order"
-                                  title="Approve Purchase Order"
                                   aria-label="Approve Purchase Order"
                                   disabled={approvingId === pKey}
                                   onClick={() =>
@@ -3903,29 +3849,12 @@ const Purchases = () => {
                                 </button>
                               )}
 
-                              {/* REOPEN TO DRAFT (PATCH /purchase-orders/{id}/status with { status: 'draft' }) */}
-                              {isApproved && (
-                                <button
-                                  type="button"
-                                  className="adm-btn-action adm-btn-edit"
-                                  data-tooltip="Reopen as Draft"
-                                  title="Reopen as Draft"
-                                  aria-label="Reopen as Draft"
-                                  onClick={() =>
-                                    handleUpdatePurchaseStatus(purchase, "draft")
-                                  }
-                                >
-                                  <BsArrowRepeat size={13} />
-                                </button>
-                              )}
-
                               {/* RECEIVE */}
                               {showReceive && (
                                 <button
                                   type="button"
                                   className="adm-btn-action adm-btn-receive"
                                   data-tooltip="Receive Purchase Order"
-                                  title="Receive Purchase Order"
                                   aria-label="Receive Purchase Order"
                                   disabled={receivingId === pKey}
                                   onClick={() =>
@@ -3949,7 +3878,6 @@ const Purchases = () => {
                                   type="button"
                                   className="adm-btn-action adm-btn-cancel"
                                   data-tooltip="Cancel Purchase Order"
-                                  title="Cancel Purchase Order"
                                   aria-label="Cancel Purchase Order"
                                   disabled={cancellingId === pKey}
                                   onClick={() =>
@@ -3973,7 +3901,6 @@ const Purchases = () => {
                                   type="button"
                                   className="adm-btn-action adm-btn-view"
                                   data-tooltip="Preview Purchase Order PDF"
-                                  title="Preview Purchase Order PDF"
                                   aria-label="Preview Purchase Order PDF"
                                   disabled={previewingId === pKey}
                                   onClick={() =>
@@ -3997,7 +3924,6 @@ const Purchases = () => {
                                   type="button"
                                   className="adm-btn-action adm-btn-pdf"
                                   data-tooltip="Download Purchase Order PDF"
-                                  title="Download Purchase Order PDF"
                                   aria-label="Download Purchase Order PDF"
                                   disabled={downloadingId === pKey}
                                   onClick={() =>
@@ -4021,7 +3947,6 @@ const Purchases = () => {
                                   type="button"
                                   className="adm-btn-action adm-btn-delete"
                                   data-tooltip="Delete Purchase Order"
-                                  title="Delete Purchase Order"
                                   aria-label="Delete Purchase Order"
                                   disabled={deletingId === pKey}
                                   onClick={() =>
@@ -4191,11 +4116,8 @@ const Purchases = () => {
               <div className="ec-modal-header" style={{ flexShrink: 0 }}>
                 <div>
                   <h3 style={{ fontWeight: 700, fontSize: 16, color: "#111827", margin: 0 }}>
-                    Purchase Order PDF Preview {pdfPreview.purchase?.poNumber || pdfPreview.purchase?.id || ""}
+                    Purchase Order PDF Preview
                   </h3>
-                  <p style={{ fontSize: 12, color: "#6b7280", margin: "2px 0 0 0" }}>
-                    GET /api/v1/purchase-orders/{pdfPreview.purchase?.backendId ?? pdfPreview.purchase?.id}/pdf?format=pdf&mode=preview
-                  </p>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <button

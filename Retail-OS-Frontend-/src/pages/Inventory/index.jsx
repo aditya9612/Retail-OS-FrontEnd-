@@ -3543,7 +3543,7 @@ const Inventory = () => {
                 rawData = rawInventoryRef.current.rawData || [];
                 rawLowStockData = rawInventoryRef.current.rawLowStockData || [];
             } else {
-                const apiParams = {};
+                const apiParams = { page: 1, page_size: 100 };
                 if (!storeInfo.isAll && storeInfo.validStoreId != null) {
                     apiParams.store_id = storeInfo.validStoreId;
                 }
@@ -3551,8 +3551,7 @@ const Inventory = () => {
                     apiParams.search = search.trim();
                 }
 
-                const hasParams = Object.keys(apiParams).length > 0;
-                const invRes = await listInventory(hasParams ? apiParams : undefined).catch((err) => {
+                const invRes = await listInventory(apiParams).catch((err) => {
                     console.error("Inventory API Error =>", err);
                     const detail = err?.response?.data?.detail;
                     const errMsg =
@@ -6064,7 +6063,7 @@ if (action === "transfer") {
             )}
 
             {/* KPI SUMMARY CARDS */}
-            <KpiGrid columns={6} ariaLabel="Stock Summary Indicators">
+            <KpiGrid columns={3} ariaLabel="Stock Summary Indicators">
                 {kpis.map((item) => {
                     const isClickable = Boolean(item.filterKey);
                     const isActive = isClickable && filterStatus === item.filterKey;

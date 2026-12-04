@@ -87,7 +87,7 @@ export const updateWarehouse = async (warehouseId, data) => {
 
 /**
  * Fetch Warehouse Status
- * GET /api/v1/warehouses/{warehouse_id}/status
+ * GET /api/v1/warehouses/{warehouse_id} (status endpoint only supports PATCH)
  */
 export const getWarehouseStatus = async (warehouseId) => {
   const wId = parseInt(warehouseId, 10);
@@ -95,16 +95,8 @@ export const getWarehouseStatus = async (warehouseId) => {
     throw new Error("Valid warehouse ID greater than zero is required");
   }
 
-  try {
-    const response = await axiosInstance.get(`/warehouses/${wId}/status`);
-    return response.data;
-  } catch (err) {
-    if (err?.response?.status === 405) {
-      const fallbackRes = await axiosInstance.get(`/warehouses/${wId}`);
-      return fallbackRes.data;
-    }
-    throw err;
-  }
+  const response = await axiosInstance.get(`/warehouses/${wId}`);
+  return response.data;
 };
 
 /**

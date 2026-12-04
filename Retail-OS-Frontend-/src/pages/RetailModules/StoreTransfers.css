@@ -687,91 +687,114 @@
     align-items: center !important;
     justify-content: center !important;
     cursor: pointer !important;
-    transition: all 0.15s ease !important;
+    transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1) !important;
     box-sizing: border-box !important;
     flex-shrink: 0 !important;
     border: 1px solid transparent;
 }
 
 .store-transfers-page-root .store-transfer-action-btn:hover:not(:disabled) {
-    transform: translateY(-1px);
+    transform: translateY(-1px) scale(1.06);
 }
 
-.store-transfers-page-root .store-transfer-action-btn:active {
-    transform: translateY(0);
+.store-transfers-page-root .store-transfer-action-btn:active:not(:disabled) {
+    transform: translateY(0) scale(0.96);
+}
+
+.store-transfers-page-root .store-transfer-action-btn:focus-visible {
+    outline: 2px solid #3b82f6;
+    outline-offset: 2px;
+}
+
+.store-transfers-page-root .store-transfer-action-btn:disabled {
+    opacity: 0.65 !important;
+    filter: grayscale(35%);
+    cursor: not-allowed !important;
+    transform: none !important;
+    box-shadow: none !important;
+}
+
+.store-transfers-page-root .store-transfer-action-btn:disabled:hover {
+    opacity: 0.9 !important;
 }
 
 /* Action Button Variants */
+/* View: Blue */
 .store-transfers-page-root .store-transfer-btn-view {
-    background: #eef2ff !important;
-    color: #4f46e5 !important;
-    border: 1px solid #c7d2fe !important;
+    background: #dbeafe !important;
+    color: #1d4ed8 !important;
+    border: 1px solid #93c5fd !important;
 }
 .store-transfers-page-root .store-transfer-btn-view:hover:not(:disabled) {
-    background: #4f46e5 !important;
+    background: #1d4ed8 !important;
     color: #ffffff !important;
-    border-color: #4f46e5 !important;
-    box-shadow: 0 2px 6px rgba(79, 70, 229, 0.25);
+    border-color: #1e40af !important;
+    box-shadow: 0 4px 10px rgba(29, 78, 216, 0.35);
 }
 
+/* Approve: Green */
 .store-transfers-page-root .store-transfer-btn-approve {
-    background: #ecfdf5 !important;
-    color: #059669 !important;
-    border: 1px solid #a7f3d0 !important;
+    background: #d1fae5 !important;
+    color: #047857 !important;
+    border: 1px solid #6ee7b7 !important;
 }
 .store-transfers-page-root .store-transfer-btn-approve:hover:not(:disabled) {
-    background: #059669 !important;
+    background: #047857 !important;
     color: #ffffff !important;
-    border-color: #059669 !important;
-    box-shadow: 0 2px 6px rgba(5, 150, 105, 0.25);
+    border-color: #065f46 !important;
+    box-shadow: 0 4px 10px rgba(4, 120, 87, 0.35);
 }
 
+/* Reject: Red */
 .store-transfers-page-root .store-transfer-btn-reject {
-    background: #fef2f2 !important;
-    color: #dc2626 !important;
-    border: 1px solid #fecaca !important;
+    background: #fee2e2 !important;
+    color: #b91c1c !important;
+    border: 1px solid #fca5a5 !important;
 }
 .store-transfers-page-root .store-transfer-btn-reject:hover:not(:disabled) {
-    background: #dc2626 !important;
+    background: #b91c1c !important;
     color: #ffffff !important;
-    border-color: #dc2626 !important;
-    box-shadow: 0 2px 6px rgba(220, 38, 38, 0.25);
+    border-color: #991b1b !important;
+    box-shadow: 0 4px 10px rgba(185, 28, 28, 0.35);
 }
 
+/* Dispatch: Purple */
 .store-transfers-page-root .store-transfer-btn-dispatch {
-    background: #f5f3ff !important;
-    color: #7c3aed !important;
-    border: 1px solid #ddd6fe !important;
+    background: #ede9fe !important;
+    color: #6d28d9 !important;
+    border: 1px solid #c4b5fd !important;
 }
 .store-transfers-page-root .store-transfer-btn-dispatch:hover:not(:disabled) {
-    background: #7c3aed !important;
+    background: #6d28d9 !important;
     color: #ffffff !important;
-    border-color: #7c3aed !important;
-    box-shadow: 0 2px 6px rgba(124, 58, 237, 0.25);
+    border-color: #5b21b6 !important;
+    box-shadow: 0 4px 10px rgba(109, 40, 217, 0.35);
 }
 
+/* Receive: Teal */
 .store-transfers-page-root .store-transfer-btn-receive {
-    background: #f0fdfa !important;
-    color: #0d9488 !important;
-    border: 1px solid #99f6e4 !important;
+    background: #ccfbf1 !important;
+    color: #0f766e !important;
+    border: 1px solid #5eead4 !important;
 }
 .store-transfers-page-root .store-transfer-btn-receive:hover:not(:disabled) {
-    background: #0d9488 !important;
+    background: #0f766e !important;
     color: #ffffff !important;
-    border-color: #0d9488 !important;
-    box-shadow: 0 2px 6px rgba(13, 148, 136, 0.25);
+    border-color: #115e59 !important;
+    box-shadow: 0 4px 10px rgba(15, 118, 110, 0.35);
 }
 
+/* Receive with Discrepancy: Orange / Amber */
 .store-transfers-page-root .store-transfer-btn-discrepancy {
-    background: #fffbeb !important;
-    color: #d97706 !important;
-    border: 1px solid #fde68a !important;
+    background: #fef3c7 !important;
+    color: #b45309 !important;
+    border: 1px solid #fcd34d !important;
 }
 .store-transfers-page-root .store-transfer-btn-discrepancy:hover:not(:disabled) {
-    background: #d97706 !important;
+    background: #b45309 !important;
     color: #ffffff !important;
-    border-color: #d97706 !important;
-    box-shadow: 0 2px 6px rgba(217, 119, 6, 0.25);
+    border-color: #92400e !important;
+    box-shadow: 0 4px 10px rgba(180, 83, 9, 0.35);
 }
 
 /* Tooltip bubble */

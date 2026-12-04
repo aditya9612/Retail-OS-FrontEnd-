@@ -39,7 +39,7 @@ const InventoryFilters = ({
   ===================================================== */
 
   const warehouseOptions =
-    Array.isArray(warehouses)
+    Array.isArray(warehouses) && warehouses.length > 0
       ? warehouses.filter((wh) => wh?.is_active !== false)
       : (stores || []).filter(
           (store) =>
@@ -194,9 +194,7 @@ const InventoryFilters = ({
               </option>
             ) : (
               warehouseOptions.map((wh) => {
-                const label = wh.store_name
-                  ? `${wh.name || wh.code || `Warehouse #${wh.id}`} (${wh.store_name})`
-                  : (wh.name || wh.code || `Warehouse #${wh.id}`);
+                const label = wh.name || wh.warehouse_name || wh.code || `Warehouse #${wh.id}`;
                 return (
                   <option
                     key={wh.id}
