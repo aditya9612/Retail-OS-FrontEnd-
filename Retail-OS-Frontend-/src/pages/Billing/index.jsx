@@ -328,7 +328,7 @@ const Billing = () => {
             window.removeEventListener('online', handleOnline);
             window.removeEventListener('offline', handleOffline);
         };
-    }, [selectedStoreId]);
+    }, []);
     const [searchQuery, setSearchQuery] = useState('');
     const [stores, setStores] = useState([]);
     const [storesLoading, setStoresLoading] = useState(true);
