@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
     BsFileEarmarkText, BsDownload, BsSearch, BsFilter,
@@ -53,6 +54,7 @@ import {
 } from '../../utils/currencyFormat';
 import { useStore } from '../../context/StoreContext';
 import { fetchStoreScopedProducts } from '../../utils/storeScopedProducts';
+import storeService from '../../services/storeService';
 
 /* ── Status badges configuration ── */
 const statusConfig = {
@@ -133,6 +135,75 @@ const formatDate = (dateStr) => {
     }
 };
 
+/**
+ * Portal-based listbox that escapes the modal's scroll/overflow clipping.
+ * Rendered into document.body with fixed positioning anchored to a trigger element.
+ */
+const PortalListbox = ({ anchorRef, anchorKey, open, children, maxHeight = 260, minWidth = 240, maxWidth = 340, width = null, zIndex = 2100 }) => {
+    const [coords, setCoords] = useState(null);
+
+    useLayoutEffect(() => {
+        if (!open) {
+            setCoords(null);
+            return;
+        }
+        const update = () => {
+            const anchor = anchorRef?.current?.[anchorKey];
+            if (!anchor) return;
+            const r = anchor.getBoundingClientRect();
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            const w = width || Math.min(maxWidth, Math.max(minWidth, r.width));
+            let left = r.left;
+            if (left + w > vw - 8) left = Math.max(8, vw - w - 8);
+            const spaceBelow = vh - r.bottom - 8;
+            const spaceAbove = r.top - 8;
+            const flip = spaceBelow < Math.min(maxHeight, 220) && spaceAbove > spaceBelow;
+            setCoords({
+                left,
+                top: flip ? null : r.bottom + 4,
+                bottom: flip ? vh - r.top + 4 : null,
+                width: w,
+                maxHeight,
+            });
+        };
+        update();
+        window.addEventListener('scroll', update, true);
+        window.addEventListener('resize', update);
+        return () => {
+            window.removeEventListener('scroll', update, true);
+            window.removeEventListener('resize', update);
+        };
+    }, [open, anchorRef, anchorKey, maxHeight, minWidth, maxWidth, width]);
+
+    if (!open || !coords) return null;
+
+    return createPortal(
+        <div
+            role="listbox"
+            className="custom-scrollbar modal-custom-dropdown-wrap"
+            style={{
+                position: 'fixed',
+                left: coords.left,
+                top: coords.top ?? undefined,
+                bottom: coords.bottom ?? undefined,
+                width: coords.width,
+                maxHeight: coords.maxHeight,
+                overflowY: 'auto',
+                background: '#ffffff',
+                border: '1px solid #cbd5e1',
+                borderRadius: 8,
+                boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.16)',
+                padding: 4,
+                zIndex,
+            }}
+        >
+            {children}
+        </div>,
+        document.body
+    );
+};
+
 const BillingManagement = () => {
     const navigate = useNavigate();
     const { selectedStoreId: globalStoreId } = useStore();
@@ -180,6 +251,9 @@ const BillingManagement = () => {
         setActionMenuAnchor(null);
     }, []);
     const [activeModalDropdown, setActiveModalDropdown] = useState(null);
+    const [productSearchTerm, setProductSearchTerm] = useState('');
+    const productBtnRefs = useRef({});
+    const variantBtnRefs = useRef({});
 
     // Close modal dropdown menus on outside click or escape (row menu handles its own portal events)
     useEffect(() => {
@@ -205,6 +279,19 @@ const BillingManagement = () => {
     const [availableStores, setAvailableStores] = useState([]);
     const [availableCustomers, setAvailableCustomers] = useState([]);
     const [availableProducts, setAvailableProducts] = useState([]);
+    const [selectedStoreDetails, setSelectedStoreDetails] = useState(null);
+
+    // Keep only products that are active, have a store inventory record AND positive available stock.
+    // Stock is always read from real inventory data (never hardcoded).
+    const filterInStockProducts = useCallback((list) => {
+        if (!Array.isArray(list)) return [];
+        return list.filter((p) => {
+            if (!p) return false;
+            if (p.is_active === false || p.active === false) return false;
+            const available = Number(p.available_stock ?? p.stock ?? 0);
+            return Number.isFinite(available) && available > 0;
+        });
+    }, []);
 
     const storeNameMap = useMemo(() => {
         const map = {};
@@ -213,8 +300,33 @@ const BillingManagement = () => {
                 map[String(st.id)] = st.name || st.store_name || st.title || '';
             }
         });
+        const detailId = selectedStoreDetails?.id ?? selectedStoreDetails?.store_id;
+        const detailName = selectedStoreDetails?.name || selectedStoreDetails?.store_name;
+        if (detailId != null && detailName && !map[String(detailId)]) {
+            map[String(detailId)] = detailName;
+        }
         return map;
-    }, [availableStores]);
+    }, [availableStores, selectedStoreDetails]);
+
+    // Fetch the selected store's details via GET /api/v1/stores/{store_id} whenever it changes
+    useEffect(() => {
+        const storeId = Number(globalStoreId);
+        if (!Number.isInteger(storeId) || storeId <= 0) {
+            setSelectedStoreDetails(null);
+            return;
+        }
+        let cancelled = false;
+        storeService.getStore(storeId)
+            .then((res) => {
+                if (cancelled) return;
+                const detail = res?.data ?? res ?? null;
+                setSelectedStoreDetails(detail && (detail.id != null || detail.store_id != null) ? detail : null);
+            })
+            .catch(() => {
+                if (!cancelled) setSelectedStoreDetails(null);
+            });
+        return () => { cancelled = true; };
+    }, [globalStoreId]);
 
     const getStoreLabel = useCallback((storeId, fallbackInv) => {
         if (fallbackInv?.store_name) return fallbackInv.store_name;
@@ -339,14 +451,14 @@ const BillingManagement = () => {
                         setAvailableCustomers(customers.value);
                     }
                     if (productsResult.status === 'fulfilled') {
-                        setAvailableProducts(productsResult.value?.products || []);
+                        setAvailableProducts(filterInStockProducts(productsResult.value?.products || []));
                     }
                 }
             } catch (_) {}
         };
         loadMetadata();
         return () => { isMounted = false; };
-    }, [globalStoreId]);
+    }, [globalStoreId, filterInStockProducts]);
 
     // Refresh latest store-scoped products & variants whenever Create Invoice opens
     useEffect(() => {
@@ -358,7 +470,7 @@ const BillingManagement = () => {
         if (storeId) {
             fetchStoreScopedProducts(storeId).then((result) => {
                 if (!cancelled && Array.isArray(result?.products)) {
-                    setAvailableProducts(result.products);
+                    setAvailableProducts(filterInStockProducts(result.products));
                 }
             }).catch(() => {});
         } else if (!cancelled) {
@@ -378,7 +490,7 @@ const BillingManagement = () => {
 
         return () => { cancelled = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [showCreateModal, fetchVariantsForProduct, globalStoreId, newInvoiceData.store_id]);
+    }, [showCreateModal, fetchVariantsForProduct, globalStoreId, newInvoiceData.store_id, filterInStockProducts]);
 
     // Sync create form store_id to global selected store (never invent store 1)
     useEffect(() => {
@@ -1630,13 +1742,13 @@ const BillingManagement = () => {
     // CSV / Report Export
     const handleExportCsv = async () => {
         try {
-            await exportReport({ report_type: 'invoices', format: 'csv' });
+            await exportReport({ report_type: 'sales_daily', format: 'csv' });
             return;
         } catch (err) {
             console.warn('[Invoices] exportReport server endpoint fallback to local CSV:', err?.message || err);
         }
 
-        const headers = ['Invoice Number', 'Invoice ID', 'Order ID', 'Customer Name', 'Date', 'Store ID', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Grand Total', 'Status'];
+        const headers = ['Invoice Number', 'Invoice ID', 'Order ID', 'Customer Name', 'Date', 'Store ID', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Total', 'Status'];
         const rows = filteredInvoices.map((inv) => [
             `"${inv.invoice_number || inv.id}"`,
             inv.id,
@@ -2107,9 +2219,9 @@ const BillingManagement = () => {
                                 <th style={{ padding: '9px 14px' }}>Store</th>
                                 <th style={{ padding: '9px 14px', width: 120, minWidth: 120, maxWidth: 120, textAlign: 'right', whiteSpace: 'nowrap' }}>Taxable Amount</th>
                                 <th style={{ padding: '9px 14px', width: 90, minWidth: 90, maxWidth: 90, textAlign: 'right', whiteSpace: 'nowrap' }}>GST</th>
-                                <th style={{ padding: '9px 14px', width: 110, minWidth: 110, maxWidth: 110, textAlign: 'right', whiteSpace: 'nowrap' }}>Grand Total</th>
+                                <th style={{ padding: '9px 14px', width: 110, minWidth: 110, maxWidth: 110, textAlign: 'right', whiteSpace: 'nowrap' }}>Total</th>
                                 <th style={{ padding: '9px 14px' }}>Payment Status</th>
-                                <th style={{ padding: '9px 14px', textAlign: 'center' }}>Available Actions</th>
+                                <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -3097,10 +3209,15 @@ const BillingManagement = () => {
                                                         {availableProducts.length > 0 ? (
                                                             <div className="modal-custom-dropdown-wrap" style={{ position: 'relative', minWidth: 0 }}>
                                                                 <button
+                                                                    ref={el => { productBtnRefs.current[itIdx] = el; }}
                                                                     type="button"
                                                                     aria-haspopup="listbox"
                                                                     aria-expanded={activeModalDropdown === productDropdownKey}
-                                                                    onClick={() => setActiveModalDropdown(prev => prev === productDropdownKey ? null : productDropdownKey)}
+                                                                    onClick={() => {
+                                                                        const opening = activeModalDropdown !== productDropdownKey;
+                                                                        setActiveModalDropdown(opening ? productDropdownKey : null);
+                                                                        if (opening) setProductSearchTerm('');
+                                                                    }}
                                                                     style={{
                                                                         width: '100%',
                                                                         fontSize: 12,
@@ -3127,95 +3244,118 @@ const BillingManagement = () => {
                                                                         <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                                                                     </svg>
                                                                 </button>
-                                                                {activeModalDropdown === productDropdownKey && (
-                                                                    <div
-                                                                        role="listbox"
-                                                                        className="custom-scrollbar"
-                                                                        style={{
-                                                                            position: 'absolute',
-                                                                            top: 'calc(100% + 4px)',
-                                                                            left: 0,
-                                                                            minWidth: 260,
-                                                                            maxWidth: 340,
-                                                                            maxHeight: 200,
-                                                                            overflowY: 'auto',
-                                                                            background: '#ffffff',
-                                                                            border: '1px solid #cbd5e1',
-                                                                            borderRadius: 8,
-                                                                            boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.16)',
-                                                                            padding: 4,
-                                                                            zIndex: 80,
-                                                                        }}
-                                                                    >
-                                                                        {availableProducts.map(p => {
-                                                                            const isSelected = Number(item.product_id) === Number(p.id);
-                                                                            const pLabel = `${p.name} (₹${p.price || p.selling_price || 0})`;
-                                                                            return (
-                                                                                <button
-                                                                                    key={p.id}
-                                                                                    type="button"
-                                                                                    role="option"
-                                                                                    aria-selected={isSelected}
-                                                                                    title={pLabel}
-                                                                                    onClick={() => {
-                                                                                        const updated = [...newInvoiceData.items];
-                                                                                        updated[itIdx].product_id = Number(p.id);
-                                                                                        updated[itIdx].variant_id = null;
-                                                                                        if (p.price != null || p.selling_price != null) {
-                                                                                            updated[itIdx].unit_price = Number(p.price || p.selling_price || 0);
-                                                                                        }
-                                                                                        updateItemsAndAutoSyncPayments(updated);
-                                                                                        setActiveModalDropdown(null);
-                                                                                        fetchVariantsForProduct(p.id, { force: true });
-                                                                                    }}
-                                                                                    style={{
-                                                                                        width: '100%',
-                                                                                        textAlign: 'left',
-                                                                                        padding: '6px 9px',
-                                                                                        borderRadius: 6,
-                                                                                        border: 'none',
-                                                                                        background: isSelected ? '#eef2ff' : 'transparent',
-                                                                                        color: isSelected ? '#4338ca' : '#334155',
-                                                                                        fontSize: 12,
-                                                                                        fontWeight: isSelected ? 700 : 500,
-                                                                                        cursor: 'pointer',
-                                                                                        overflow: 'hidden',
-                                                                                        textOverflow: 'ellipsis',
-                                                                                        whiteSpace: 'nowrap',
-                                                                                    }}
-                                                                                    onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
-                                                                                    onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
-                                                                                >
-                                                                                    {pLabel}
-                                                                                </button>
-                                                                            );
-                                                                        })}
-                                                                    </div>
-                                                                )}
+                                                                <PortalListbox
+                                                                    anchorRef={productBtnRefs}
+                                                                    anchorKey={itIdx}
+                                                                    open={activeModalDropdown === productDropdownKey}
+                                                                    maxHeight={260}
+                                                                    minWidth={260}
+                                                                    maxWidth={340}
+                                                                >
+                                                                    {(() => {
+                                                                        const q = productSearchTerm.trim().toLowerCase();
+                                                                        const filtered = q
+                                                                            ? availableProducts.filter(p =>
+                                                                                String(p.name || '').toLowerCase().includes(q) ||
+                                                                                String(p.sku || '').toLowerCase().includes(q))
+                                                                            : availableProducts;
+                                                                        return (
+                                                                            <>
+                                                                                <div style={{ padding: '3px 4px 6px', position: 'sticky', top: 0, background: '#ffffff', zIndex: 1 }}>
+                                                                                    <input
+                                                                                        type="text"
+                                                                                        value={productSearchTerm}
+                                                                                        onChange={(e) => setProductSearchTerm(e.target.value)}
+                                                                                        placeholder="Search products..."
+                                                                                        autoFocus
+                                                                                        style={{ width: '100%', fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1px solid #cbd5e1', boxSizing: 'border-box', outline: 'none' }}
+                                                                                    />
+                                                                                </div>
+                                                                                {filtered.length === 0 ? (
+                                                                                    <div style={{ padding: '10px 9px', fontSize: 12, color: '#94a3b8' }}>
+                                                                                        No in-stock products found
+                                                                                    </div>
+                                                                                ) : filtered.map(p => {
+                                                                                    const isSelected = Number(item.product_id) === Number(p.id);
+                                                                                    const stockVal = Number(p.available_stock ?? p.stock ?? 0);
+                                                                                    const pLabel = `${p.name} (₹${p.price || p.selling_price || 0})`;
+                                                                                    return (
+                                                                                        <button
+                                                                                            key={p.id}
+                                                                                            type="button"
+                                                                                            role="option"
+                                                                                            aria-selected={isSelected}
+                                                                                            title={`${pLabel} — ${stockVal} in stock`}
+                                                                                            onClick={() => {
+                                                                                                const updated = [...newInvoiceData.items];
+                                                                                                updated[itIdx].product_id = Number(p.id);
+                                                                                                updated[itIdx].variant_id = null;
+                                                                                                if (p.price != null || p.selling_price != null) {
+                                                                                                    updated[itIdx].unit_price = Number(p.price || p.selling_price || 0);
+                                                                                                }
+                                                                                                updateItemsAndAutoSyncPayments(updated);
+                                                                                                setActiveModalDropdown(null);
+                                                                                                fetchVariantsForProduct(p.id, { force: true });
+                                                                                            }}
+                                                                                            style={{
+                                                                                                width: '100%',
+                                                                                                display: 'flex',
+                                                                                                alignItems: 'center',
+                                                                                                justifyContent: 'space-between',
+                                                                                                gap: 8,
+                                                                                                textAlign: 'left',
+                                                                                                padding: '6px 9px',
+                                                                                                borderRadius: 6,
+                                                                                                border: 'none',
+                                                                                                background: isSelected ? '#eef2ff' : 'transparent',
+                                                                                                color: isSelected ? '#4338ca' : '#334155',
+                                                                                                fontSize: 12,
+                                                                                                fontWeight: isSelected ? 700 : 500,
+                                                                                                cursor: 'pointer',
+                                                                                            }}
+                                                                                            onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
+                                                                                            onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
+                                                                                        >
+                                                                                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                                                                {pLabel}
+                                                                                            </span>
+                                                                                            <span style={{ flexShrink: 0, fontSize: 10.5, fontWeight: 600, color: stockVal > 0 ? '#059669' : '#dc2626' }}>
+                                                                                                {stockVal} in stock
+                                                                                            </span>
+                                                                                        </button>
+                                                                                    );
+                                                                                })}
+                                                                            </>
+                                                                        );
+                                                                    })()}
+                                                                </PortalListbox>
                                                             </div>
                                                         ) : (
-                                                            <input
-                                                                type="number"
-                                                                min="1"
-                                                                required
-                                                                value={item.product_id}
-                                                                onChange={(e) => {
-                                                                    const nextPid = Number(e.target.value);
-                                                                    const updated = [...newInvoiceData.items];
-                                                                    updated[itIdx].product_id = nextPid;
-                                                                    updated[itIdx].variant_id = null;
-                                                                    updateItemsAndAutoSyncPayments(updated);
-                                                                    if (nextPid > 0) fetchVariantsForProduct(nextPid, { force: true });
+                                                            <div
+                                                                style={{
+                                                                    width: '100%',
+                                                                    fontSize: 12,
+                                                                    padding: '6px 8px',
+                                                                    borderRadius: 6,
+                                                                    border: '1px dashed #cbd5e1',
+                                                                    background: '#f8fafc',
+                                                                    color: '#94a3b8',
+                                                                    boxSizing: 'border-box',
+                                                                    overflow: 'hidden',
+                                                                    textOverflow: 'ellipsis',
+                                                                    whiteSpace: 'nowrap',
                                                                 }}
-                                                                placeholder="Product ID"
-                                                                style={{ fontSize: 12, padding: '6px 8px', borderRadius: 4, border: '1px solid #cbd5e1' }}
-                                                            />
+                                                                title="No products available in the selected store"
+                                                            >
+                                                                No products available in this store
+                                                            </div>
                                                         )}
 
                                                         {/* Variant Dropdown: ONLY shown when selected product has live backend variants */}
                                                         {hasVariants && (
                                                             <div className="modal-custom-dropdown-wrap" style={{ position: 'relative', minWidth: 0 }}>
                                                                 <button
+                                                                    ref={el => { variantBtnRefs.current[itIdx] = el; }}
                                                                     type="button"
                                                                     aria-haspopup="listbox"
                                                                     aria-expanded={activeModalDropdown === variantDropdownKey}
@@ -3256,26 +3396,14 @@ const BillingManagement = () => {
                                                                         <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                                                                     </svg>
                                                                 </button>
-                                                                {activeModalDropdown === variantDropdownKey && (
-                                                                    <div
-                                                                        role="listbox"
-                                                                        className="custom-scrollbar"
-                                                                        style={{
-                                                                            position: 'absolute',
-                                                                            top: 'calc(100% + 4px)',
-                                                                            left: 0,
-                                                                            minWidth: 230,
-                                                                            maxWidth: 320,
-                                                                            maxHeight: 210,
-                                                                            overflowY: 'auto',
-                                                                            background: '#ffffff',
-                                                                            border: '1px solid #cbd5e1',
-                                                                            borderRadius: 8,
-                                                                            boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.16)',
-                                                                            padding: 4,
-                                                                            zIndex: 80,
-                                                                        }}
-                                                                    >
+                                                                <PortalListbox
+                                                                    anchorRef={variantBtnRefs}
+                                                                    anchorKey={itIdx}
+                                                                    open={activeModalDropdown === variantDropdownKey}
+                                                                    maxHeight={210}
+                                                                    minWidth={230}
+                                                                    maxWidth={320}
+                                                                >
                                                                         <button
                                                                             type="button"
                                                                             role="option"
@@ -3353,8 +3481,7 @@ const BillingManagement = () => {
                                                                                 </button>
                                                                             );
                                                                         })}
-                                                                    </div>
-                                                                )}
+                                                                </PortalListbox>
                                                             </div>
                                                         )}
                                                     </div>
@@ -3876,7 +4003,7 @@ const BillingManagement = () => {
                                             <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: '#f59e0b' }}>{fmt(selectedInvoice.igst_amount)}</p>
                                         </div>
                                         <div>
-                                            <span style={{ fontSize: 11, color: '#94a3b8' }}>Grand Total</span>
+                                            <span style={{ fontSize: 11, color: '#94a3b8' }}>Total</span>
                                             <p style={{ margin: 0, fontWeight: 800, fontSize: 16, color: '#4f46e5' }}>{fmt(selectedInvoice.total_amount)}</p>
                                         </div>
                                     </div>

@@ -25,7 +25,6 @@ import {
     BsChevronLeft,
     BsChevronRight,
     BsThreeDotsVertical,
-    BsSliders,
     BsFileEarmarkMinus,
 } from 'react-icons/bs';
 import {
@@ -81,11 +80,6 @@ export const CreditNotesPage = () => {
     const [appliedInvoiceFilter, setAppliedInvoiceFilter] = useState('');
     const [sortBy, setSortBy] = useState('newest'); // newest, oldest, amount_high, amount_low
     const [lookupLoading, setLookupLoading] = useState(false);
-    const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
-    const [dateFromFilter, setDateFromFilter] = useState('');
-    const [dateToFilter, setDateToFilter] = useState('');
-    const [minAmountFilter, setMinAmountFilter] = useState('');
-    const [maxAmountFilter, setMaxAmountFilter] = useState('');
 
     // ── State: Row Action & Invoice Filter Dropdown Menus ────────────────────
     const [openActionMenuId, setOpenActionMenuId] = useState(null);
@@ -252,11 +246,14 @@ export const CreditNotesPage = () => {
                 }
                 params.invoice_id = invoiceIdFilter;
             }
+            if (Number.isInteger(storeId) && storeId > 0) {
+                params.store_id = storeId;
+            }
 
             const hasInvoiceScope = Boolean(params.invoice_id);
             const [filteredRes, overviewRes] = await Promise.allSettled([
                 getCreditNotes(params),
-                hasInvoiceScope ? getCreditNotes({}) : Promise.resolve(null),
+                hasInvoiceScope ? getCreditNotes({ store_id: storeId }) : Promise.resolve(null),
             ]);
 
             if (filteredRes.status === 'rejected') {
@@ -287,7 +284,7 @@ export const CreditNotesPage = () => {
             if (!hasInvoiceScope) {
                 setKpiCreditNotes(notes);
                 setKpiServerMeta({
-                    total: notes.length,
+                    total: Number(data?.counts?.total ?? notes.length),
                     counts: data?.counts || null,
                 });
             } else if (overviewRes.status === 'fulfilled' && overviewRes.value) {
@@ -295,7 +292,7 @@ export const CreditNotesPage = () => {
                 const ovNotes = filterByStore(unwrapNotes(ov));
                 setKpiCreditNotes(ovNotes);
                 setKpiServerMeta({
-                    total: ovNotes.length,
+                    total: Number(ov?.counts?.total ?? ovNotes.length),
                     counts: ov?.counts || null,
                 });
             }
@@ -352,7 +349,7 @@ export const CreditNotesPage = () => {
         })();
         return () => { cancelled = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [globalStoreId, appliedInvoiceFilter, loadInvoicesMetadata]);
+    }, [globalStoreId, loadInvoicesMetadata]);
 
     // Calculate total already-credited amount and remaining refundable balance for an invoice
     const getInvoiceCreditSummary = useCallback((inv) => {
@@ -488,15 +485,19 @@ export const CreditNotesPage = () => {
     }, [selectedInvoiceObj, createForm.refund_amount]);
 
     // ── Handle Filter by Invoice ID ──────────────────────────────────────────
-    const handleApplyInvoiceFilter = (e) => {
+    const handleApplyInvoiceFilter = async (e) => {
         e.preventDefault();
         const trimmed = invoiceFilter.trim();
         setAppliedInvoiceFilter(trimmed);
+        setPage(1);
+        await fetchCreditNotesData(trimmed);
     };
 
-    const handleClearInvoiceFilter = () => {
+    const handleClearInvoiceFilter = async () => {
         setInvoiceFilter('');
         setAppliedInvoiceFilter('');
+        setPage(1);
+        await fetchCreditNotesData('');
     };
 
     // ── Outside Click & Keydown to close invoice filter dropdown ───────────────
@@ -605,22 +606,8 @@ export const CreditNotesPage = () => {
         }
 
         // Advanced Date Filters
-        if (dateFromFilter) {
-            result = result.filter((cn) => new Date(cn.created_at || 0) >= new Date(dateFromFilter));
-        }
-        if (dateToFilter) {
-            const end = new Date(dateToFilter);
-            end.setHours(23, 59, 59, 999);
-            result = result.filter((cn) => new Date(cn.created_at || 0) <= end);
-        }
 
         // Advanced Amount Filters
-        if (minAmountFilter && !isNaN(Number(minAmountFilter))) {
-            result = result.filter((cn) => Number(cn.refund_amount || 0) >= Number(minAmountFilter));
-        }
-        if (maxAmountFilter && !isNaN(Number(maxAmountFilter))) {
-            result = result.filter((cn) => Number(cn.refund_amount || 0) <= Number(maxAmountFilter));
-        }
 
         // Sorting
         result.sort((a, b) => {
@@ -640,11 +627,11 @@ export const CreditNotesPage = () => {
         });
 
         return result;
-    }, [creditNotes, searchTerm, sortBy, invoicesMap, dateFromFilter, dateToFilter, minAmountFilter, maxAmountFilter]);
+    }, [creditNotes, searchTerm, sortBy, invoicesMap]);
 
     useEffect(() => {
         setPage(1);
-    }, [searchTerm, appliedInvoiceFilter, sortBy, dateFromFilter, dateToFilter, minAmountFilter, maxAmountFilter]);
+    }, [searchTerm, appliedInvoiceFilter, sortBy]);
 
     const totalPages = Math.max(1, Math.ceil(filteredCreditNotes.length / pageSize));
     const paginatedCreditNotes = filteredCreditNotes.slice((page - 1) * pageSize, page * pageSize);
@@ -658,7 +645,7 @@ export const CreditNotesPage = () => {
         const totalIgst = sourceNotes.reduce((acc, curr) => acc + (parseFloat(curr.igst_amount) || 0), 0);
         const totalGstAdjusted = totalCgst + totalSgst + totalIgst;
         const serverTotal = Number(kpiServerMeta?.counts?.total ?? kpiServerMeta?.total ?? 0);
-        const totalNotes = serverTotal > 0 ? Math.max(serverTotal, sourceNotes.length) : sourceNotes.length;
+        const totalNotes = serverTotal > 0 ? serverTotal : sourceNotes.length;
         const avgNoteValue = sourceNotes.length > 0 ? totalCredited / sourceNotes.length : 0;
 
         return {
@@ -1412,7 +1399,7 @@ export const CreditNotesPage = () => {
                                     <input
                                         ref={searchInputRef}
                                         id="credit-note-search-input"
-                                        placeholder="Search by credit note #, invoice #, refund ref…"
+                                        placeholder="Search by credit note, invoice , refund ref…"
                                         value={searchTerm}
                                         onChange={(e) => {
                                             setSearchTerm(e.target.value);
@@ -1610,131 +1597,8 @@ export const CreditNotesPage = () => {
                                     <option value="amount_high">Highest Amount</option>
                                     <option value="amount_low">Lowest Amount</option>
                                 </select>
-
-                                {/* Expandable Advanced Filters Toggle */}
-                                <button
-                                    id="toggle-advanced-filters-btn"
-                                    type="button"
-                                    onClick={() => setShowAdvancedFilters((prev) => !prev)}
-                                    className="bgst-btn-secondary"
-                                    style={{
-                                        height: 40,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                        borderColor: showAdvancedFilters ? '#4f46e5' : undefined,
-                                        color: showAdvancedFilters ? '#4f46e5' : undefined,
-                                    }}
-                                >
-                                    <BsSliders size={13} />
-                                    {showAdvancedFilters ? 'Hide Filters' : 'More Filters'}
-                                </button>
-
-                                {/* Clear Filters Button */}
-                                {(searchTerm || appliedInvoiceFilter || invoiceFilter || dateFromFilter || dateToFilter || minAmountFilter || maxAmountFilter) && (
-                                    <button
-                                        id="reset-filters-btn"
-                                        type="button"
-                                        onClick={() => {
-                                            setSearchTerm('');
-                                            setInvoiceFilter('');
-                                            setAppliedInvoiceFilter('');
-                                            setDateFromFilter('');
-                                            setDateToFilter('');
-                                            setMinAmountFilter('');
-                                            setMaxAmountFilter('');
-                                            setPage(1);
-                                            fetchCreditNotesData('');
-                                        }}
-                                        className="bgst-btn-secondary"
-                                        style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
-                                    >
-                                        <BsX size={14} /> Clear Filters
-                                    </button>
-                                )}
                             </div>
                         </div>
-
-                        {/* Expandable Advanced Filters */}
-                        {showAdvancedFilters && (
-                            <div
-                                style={{
-                                    display: 'grid',
-                                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                                    gap: 12,
-                                    background: '#f8fafc',
-                                    border: '1px solid #e2e8f0',
-                                    borderRadius: 10,
-                                    padding: '14px 16px',
-                                    animation: 'slideDown 0.2s ease',
-                                }}
-                            >
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
-                                        Direct Invoice ID / Number
-                                    </label>
-                                    <input
-                                        type="text"
-                                        placeholder="e.g. 1001 or INV-2026-001"
-                                        value={invoiceFilter}
-                                        onChange={(e) => setInvoiceFilter(e.target.value)}
-                                        onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
-                                                e.preventDefault();
-                                                handleApplyInvoiceFilter(e);
-                                            }
-                                        }}
-                                        style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                    />
-                                </div>
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
-                                        Date From
-                                    </label>
-                                    <input
-                                        type="date"
-                                        value={dateFromFilter}
-                                        onChange={(e) => { setDateFromFilter(e.target.value); setPage(1); }}
-                                        style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                    />
-                                </div>
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
-                                        Date To
-                                    </label>
-                                    <input
-                                        type="date"
-                                        value={dateToFilter}
-                                        onChange={(e) => { setDateToFilter(e.target.value); setPage(1); }}
-                                        style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                    />
-                                </div>
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
-                                        Min Amount (₹)
-                                    </label>
-                                    <input
-                                        type="number"
-                                        placeholder="e.g. 500"
-                                        value={minAmountFilter}
-                                        onChange={(e) => { setMinAmountFilter(e.target.value); setPage(1); }}
-                                        style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                    />
-                                </div>
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
-                                        Max Amount (₹)
-                                    </label>
-                                    <input
-                                        type="number"
-                                        placeholder="e.g. 5000"
-                                        value={maxAmountFilter}
-                                        onChange={(e) => { setMaxAmountFilter(e.target.value); setPage(1); }}
-                                        style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                    />
-                                </div>
-                            </div>
-                        )}
                     </div>
                 </div>
 
@@ -1774,7 +1638,7 @@ export const CreditNotesPage = () => {
                         <thead>
                             <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                                 <th style={{ padding: '9px 8px', width: 55, textAlign: 'center' }}>Sr. No.</th>
-                                <th style={{ padding: '9px 14px' }}>Credit Note #</th>
+                                <th style={{ padding: '9px 14px' }}>Credit Note</th>
                                 <th style={{ padding: '9px 14px' }}>Original Invoice</th>
                                 <th style={{ padding: '9px 14px' }}>Refund Ref</th>
                                 <th style={{ padding: '9px 14px', width: 125, minWidth: 125, maxWidth: 125, textAlign: 'right', whiteSpace: 'nowrap' }}>Refund Amount</th>
@@ -1784,7 +1648,7 @@ export const CreditNotesPage = () => {
                                 <th style={{ padding: '9px 12px', width: 95, minWidth: 95, maxWidth: 95, textAlign: 'right', whiteSpace: 'nowrap' }}>Total GST</th>
                                 <th style={{ padding: '9px 14px' }}>Date Issued</th>
                                 <th style={{ padding: '9px 14px' }}>Status</th>
-                                <th style={{ padding: '9px 14px', textAlign: 'center' }}>Available Actions</th>
+                                <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -2676,32 +2540,6 @@ export const CreditNotesPage = () => {
                                         outline: 'none',
                                     }}
                                 />
-                                {/* Quick reason suggestion chips */}
-                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-                                    {[
-                                        'Goods Return / Defective',
-                                        'Post-Sale Discount',
-                                        'Invoice Amount Error',
-                                        'Order Cancelled',
-                                    ].map((chip) => (
-                                        <button
-                                            key={chip}
-                                            type="button"
-                                            onClick={() => setCreateForm({ ...createForm, reason: chip })}
-                                            style={{
-                                                background: '#f3f4f6',
-                                                border: '1px solid #e5e7eb',
-                                                borderRadius: 12,
-                                                padding: '2px 8px',
-                                                fontSize: 11,
-                                                color: '#4b5563',
-                                                cursor: 'pointer',
-                                            }}
-                                        >
-                                            + {chip}
-                                        </button>
-                                    ))}
-                                </div>
                             </div>
 
                             {/* Refund Method & Validity Period */}
