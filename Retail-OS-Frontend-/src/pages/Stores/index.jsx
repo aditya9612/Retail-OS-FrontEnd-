@@ -21,7 +21,6 @@ import {
     BsGraphUpArrow,
     BsExclamationTriangle,
     BsHourglassSplit,
-    BsPencilSquare,
     BsPencilFill,
     BsTrash,
     BsTrashFill,
@@ -39,7 +38,9 @@ import {
     BsToggleOff,
     BsSearch,
     BsShieldCheck,
-    BsShieldX
+    BsShieldX,
+    BsChevronLeft,
+    BsChevronRight
 } from 'react-icons/bs';
 import {
     INDIAN_STATES,
@@ -52,6 +53,20 @@ import {
     getGstStateCodes
 } from '../../utils/indiaLocationData';
 import SearchableSelect from '../../components/Common/SearchableSelect';
+
+// Action icon button style matching Product Master row actions
+const ACTION_ICON_BTN_STYLE = {
+    width: 28,
+    height: 28,
+    padding: 0,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 6,
+    border: '1px solid #e5e7eb',
+    background: '#fff',
+    cursor: 'pointer',
+};
 
 // Backend TargetType enum options (Requirements 27 & 28)
 const TARGET_TYPES = [
@@ -129,6 +144,8 @@ const Stores = () => {
     const [storeCityFilter, setStoreCityFilter] = useState('all');
     const [includeInactive, setIncludeInactive] = useState(true);
     const [togglingStoreId, setTogglingStoreId] = useState(null);
+    const [storePage, setStorePage] = useState(1);
+    const [storePageSize, setStorePageSize] = useState(100);
 
     // Fetch Stores: GET /api/v1/stores/ (Always maintains full store dataset for KPI metrics)
     const fetchStores = useCallback(async () => {
@@ -201,12 +218,32 @@ const Stores = () => {
         });
     }, [stores, storeKpiFilter, storeSearch, storeTypeFilter, storeStatusFilter, storeCityFilter]);
 
+    useEffect(() => {
+        setStorePage(1);
+    }, [storeKpiFilter, storeSearch, storeTypeFilter, storeStatusFilter, storeCityFilter]);
+
+    const storeTotalCount = filteredStores.length;
+    const storeTotalPages = Math.max(1, Math.ceil(storeTotalCount / storePageSize));
+    const effectiveStorePage = Math.min(storePage, storeTotalPages);
+    const storeStart = storeTotalCount === 0 ? 0 : (effectiveStorePage - 1) * storePageSize + 1;
+    const storeEnd = Math.min(effectiveStorePage * storePageSize, storeTotalCount);
+    const paginatedStores = useMemo(() => {
+        return filteredStores.slice(Math.max(0, storeStart - 1), storeEnd);
+    }, [filteredStores, storeStart, storeEnd]);
+
+    useEffect(() => {
+        if (storePage > storeTotalPages) {
+            setStorePage(storeTotalPages);
+        }
+    }, [storePage, storeTotalPages]);
+
     const resetStoreFilters = () => {
         setStoreKpiFilter('all');
         setStoreSearch('');
         setStoreTypeFilter('all');
         setStoreStatusFilter('all');
         setStoreCityFilter('all');
+        setStorePage(1);
     };
 
     useEffect(() => {
@@ -778,6 +815,7 @@ const Stores = () => {
                 };
                 const created = await storeService.createStore(createPayload);
                 showSuccess(`Store "${created.name}" created successfully!`);
+                setStorePage(1);
             }
             closeStoreModal();
             fetchStores();
@@ -1353,7 +1391,7 @@ const Stores = () => {
             window.removeEventListener('resize', handleWindowResize);
             cancelAnimationFrame(rafId);
         };
-    }, [activeTab, filteredStores.length, storesLoading, updateStoresScrollMetrics]);
+    }, [activeTab, filteredStores.length, effectiveStorePage, storePageSize, storesLoading, updateStoresScrollMetrics]);
 
     // Handle horizontal wheel scrolling on the bottom scrollbar
     useEffect(() => {
@@ -1834,7 +1872,13 @@ const Stores = () => {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {filteredStores.length === 0 ? (
+                                    {storesLoading ? (
+                                        <tr>
+                                            <td colSpan={7} style={{ padding: 48, textAlign: 'center', color: '#9ca3af' }}>
+                                                Loading stores…
+                                            </td>
+                                        </tr>
+                                    ) : paginatedStores.length === 0 ? (
                                         <tr>
                                             <td colSpan={7} style={{ padding: 48, textAlign: 'center', color: '#94a3b8' }}>
                                                 <BsShop size={36} style={{ marginBottom: 10, opacity: 0.5 }} />
@@ -1847,10 +1891,10 @@ const Stores = () => {
                                             </td>
                                         </tr>
                                     ) : (
-                                        filteredStores.map((store, idx) => (
+                                        paginatedStores.map((store, idx) => (
                                             <tr key={store.id} style={{ borderBottom: '1px solid #f3f4f6' }}>
                                                 <td style={{ padding: '14px 16px', color: '#6b7280', fontWeight: 500 }}>
-                                                    {idx + 1}
+                                                    {storeStart + idx}
                                                 </td>
                                                 <td style={{ padding: '14px 16px' }}>
                                                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color: '#111827' }}>
@@ -1969,6 +2013,121 @@ const Stores = () => {
                                 </tbody>
                             </table>
                         </div>
+
+                        {/* PAGINATION (Exact match to Product Master) */}
+                        {!storesLoading && storeTotalCount > 0 && (
+                            <div style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                padding: '12px 16px',
+                                borderTop: '1px solid #f3f4f6',
+                                flexWrap: 'wrap',
+                                gap: 10
+                            }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+                                    <span style={{
+                                        fontSize: 12,
+                                        color: '#6b7280'
+                                    }}>
+                                        Showing {storeStart}–{storeEnd} of {storeTotalCount}
+                                        &nbsp;|&nbsp; Page {effectiveStorePage} of {storeTotalPages}
+                                    </span>
+
+                                    {/* Entries Per Page Dropdown */}
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                        <span style={{ fontSize: 12, color: '#6b7280' }}>Entries per page:</span>
+                                        <select
+                                            value={storePageSize}
+                                            onChange={(e) => {
+                                                setStorePageSize(Number(e.target.value));
+                                                setStorePage(1);
+                                            }}
+                                            style={{
+                                                padding: '3px 8px',
+                                                borderRadius: 6,
+                                                border: '1px solid #d1d5db',
+                                                background: '#fff',
+                                                fontSize: 12,
+                                                color: '#374151',
+                                                cursor: 'pointer',
+                                                outline: 'none',
+                                                fontWeight: 500
+                                            }}
+                                        >
+                                            <option value={10}>10</option>
+                                            <option value={20}>20</option>
+                                            <option value={50}>50</option>
+                                            <option value={100}>100</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                    flexWrap: 'wrap'
+                                }}>
+                                    <button
+                                        type="button"
+                                        className="adm-btn-secondary"
+                                        style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: effectiveStorePage === 1 ? 'not-allowed' : 'pointer' }}
+                                        disabled={effectiveStorePage === 1}
+                                        onClick={() => setStorePage(p => Math.max(1, p - 1))}
+                                    >
+                                        <BsChevronLeft size={12} />
+                                    </button>
+
+                                    {(() => {
+                                        const pages = [];
+                                        if (storeTotalPages <= 7) {
+                                            for (let i = 1; i <= storeTotalPages; i++) pages.push(i);
+                                        } else {
+                                            pages.push(1);
+                                            let left = Math.max(2, effectiveStorePage - 1);
+                                            let right = Math.min(storeTotalPages - 1, effectiveStorePage + 1);
+                                            if (left > 2) pages.push('...');
+                                            for (let i = left; i <= right; i++) pages.push(i);
+                                            if (right < storeTotalPages - 1) pages.push('...');
+                                            pages.push(storeTotalPages);
+                                        }
+                                        return pages.map((n, idx) => n === '...' ? (
+                                            <span key={`ellipsis-${idx}`} style={{ padding: '0 4px', color: '#9ca3af', fontSize: 12 }}>…</span>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                key={n}
+                                                onClick={() => setStorePage(n)}
+                                                style={{
+                                                    width: 30,
+                                                    height: 30,
+                                                    borderRadius: 6,
+                                                    border: `1.5px solid ${n === effectiveStorePage ? '#6366f1' : '#e5e7eb'}`,
+                                                    background: n === effectiveStorePage ? '#eef2ff' : '#fff',
+                                                    color: n === effectiveStorePage ? '#6366f1' : '#6b7280',
+                                                    fontSize: 12,
+                                                    fontWeight: 600,
+                                                    cursor: 'pointer'
+                                                }}
+                                            >
+                                                {n}
+                                            </button>
+                                        ));
+                                    })()}
+
+                                    <button
+                                        type="button"
+                                        className="adm-btn-secondary"
+                                        style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: effectiveStorePage === storeTotalPages ? 'not-allowed' : 'pointer' }}
+                                        disabled={effectiveStorePage === storeTotalPages}
+                                        onClick={() => setStorePage(p => Math.min(storeTotalPages, p + 1))}
+                                    >
+                                        <BsChevronRight size={12} />
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     {/* Single Bottom Synchronized Horizontal Scrollbar for Stores Directory */}
@@ -2520,7 +2679,7 @@ const Stores = () => {
                                             <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Period</th>
                                             <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Date Range</th>
                                             <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Status</th>
-                                            <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'right' }}>Actions</th>
+                                            <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'center' }}>Actions</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -2587,39 +2746,36 @@ const Stores = () => {
                                                             {item.status || 'active'}
                                                         </span>
                                                     </td>
-                                                    <td style={{ padding: '14px 18px', textAlign: 'right' }}>
-                                                        <div style={{ display: 'inline-flex', gap: 6 }}>
+                                                    <td style={{ padding: '14px 18px', textAlign: 'center' }}>
+                                                        <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'center', alignItems: 'center' }}>
                                                             <button
+                                                                type="button"
+                                                                className="adm-btn-secondary"
                                                                 onClick={() => openTargetProgress(item)}
-                                                                title="View Real-Time Progress"
-                                                                style={{
-                                                                    padding: '6px 8px', borderRadius: 6, border: '1px solid #e2e8f0',
-                                                                    background: '#fff', color: '#4f46e5', cursor: 'pointer'
-                                                                }}
+                                                                title="View Target Progress"
+                                                                style={ACTION_ICON_BTN_STYLE}
                                                             >
-                                                                <BsGraphUpArrow size={13} />
+                                                                <BsEye size={14} color="#4f46e5" />
                                                             </button>
 
                                                             <button
+                                                                type="button"
+                                                                className="adm-btn-secondary"
                                                                 onClick={() => openEditTarget(item)}
-                                                                title="Edit Target"
-                                                                style={{
-                                                                    padding: '6px 8px', borderRadius: 6, border: '1px solid #e2e8f0',
-                                                                    background: '#fff', color: '#0ea5e9', cursor: 'pointer'
-                                                                }}
+                                                                title="Edit"
+                                                                style={ACTION_ICON_BTN_STYLE}
                                                             >
-                                                                <BsPencilSquare size={13} />
+                                                                <BsPencilFill size={13} color="#6366f1" />
                                                             </button>
 
                                                             <button
+                                                                type="button"
+                                                                className="adm-btn-secondary"
                                                                 onClick={() => setTargetToDelete(item)}
-                                                                title="Delete Target"
-                                                                style={{
-                                                                    padding: '6px 8px', borderRadius: 6, border: '1px solid #fecaca',
-                                                                    background: '#fef2f2', color: '#dc2626', cursor: 'pointer'
-                                                                }}
+                                                                title="Delete"
+                                                                style={ACTION_ICON_BTN_STYLE}
                                                             >
-                                                                <BsTrash size={13} />
+                                                                <BsTrashFill size={13} color="#ef4444" />
                                                             </button>
                                                         </div>
                                                     </td>

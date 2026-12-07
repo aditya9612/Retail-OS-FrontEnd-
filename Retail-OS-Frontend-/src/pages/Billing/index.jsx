@@ -328,7 +328,7 @@ const Billing = () => {
             window.removeEventListener('online', handleOnline);
             window.removeEventListener('offline', handleOffline);
         };
-    }, [selectedStoreId]);
+    }, []);
     const [searchQuery, setSearchQuery] = useState('');
     const [stores, setStores] = useState([]);
     const [storesLoading, setStoresLoading] = useState(true);
@@ -420,7 +420,7 @@ const Billing = () => {
             setStockWarning(`"${productName}" is currently Out of Stock.`);
         }
         setTimeout(() => setStockWarning(''), 3000);
-    }, [selectedStoreId]);
+    }, []);
 
     const runValidateCartStock = useCallback(async (overrideStoreId = null) => {
         const targetStoreId = Number(overrideStoreId ?? selectedStoreId) || getActiveStoreId();
@@ -607,7 +607,7 @@ const Billing = () => {
         };
         loadSettings();
         return () => { isMounted = false; };
-    }, [selectedStoreId]);
+    }, []);
 
     // Reset logo error state when preview opens or logo URL changes
     useEffect(() => {
@@ -831,7 +831,6 @@ const Billing = () => {
                 setProductsError('Select a store to load products for this location.');
                 return;
             }
-            clearInventoryCache();
             const [prodRes, catRes, invRes] = await Promise.allSettled([
                 // Active products only — inactive catalog items are excluded from POS
                 productService.getAllPages(false),
@@ -1054,14 +1053,13 @@ const Billing = () => {
 
     useEffect(() => {
         loadProducts();
-    }, [loadProducts, selectedStoreId]);
+    }, [loadProducts]);
 
     // Automatically reflect category and product changes from backend when window/tab regains focus
     useEffect(() => {
         const handleRefreshOnFocus = () => {
             if (document.visibilityState === 'visible' && Date.now() - lastCatalogFetchRef.current > 3000) {
-                clearInventoryCache();
-            loadProducts();
+                loadProducts();
             }
         };
         window.addEventListener('focus', handleRefreshOnFocus);
@@ -1324,7 +1322,7 @@ const Billing = () => {
     const showQtyLimitWarning = useCallback((productName) => {
         setQtyLimitWarning(`"${productName}" has reached the maximum limit of ${MAX_QTY} units per item.`);
         setTimeout(() => setQtyLimitWarning(''), 3000);
-    }, [selectedStoreId]);
+    }, []);
 
     const addToCart = useCallback(async (product) => {
         // Automatically open Current Order panel on the right
@@ -1393,18 +1391,7 @@ const Billing = () => {
                 err?.message?.includes('Failed to fetch') ||
                 err?.code === 'ERR_NETWORK'
             );
-            if (isRealNetworkDrop) {
-                setOfflineMode(true);
-            } else {
-                // Roll back optimistic cart update on backend validation/stock error
-                setCart(prev => {
-                    if (existingItem) {
-                        return prev.map(i => i.id === product.id ? { ...i, qty: existingItem.qty } : i);
-                    }
-                    return prev.filter(i => i.id !== product.id);
-                });
-                setApiError(err?.message || `Failed to add "${product.name}" to cart.`);
-            }
+            if (isRealNetworkDrop) setOfflineMode(true);
         }
 
         setAddingItemId(null);
@@ -1463,7 +1450,6 @@ const Billing = () => {
                 return; // Block increment — already at limit
             }
         }
-        setApiError('');
         // ─────────────────────────────────────────────────────────────────────
 
         // Optimistic local update
@@ -1492,12 +1478,7 @@ const Billing = () => {
                 err?.message?.includes('Failed to fetch') ||
                 err?.code === 'ERR_NETWORK'
             );
-            if (isRealNetworkDrop) {
-                setOfflineMode(true);
-            } else {
-                setCart(prev => prev.map(i => i.id === id ? { ...i, qty: item.qty } : i));
-                setApiError(err?.message || `Failed to update quantity for "${item.name}".`);
-            }
+            if (isRealNetworkDrop) setOfflineMode(true);
         }
     }, [cart, products, removeFromCart, syncCartWithServer, showQtyLimitWarning, showStockWarning]);
 
@@ -1771,7 +1752,7 @@ const Billing = () => {
         };
         loadPaymentGateways();
         return () => { mounted = false; };
-    }, [selectedStoreId]);
+    }, []);
 
     // Numeric keypad press handler
     const handleNumpadPress = (val) => {
@@ -2056,23 +2037,6 @@ const Billing = () => {
             }
         }
 
-        for (const cartItem of cart) {
-            const catalogProd = products.find(p => Number(p.id) === Number(cartItem.id));
-            if (catalogProd) {
-                const avail = Number(catalogProd.stock ?? 0);
-                if (avail <= 0) {
-                    setApiError(`"${cartItem.name}" is not stocked in Store #${activeStoreId} yet. Please add stock in Inventory → Stock In before billing.`);
-                    setSaleLoading(false);
-                    return;
-                }
-                if (Number(cartItem.qty) > avail) {
-                    setApiError(`Insufficient stock for "${cartItem.name}" in Store #${activeStoreId} (Available: ${avail}, Requested: ${cartItem.qty}).`);
-                    setSaleLoading(false);
-                    return;
-                }
-            }
-        }
-
         // Prepare payment splits (including credit note tender if applied)
         const paymentSplits = [];
         const creditNoteDeduction = Number(totals.creditNoteApplied || 0);
@@ -2099,6 +2063,7 @@ const Billing = () => {
         const cartLineBases = cart.map(item => Math.max(0, (Number(item.price) - Number(item.discountPerItem || 0)) * Number(item.qty)));
         const totalLineBase = cartLineBases.reduce((s, v) => s + v, 0);
         let remainingExtraDiscount = extraBillDiscount;
+
         // Prepare live backend InvoiceCreate payload
         const activeBillingStoreId = Number(selectedStoreId) || getActiveStoreId();
         const invoicePayload = {
@@ -2138,9 +2103,6 @@ const Billing = () => {
         let serverRes = null;
         try {
             serverRes = await createInvoice(invoicePayload);
-            clearInventoryCache();
-            clearInventoryCache();
-            loadProducts();
         } catch (err) {
             console.error('[Billing] Live createInvoice API error:', err);
             let errDetail = err?.response?.data?.detail
@@ -2383,7 +2345,7 @@ const Billing = () => {
                 setTimeout(cleanup, 1000);
             }, 60);
         });
-    }, [selectedStoreId]);
+    }, []);
 
     // ── Export GSTR-1 Report directly from POS Billing ─────────────────────
     const handleDownloadGstr1 = async () => {
@@ -2505,7 +2467,7 @@ const Billing = () => {
         setDiscountApplied(false);
         // Remove discount from server cart totals by resetting to raw cart
         setServerCart(prev => prev ? { ...prev, discount_amount: '0.00', coupon_code: null } : prev);
-    }, [selectedStoreId]);
+    }, []);
     // ──────────────────────────────────────────────────────────────────────
 
     return (
