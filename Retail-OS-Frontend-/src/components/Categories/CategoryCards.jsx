@@ -113,7 +113,6 @@ const CategoryCards = ({ categories = [], statusFilter = "All", onCardClick }) =
             icon={card.icon}
             title={card.title}
             value={card.value}
-            subtitle={card.subtitle}
             active={isCardActive}
             onClick={() => onCardClick && onCardClick(card.filterKey, card.title)}
           />
