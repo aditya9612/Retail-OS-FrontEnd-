@@ -317,6 +317,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
         const lower = q.toLowerCase();
         const list = [];
         menuGroups.forEach((group) => {
+            if (group.hidden || group.id === 'settings') return;
             group.items.forEach((item) => {
                 const nameMatch = item.name.toLowerCase().includes(lower);
                 const groupMatch = group.label.toLowerCase().includes(lower);

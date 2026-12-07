@@ -120,7 +120,7 @@
 .category-message {
   width: 100%;
 
-  margin: 0 0 14px;
+  margin: 0;
   padding: 11px 14px;
 
   color: #475569;
@@ -144,7 +144,7 @@
 .category-error {
   width: 100%;
 
-  margin: 0 0 14px;
+  margin: 0;
   padding: 11px 14px;
 
   color: #b91c1c;

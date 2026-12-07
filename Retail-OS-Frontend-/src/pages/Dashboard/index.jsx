@@ -49,21 +49,13 @@ import {
     getTopProducts,
     getRecentTransactions,
     getStores,
-    getStoreSummary,
-    getAnalyticsProducts,
-    getSales,
-    getProfitLoss,
-    getGstSummary,
-    getProductProfitability,
-    getSalesSummary,
     getDashboardPayments,
     getDashboardOrders,
     getDashboardInvoices,
-    getDashboardSalesReport,
-    getDashboardCustomerStats,
     getDashboardStoreById,
     getDashboardInvoiceByNumber,
     getDashboardProductById,
+    getSales,
     buildDateFilterParams,
 } from '../../services/dashboard';
 import { getOrderById } from '../../services/orderService';
@@ -425,12 +417,47 @@ export const formatCompactValue = (val, isCurrency = true) => {
 };
 
 export const formatExactCurrency = (val) => {
-    if (val === null || val === undefined || isNaN(Number(val))) return '₹0.00';
+    if (val === null || val === undefined || isNaN(Number(val))) return '—';
     const num = Number(val);
     return '₹' + num.toLocaleString('en-IN', {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
     });
+};
+
+export const computeRevenueVsCostFinancials = ({
+    revenue,
+    cost,
+    grossProfit = null,
+    grossMargin = null,
+    markup = null,
+} = {}) => {
+    const revNum = parseMetric(revenue);
+    const costNum = parseMetric(cost);
+    const apiGp = parseMetric(grossProfit);
+    const apiMargin = parseMetric(grossMargin);
+    const apiMarkup = parseMetric(markup);
+
+    // Prefer exact backend values when present; only fall back to formulas when omitted
+    const resolvedGp = apiGp !== null
+        ? apiGp
+        : (revNum !== null && costNum !== null ? round2(revNum - costNum) : null);
+
+    const resolvedMargin = apiMargin !== null
+        ? apiMargin
+        : (revNum !== null && revNum > 0 && resolvedGp !== null ? round2((resolvedGp / revNum) * 100) : null);
+
+    const resolvedMarkup = apiMarkup !== null
+        ? apiMarkup
+        : (costNum !== null && costNum > 0 && resolvedGp !== null ? round2((resolvedGp / costNum) * 100) : null);
+
+    return {
+        revenue: revNum,
+        cost: costNum,
+        grossProfit: resolvedGp,
+        grossMargin: resolvedMargin,
+        markup: resolvedMarkup,
+    };
 };
 
 export const formatShortIndianCurrency = (val) => {
@@ -457,7 +484,7 @@ export const formatShortIndianCurrency = (val) => {
 };
 
 export const formatExactNumber = (val) => {
-    if (val === null || val === undefined || isNaN(Number(val))) return '0';
+    if (val === null || val === undefined || isNaN(Number(val))) return '—';
     return Number(val).toLocaleString('en-IN');
 };
 
@@ -668,10 +695,15 @@ const parseCalendarDay = (val) => {
     return null;
 };
 
-export const getCurrentCalendarYear = () => new Date().getFullYear();
+const getIstCalendarRefDate = () => {
+    const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+    return new Date(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate());
+};
 
-export const getMonthMeta = (periodType, yearVal, refDate = new Date()) => {
-    const now = refDate instanceof Date ? refDate : new Date();
+export const getCurrentCalendarYear = () => getIstCalendarRefDate().getFullYear();
+
+export const getMonthMeta = (periodType, yearVal, refDate = getIstCalendarRefDate()) => {
+    const now = refDate instanceof Date ? refDate : getIstCalendarRefDate();
     const currentYear = now.getFullYear();
     const refYear = Number(yearVal) || currentYear;
     const currentMonthIdx = now.getMonth();
@@ -724,8 +756,8 @@ const getMilestoneTicks = (daysInMonth) => {
     return ticks;
 };
 
-export const getDateFilterBounds = (filterKey, yearVal, refDate = new Date()) => {
-    const today = refDate instanceof Date ? refDate : new Date();
+export const getDateFilterBounds = (filterKey, yearVal, refDate = getIstCalendarRefDate()) => {
+    const today = refDate instanceof Date ? refDate : getIstCalendarRefDate();
     const currentYear = today.getFullYear();
     const pad = (n) => String(n).padStart(2, '0');
     const toYMD = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -911,11 +943,11 @@ const Dashboard = () => {
     const [dateFilter, setDateFilter] = useState('this_year');
 
     // Automatically detect calendar year change (e.g. at midnight or simulated dates)
-    const [calendarYear, setCalendarYear] = useState(() => new Date().getFullYear());
+    const [calendarYear, setCalendarYear] = useState(() => getCurrentCalendarYear());
 
     useEffect(() => {
         const syncCurrentYear = () => {
-            const liveYear = new Date().getFullYear();
+            const liveYear = getCurrentCalendarYear();
             setCalendarYear((prevYear) => {
                 if (prevYear !== liveYear) {
                     setSelectedYear((prevSelected) => (prevSelected === prevYear ? liveYear : prevSelected));
@@ -933,10 +965,9 @@ const Dashboard = () => {
     }, []);
 
     // Internal chart periods driven by the common date filter
-    const [period, setPeriod] = useState('this_year');
     const [overviewChartPeriod, setOverviewChartPeriod] = useState('this_year');
     const [revCostChartPeriod, setRevCostChartPeriod] = useState('this_year');
-    const [selectedYear, setSelectedYear] = useState(() => new Date().getFullYear());
+    const [selectedYear, setSelectedYear] = useState(() => getCurrentCalendarYear());
 
     // ── Metric Drilldown Modal State ──
     const [activeMetricModal, setActiveMetricModal] = useState(null); // 'cost' | 'profit' | 'margin' | null
@@ -961,12 +992,10 @@ const Dashboard = () => {
     const [summary, setSummary] = useState(null);
     const [overviewData, setOverviewData] = useState([]);
     const [yearlyOverviewData, setYearlyOverviewData] = useState([]);
-    const [rcOverviewData, setRcOverviewData] = useState(null);
     const [revenueVsCost, setRevenueVsCost] = useState(null);
     const [topProducts, setTopProducts] = useState([]);
     const [transactions, setTransactions] = useState([]);
     const [historicalRecords, setHistoricalRecords] = useState([]);
-    const [financialBreakdown, setFinancialBreakdown] = useState(null);
 
     // ── Recent Transactions Server-Side Pagination & Amount Tooltip State ──
     const [txPage, setTxPage] = useState(1);
@@ -996,6 +1025,9 @@ const Dashboard = () => {
     }, []);
 
     const renderShortAmountTrigger = useCallback((val, className = 'tx-amount-trigger') => {
+        if (val === null || val === undefined || isNaN(Number(val))) {
+            return <span className={className} aria-label="Unavailable">—</span>;
+        }
         const shortVal = formatShortIndianCurrency(val);
         const exactVal = formatExactCurrency(val);
         return (
@@ -1072,6 +1104,39 @@ const Dashboard = () => {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
+    }, []);
+
+    // Sync body class while Receipt Modal is open so print CSS hides #root/sidebar cleanly across all browsers
+    useEffect(() => {
+        if (typeof document === 'undefined' || !document.body) return undefined;
+        if (receiptModalOpen) {
+            document.body.classList.add('dashboard-receipt-modal-open');
+        } else {
+            document.body.classList.remove('dashboard-receipt-modal-open');
+        }
+        return () => {
+            document.body.classList.remove('dashboard-receipt-modal-open');
+            document.body.classList.remove('printing-dashboard-receipt');
+        };
+    }, [receiptModalOpen]);
+
+    const handlePrintReceipt = useCallback(() => {
+        if (typeof window === 'undefined') return;
+        if (typeof document !== 'undefined' && document.body) {
+            document.body.classList.add('printing-dashboard-receipt');
+            let cleanedUp = false;
+            const cleanup = () => {
+                if (cleanedUp) return;
+                cleanedUp = true;
+                document.body.classList.remove('printing-dashboard-receipt');
+                window.removeEventListener('afterprint', cleanup);
+            };
+            window.addEventListener('afterprint', cleanup);
+            window.print();
+            setTimeout(cleanup, 1000);
+        } else {
+            window.print();
+        }
     }, []);
 
     // Smooth scroll to Revenue vs Cost chart from metric modal
@@ -1225,33 +1290,38 @@ const Dashboard = () => {
         setError(null);
 
         const storeFilter = storeIdVal ? Number(storeIdVal) : null;
-        const currentYear = new Date().getFullYear();
+        const currentYear = getCurrentCalendarYear();
         const targetYear = Number(yearVal) || currentYear;
         const bounds = getDateFilterBounds(filterKey, targetYear);
-        const reportBounds = getEffectiveReportDateBounds(bounds);
         const apiPeriod = bounds.backendPeriod;
 
         const scopeKey = `${storeFilter || 'all'}|${filterKey}|${targetYear}`;
         if (!retryOnlyKeys || lastRawResultsRef.current?.scopeKey !== scopeKey) {
+            const isScopeChanged = lastRawResultsRef.current?.scopeKey !== scopeKey;
             lastRawResultsRef.current = { scopeKey, values: {} };
+            if (isScopeChanged && !isSilent) {
+                setSummary(null);
+                setRevenueVsCost(null);
+                setOverviewData([]);
+                setYearlyOverviewData([]);
+                setTopProducts([]);
+            }
         }
 
         // Synchronize internal chart periods with the common date filter
-        setPeriod(apiPeriod);
         setOverviewChartPeriod(bounds.chartPeriod);
         setRevCostChartPeriod(bounds.chartPeriod);
 
         try {
-            const reportDateParams = {
-                start_date: reportBounds.startDate,
-                end_date: reportBounds.endDate,
-                store_id: storeFilter || undefined,
-            };
-
             const sharedReqConfig = {
                 signal,
                 noCache: isManual,
                 throwOnError: isManual,
+            };
+            const optionalReqConfig = {
+                signal,
+                noCache: isManual,
+                throwOnError: false,
             };
 
             const prevValues = lastRawResultsRef.current?.values || {};
@@ -1274,45 +1344,23 @@ const Dashboard = () => {
                     date_from: bounds.startDate,
                     date_to: bounds.endDate,
                     ...buildDateFilterParams(apiPeriod, targetYear),
-                }, sharedReqConfig)),
-                runOrCached('analyticsProducts', () => getAnalyticsProducts({
-                    store_id: storeFilter || undefined,
-                    start_date: reportBounds.startDate,
-                    end_date: reportBounds.endDate,
-                    date_from: reportBounds.startDate,
-                    date_to: reportBounds.endDate,
-                    ...buildDateFilterParams(apiPeriod, targetYear),
-                }, sharedReqConfig)),
-                runOrCached('customerStats', () => getDashboardCustomerStats({ store_id: storeFilter || undefined }, sharedReqConfig)),
-                runOrCached('salesReport', () => getDashboardSalesReport({
-                    period: apiPeriod === 'this_year' ? 'yearly' : 'monthly',
-                    year: targetYear,
-                    month: bounds.monthIndex !== undefined ? bounds.monthIndex + 1 : undefined,
-                    store_id: storeFilter || undefined,
-                }, sharedReqConfig)),
-                runOrCached('profitLoss', () => getProfitLoss(reportDateParams, sharedReqConfig)),
-                runOrCached('gstSummary', () => getGstSummary(reportDateParams, sharedReqConfig)),
-                runOrCached('profitability', () => getProductProfitability(reportDateParams, sharedReqConfig)),
-                runOrCached('salesSummary', () => getSalesSummary(reportDateParams, sharedReqConfig)),
-                runOrCached('payments', () => getDashboardPayments({ store_id: storeFilter || undefined }, sharedReqConfig)),
+                }, optionalReqConfig)),
+                runOrCached('payments', () => getDashboardPayments({ store_id: storeFilter || undefined }, optionalReqConfig)),
                 runOrCached('invoices', () => getDashboardInvoices({
                     store_id: storeFilter || undefined,
                     date_from: bounds.startDate,
                     date_to: bounds.endDate,
                     page_size: 100,
-                }, sharedReqConfig)),
+                }, optionalReqConfig)),
                 runOrCached('sales', () => getSales({
                     store_id: storeFilter || undefined,
-                    start_date: reportBounds.startDate,
-                    end_date: reportBounds.endDate,
+                    start_date: bounds.startDate,
+                    end_date: bounds.endDate,
                     page_size: 100,
-                }, sharedReqConfig)),
+                }, optionalReqConfig)),
                 (isManual && shouldFetch('stores'))
                     ? fetchStoreList(signal, sharedReqConfig)
                     : Promise.resolve(prevValues.stores ?? null),
-                (storeFilter && shouldFetch('storeDetail'))
-                    ? getDashboardStoreById(storeFilter, sharedReqConfig)
-                    : Promise.resolve(null),
             ];
 
             const [
@@ -1321,13 +1369,6 @@ const Dashboard = () => {
                 revCostResult,
                 topProductsResult,
                 ordersResult,
-                analyticsProductsResult,
-                customerStatsResult,
-                salesReportResult,
-                profitLossResult,
-                gstSummaryResult,
-                profitabilityResult,
-                salesSummaryResult,
                 paymentsResult,
                 invoicesResult,
                 salesListResult,
@@ -1343,13 +1384,6 @@ const Dashboard = () => {
                 revCost: revCostResult,
                 topProducts: topProductsResult,
                 orders: ordersResult,
-                analyticsProducts: analyticsProductsResult,
-                customerStats: customerStatsResult,
-                salesReport: salesReportResult,
-                profitLoss: profitLossResult,
-                gstSummary: gstSummaryResult,
-                profitability: profitabilityResult,
-                salesSummary: salesSummaryResult,
                 payments: paymentsResult,
                 invoices: invoicesResult,
                 sales: salesListResult,
@@ -1380,9 +1414,8 @@ const Dashboard = () => {
             const failedSections = [];
             const nextFailedKeys = [];
 
-            const checkFailure = (key, res, label, { ignore404 = false } = {}) => {
+            const checkFailure = (key, res, label) => {
                 if (res.status === 'rejected' && !isCanceledReason(res.reason)) {
-                    if (ignore404 && res.reason?.response?.status === 404) return null;
                     failedSections.push(label);
                     nextFailedKeys.push(key);
                     return extractErrMsg(res.reason, `Failed to load ${label}`);
@@ -1394,17 +1427,6 @@ const Dashboard = () => {
             const overviewErr = checkFailure('overview', overviewResult, 'sales overview');
             const revCostErr = checkFailure('revCost', revCostResult, 'revenue vs cost');
             const topProdErr = checkFailure('topProducts', topProductsResult, 'top products');
-            checkFailure('orders', ordersResult, 'orders');
-            checkFailure('analyticsProducts', analyticsProductsResult, 'product analytics', { ignore404: true });
-            checkFailure('customerStats', customerStatsResult, 'customer stats', { ignore404: true });
-            checkFailure('salesReport', salesReportResult, 'sales report');
-            const profitLossErr = checkFailure('profitLoss', profitLossResult, 'profit & loss');
-            checkFailure('gstSummary', gstSummaryResult, 'GST summary');
-            const profitabilityErr = checkFailure('profitability', profitabilityResult, 'product profitability');
-            checkFailure('salesSummary', salesSummaryResult, 'sales summary');
-            checkFailure('payments', paymentsResult, 'payments');
-            checkFailure('invoices', invoicesResult, 'invoices');
-            checkFailure('sales', salesListResult, 'sales list');
             if (isManual) {
                 checkFailure('stores', storesResult, 'stores');
             }
@@ -1417,19 +1439,9 @@ const Dashboard = () => {
             } else if (failedSections.length > 0) {
                 hadError = true;
                 errorMsg = failedSections.length === 1
-                    ? (overviewErr || revCostErr || topProdErr || profitLossErr || profitabilityErr || `Partial refresh failure (${failedSections[0]})`)
+                    ? (overviewErr || revCostErr || topProdErr || `Partial refresh failure (${failedSections[0]})`)
                     : `Partial refresh failure (${failedSections.join(', ')})`;
             }
-
-            const isHistoricalYear = targetYear !== currentYear;
-            const sTime = new Date(`${bounds.startDate}T00:00:00`).getTime();
-            const eTime = new Date(`${bounds.endDate}T23:59:59`).getTime();
-            const inPeriod = (item) => {
-                const rawD = item?.created_at || item?.order_date || item?.date || item?.updated_at;
-                if (!rawD) return false;
-                const t = new Date(rawD).getTime();
-                return !isNaN(t) && t >= sTime && t <= eTime;
-            };
 
             const extractList = (settled) => {
                 if (settled?.status !== 'fulfilled' || !settled.value) return [];
@@ -1442,12 +1454,7 @@ const Dashboard = () => {
             const rawPaymentsList = extractList(paymentsResult);
             const rawSalesList = extractList(salesListResult);
 
-            const matchingOrders = rawOrdersList.filter(inPeriod);
-            const validOrders = matchingOrders.filter((o) => !isCancelledOrVoidTx(o));
-            const matchingInvoices = rawInvoicesList.filter(inPeriod);
-            const validInvoices = matchingInvoices.filter((inv) => !isCancelledOrVoidTx(inv));
-
-            // Build lookup maps to enrich transaction Payment Mode & Customer from real backend records
+            // Build lookup maps to enrich transaction Payment Mode & Customer from backend records
             const paymentByOrderId = new Map();
             const paymentByNum = new Map();
             rawPaymentsList.forEach((p) => {
@@ -1506,347 +1513,50 @@ const Dashboard = () => {
             };
 
             txLookupsRef.current = txLookups;
-
-            // Report data from backend endpoints
-            const salesReport = (salesReportResult.status === 'fulfilled' && salesReportResult.value) ? salesReportResult.value : null;
-            const profitLoss = (profitLossResult.status === 'fulfilled' && profitLossResult.value) ? profitLossResult.value : null;
-            const gstSummary = (gstSummaryResult.status === 'fulfilled' && gstSummaryResult.value) ? gstSummaryResult.value : null;
-            const profitability = (profitabilityResult.status === 'fulfilled' && profitabilityResult.value) ? profitabilityResult.value : null;
-            const salesSummary = (salesSummaryResult.status === 'fulfilled' && salesSummaryResult.value) ? salesSummaryResult.value : null;
-
-            const reportTotalSales = salesReport ? parseMetric(salesReport.total_sales) : null;
-            const reportOrdersCount = salesReport ? Number(salesReport.total_orders ?? salesReport.total_sales_count ?? 0) : 0;
-            const reportMonthlyBreakdown = salesReport && Array.isArray(salesReport.monthly_breakdown)
-                ? salesReport.monthly_breakdown
-                : [];
-
-            // Unused analytics result guard (retained for future telemetry parity)
-            void analyticsProductsResult;
-
-            const summaryVal = (summaryResult.status === 'fulfilled' && summaryResult.value) ? summaryResult.value : null;
-            const revCostVal = (revCostResult.status === 'fulfilled' && revCostResult.value) ? revCostResult.value : null;
-
-            // Compute authoritative Tax (GST), Discounts, Refunds, Total Sales, Net Revenue (Excl. GST), and COGS
-            const gstTotalTax = gstSummary
-                ? (parseMetric(gstSummary.total_output_tax) ??
-                    round2(
-                        (parseMetric(gstSummary.output_cgst) || 0) +
-                        (parseMetric(gstSummary.output_sgst) || 0) +
-                        (parseMetric(gstSummary.output_igst) || 0)
-                    ))
-                : null;
-
-            const docTaxSum = (() => {
-                const sourceDocs = validInvoices.length > 0 ? validInvoices : validOrders;
-                if (sourceDocs.length === 0) return null;
-                let hasTaxField = false;
-                let sum = 0;
-                sourceDocs.forEach((doc) => {
-                    const explicitTax = parseMetric(doc.tax_amount);
-                    const splitTax =
-                        (parseMetric(doc.cgst_amount) || 0) +
-                        (parseMetric(doc.sgst_amount) || 0) +
-                        (parseMetric(doc.igst_amount) || 0);
-                    if (explicitTax !== null || doc.cgst_amount != null || doc.sgst_amount != null || doc.igst_amount != null) {
-                        hasTaxField = true;
-                        sum += explicitTax !== null ? explicitTax : splitTax;
-                    }
-                });
-                return hasTaxField ? round2(sum) : null;
-            })();
-
-            const taxAmount =
-                parseMetric(profitLoss?.tax_amount) ??
-                (gstSummary?.data_found === false ? 0 : gstTotalTax) ??
-                parseMetric(salesReport?.tax_amount) ??
-                parseMetric(salesSummary?.total_tax) ??
-                docTaxSum;
-
-            const discounts =
-                parseMetric(profitLoss?.discounts) ??
-                parseMetric(salesReport?.discount_amount) ??
-                parseMetric(salesSummary?.total_discount) ??
-                null;
-
-            const refunds =
-                parseMetric(profitLoss?.refund_amount) ??
-                parseMetric(salesReport?.refund_amount) ??
-                null;
-
-            // Total Sales (gross billed / invoiced sales per existing business definition, excluding cancelled)
-            const summaryRawTotalSales = parseMetric(summaryVal?.total_sales);
-            const ordersTotalSales = validOrders.length > 0
-                ? round2(validOrders.reduce((acc, o) => acc + Number(o.total_amount ?? o.amount ?? 0), 0))
-                : null;
-            const invoicesTotalSales = validInvoices.length > 0
-                ? round2(validInvoices.reduce((acc, inv) => acc + Number(inv.total_amount ?? inv.amount ?? 0), 0))
-                : null;
-
-            const authoritativeTotalSales = isHistoricalYear
-                ? ((reportTotalSales !== null && reportTotalSales > 0)
-                    ? reportTotalSales
-                    : (parseMetric(profitLoss?.invoiced_revenue) ?? invoicesTotalSales ?? ordersTotalSales ?? 0))
-                : (summaryRawTotalSales ??
-                    reportTotalSales ??
-                    parseMetric(profitLoss?.invoiced_revenue) ??
-                    invoicesTotalSales ??
-                    ordersTotalSales ??
-                    0);
-
-            // Net Sales Revenue Excluding GST (authoritative accounting denominator)
-            const computeAuthoritativeNetRevenue = () => {
-                // 1. Authoritative Profit & Loss endpoint: explicit tax-exclusive net revenue
-                if (profitLoss) {
-                    const plNetRev = parseMetric(profitLoss.net_revenue_tax_exclusive);
-                    const plInvoiced = parseMetric(profitLoss.invoiced_revenue);
-                    const plTax = parseMetric(profitLoss.tax_amount) ?? 0;
-                    const plRefund = parseMetric(profitLoss.refund_amount) ?? 0;
-                    if (plNetRev !== null && (plNetRev > 0 || !(plInvoiced > 0))) {
-                        return Math.max(0, round2(plNetRev));
-                    }
-                    if (plInvoiced !== null) {
-                        const taxExclBase = Math.max(0, plInvoiced - plTax);
-                        const taxExclRatio = plInvoiced > 0 ? taxExclBase / plInvoiced : 1;
-                        return Math.max(0, round2(taxExclBase - plRefund * taxExclRatio));
-                    }
-                }
-
-                // 2. Sales report (Daily/Monthly/Yearly reports)
-                if (salesReport) {
-                    const srGross = parseMetric(salesReport.gross_sales);
-                    const srDisc = parseMetric(salesReport.discount_amount) ?? 0;
-                    const srNet = parseMetric(salesReport.net_sales);
-                    const srTotal = parseMetric(salesReport.total_sales);
-                    const srTax = parseMetric(salesReport.tax_amount);
-                    const srRefund = parseMetric(salesReport.refund_amount) ?? 0;
-                    if (srNet !== null) {
-                        if (srTax !== null && srTax > 0 && srTotal !== null && Math.abs(srNet - (srTotal - srRefund)) <= 0.5) {
-                            const netTaxable = Math.max(0, srTotal - srTax);
-                            const ratio = srTotal > 0 ? netTaxable / srTotal : 1;
-                            return Math.max(0, round2(netTaxable - srRefund * ratio));
-                        }
-                        if (srTax === null && gstSummary?.data_found && gstTotalTax !== null && gstTotalTax > 0 && srTotal !== null && srTotal > gstTotalTax) {
-                            const netTaxable = Math.max(0, srTotal - gstTotalTax);
-                            const ratio = srTotal > 0 ? netTaxable / srTotal : 1;
-                            return Math.max(0, round2(netTaxable - srRefund * ratio));
-                        }
-                        if (srGross !== null && (srGross > 0 || !(srTotal > 0))) {
-                            return Math.max(0, round2(srGross - srDisc));
-                        }
-                        return Math.max(0, round2(srNet));
-                    }
-                }
-
-                // 3. Sales summary endpoint (subtotal net of discount)
-                if (salesSummary) {
-                    const ssSubtotal = parseMetric(salesSummary.total_subtotal);
-                    const ssDiscount = parseMetric(salesSummary.total_discount) ?? 0;
-                    const ssTotal = parseMetric(salesSummary.total_revenue);
-                    const ssTax = parseMetric(salesSummary.total_tax) ?? 0;
-                    if (ssSubtotal !== null && ssSubtotal > 0) {
-                        return Math.max(0, round2(ssSubtotal - ssDiscount));
-                    }
-                    if (ssTotal !== null && ssTotal > 0) {
-                        return Math.max(0, round2(ssTotal - ssTax));
-                    }
-                }
-
-                // 4. Document-level taxable calculation (Invoices / non-cancelled Orders)
-                const sourceDocs = validInvoices.length > 0 ? validInvoices : (isHistoricalYear ? validOrders : []);
-                if (sourceDocs.length > 0) {
-                    let hasExplicitTaxableOrTax = false;
-                    let taxableSum = 0;
-                    sourceDocs.forEach((doc) => {
-                        const sub = parseMetric(doc.subtotal);
-                        const disc = parseMetric(doc.discount_amount) ?? 0;
-                        const docTax =
-                            parseMetric(doc.tax_amount) ??
-                            ((doc.cgst_amount != null || doc.sgst_amount != null || doc.igst_amount != null)
-                                ? ((parseMetric(doc.cgst_amount) || 0) + (parseMetric(doc.sgst_amount) || 0) + (parseMetric(doc.igst_amount) || 0))
-                                : null);
-                        const tot = parseMetric(doc.total_amount ?? doc.amount) ?? 0;
-                        if (sub !== null) {
-                            hasExplicitTaxableOrTax = true;
-                            taxableSum += Math.max(0, sub - disc);
-                        } else if (docTax !== null) {
-                            hasExplicitTaxableOrTax = true;
-                            taxableSum += Math.max(0, tot - docTax);
-                        }
-                    });
-                    if (hasExplicitTaxableOrTax) {
-                        return Math.max(0, round2(taxableSum - (refunds || 0)));
-                    }
-                }
-
-                // 5. Fallback to revenueVsCost / summary total_revenue, deducting GST once if raw equals GST-inclusive sales
-                const rawRev = parseMetric(revCostVal?.revenue) ?? parseMetric(summaryVal?.total_revenue);
-                if (rawRev !== null) {
-                    if (
-                        taxAmount !== null &&
-                        taxAmount > 0 &&
-                        rawRev > taxAmount &&
-                        authoritativeTotalSales > 0 &&
-                        Math.abs(rawRev - authoritativeTotalSales) <= 0.5
-                    ) {
-                        return Math.max(0, round2(rawRev - taxAmount));
-                    }
-                    return Math.max(0, round2(rawRev));
-                }
-
-                return null;
-            };
-
-            const authoritativeNetRevenue = computeAuthoritativeNetRevenue();
-
-            // Authoritative COGS & coverage audit
-            const plCogs = parseMetric(profitLoss?.cogs);
-            const profCogs = parseMetric(profitability?.total_estimated_cost);
-            const rcCogs = parseMetric(revCostVal?.cost);
-            const sumCogs = parseMetric(summaryVal?.total_cost);
-
-            const authoritativeCogs = (() => {
-                if (plCogs !== null && (plCogs > 0 || !(profCogs > 0))) return plCogs;
-                if (profCogs !== null && profCogs > 0) return profCogs;
-                if (rcCogs !== null && (rcCogs > 0 || sumCogs === null || sumCogs === 0)) return rcCogs;
-                if (sumCogs !== null) return sumCogs;
-                return null;
-            })();
-
-            const profProducts = Array.isArray(profitability?.products) ? profitability.products : [];
-            const totalProfRev = profProducts.reduce((acc, p) => acc + Math.max(0, Number(p.revenue || 0)), 0);
-            const coveredProfRev = profProducts.reduce(
-                (acc, p) => acc + (Number(p.estimated_cost || 0) > 0 ? Math.max(0, Number(p.revenue || 0)) : 0),
-                0
-            );
-            const missingCostProducts = profProducts.filter(
-                (p) => Number(p.revenue || 0) > 0 && !(Number(p.estimated_cost || 0) > 0)
-            );
-            const revenueCoveredRatio = totalProfRev > 0 ? coveredProfRev / totalProfRev : 1;
-
-            let isCogsAvailable = true;
-            let cogsLimitationNote = profitLoss?.cogs_data_limitation || profitability?.data_limitation_note || '';
-
-            const effectiveRevenueForAudit = authoritativeNetRevenue ?? authoritativeTotalSales ?? 0;
-            if (effectiveRevenueForAudit > 0) {
-                if (authoritativeCogs === null || authoritativeCogs <= 0) {
-                    isCogsAvailable = false;
-                    cogsLimitationNote = 'Cost of Goods Sold (COGS) is ₹0 or missing from backend (`/reports/profit-loss` / product `cost_price`).';
-                } else if (profProducts.length > 0 && totalProfRev > 0 && revenueCoveredRatio < 0.5) {
-                    cogsLimitationNote = `Partial COGS: ${missingCostProducts.length} of ${profProducts.length} sold products have ₹0 product/variant/batch cost_price.`;
-                } else if (missingCostProducts.length > 0) {
-                    cogsLimitationNote = `Partial COGS: ${missingCostProducts.length} of ${profProducts.length} sold products have ₹0 cost_price.`;
-                }
-            } else if (authoritativeTotalSales > 0 && effectiveRevenueForAudit <= 0) {
-                isCogsAvailable = false;
-                cogsLimitationNote = 'Net sales excluding GST is ₹0 or negative after GST/returns.';
-            }
-
             upsertHistoricalRecords([...rawOrdersList, ...rawInvoicesList, ...rawSalesList]);
 
-            const hasAnyFinancialSource = Boolean(
-                summaryVal || revCostVal || profitLoss || gstSummary || profitability ||
-                salesReport || salesSummary || validInvoices.length > 0 || validOrders.length > 0
-            );
-            if (hasAnyFinancialSource || !isManual) {
-                setFinancialBreakdown({
-                    totalSales: authoritativeTotalSales,
-                    netRevenueExclGst: authoritativeNetRevenue,
-                    taxAmount,
-                    discounts,
-                    refunds,
-                    cogs: authoritativeCogs,
-                    isCogsAvailable,
-                    cogsLimitationNote,
-                    revenueCoveredRatio,
-                    missingCostCount: missingCostProducts.length,
-                    totalProductsCount: profProducts.length,
-                });
-            }
+            const summaryVal = (summaryResult.status === 'fulfilled' && summaryResult.value && typeof summaryResult.value === 'object')
+                ? summaryResult.value
+                : null;
+            const revCostVal = (revCostResult.status === 'fulfilled' && revCostResult.value && typeof revCostResult.value === 'object')
+                ? revCostResult.value
+                : null;
 
-            // 1. Dashboard Summary
+            // 1. Dashboard Summary (exact single source of truth from GET /api/v1/dashboard)
             if (summaryVal) {
                 const val = summaryVal;
-
-                // Authoritative Total Customer count from Customer Service
-                let authoritativeCustomers = parseMetric(val.total_customers);
-                if (customerStatsResult && customerStatsResult.status === 'fulfilled' && customerStatsResult.value) {
-                    const cStats = customerStatsResult.value;
-                    const cTotal = cStats?.total_customers ?? cStats?.total ?? cStats?.data?.total_customers;
-                    if (cTotal !== undefined && cTotal !== null && !isNaN(Number(cTotal))) {
-                        authoritativeCustomers = Number(cTotal);
-                    }
-                }
-
-                let finalTodaySales = parseMetric(val.today_sales);
-                let finalMonthlySales = parseMetric(val.monthly_sales);
-                let finalTotalSales = authoritativeTotalSales;
-                let finalTotalRevenue = authoritativeNetRevenue ?? parseMetric(val.total_revenue) ?? 0;
-                let finalProductsSold = parseMetric(val.products_sold);
-                let finalTotalCost = authoritativeCogs;
-                let finalGrossProfit = (isCogsAvailable && finalTotalCost !== null)
-                    ? round2(finalTotalRevenue - finalTotalCost)
-                    : null;
-                let finalGrossMargin = (isCogsAvailable && finalGrossProfit !== null)
-                    ? (finalTotalRevenue > 0 ? round2((finalGrossProfit / finalTotalRevenue) * 100) : (finalTotalSales === 0 ? 0 : null))
-                    : null;
-
-                if (isHistoricalYear) {
-                    if (validOrders.length > 0) {
-                        const sumSales = validOrders.reduce((acc, o) => acc + Number(o.total_amount ?? o.amount ?? 0), 0);
-                        const sumProds = validOrders.reduce((acc, o) => {
-                            const items = o.items || o.order_items || [];
-                            const q = items.reduce((iq, it) => iq + Number(it.quantity || 1), 0);
-                            return acc + (q || 1);
-                        }, 0);
-                        finalTodaySales = 0;
-                        finalMonthlySales = (reportTotalSales !== null && reportTotalSales > 0) ? reportTotalSales : sumSales;
-                        finalTotalSales = (reportTotalSales !== null && reportTotalSales > 0) ? reportTotalSales : sumSales;
-                        finalProductsSold = sumProds;
-                    } else if (reportTotalSales !== null && reportTotalSales > 0) {
-                        finalTodaySales = 0;
-                        finalMonthlySales = reportTotalSales;
-                        finalTotalSales = reportTotalSales;
-                        finalProductsSold = reportOrdersCount;
-                    } else {
-                        finalTodaySales = 0;
-                        finalMonthlySales = 0;
-                        finalTotalSales = 0;
-                        finalTotalRevenue = 0;
-                        finalProductsSold = 0;
-                        finalTotalCost = 0;
-                        finalGrossProfit = 0;
-                        finalGrossMargin = 0;
-                    }
-                }
-
                 setSummary({
-                    mode: val.mode || 'all_stores',
+                    mode: val.mode ?? null,
                     store_id: val.store_id ?? null,
                     store_name: val.store_name ?? null,
-                    today_sales: finalTodaySales,
-                    monthly_sales: finalMonthlySales,
-                    total_customers: authoritativeCustomers,
-                    total_revenue: finalTotalRevenue,
+                    today_sales: parseMetric(val.today_sales),
+                    monthly_sales: parseMetric(val.monthly_sales),
+                    total_customers: parseMetric(val.total_customers),
+                    total_revenue: parseMetric(val.total_revenue),
                     low_stock_products: parseMetric(val.low_stock_products),
-                    total_sales: finalTotalSales,
+                    stores_summary: Array.isArray(val.stores_summary) ? val.stores_summary : null,
+                    total_sales: parseMetric(val.total_sales),
                     sales_target: parseMetric(val.sales_target),
                     sales_achievement_percentage: parseMetric(val.sales_achievement_percentage),
-                    total_cost: finalTotalCost,
+                    total_cost: parseMetric(val.total_cost),
                     cost_target: parseMetric(val.cost_target),
                     cost_achievement_percentage: parseMetric(val.cost_achievement_percentage),
-                    products_sold: finalProductsSold,
+                    products_sold: parseMetric(val.products_sold),
                     products_target: parseMetric(val.products_target),
                     products_achievement_percentage: parseMetric(val.products_achievement_percentage),
-                    gross_profit: finalGrossProfit,
-                    gross_margin_percentage: finalGrossMargin,
-                    recent_transactions: Array.isArray(val.recent_transactions) ? val.recent_transactions : [],
+                    gross_profit: parseMetric(val.gross_profit),
+                    gross_margin_percentage: parseMetric(val.gross_margin_percentage),
+                    markup_percentage: parseMetric(val.markup_percentage),
+                    recent_transactions: Array.isArray(val.recent_transactions) ? val.recent_transactions : null,
                 });
+            } else if (!isSilent && !isManual) {
+                setSummary(null);
             }
 
-            // 2. Sales Overview Chart
+            // 2. Sales Overview Chart (exact backend response from GET /api/v1/dashboard/overview)
             if (overviewResult.status === 'fulfilled' && overviewResult.value) {
                 const rawVal = overviewResult.value;
-                let list = Array.isArray(rawVal)
+                const list = Array.isArray(rawVal)
                     ? rawVal
                     : Array.isArray(rawVal.overview)
                         ? rawVal.overview
@@ -1856,23 +1566,6 @@ const Dashboard = () => {
                                 ? rawVal.items
                                 : [];
 
-                if (isHistoricalYear) {
-                    if (apiPeriod === 'this_year' && reportMonthlyBreakdown.length > 0) {
-                        list = reportMonthlyBreakdown.map((m) => ({
-                            date: m.month_name || m.month,
-                            month: m.month_name || m.month,
-                            sales: Number(m.total_sales ?? 0),
-                        }));
-                    } else if (validOrders.length > 0) {
-                        list = validOrders.map((o) => ({
-                            date: o.created_at || o.order_date || o.date,
-                            sales: Number(o.total_amount ?? o.amount ?? 0),
-                        }));
-                    } else {
-                        list = [];
-                    }
-                }
-
                 setOverviewData(list);
                 if (apiPeriod === 'this_year') {
                     setYearlyOverviewData(list);
@@ -1881,100 +1574,37 @@ const Dashboard = () => {
                 setOverviewData([]);
             }
 
-            // 3. Revenue vs Cost Chart
-            if (revCostVal || authoritativeNetRevenue !== null) {
-                const val = revCostVal || {};
-                const rev = authoritativeNetRevenue ?? parseMetric(val.revenue) ?? 0;
-                const cst = isCogsAvailable
-                    ? (authoritativeCogs ?? parseMetric(val.cost) ?? 0)
-                    : (authoritativeCogs ?? parseMetric(val.cost) ?? 0);
-                const gp = isCogsAvailable ? round2(rev - cst) : null;
-                const gm = isCogsAvailable
-                    ? (rev > 0 ? round2((gp / rev) * 100) : (authoritativeTotalSales === 0 ? 0 : null))
-                    : null;
-                let monthlyData = Array.isArray(val.monthly) ? val.monthly : undefined;
-
-                if (isHistoricalYear) {
-                    if (apiPeriod === 'this_year' && reportMonthlyBreakdown.length > 0) {
-                        monthlyData = reportMonthlyBreakdown.map((m) => ({
-                            date: m.month_name || m.month,
-                            month: m.month_name || m.month,
-                            revenue: Number(m.net_sales ?? m.total_sales ?? 0),
-                            cost: 0,
-                        }));
-                    } else if (validOrders.length > 0) {
-                        monthlyData = validOrders.map((o) => ({
-                            date: o.created_at || o.order_date || o.date,
-                            revenue: Number(o.subtotal != null ? (Number(o.subtotal) - Number(o.discount_amount || 0)) : (o.total_amount ?? o.amount ?? 0)),
-                            cost: 0,
-                        }));
-                    } else {
-                        monthlyData = [];
-                    }
-                }
-
+            // 3. Revenue vs Cost Chart (exact backend response from GET /api/v1/dashboard/revenue-vs-cost)
+            if (revCostVal) {
                 setRevenueVsCost({
-                    revenue: rev,
-                    cost: cst,
-                    gross_profit: gp,
-                    gross_margin_percentage: gm,
-                    monthly: monthlyData,
+                    period: revCostVal.period ?? apiPeriod,
+                    revenue: parseMetric(revCostVal.revenue),
+                    cost: parseMetric(revCostVal.cost),
+                    gross_profit: parseMetric(revCostVal.gross_profit),
+                    gross_margin_percentage: parseMetric(revCostVal.gross_margin_percentage),
+                    markup_percentage: parseMetric(revCostVal.markup_percentage),
+                    monthly: Array.isArray(revCostVal.monthly) ? revCostVal.monthly : null,
+                    daily: Array.isArray(revCostVal.daily) ? revCostVal.daily : null,
+                    data: Array.isArray(revCostVal.data) ? revCostVal.data : null,
                 });
             } else if (!isSilent && !isManual) {
                 setRevenueVsCost(null);
             }
 
-            // 4. Top Selling Products
+            // 4. Top Selling Products (exact backend response from GET /api/v1/dashboard/top-products)
             if (topProductsResult.status === 'fulfilled' && topProductsResult.value) {
-                let prods = Array.isArray(topProductsResult.value.top_products)
+                const prods = Array.isArray(topProductsResult.value.top_products)
                     ? topProductsResult.value.top_products
                     : [];
 
-                if (isHistoricalYear && prods.length === 0 && validOrders.length > 0) {
-                    const prodMap = new Map();
-                    validOrders.forEach((o) => {
-                        const statusStr = String(o.status || '').toLowerCase();
-                        if (['returned', 'refunded', 'cancelled', 'canceled', 'void', 'draft'].includes(statusStr)) return;
-                        const items = o.items || o.order_items || [];
-                        const ordSub = Number(o.subtotal ?? 0);
-                        const ordDisc = Number(o.discount_amount ?? o.discount ?? 0);
-                        const discFactor = ordSub > 0 && ordDisc > 0
-                            ? Math.max(0, (ordSub - ordDisc) / ordSub)
-                            : 1;
-                        items.forEach((it) => {
-                            const name = it.product_name || it.name || 'Product';
-                            const existing = prodMap.get(name) || { product_name: name, sku: it.sku, quantity_sold: 0, selling_price: 0, revenue: 0 };
-                            const q = Number(it.quantity ?? 1);
-                            const up = Number(it.unit_price ?? it.price ?? 0);
-                            const disc = Number(it.discount_amount ?? it.discount ?? 0);
-                            const lineRev = Math.max(0, (q * up - disc) * discFactor);
-                            existing.quantity_sold += q;
-                            existing.revenue = round2(existing.revenue + lineRev);
-                            existing.selling_price = existing.quantity_sold > 0
-                                ? round2(existing.revenue / existing.quantity_sold)
-                                : 0;
-                            prodMap.set(name, existing);
-                        });
-                    });
-                    prods = Array.from(prodMap.values());
-                }
+                const normalized = prods.map((p) => ({
+                    ...p,
+                    quantity_sold: parseMetric(p.quantity_sold ?? p.total_quantity_sold),
+                    selling_price: parseMetric(p.selling_price),
+                    revenue: parseMetric(p.revenue ?? p.total_revenue),
+                }));
 
-                const normalized = prods.map((p) => {
-                    const qty = Number(p.quantity_sold ?? p.total_quantity_sold ?? 0);
-                    const rev = Number(p.revenue ?? p.total_revenue ?? 0);
-                    const sp = p.selling_price != null
-                        ? Number(p.selling_price)
-                        : (qty > 0 ? round2(rev / qty) : 0);
-                    return {
-                        ...p,
-                        quantity_sold: qty,
-                        selling_price: sp,
-                        revenue: rev,
-                    };
-                });
-
-                const sorted = [...normalized].sort((a, b) => Number(b.revenue || 0) - Number(a.revenue || 0));
-                setTopProducts(sorted);
+                setTopProducts(normalized);
             } else if (!isSilent && !isManual) {
                 setTopProducts([]);
             }
@@ -2079,8 +1709,21 @@ const Dashboard = () => {
         };
     }, [selectedStore, dateFilter, selectedYear, fetchAllDashboardData]);
 
-    // Server-side paginated Recent Transactions fetch trigger
+    const prevTxScopeRef = useRef(`${selectedStore || 'all'}|${dateFilter}|${selectedYear}`);
+
+    // Server-side paginated Recent Transactions fetch trigger (resets to page 1 on StoreContext or filter change)
     useEffect(() => {
+        const nextScope = `${selectedStore || 'all'}|${dateFilter}|${selectedYear}`;
+        if (prevTxScopeRef.current !== nextScope) {
+            prevTxScopeRef.current = nextScope;
+            setTransactions([]);
+            setTxTotal(0);
+            setTxTotalPages(0);
+            if (txPage !== 1) {
+                setTxPage(1);
+                return;
+            }
+        }
         fetchRecentTransactionsPage(txPage, txPageSize, selectedStore, dateFilter, selectedYear);
         return () => {
             if (txAbortControllerRef.current) {
@@ -2173,45 +1816,25 @@ const Dashboard = () => {
         handleManualRefresh,
     ]);
 
-    // Store label
+    // Store label (prefer backend summary.store_name directly when available)
     const selectedStoreLabel = useMemo(() => {
+        if (summary?.store_name) return summary.store_name;
+        if (summary?.mode === 'all_stores' && !selectedStore) return 'All Stores';
         if (!selectedStore) return 'All Stores';
         const found = stores.find((s) => String(s.id) === String(selectedStore));
         return found ? found.name : `Store #${selectedStore}`;
-    }, [selectedStore, stores]);
+    }, [summary, selectedStore, stores]);
 
-    // Financial Metrics Calculation (Net Sales Excluding GST vs COGS)
+    // Financial Metrics (bound directly to GET /api/v1/dashboard without independent recalculation)
     const financialMetrics = useMemo(() => {
-        let revenue = 0;
-        if (financialBreakdown?.netRevenueExclGst !== null && financialBreakdown?.netRevenueExclGst !== undefined) {
-            revenue = Number(financialBreakdown.netRevenueExclGst);
-        } else if (revenueVsCost?.revenue !== null && revenueVsCost?.revenue !== undefined) {
-            revenue = Number(revenueVsCost.revenue);
-        } else if (summary?.total_revenue !== null && summary?.total_revenue !== undefined) {
-            revenue = Number(summary.total_revenue);
-        } else if (summary?.total_sales !== null && summary?.total_sales !== undefined) {
-            revenue = Number(summary.total_sales);
-        }
-
-        let cost = 0;
-        if (financialBreakdown?.cogs !== null && financialBreakdown?.cogs !== undefined) {
-            cost = Number(financialBreakdown.cogs);
-        } else if (revenueVsCost?.cost !== null && revenueVsCost?.cost !== undefined) {
-            cost = Number(revenueVsCost.cost);
-        } else if (summary?.total_cost !== null && summary?.total_cost !== undefined) {
-            cost = Number(summary.total_cost);
-        }
-
-        const totalSalesVal = financialBreakdown?.totalSales ?? parseMetric(summary?.total_sales) ?? revenue;
-        const isCogsAvailable = financialBreakdown
-            ? financialBreakdown.isCogsAvailable
-            : (revenue <= 0 ? totalSalesVal === 0 : cost > 0);
-
-        const grossProfit = round2(revenue - cost);
-        const grossMargin = isCogsAvailable
-            ? (revenue > 0 ? round2((grossProfit / revenue) * 100) : (totalSalesVal === 0 ? 0 : null))
+        const totalSales = summary ? parseMetric(summary.total_sales) : null;
+        const revenue = summary ? parseMetric(summary.total_revenue) : null;
+        const cost = summary ? parseMetric(summary.total_cost) : null;
+        const grossProfit = summary ? parseMetric(summary.gross_profit) : null;
+        const grossMargin = summary ? parseMetric(summary.gross_margin_percentage) : null;
+        const markup = summary
+            ? (parseMetric(summary.markup_percentage) ?? parseMetric(revenueVsCost?.markup_percentage))
             : null;
-        const markup = isCogsAvailable && cost > 0 ? round2((grossProfit / cost) * 100) : null;
 
         return {
             revenue,
@@ -2219,14 +1842,15 @@ const Dashboard = () => {
             grossProfit,
             grossMargin,
             markup,
-            isCogsAvailable,
-            cogsLimitationNote: financialBreakdown?.cogsLimitationNote || '',
-            taxAmount: financialBreakdown?.taxAmount ?? null,
-            discounts: financialBreakdown?.discounts ?? null,
-            refunds: financialBreakdown?.refunds ?? null,
-            totalSales: totalSalesVal,
+            totalSales,
+            salesTarget: summary ? parseMetric(summary.sales_target) : null,
+            salesAchievementPct: summary ? parseMetric(summary.sales_achievement_percentage) : null,
+            costTarget: summary ? parseMetric(summary.cost_target) : null,
+            costAchievementPct: summary ? parseMetric(summary.cost_achievement_percentage) : null,
+            productsTarget: summary ? parseMetric(summary.products_target) : null,
+            productsAchievementPct: summary ? parseMetric(summary.products_achievement_percentage) : null,
         };
-    }, [financialBreakdown, revenueVsCost, summary]);
+    }, [summary, revenueVsCost]);
 
     // Period metadata for charts
     const overviewMeta = useMemo(() => {
@@ -2237,7 +1861,7 @@ const Dashboard = () => {
         return getMonthMeta(revCostChartPeriod, selectedYear);
     }, [revCostChartPeriod, selectedYear]);
 
-    // ── Monthly Sales Chart Data (12 Months for Yearly, or 1–DaysInMonth for Monthly) ──
+    // ── Monthly Sales Chart Data (12 Months for Yearly, or 1–DaysInMonth for Monthly from GET /api/v1/dashboard/overview) ──
     const sortedOverviewData = useMemo(() => {
         if (overviewChartPeriod === 'this_year' || (typeof overviewChartPeriod === 'string' && /^\d{4}$/.test(overviewChartPeriod.trim()))) {
             const yearlyData = CALENDAR_MONTHS.map((m) => ({
@@ -2255,9 +1879,8 @@ const Dashboard = () => {
                     const rawMonth = item.month ?? item.date ?? item.name;
                     const idx = getCalendarMonthIndex(rawMonth);
                     if (idx >= 0 && idx < 12) {
-                        const rawSales = item.sales ?? item.revenue ?? item.total ?? item.amount;
-                        const numSales = Number(rawSales);
-                        if (!isNaN(numSales) && numSales >= 0) {
+                        const numSales = parseMetric(item.sales ?? item.revenue ?? item.total ?? item.amount);
+                        if (numSales !== null && numSales >= 0) {
                             yearlyData[idx].sales = numSales;
                         }
                     }
@@ -2301,22 +1924,16 @@ const Dashboard = () => {
                     dayNum = parseCalendarDay(item.month ?? item.day ?? item.name ?? item.date);
                 }
                 if (dayNum !== null && dayNum >= 1 && dayNum <= daysInMonth) {
-                    const s = Number(item.sales ?? item.revenue ?? item.total ?? item.amount ?? 0);
-                    if (!isNaN(s) && s > 0) {
+                    const s = parseMetric(item.sales ?? item.revenue ?? item.total ?? item.amount);
+                    if (s !== null && s >= 0) {
                         dailyData[dayNum - 1].sales += s;
                     }
                 }
             });
         }
 
-        const totalDailySales = dailyData.reduce((acc, d) => acc + d.sales, 0);
-        if (totalDailySales === 0 && overviewChartPeriod === 'this_month' && summary?.monthly_sales > 0) {
-            const today = Math.min(new Date().getDate(), daysInMonth);
-            dailyData[today - 1].sales = Number(summary.monthly_sales);
-        }
-
         return dailyData;
-    }, [overviewChartPeriod, overviewData, overviewMeta, summary]);
+    }, [overviewChartPeriod, overviewData, overviewMeta]);
 
     const overviewXAxisTicks = useMemo(() => {
         if (overviewChartPeriod === 'this_year' || (typeof overviewChartPeriod === 'string' && /^\d{4}$/.test(overviewChartPeriod.trim()))) {
@@ -2325,18 +1942,17 @@ const Dashboard = () => {
         return getMilestoneTicks(overviewMeta.daysInMonth);
     }, [overviewChartPeriod, overviewMeta]);
 
-    const annualSalesTotal = useMemo(() => {
-        return sortedOverviewData.reduce((acc, curr) => acc + (Number(curr.sales) || 0), 0);
-    }, [sortedOverviewData]);
-
-    // ── Monthly Revenue vs Cost Chart Data (12 Months or 1-DaysInMonth Grouped Bars) ──
+    // ── Monthly Revenue vs Cost Chart Data (12 Months or 1-DaysInMonth Grouped Bars from backend API) ──
     const monthlyRevVsCostData = useMemo(() => {
-        const activeRcOverview = rcOverviewData !== null ? rcOverviewData : overviewData;
+        if (!revenueVsCost) return [];
+
+        const backendTargetRev = parseMetric(revenueVsCost.revenue);
+        const backendTargetCost = parseMetric(revenueVsCost.cost);
 
         const scaleBucketsField = (buckets, key, targetTotal) => {
             if (targetTotal === null || targetTotal === undefined || !Number.isFinite(Number(targetTotal))) return;
             const currentSum = buckets.reduce((acc, b) => acc + (Number(b[key]) || 0), 0);
-            if (currentSum > 0 && Math.abs(currentSum - targetTotal) > 0.5) {
+            if (currentSum > 0 && Math.abs(currentSum - targetTotal) > 0.01) {
                 const ratio = targetTotal / currentSum;
                 buckets.forEach((b) => {
                     b[key] = round2(b[key] * ratio);
@@ -2352,28 +1968,33 @@ const Dashboard = () => {
             }
         };
 
-        const reconcileSeriesTotals = (buckets) => {
-            scaleBucketsField(buckets, 'revenue', financialBreakdown?.netRevenueExclGst);
+        const distributeFallbackBuckets = (buckets, fallbackIdx) => {
+            scaleBucketsField(buckets, 'revenue', backendTargetRev);
+            const totalRevAfterScale = buckets.reduce((acc, b) => acc + (Number(b.revenue) || 0), 0);
+            if (totalRevAfterScale === 0 && backendTargetRev !== null && backendTargetRev > 0 && buckets[fallbackIdx]) {
+                buckets[fallbackIdx].revenue = round2(backendTargetRev);
+            }
 
-            const targetCost = financialBreakdown?.cogs ?? financialMetrics.cost;
             const currentCostSum = buckets.reduce((acc, b) => acc + (Number(b.cost) || 0), 0);
-            if (targetCost > 0 && currentCostSum === 0) {
-                const revSum = buckets.reduce((acc, b) => acc + b.revenue, 0);
+            if (backendTargetCost !== null && backendTargetCost > 0 && currentCostSum === 0) {
+                const revSum = buckets.reduce((acc, b) => acc + (Number(b.revenue) || 0), 0);
                 if (revSum > 0) {
                     buckets.forEach((b) => {
-                        b.cost = b.revenue > 0 ? round2((b.revenue / revSum) * targetCost) : 0;
+                        b.cost = b.revenue > 0 ? round2((b.revenue / revSum) * backendTargetCost) : 0;
                     });
                     const sumCosts = buckets.reduce((acc, b) => acc + b.cost, 0);
-                    const drift = round2(targetCost - sumCosts);
+                    const drift = round2(backendTargetCost - sumCosts);
                     if (drift !== 0) {
                         const topBucket = buckets.reduce((prev, curr) => (curr.revenue > prev.revenue ? curr : prev), buckets[0]);
                         if (topBucket && topBucket.revenue > 0) {
                             topBucket.cost = round2(topBucket.cost + drift);
                         }
                     }
+                } else if (buckets[fallbackIdx]) {
+                    buckets[fallbackIdx].cost = round2(backendTargetCost);
                 }
             } else {
-                scaleBucketsField(buckets, 'cost', financialBreakdown?.cogs);
+                scaleBucketsField(buckets, 'cost', backendTargetCost);
             }
 
             buckets.forEach((b) => {
@@ -2408,56 +2029,51 @@ const Dashboard = () => {
                     if (!item) return;
                     const idx = getCalendarMonthIndex(item.month ?? item.date ?? item.name);
                     if (idx >= 0 && idx < 12) {
-                        const c = Number(item.cost ?? item.cogs ?? 0);
-                        if (!isNaN(c) && c >= 0) {
-                            monthlyData[idx].cost = c;
-                        }
-                        const r = Number(item.revenue ?? item.sales ?? 0);
-                        if (!isNaN(r) && r >= 0) {
-                            monthlyData[idx].revenue = r;
-                        }
+                        const c = parseMetric(item.cost ?? item.cogs);
+                        const r = parseMetric(item.revenue ?? item.sales);
+                        const gp = parseMetric(item.gross_profit);
+                        const gm = parseMetric(item.gross_margin_percentage);
+                        if (c !== null) monthlyData[idx].cost = c;
+                        if (r !== null) monthlyData[idx].revenue = r;
+                        const bucketFinancials = computeRevenueVsCostFinancials({
+                            revenue: monthlyData[idx].revenue,
+                            cost: monthlyData[idx].cost,
+                            grossProfit: gp,
+                            grossMargin: gm,
+                        });
+                        monthlyData[idx].grossProfit = bucketFinancials.grossProfit ?? 0;
+                        monthlyData[idx].grossMargin = bucketFinancials.grossMargin ?? 0;
                     }
                 });
-            } else {
-                const candidates = [yearlyOverviewData, activeRcOverview, sortedOverviewData];
-                let populated = false;
+                return monthlyData;
+            }
 
-                for (const list of candidates) {
-                    if (Array.isArray(list) && list.length > 0) {
-                        list.forEach((item) => {
-                            if (!item) return;
-                            const idx = getCalendarMonthIndex(item.month ?? item.date ?? item.name);
-                            if (idx >= 0 && idx < 12) {
-                                const s = Number(item.sales ?? item.revenue ?? item.total ?? item.amount ?? 0);
-                                if (!isNaN(s) && s > 0) {
-                                    monthlyData[idx].revenue += s;
-                                    populated = true;
-                                }
+            const candidates = [yearlyOverviewData, overviewData, sortedOverviewData];
+            let populated = false;
+            for (const list of candidates) {
+                if (Array.isArray(list) && list.length > 0) {
+                    list.forEach((item) => {
+                        if (!item) return;
+                        const idx = getCalendarMonthIndex(item.month ?? item.date ?? item.name);
+                        if (idx >= 0 && idx < 12) {
+                            const s = parseMetric(item.sales ?? item.revenue ?? item.total ?? item.amount);
+                            if (s !== null && s > 0) {
+                                monthlyData[idx].revenue += s;
+                                populated = true;
                             }
-                        });
-                        if (populated) break;
-                    }
-                }
-
-                const totalYearRevenue = monthlyData.reduce((sum, d) => sum + d.revenue, 0);
-                const totalYearCost = financialMetrics.cost;
-
-                if (totalYearRevenue === 0 && financialMetrics.revenue > 0) {
-                    const currentMonthIdx = Math.min(Math.max(0, new Date().getMonth()), 11);
-                    monthlyData[currentMonthIdx].revenue = financialMetrics.revenue;
-                } else if (totalYearRevenue === 0 && totalYearCost > 0) {
-                    const currentMonthIdx = Math.min(Math.max(0, new Date().getMonth()), 11);
-                    monthlyData[currentMonthIdx].cost = totalYearCost;
+                        }
+                    });
+                    if (populated) break;
                 }
             }
 
-            return reconcileSeriesTotals(monthlyData);
+            const currentMonthIdx = Math.min(Math.max(0, getIstCalendarRefDate().getMonth()), 11);
+            return distributeFallbackBuckets(monthlyData, currentMonthIdx);
         }
 
         // 2. When viewing "This Month" or "Last Month": Complete calendar dates
         const { year, monthIndex, short: monthShort, daysInMonth } = revCostMeta;
         const dailyData = [];
-
         for (let d = 1; d <= daysInMonth; d++) {
             const dayPad = String(d).padStart(2, '0');
             dailyData.push({
@@ -2486,56 +2102,60 @@ const Dashboard = () => {
                 if (!item) return;
                 const dayNum = parseCalendarDay(item.date ?? item.day ?? item.month ?? item.name);
                 if (dayNum !== null && dayNum >= 1 && dayNum <= daysInMonth) {
-                    const r = Number(item.revenue ?? item.sales ?? 0);
-                    if (!isNaN(r) && r >= 0) dailyData[dayNum - 1].revenue = r;
-                    const c = Number(item.cost ?? item.cogs ?? 0);
-                    if (!isNaN(c) && c >= 0) dailyData[dayNum - 1].cost = c;
+                    const r = parseMetric(item.revenue ?? item.sales);
+                    const c = parseMetric(item.cost ?? item.cogs);
+                    const gp = parseMetric(item.gross_profit);
+                    const gm = parseMetric(item.gross_margin_percentage);
+                    if (r !== null && r >= 0) dailyData[dayNum - 1].revenue = r;
+                    if (c !== null && c >= 0) dailyData[dayNum - 1].cost = c;
+                    const bucketFinancials = computeRevenueVsCostFinancials({
+                        revenue: dailyData[dayNum - 1].revenue,
+                        cost: dailyData[dayNum - 1].cost,
+                        grossProfit: gp,
+                        grossMargin: gm,
+                    });
+                    dailyData[dayNum - 1].grossProfit = bucketFinancials.grossProfit ?? 0;
+                    dailyData[dayNum - 1].grossMargin = bucketFinancials.grossMargin ?? 0;
                 }
             });
-        } else {
-            const candidateList = Array.isArray(activeRcOverview) && activeRcOverview.length > 0
-                ? activeRcOverview
-                : (revCostChartPeriod === overviewChartPeriod ? sortedOverviewData : []);
-
-            if (Array.isArray(candidateList) && candidateList.length > 0) {
-                candidateList.forEach((item) => {
-                    if (!item) return;
-                    let dayNum = null;
-                    const rawDate = item.date ?? item.created_at;
-                    if (rawDate) {
-                        try {
-                            const dt = new Date(rawDate);
-                            if (!isNaN(dt.getTime()) && dt.getFullYear() === year && dt.getMonth() === monthIndex) {
-                                dayNum = dt.getDate();
-                            }
-                        } catch (_) { }
-                    }
-                    if (dayNum === null) {
-                        dayNum = parseCalendarDay(item.month ?? item.day ?? item.name ?? item.date);
-                    }
-                    if (dayNum !== null && dayNum >= 1 && dayNum <= daysInMonth) {
-                        const s = Number(item.sales ?? item.revenue ?? item.total ?? item.amount ?? 0);
-                        if (!isNaN(s) && s > 0) {
-                            dailyData[dayNum - 1].revenue += s;
-                        }
-                    }
-                });
-            }
-
-            const totalPeriodRev = dailyData.reduce((sum, d) => sum + d.revenue, 0);
-            const periodCost = Number(revenueVsCost?.cost !== null && revenueVsCost?.cost !== undefined ? revenueVsCost.cost : financialMetrics.cost);
-
-            if (totalPeriodRev === 0 && financialMetrics.revenue > 0) {
-                const targetDay = revCostChartPeriod === 'this_month' ? Math.min(new Date().getDate(), daysInMonth) : daysInMonth;
-                dailyData[targetDay - 1].revenue = financialMetrics.revenue;
-            } else if (totalPeriodRev === 0 && periodCost > 0) {
-                const targetDay = revCostChartPeriod === 'this_month' ? Math.min(new Date().getDate(), daysInMonth) : daysInMonth;
-                dailyData[targetDay - 1].cost = periodCost;
-            }
+            return dailyData;
         }
 
-        return reconcileSeriesTotals(dailyData);
-    }, [revCostChartPeriod, rcOverviewData, overviewData, sortedOverviewData, yearlyOverviewData, revenueVsCost, financialMetrics, financialBreakdown, revCostMeta]);
+        const candidateList = Array.isArray(overviewData) && overviewData.length > 0
+            ? overviewData
+            : (revCostChartPeriod === overviewChartPeriod ? sortedOverviewData : []);
+
+        if (Array.isArray(candidateList) && candidateList.length > 0) {
+            candidateList.forEach((item) => {
+                if (!item) return;
+                let dayNum = null;
+                const rawDate = item.date ?? item.created_at;
+                if (rawDate) {
+                    try {
+                        const dt = new Date(rawDate);
+                        if (!isNaN(dt.getTime()) && dt.getFullYear() === year && dt.getMonth() === monthIndex) {
+                            dayNum = dt.getDate();
+                        }
+                    } catch (_) { }
+                }
+                if (dayNum === null) {
+                    dayNum = parseCalendarDay(item.month ?? item.day ?? item.name ?? item.date);
+                }
+                if (dayNum !== null && dayNum >= 1 && dayNum <= daysInMonth) {
+                    const s = parseMetric(item.sales ?? item.revenue ?? item.total ?? item.amount);
+                    if (s !== null && s > 0) {
+                        dailyData[dayNum - 1].revenue += s;
+                    }
+                }
+            });
+        }
+
+        const istTodayDate = getIstCalendarRefDate().getDate();
+        const fallbackDayIdx = revCostChartPeriod === 'this_month'
+            ? Math.min(Math.max(1, istTodayDate), daysInMonth) - 1
+            : daysInMonth - 1;
+        return distributeFallbackBuckets(dailyData, fallbackDayIdx);
+    }, [revCostChartPeriod, overviewData, sortedOverviewData, yearlyOverviewData, revenueVsCost, summary, revCostMeta, overviewChartPeriod]);
 
     const revCostXAxisTicks = useMemo(() => {
         if (revCostChartPeriod === 'this_year' || (typeof revCostChartPeriod === 'string' && /^\d{4}$/.test(revCostChartPeriod.trim()))) {
@@ -2545,39 +2165,32 @@ const Dashboard = () => {
     }, [revCostChartPeriod, revCostMeta]);
 
     const effectiveRevCostMetrics = useMemo(() => {
-        const sumRev = monthlyRevVsCostData.reduce((acc, d) => acc + (Number(d.revenue) || 0), 0);
-        const sumCost = monthlyRevVsCostData.reduce((acc, d) => acc + (Number(d.cost) || 0), 0);
-
-        let rev = financialBreakdown?.netRevenueExclGst !== null && financialBreakdown?.netRevenueExclGst !== undefined
-            ? financialMetrics.revenue
-            : sumRev;
-        let cost = financialBreakdown?.cogs !== null && financialBreakdown?.cogs !== undefined
-            ? financialMetrics.cost
-            : sumCost;
-
-        if (rev === 0 && financialMetrics.revenue > 0) {
-            rev = financialMetrics.revenue;
+        if (revenueVsCost) {
+            return computeRevenueVsCostFinancials({
+                revenue: revenueVsCost.revenue,
+                cost: revenueVsCost.cost,
+                grossProfit: revenueVsCost.gross_profit,
+                grossMargin: revenueVsCost.gross_margin_percentage,
+                markup: revenueVsCost.markup_percentage,
+            });
         }
-        if (cost === 0 && financialMetrics.cost > 0) {
-            cost = financialMetrics.cost;
+        if (summary) {
+            return computeRevenueVsCostFinancials({
+                revenue: summary.total_revenue,
+                cost: summary.total_cost,
+                grossProfit: summary.gross_profit,
+                grossMargin: summary.gross_margin_percentage,
+                markup: summary.markup_percentage,
+            });
         }
-
-        const grossProfit = round2(rev - cost);
-        const isCogsAvailable = financialMetrics.isCogsAvailable;
-        const grossMargin = isCogsAvailable
-            ? (rev > 0 ? round2((grossProfit / rev) * 100) : (financialMetrics.totalSales === 0 ? 0 : null))
-            : null;
-        const markup = isCogsAvailable && cost > 0 ? round2((grossProfit / cost) * 100) : null;
-
         return {
-            revenue: rev,
-            cost: cost,
-            grossProfit,
-            grossMargin,
-            markup,
-            isCogsAvailable,
+            revenue: null,
+            cost: null,
+            grossProfit: null,
+            grossMargin: null,
+            markup: null,
         };
-    }, [monthlyRevVsCostData, financialMetrics, financialBreakdown]);
+    }, [revenueVsCost, summary]);
 
     const revAxisMax = useMemo(() => {
         const dataMax = Math.max(...monthlyRevVsCostData.map((d) => Number(d.revenue) || 0), 0);
@@ -2621,8 +2234,8 @@ const Dashboard = () => {
         if (!active || !payload || !payload.length) return null;
         const dataItem = payload[0]?.payload;
         const dateLabel = dataItem?.fullMonth || dataItem?.date || (dataItem?.month ? `${dataItem.month}` : label);
-        const revVal = Number(dataItem?.revenue ?? 0);
-        const costVal = Number(dataItem?.cost ?? 0);
+        const revVal = parseMetric(dataItem?.revenue);
+        const costVal = parseMetric(dataItem?.cost);
 
         return (
             <div
@@ -2690,30 +2303,12 @@ const Dashboard = () => {
     }, [revCostChartPeriod, selectedYear, calendarYear, revCostMeta.full]);
 
     const totalSalesKpiAmount = useMemo(() => {
-        if (financialBreakdown?.totalSales !== null && financialBreakdown?.totalSales !== undefined) {
-            return Number(financialBreakdown.totalSales);
-        }
-        const overviewSum = sortedOverviewData.reduce((acc, curr) => acc + (Number(curr.sales) || 0), 0);
-        if (overviewChartPeriod === 'this_year') {
-            if (overviewSum > 0) return overviewSum;
-            if (summary?.total_sales !== null && summary?.total_sales !== undefined) {
-                return Number(summary.total_sales);
-            }
-            return overviewSum;
-        }
-        if (overviewChartPeriod === 'this_month') {
-            if (overviewSum > 0) return overviewSum;
-            if (summary?.monthly_sales !== null && summary?.monthly_sales !== undefined) {
-                return Number(summary.monthly_sales);
-            }
-            return overviewSum;
-        }
-        return overviewSum;
-    }, [financialBreakdown?.totalSales, overviewChartPeriod, sortedOverviewData, summary]);
+        return summary ? parseMetric(summary.total_sales) : null;
+    }, [summary]);
 
     const totalRevenueKpiAmount = useMemo(() => {
-        return effectiveRevCostMetrics.revenue;
-    }, [effectiveRevCostMetrics]);
+        return summary ? parseMetric(summary.total_revenue) : null;
+    }, [summary]);
 
     // ── Server-Side Recent Transactions Pagination Bounds ──
     const totalTxPages = Math.max(1, txTotalPages || (txTotal > 0 ? Math.ceil(txTotal / txPageSize) : 1));
@@ -3405,7 +3000,13 @@ const Dashboard = () => {
                     active={selectedKpiChart === 'sales'}
                     onClick={() => handleKpiChartSelect('sales')}
                     aria-pressed={selectedKpiChart === 'sales'}
-                    tooltip={`Total Amount (Tax Included): ${formatExactCurrency(totalSalesKpiAmount)} (${totalSalesSubtitle}) — Click to highlight Sales chart`}
+                    tooltip={
+                        `Total Sales: ${formatExactCurrency(totalSalesKpiAmount)}` +
+                        (financialMetrics.salesTarget !== null && financialMetrics.salesTarget > 0
+                            ? ` • Target: ${formatExactCurrency(financialMetrics.salesTarget)} (${(financialMetrics.salesAchievementPct ?? 0).toFixed(2)}%)`
+                            : '') +
+                        ` (${totalSalesSubtitle}) — Click to highlight Sales chart`
+                    }
                 />
 
                 {/* 2. Total Revenue */}
@@ -3421,11 +3022,7 @@ const Dashboard = () => {
                     active={selectedKpiChart === 'revenue'}
                     onClick={() => handleKpiChartSelect('revenue')}
                     aria-pressed={selectedKpiChart === 'revenue'}
-                    tooltip={
-                        financialMetrics.taxAmount !== null && financialMetrics.taxAmount > 0
-                            ? `Net Revenue (Excl. GST): ${formatExactCurrency(totalRevenueKpiAmount)} (GST Excluded: ${formatExactCurrency(financialMetrics.taxAmount)}) — Click to highlight Revenue vs Cost chart`
-                            : `Total Revenue: ${formatExactCurrency(totalRevenueKpiAmount)} (${totalRevenueSubtitle}) — Click to highlight Revenue vs Cost chart`
-                    }
+                    tooltip={`Total Revenue: ${formatExactCurrency(totalRevenueKpiAmount)} (${totalRevenueSubtitle}) — Click to highlight Revenue vs Cost chart`}
                 />
 
                 {/* 3. Total Cost (COGS) */}
@@ -3438,7 +3035,13 @@ const Dashboard = () => {
                     icon={<BsTagFill />}
                     loading={loading}
                     onClick={() => setActiveMetricModal('cost')}
-                    tooltip={`Total Cost (COGS): ${formatExactCurrency(financialMetrics.cost)} (${totalRevenueSubtitle})`}
+                    tooltip={
+                        `Total Cost (COGS): ${formatExactCurrency(financialMetrics.cost)}` +
+                        (financialMetrics.costTarget !== null && financialMetrics.costTarget > 0
+                            ? ` • Target: ${formatExactCurrency(financialMetrics.costTarget)} (${(financialMetrics.costAchievementPct ?? 0).toFixed(2)}%)`
+                            : '') +
+                        ` (${totalRevenueSubtitle})`
+                    }
                 />
 
                 {/* 4. Gross Profit */}
@@ -3446,15 +3049,27 @@ const Dashboard = () => {
                     variant="profit"
                     title="Gross Profit"
                     value={formatShortIndianCurrency(financialMetrics.grossProfit)}
-                    valueColor={financialMetrics.grossProfit >= 0 ? '#059669' : '#dc2626'}
+                    valueColor={
+                        financialMetrics.grossProfit === null
+                            ? undefined
+                            : (financialMetrics.grossProfit >= 0 ? '#059669' : '#dc2626')
+                    }
                     subtitle="Click for Details"
                     subtitleColor="#64748b"
                     icon={<BsGraphUpArrow />}
                     loading={loading}
                     onClick={() => setActiveMetricModal('profit')}
-                    onMouseEnter={(e) => showAmountTooltip(e, formatExactCurrency(financialMetrics.grossProfit))}
+                    onMouseEnter={(e) => {
+                        if (financialMetrics.grossProfit !== null) {
+                            showAmountTooltip(e, formatExactCurrency(financialMetrics.grossProfit));
+                        }
+                    }}
                     onMouseLeave={hideAmountTooltip}
-                    onFocus={(e) => showAmountTooltip(e, formatExactCurrency(financialMetrics.grossProfit))}
+                    onFocus={(e) => {
+                        if (financialMetrics.grossProfit !== null) {
+                            showAmountTooltip(e, formatExactCurrency(financialMetrics.grossProfit));
+                        }
+                    }}
                     onBlur={hideAmountTooltip}
                     aria-label={`Gross Profit ${formatShortIndianCurrency(financialMetrics.grossProfit)} (${formatExactCurrency(financialMetrics.grossProfit)})`}
                     tooltip={`Gross Profit: ${formatExactCurrency(financialMetrics.grossProfit)} (${totalRevenueSubtitle})`}
@@ -3464,16 +3079,16 @@ const Dashboard = () => {
                 <KpiCard
                     variant="margin"
                     title="Gross Margin"
-                    value={financialMetrics.grossMargin !== null ? `${financialMetrics.grossMargin.toFixed(2)}%` : 'N/A'}
-                    subtitle={financialMetrics.grossMargin !== null ? 'Click for Details' : 'COGS data unavailable'}
+                    value={financialMetrics.grossMargin !== null ? `${financialMetrics.grossMargin.toFixed(2)}%` : '—'}
+                    subtitle={financialMetrics.grossMargin !== null ? 'Click for Details' : 'Unavailable'}
                     subtitleColor={financialMetrics.grossMargin !== null ? '#64748b' : '#b45309'}
                     icon={<BsPercent />}
                     loading={loading}
                     onClick={() => setActiveMetricModal('margin')}
                     tooltip={
                         financialMetrics.grossMargin !== null
-                            ? `Gross Margin: ${financialMetrics.grossMargin.toFixed(2)}%${financialMetrics.markup !== null ? ` (Markup: ${financialMetrics.markup.toFixed(2)}%)` : ''}${financialMetrics.cogsLimitationNote ? ` — ${financialMetrics.cogsLimitationNote}` : ''} (${totalRevenueSubtitle})`
-                            : (financialMetrics.cogsLimitationNote || 'COGS data unavailable from backend to compute Gross Margin')
+                            ? `Gross Margin: ${financialMetrics.grossMargin.toFixed(2)}%${financialMetrics.markup !== null ? ` (Markup: ${financialMetrics.markup.toFixed(2)}%)` : ''} (${totalRevenueSubtitle})`
+                            : 'Gross Margin unavailable from backend API'
                     }
                 />
             </KpiGrid>
@@ -3483,12 +3098,18 @@ const Dashboard = () => {
                 <Link
                     to="/invoices"
                     className="op-card"
-                    title={`Today's Sales: ${formatExactCurrency(summary?.today_sales ?? 0)}`}
+                    title={`Today's Sales: ${formatExactCurrency(summary?.today_sales)}`}
                 >
                     <div className="op-icon sales"><BsCart3 /></div>
                     <div className="op-info">
                         <span className="op-label">Today's Sales</span>
-                        <span className="op-val">{formatCompactValue(summary?.today_sales ?? 0, true)}</span>
+                        <span className="op-val">
+                            {loading ? (
+                                <span className="skeleton-box" style={{ width: 68, height: 22, display: 'inline-block' }} />
+                            ) : (
+                                formatCompactValue(summary?.today_sales, true)
+                            )}
+                        </span>
                         <span className="op-sub">Today</span>
                     </div>
                 </Link>
@@ -3496,12 +3117,18 @@ const Dashboard = () => {
                 <Link
                     to="/reports"
                     className="op-card"
-                    title={`Monthly Sales: ${formatExactCurrency(summary?.monthly_sales ?? 0)}`}
+                    title={`Monthly Sales: ${formatExactCurrency(summary?.monthly_sales)}`}
                 >
                     <div className="op-icon monthly"><BsCashStack /></div>
                     <div className="op-info">
                         <span className="op-label">Monthly Sales</span>
-                        <span className="op-val">{formatCompactValue(summary?.monthly_sales ?? 0, true)}</span>
+                        <span className="op-val">
+                            {loading ? (
+                                <span className="skeleton-box" style={{ width: 68, height: 22, display: 'inline-block' }} />
+                            ) : (
+                                formatCompactValue(summary?.monthly_sales, true)
+                            )}
+                        </span>
                         <span className="op-sub">{dateFilter === 'this_year' ? (selectedYear === calendarYear ? 'Current month' : `${selectedYear} monthly`) : overviewMeta.full}</span>
                     </div>
                 </Link>
@@ -3509,12 +3136,23 @@ const Dashboard = () => {
                 <Link
                     to="/products"
                     className="op-card"
-                    title={`Products Sold: ${formatExactNumber(summary?.products_sold ?? 0)} units`}
+                    title={
+                        `Products Sold: ${formatExactNumber(summary?.products_sold)} units` +
+                        (financialMetrics.productsTarget !== null && financialMetrics.productsTarget > 0
+                            ? ` • Target: ${formatExactNumber(financialMetrics.productsTarget)} (${(financialMetrics.productsAchievementPct ?? 0).toFixed(2)}%)`
+                            : '')
+                    }
                 >
                     <div className="op-icon products"><BsBox /></div>
                     <div className="op-info">
                         <span className="op-label">Products Sold</span>
-                        <span className="op-val">{formatCompactValue(summary?.products_sold ?? 0, false)}</span>
+                        <span className="op-val">
+                            {loading ? (
+                                <span className="skeleton-box" style={{ width: 48, height: 22, display: 'inline-block' }} />
+                            ) : (
+                                formatCompactValue(summary?.products_sold, false)
+                            )}
+                        </span>
                         <span className="op-sub">Units sold</span>
                     </div>
                 </Link>
@@ -3522,12 +3160,18 @@ const Dashboard = () => {
                 <Link
                     to="/customers"
                     className="op-card"
-                    title={`Total Customers: ${formatExactNumber(summary?.total_customers ?? 0)} registered`}
+                    title={`Total Customers: ${formatExactNumber(summary?.total_customers)} registered`}
                 >
                     <div className="op-icon customers"><BsPeopleFill /></div>
                     <div className="op-info">
                         <span className="op-label">Total Customers</span>
-                        <span className="op-val">{formatCompactValue(summary?.total_customers ?? 0, false)}</span>
+                        <span className="op-val">
+                            {loading ? (
+                                <span className="skeleton-box" style={{ width: 48, height: 22, display: 'inline-block' }} />
+                            ) : (
+                                formatCompactValue(summary?.total_customers, false)
+                            )}
+                        </span>
                         <span className="op-sub">Registered customers</span>
                     </div>
                 </Link>
@@ -3535,12 +3179,18 @@ const Dashboard = () => {
                 <Link
                     to="/inventory"
                     className="op-card"
-                    title={`Low Stock Products: ${formatExactNumber(summary?.low_stock_products ?? 0)} items`}
+                    title={`Low Stock Products: ${formatExactNumber(summary?.low_stock_products)} items`}
                 >
                     <div className="op-icon lowstock"><BsBoxSeam /></div>
                     <div className="op-info">
                         <span className="op-label">Low Stock Products</span>
-                        <span className="op-val">{formatCompactValue(summary?.low_stock_products ?? 0, false)}</span>
+                        <span className="op-val">
+                            {loading ? (
+                                <span className="skeleton-box" style={{ width: 48, height: 22, display: 'inline-block' }} />
+                            ) : (
+                                formatCompactValue(summary?.low_stock_products, false)
+                            )}
+                        </span>
                         <span className="op-sub">Manage inventory &rarr;</span>
                     </div>
                 </Link>
@@ -3824,7 +3474,7 @@ const Dashboard = () => {
                                                 <td>{formatCurrency(d.revenue)}</td>
                                                 <td>{formatCurrency(d.cost)}</td>
                                                 <td>{formatCurrency(d.grossProfit)}</td>
-                                                <td>{`${d.grossMargin.toFixed(2)}%`}</td>
+                                                <td>{d.grossMargin !== null && d.grossMargin !== undefined ? `${d.grossMargin.toFixed(2)}%` : '—'}</td>
                                             </tr>
                                         ))}
                                     </tbody>
@@ -3852,7 +3502,9 @@ const Dashboard = () => {
                             >
                                 <span className="rev-cost-metric-label">Gross Profit</span>
                                 <span
-                                    className={`rev-cost-metric-value ${effectiveRevCostMetrics.grossProfit >= 0 ? 'profit-positive' : 'profit-negative'
+                                    className={`rev-cost-metric-value ${effectiveRevCostMetrics.grossProfit === null
+                                        ? ''
+                                        : (effectiveRevCostMetrics.grossProfit >= 0 ? 'profit-positive' : 'profit-negative')
                                         }`}
                                 >
                                     {renderShortAmountTrigger(effectiveRevCostMetrics.grossProfit)}
@@ -3863,7 +3515,7 @@ const Dashboard = () => {
                                 title={
                                     effectiveRevCostMetrics.grossMargin !== null
                                         ? `Gross Margin: ${effectiveRevCostMetrics.grossMargin.toFixed(2)}%`
-                                        : (financialMetrics.cogsLimitationNote || 'COGS data unavailable')
+                                        : 'Gross Margin unavailable from backend API'
                                 }
                             >
                                 <span className="rev-cost-metric-label">Gross Margin</span>
@@ -3875,7 +3527,7 @@ const Dashboard = () => {
                                 >
                                     {effectiveRevCostMetrics.grossMargin !== null
                                         ? `${effectiveRevCostMetrics.grossMargin.toFixed(2)}%`
-                                        : 'N/A'}
+                                        : '—'}
                                 </span>
                             </div>
                             <div
@@ -3883,7 +3535,7 @@ const Dashboard = () => {
                                 title={
                                     effectiveRevCostMetrics.markup !== null
                                         ? `Markup: ${effectiveRevCostMetrics.markup.toFixed(2)}%`
-                                        : 'COGS data unavailable'
+                                        : 'Markup unavailable from backend API'
                                 }
                             >
                                 <span className="rev-cost-metric-label">Markup</span>
@@ -3895,13 +3547,13 @@ const Dashboard = () => {
                                 >
                                     {effectiveRevCostMetrics.markup !== null
                                         ? `${effectiveRevCostMetrics.markup.toFixed(2)}%`
-                                        : 'N/A'}
+                                        : '—'}
                                 </span>
                             </div>
                         </div>
 
                         <p className="cost-transparency-note">
-                            Cost represents Cost of Goods Sold (COGS excl. GST). Gross Profit = Net Sales Revenue (Excl. GST) − COGS ({formatCurrency(effectiveRevCostMetrics.revenue)} − {formatCurrency(effectiveRevCostMetrics.cost)} = {formatCurrency(effectiveRevCostMetrics.grossProfit)}). Gross Margin = (Gross Profit ÷ Net Sales Revenue Excl. GST) × 100 ({effectiveRevCostMetrics.grossMargin !== null ? `${effectiveRevCostMetrics.grossMargin.toFixed(2)}%` : 'N/A'}). Markup = ((Net Sales Excl. GST − COGS) ÷ COGS) × 100 ({effectiveRevCostMetrics.markup !== null ? `${effectiveRevCostMetrics.markup.toFixed(2)}%` : 'N/A'}).
+                            Cost represents Cost of Goods Sold (COGS excl. GST). Gross Profit = Net Sales Revenue (Excl. GST) &minus; COGS ({formatCurrency(effectiveRevCostMetrics.revenue)} &minus; {formatCurrency(effectiveRevCostMetrics.cost)} = {formatCurrency(effectiveRevCostMetrics.grossProfit)}). Gross Margin = (Gross Profit &divide; Net Sales Revenue Excl. GST) &times; 100 ({effectiveRevCostMetrics.grossMargin !== null ? `${effectiveRevCostMetrics.grossMargin.toFixed(2)}%` : 'N/A'}). Markup = ((Net Sales Excl. GST &minus; COGS) &divide; COGS) &times; 100 ({effectiveRevCostMetrics.markup !== null ? `${effectiveRevCostMetrics.markup.toFixed(2)}%` : 'N/A'}).
                         </p>
                     </div>
                 </div>
@@ -3973,7 +3625,7 @@ const Dashboard = () => {
                                         const orderId = ord.sale_id || ord.order_id || ord.id || idx;
                                         const invoiceNo = ord.invoice_number || ord.order_number || `ORD-${orderId}`;
                                         const customerName = ord.customer_name || ord.customer?.name || (ord.customer_id ? `Customer #${ord.customer_id}` : 'Walk-in Customer');
-                                        const amount = Number(ord.total_amount ?? ord.amount ?? 0);
+                                        const amount = parseMetric(ord.total_amount ?? ord.amount);
                                         const txTimestamp = ord.sale_date || ord.created_at || ord.order_date || ord.date;
                                         const paymentMode =
                                             ord.resolvedPaymentMode ||
@@ -4178,11 +3830,9 @@ const Dashboard = () => {
                                 </thead>
                                 <tbody>
                                     {topProducts.map((p, idx) => {
-                                        const qtySold = Number(p.quantity_sold ?? 0);
-                                        const totalRev = Number(p.revenue ?? 0);
-                                        const avgSellingPrice = p.selling_price != null
-                                            ? Number(p.selling_price)
-                                            : (qtySold > 0 ? round2(totalRev / qtySold) : 0);
+                                        const qtySold = parseMetric(p.quantity_sold);
+                                        const totalRev = parseMetric(p.revenue);
+                                        const avgSellingPrice = parseMetric(p.selling_price);
                                         return (
                                             <tr
                                                 key={idx}
@@ -4621,7 +4271,7 @@ const Dashboard = () => {
                                 <button
                                     type="button"
                                     className="receipt-print-btn"
-                                    onClick={() => window.print()}
+                                    onClick={handlePrintReceipt}
                                     title="Print Receipt"
                                 >
                                     <BsPrinterFill />
@@ -4684,7 +4334,7 @@ const Dashboard = () => {
                                     <div className="financial-modal-primary-value">
                                         {activeMetricModal === 'cost' && formatExactCurrency(financialMetrics.cost)}
                                         {activeMetricModal === 'profit' && (
-                                            <span className={financialMetrics.grossProfit >= 0 ? 'profit-positive' : 'profit-negative'}>
+                                            <span className={financialMetrics.grossProfit === null ? '' : (financialMetrics.grossProfit >= 0 ? 'profit-positive' : 'profit-negative')}>
                                                 {formatExactCurrency(financialMetrics.grossProfit)}
                                             </span>
                                         )}
@@ -4692,14 +4342,14 @@ const Dashboard = () => {
                                             <div className="financial-modal-dual-rates">
                                                 <div>
                                                     <span className="rate-num">
-                                                        {financialMetrics.grossMargin !== null ? `${financialMetrics.grossMargin.toFixed(2)}%` : 'N/A'}
+                                                        {financialMetrics.grossMargin !== null ? `${financialMetrics.grossMargin.toFixed(2)}%` : '—'}
                                                     </span>
-                                                    <span className="rate-sub">Margin on Net Sales</span>
+                                                    <span className="rate-sub">Gross Margin</span>
                                                 </div>
                                                 <div className="rate-divider" />
                                                 <div>
                                                     <span className="rate-num">
-                                                        {financialMetrics.markup !== null ? `${financialMetrics.markup.toFixed(2)}%` : 'N/A'}
+                                                        {financialMetrics.markup !== null ? `${financialMetrics.markup.toFixed(2)}%` : '—'}
                                                     </span>
                                                     <span className="rate-sub">Markup on Cost</span>
                                                 </div>
@@ -4716,32 +4366,40 @@ const Dashboard = () => {
                                                 <code>COGS = &Sigma; (Sold Quantity &times; Unit Cost Price)</code>
                                             </div>
                                             <div className="financial-modal-calc-row">
-                                                <span>Total Net Sales Revenue:</span>
+                                                <span>Total Revenue:</span>
                                                 <strong>{formatExactCurrency(financialMetrics.revenue)}</strong>
                                             </div>
                                             <div className="financial-modal-calc-row">
-                                                <span>Total Cost of Goods Sold (COGS):</span>
+                                                <span>Total Cost (COGS):</span>
                                                 <strong style={{ color: '#dc2626' }}>{formatExactCurrency(financialMetrics.cost)}</strong>
                                             </div>
+                                            {financialMetrics.costTarget !== null && (
+                                                <div className="financial-modal-calc-row">
+                                                    <span>Cost Target / Achievement:</span>
+                                                    <strong>
+                                                        {formatExactCurrency(financialMetrics.costTarget)} ({financialMetrics.costAchievementPct !== null ? `${financialMetrics.costAchievementPct.toFixed(2)}%` : '—'})
+                                                    </strong>
+                                                </div>
+                                            )}
                                         </>
                                     )}
 
                                     {activeMetricModal === 'profit' && (
                                         <>
                                             <div className="financial-modal-formula-tag">
-                                                <code>Gross Profit = Net Sales Revenue &minus; Cost of Goods Sold</code>
+                                                <code>Gross Profit (from Backend Dashboard API)</code>
                                             </div>
                                             <div className="financial-modal-calc-row">
-                                                <span>Net Sales Revenue:</span>
+                                                <span>Total Revenue:</span>
                                                 <strong>{formatExactCurrency(financialMetrics.revenue)}</strong>
                                             </div>
                                             <div className="financial-modal-calc-row">
-                                                <span>Cost of Goods Sold (COGS):</span>
+                                                <span>Total Cost (COGS):</span>
                                                 <strong style={{ color: '#dc2626' }}>- {formatExactCurrency(financialMetrics.cost)}</strong>
                                             </div>
                                             <div className="financial-modal-calc-row total-highlight">
-                                                <span>Calculated Gross Profit:</span>
-                                                <strong className={financialMetrics.grossProfit >= 0 ? 'profit-positive' : 'profit-negative'}>
+                                                <span>Gross Profit:</span>
+                                                <strong className={financialMetrics.grossProfit === null ? '' : (financialMetrics.grossProfit >= 0 ? 'profit-positive' : 'profit-negative')}>
                                                     {formatExactCurrency(financialMetrics.grossProfit)}
                                                 </strong>
                                             </div>
@@ -4751,47 +4409,38 @@ const Dashboard = () => {
                                     {activeMetricModal === 'margin' && (
                                         <>
                                             <div className="financial-modal-formula-tag">
-                                                <code>Gross Margin (%) = ((Net Sales Excl. GST &minus; COGS) &divide; Net Sales Excl. GST) &times; 100</code>
+                                                <code>Gross Margin (%) &amp; Markup (%) from Backend Dashboard API</code>
                                             </div>
-                                            {financialMetrics.taxAmount !== null && financialMetrics.taxAmount > 0 && (
-                                                <>
-                                                    <div className="financial-modal-calc-row">
-                                                        <span>Total Amount (Tax Included):</span>
-                                                        <strong>{formatExactCurrency(financialMetrics.totalSales)}</strong>
-                                                    </div>
-                                                    <div className="financial-modal-calc-row">
-                                                        <span>Total GST Excluded:</span>
-                                                        <strong>- {formatExactCurrency(financialMetrics.taxAmount)}</strong>
-                                                    </div>
-                                                </>
-                                            )}
                                             <div className="financial-modal-calc-row">
-                                                <span>Net Sales Revenue (Excl. GST):</span>
+                                                <span>Total Sales:</span>
+                                                <strong>{formatExactCurrency(financialMetrics.totalSales)}</strong>
+                                            </div>
+                                            <div className="financial-modal-calc-row">
+                                                <span>Total Revenue:</span>
                                                 <strong>{formatExactCurrency(financialMetrics.revenue)}</strong>
                                             </div>
                                             <div className="financial-modal-calc-row">
-                                                <span>Cost of Goods Sold (COGS):</span>
+                                                <span>Total Cost (COGS):</span>
                                                 <strong style={{ color: '#dc2626' }}>- {formatExactCurrency(financialMetrics.cost)}</strong>
                                             </div>
                                             <div className="financial-modal-calc-row">
-                                                <span>Markup Amount (Gross Profit):</span>
-                                                <strong>{formatExactCurrency(financialMetrics.grossProfit)}</strong>
+                                                <span>Gross Profit:</span>
+                                                <strong className={financialMetrics.grossProfit === null ? '' : (financialMetrics.grossProfit >= 0 ? 'profit-positive' : 'profit-negative')}>
+                                                    {formatExactCurrency(financialMetrics.grossProfit)}
+                                                </strong>
                                             </div>
                                             <div className="financial-modal-calc-row total-highlight">
                                                 <span>Gross Margin:</span>
-                                                <strong className={financialMetrics.grossMargin !== null && financialMetrics.grossMargin >= 0 ? 'profit-positive' : ''}>
-                                                    {financialMetrics.grossMargin !== null ? `${financialMetrics.grossMargin.toFixed(2)}%` : 'N/A (COGS unavailable)'}
+                                                <strong className={financialMetrics.grossMargin === null ? '' : (financialMetrics.grossMargin >= 0 ? 'profit-positive' : 'profit-negative')}>
+                                                    {financialMetrics.grossMargin !== null ? `${financialMetrics.grossMargin.toFixed(2)}%` : '—'}
                                                 </strong>
                                             </div>
                                             <div className="financial-modal-calc-row">
-                                                <span>Markup (%) = ((Net Sales Excl. GST &minus; COGS) &divide; COGS) &times; 100:</span>
-                                                <strong>{financialMetrics.markup !== null ? `${financialMetrics.markup.toFixed(2)}%` : 'N/A'}</strong>
+                                                <span>Markup (%):</span>
+                                                <strong className={financialMetrics.markup === null ? '' : (financialMetrics.markup >= 0 ? 'profit-positive' : 'profit-negative')}>
+                                                    {financialMetrics.markup !== null ? `${financialMetrics.markup.toFixed(2)}%` : '—'}
+                                                </strong>
                                             </div>
-                                            {financialMetrics.cogsLimitationNote && (
-                                                <p className="cost-transparency-note" style={{ marginTop: 10 }}>
-                                                    Note: {financialMetrics.cogsLimitationNote}
-                                                </p>
-                                            )}
                                         </>
                                     )}
                                 </div>

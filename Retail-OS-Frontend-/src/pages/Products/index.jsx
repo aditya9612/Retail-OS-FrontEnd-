@@ -16,6 +16,14 @@ import { resolveProductImage } from "../../utils/productImages";
 import notificationService from "../../utils/notificationService";
 
 export const fetchDatabaseCategories = async () => {
+    const mapCategoryRecord = (c) => ({
+        id: Number(c.id ?? c.category_id),
+        name: String(c.name ?? c.category_name ?? '').trim(),
+        parent_id: c.parent_id != null && c.parent_id !== '' ? Number(c.parent_id) : null,
+        parent_name: c.parent_name ? String(c.parent_name).trim() : null,
+        is_active: c.is_active !== false,
+    });
+
     try {
         const res = await categoryService.getAll();
         const body = res?.data ?? res;
@@ -28,10 +36,7 @@ export const fetchDatabaseCategories = async () => {
                     : [];
         if (list.length > 0) {
             return list
-                .map(c => ({
-                    id: Number(c.id ?? c.category_id),
-                    name: String(c.name ?? c.category_name ?? '').trim()
-                }))
+                .map(mapCategoryRecord)
                 .filter(c => Number.isInteger(c.id) && c.id > 0 && c.name);
         }
     } catch {
@@ -49,10 +54,7 @@ export const fetchDatabaseCategories = async () => {
                     ? body.items
                     : [];
         return list
-            .map(c => ({
-                id: Number(c.id ?? c.category_id),
-                name: String(c.name ?? c.category_name ?? '').trim()
-            }))
+            .map(mapCategoryRecord)
             .filter(c => Number.isInteger(c.id) && c.id > 0 && c.name);
     } catch {
         return [];
@@ -524,20 +526,110 @@ const getValidRemoteImageUrl = (url) => {
     return trimmed;
 };
 
-// Payload builder for POST /api/v1/products (ProductCreate schema)
-export const toCreatePayload = (form, categories = []) => {
-    let resolvedCategoryId = null;
-    if (form.category_id != null && Number.isInteger(Number(form.category_id)) && Number(form.category_id) > 0) {
-        resolvedCategoryId = Number(form.category_id);
-    } else if (form.category && Array.isArray(categories)) {
+export const filterSubcategoriesForCategory = (list = [], categoryId, { requireExplicitParent = false } = {}) => {
+    const parentId = Number(categoryId);
+    if (!Number.isInteger(parentId) || parentId <= 0 || !Array.isArray(list)) {
+        return [];
+    }
+    return list
+        .map(sub => {
+            const hasExplicitParent = sub?.parent_id !== undefined;
+            const parsedParent = sub?.parent_id != null && sub?.parent_id !== '' ? Number(sub.parent_id) : null;
+            return {
+                ...sub,
+                id: Number(sub?.id ?? sub?.category_id),
+                name: String(sub?.name ?? sub?.category_name ?? '').trim(),
+                parent_id: hasExplicitParent ? parsedParent : (requireExplicitParent ? null : parentId),
+            };
+        })
+        .filter(sub => (
+            Number.isInteger(sub.id) &&
+            sub.id > 0 &&
+            sub.name &&
+            sub.id !== parentId &&
+            sub.parent_id != null &&
+            Number(sub.parent_id) === parentId &&
+            sub.is_active !== false
+        ));
+};
+
+export const resolveCategoryAndSubcategorySelection = (product, allCategories = []) => {
+    if (!product) {
+        return { category: '', category_id: null, subcategory: '', subcategory_id: null };
+    }
+
+    const cats = Array.isArray(allCategories) ? allCategories : [];
+    const prodCatName = (product.category_name || (typeof product.category === 'object' ? product.category?.name : product.category) || '').trim();
+    const rawCatId = product.category_id ?? (product.category && typeof product.category === 'object' ? product.category.id : null);
+    const prodCatId = rawCatId != null && Number.isInteger(Number(rawCatId)) && Number(rawCatId) > 0 ? Number(rawCatId) : null;
+
+    const matchedCat = (prodCatId != null ? cats.find(c => Number(c.id) === prodCatId) : null) ||
+        (prodCatName ? cats.find(c => (c.name || '').trim().toLowerCase() === prodCatName.toLowerCase()) : null);
+
+    if (matchedCat && matchedCat.parent_id != null && Number(matchedCat.parent_id) > 0) {
+        const parentId = Number(matchedCat.parent_id);
+        const parentObj = cats.find(c => Number(c.id) === parentId);
+        return {
+            category: parentObj?.name || matchedCat.parent_name || '',
+            category_id: parentId,
+            subcategory: matchedCat.name || prodCatName || '',
+            subcategory_id: Number(matchedCat.id),
+        };
+    }
+
+    const variants = (typeof product.variants === 'object' && product.variants !== null && !Array.isArray(product.variants))
+        ? product.variants
+        : {};
+    const explicitSubIdRaw = product.subcategory_id ?? variants.subcategory_id ?? null;
+    const explicitSubId = explicitSubIdRaw != null && Number.isInteger(Number(explicitSubIdRaw)) && Number(explicitSubIdRaw) > 0
+        ? Number(explicitSubIdRaw)
+        : null;
+    const explicitSubObj = explicitSubId != null ? cats.find(c => Number(c.id) === explicitSubId) : null;
+
+    return {
+        category: matchedCat?.name || prodCatName || '',
+        category_id: prodCatId ?? matchedCat?.id ?? null,
+        subcategory: explicitSubObj?.name || String(product.subcategory ?? variants.subcategory ?? '').trim(),
+        subcategory_id: explicitSubId,
+    };
+};
+
+export const resolveEffectiveCategoryId = (form, categories = []) => {
+    const subId = form?.subcategory_id != null && Number.isInteger(Number(form.subcategory_id)) && Number(form.subcategory_id) > 0
+        ? Number(form.subcategory_id)
+        : null;
+    if (subId != null) {
+        return subId;
+    }
+    if (form?.subcategory && Array.isArray(categories)) {
+        const matchedSub = categories.find(c =>
+            c.parent_id != null &&
+            (!form.category_id || Number(c.parent_id) === Number(form.category_id)) &&
+            c.name &&
+            String(c.name).trim().toLowerCase() === String(form.subcategory).trim().toLowerCase()
+        );
+        if (matchedSub && Number.isInteger(Number(matchedSub.id)) && Number(matchedSub.id) > 0) {
+            return Number(matchedSub.id);
+        }
+    }
+    if (form?.category_id != null && Number.isInteger(Number(form.category_id)) && Number(form.category_id) > 0) {
+        return Number(form.category_id);
+    }
+    if (form?.category && Array.isArray(categories)) {
         const matched = categories.find(c =>
             String(c.id) === String(form.category) ||
             (c.name && String(c.name).trim().toLowerCase() === String(form.category).trim().toLowerCase())
         );
         if (matched && Number.isInteger(Number(matched.id)) && Number(matched.id) > 0) {
-            resolvedCategoryId = Number(matched.id);
+            return Number(matched.id);
         }
     }
+    return null;
+};
+
+// Payload builder for POST /api/v1/products (ProductCreate schema)
+export const toCreatePayload = (form, categories = []) => {
+    const resolvedCategoryId = resolveEffectiveCategoryId(form, categories);
 
     const validImageUrl = getValidRemoteImageUrl(form.imageUrl);
     const sellingPriceNum = Number(form.sellingPrice) || 0;
@@ -584,18 +676,7 @@ export const toCreatePayload = (form, categories = []) => {
 // Payload builder for PATCH /api/v1/products/{product_id} (ProductUpdate schema)
 // Sends only modified fields according to industry-standard RESTful PATCH specifications
 export const toUpdatePayload = (form, categories = [], existingProduct = null) => {
-    let resolvedCategoryId = null;
-    if (form.category_id != null && Number.isInteger(Number(form.category_id)) && Number(form.category_id) > 0) {
-        resolvedCategoryId = Number(form.category_id);
-    } else if (form.category && Array.isArray(categories)) {
-        const matched = categories.find(c =>
-            String(c.id) === String(form.category) ||
-            (c.name && String(c.name).trim().toLowerCase() === String(form.category).trim().toLowerCase())
-        );
-        if (matched && Number.isInteger(Number(matched.id)) && Number(matched.id) > 0) {
-            resolvedCategoryId = Number(matched.id);
-        }
-    }
+    const resolvedCategoryId = resolveEffectiveCategoryId(form, categories);
 
     let finalImageUrl = null;
     if (form.imageRemoved) {
@@ -986,14 +1067,11 @@ const buildEditProductInitialState = (product, availableCategories = []) => {
         ? product.variants
         : {};
 
-    const prodCatName = (product.category_name || (typeof product.category === 'object' ? product.category?.name : product.category) || '').trim();
-    const prodCatId = product.category_id || (product.category && typeof product.category === 'object' ? product.category.id : null);
-
-    const initialCatObj = availableCategories.find(c => String(c.id) === String(prodCatId)) ||
-        (prodCatName ? availableCategories.find(c => (c.name || '').trim().toLowerCase() === prodCatName.toLowerCase()) : null);
-
-    const initialCategoryId = prodCatId ?? initialCatObj?.id ?? null;
-    const initialCategoryName = initialCatObj?.name || prodCatName || '';
+    const resolvedCats = resolveCategoryAndSubcategorySelection(product, availableCategories);
+    const initialCategoryId = resolvedCats.category_id;
+    const initialCategoryName = resolvedCats.category;
+    const initialSubcategoryId = resolvedCats.subcategory_id;
+    const initialSubcategoryName = resolvedCats.subcategory;
 
     const existingServerImage = getValidRemoteImageUrl(
         product.image_url ||
@@ -1023,6 +1101,8 @@ const buildEditProductInitialState = (product, availableCategories = []) => {
         description: String(product.description ?? ''),
         category: initialCategoryName,
         category_id: initialCategoryId,
+        subcategory: initialSubcategoryName,
+        subcategory_id: initialSubcategoryId,
         gst: product.gst_rate != null
             ? `${Number(product.gst_rate)}%`
             : (product.gst || '18%'),
@@ -1052,20 +1132,20 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
     const isNew = mode ? mode === 'add' : !product;
     const effectiveProduct = isNew ? null : product;
 
-    const availableCategories = useMemo(() => {
+    const allCategoryRecords = useMemo(() => {
         const list = Array.isArray(categories) ? [...categories] : [];
-        const existingIds = new Set(list.map(c => c.id).filter(Boolean));
+        const existingIds = new Set(list.map(c => Number(c.id)).filter(Boolean));
         const existingNames = new Set(list.map(c => (c.name || '').trim().toLowerCase()).filter(Boolean));
 
         let fallbackId = 1000;
         if (Array.isArray(existingProducts)) {
             existingProducts.forEach(p => {
                 const catName = (p.category_name || (typeof p.category === 'object' ? p.category?.name : p.category) || '').trim();
-                if (catName && catName !== '—' && !existingNames.has(catName.toLowerCase())) {
-                    const catId = p.category_id || (p.category && typeof p.category === 'object' ? p.category.id : null) || fallbackId++;
-                    existingIds.add(catId);
+                const catId = p.category_id || (p.category && typeof p.category === 'object' ? p.category.id : null) || fallbackId++;
+                if (catName && catName !== '—' && !existingIds.has(Number(catId)) && !existingNames.has(catName.toLowerCase())) {
+                    existingIds.add(Number(catId));
                     existingNames.add(catName.toLowerCase());
-                    list.push({ id: catId, name: catName });
+                    list.push({ id: Number(catId), name: catName, parent_id: null, is_active: true });
                 }
             });
         }
@@ -1076,7 +1156,7 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
             if (pCatName && pCatName !== '—' && pCatId && Number.isInteger(Number(pCatId)) && Number(pCatId) > 0) {
                 if (!existingIds.has(Number(pCatId))) {
                     existingIds.add(Number(pCatId));
-                    list.push({ id: Number(pCatId), name: pCatName });
+                    list.push({ id: Number(pCatId), name: pCatName, parent_id: null, is_active: true });
                 }
             }
         }
@@ -1086,8 +1166,19 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
     const [form, setForm] = useState(() => (
         isNew
             ? createAddProductInitialState()
-            : buildEditProductInitialState(effectiveProduct, availableCategories)
+            : buildEditProductInitialState(effectiveProduct, allCategoryRecords)
     ));
+
+    const availableCategories = useMemo(() => {
+        const roots = allCategoryRecords.filter(c => (c.parent_id == null || Number(c.parent_id) <= 0) && c.is_active !== false);
+        if (form.category_id != null && !roots.some(c => Number(c.id) === Number(form.category_id))) {
+            const activeMatch = allCategoryRecords.find(c => Number(c.id) === Number(form.category_id) && (c.parent_id == null || Number(c.parent_id) <= 0));
+            if (activeMatch) {
+                return [...roots, activeMatch];
+            }
+        }
+        return roots;
+    }, [allCategoryRecords, form.category_id]);
     const [errors, setErrors] = useState({});
     const [saving, setSaving] = useState(false);
     const [featuredConfirm, setFeaturedConfirm] = useState(false);
@@ -1129,44 +1220,60 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
         onClose();
     }, [resetModalState, onClose]);
 
-    // Synchronize form cleanly when mode or effectiveProduct changes
+    // Synchronize form cleanly when mode, effectiveProduct, or loaded category hierarchy changes
     useEffect(() => {
         if (isNew || !effectiveProduct) {
             resetModalState();
         } else {
+            const editInitial = buildEditProductInitialState(effectiveProduct, allCategoryRecords);
             setForm(prev => ({
-                ...buildEditProductInitialState(effectiveProduct, availableCategories),
+                ...editInitial,
                 description: prev.description || String(effectiveProduct.description ?? ''),
                 hsnCode: prev.hsnCode || String(effectiveProduct.hsn_code ?? effectiveProduct.hsnCode ?? ''),
                 brand: prev.brand || String(effectiveProduct.brand ?? effectiveProduct.brand_name ?? ''),
             }));
         }
-    }, [isNew, effectiveProduct, resetModalState]);
+    }, [isNew, effectiveProduct, allCategoryRecords, resetModalState]);
 
     useEffect(() => {
         let active = true;
+        const selectedCatId = form.category_id != null ? Number(form.category_id) : null;
+
         const fetchSubcats = async () => {
-            if (!form.category_id) {
+            if (!selectedCatId || !Number.isInteger(selectedCatId) || selectedCatId <= 0) {
                 setSubcategories([]);
+                setLoadingSubcategories(false);
                 return;
             }
             setLoadingSubcategories(true);
+            let filtered = [];
             try {
-                const res = await categoryService.getSubcategories(form.category_id);
+                const res = await categoryService.getSubcategories(selectedCatId);
                 const body = res?.data ?? res;
                 const list = Array.isArray(body?.data) ? body.data : (Array.isArray(body) ? body : (Array.isArray(body?.items) ? body.items : []));
-                if (active) {
-                    setSubcategories(list);
-                }
+                filtered = filterSubcategoriesForCategory(list, selectedCatId);
             } catch {
-                if (active) setSubcategories([]);
-            } finally {
-                if (active) setLoadingSubcategories(false);
+                filtered = filterSubcategoriesForCategory(allCategoryRecords, selectedCatId, { requireExplicitParent: true });
+            }
+
+            if (active) {
+                setSubcategories(filtered);
+                setLoadingSubcategories(false);
+                setForm(prev => {
+                    if (Number(prev.category_id) !== selectedCatId) return prev;
+                    if (prev.subcategory_id == null && !prev.subcategory) return prev;
+                    const stillValid = filtered.some(s =>
+                        (prev.subcategory_id != null && Number(s.id) === Number(prev.subcategory_id)) ||
+                        (prev.subcategory && s.name.toLowerCase() === String(prev.subcategory).trim().toLowerCase())
+                    );
+                    if (stillValid) return prev;
+                    return { ...prev, subcategory: '', subcategory_id: null };
+                });
             }
         };
         fetchSubcats();
         return () => { active = false; };
-    }, [form.category_id]);
+    }, [form.category_id, allCategoryRecords]);
 
     useEffect(() => {
         let active = true;
@@ -1493,8 +1600,8 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                 barcode: effectiveBarcode,
             };
             const payload = isNew
-                ? toCreatePayload(formForPayload, categories)
-                : toUpdatePayload(formForPayload, categories, effectiveProduct);
+                ? toCreatePayload(formForPayload, allCategoryRecords)
+                : toUpdatePayload(formForPayload, allCategoryRecords, effectiveProduct);
             const enrichedForm = {
                 ...formForPayload,
                 selectedFiles: selectedNewFiles.map(x => x.file),
@@ -1706,6 +1813,7 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                         const selId = val ? Number(val) : null;
                                         const selCat = availableCategories.find(c => String(c.id) === String(val));
                                         const catName = selCat ? selCat.name : val;
+                                        setSubcategories([]);
                                         setForm(f => ({ ...f, category: catName, category_id: selId, subcategory: '', subcategory_id: null }));
                                         set('category', catName);
                                     }}
@@ -1733,49 +1841,61 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                     </div>
                                 )}
 
-                                {/* Dynamic Subcategory dropdown when subcategories exist in backend */}
-                                {subcategories.length > 0 && (
-                                    <div style={{ marginTop: 10 }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                            <label htmlFor="product-subcategory-select" style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                                Subcategory (Optional)
-                                            </label>
-                                            {form.subcategory && (
-                                                <span style={{ fontSize: 11, color: '#4f46e5', fontWeight: 600 }}>
-                                                    Selected: {form.subcategory}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <select
-                                            id="product-subcategory-select"
-                                            value={form.subcategory_id != null ? String(form.subcategory_id) : (form.subcategory || '')}
-                                            onChange={e => {
-                                                const val = e.target.value;
-                                                const selSubId = val ? Number(val) : null;
-                                                const selSub = subcategories.find(s => String(s.id) === String(val));
-                                                const subName = selSub ? selSub.name : val;
-                                                setForm(f => ({ ...f, subcategory: subName, subcategory_id: selSubId }));
-                                            }}
-                                            style={{
-                                                width: '100%',
-                                                marginTop: 4,
-                                                padding: '9px 12px',
-                                                borderRadius: 6,
-                                                border: form.subcategory ? '1.5px solid #6366f1' : '1px solid #e5e7eb',
-                                                background: form.subcategory ? '#f8faff' : '#ffffff',
-                                                fontWeight: form.subcategory ? 600 : 400,
-                                                color: '#111827',
-                                                boxSizing: 'border-box',
-                                                fontSize: 13
-                                            }}
-                                        >
-                                            <option value="">-- Select Subcategory (Optional) --</option>
-                                            {subcategories.map(sub => (
-                                                <option key={sub.id} value={sub.id}>{sub.name}</option>
-                                            ))}
-                                        </select>
+                                {/* Category-dependent Subcategory dropdown (always displayed) */}
+                                <div style={{ marginTop: 10 }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                        <label htmlFor="product-subcategory-select" style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
+                                            Subcategory (Optional)
+                                        </label>
+                                        {form.subcategory && (
+                                            <span style={{ fontSize: 11, color: '#4f46e5', fontWeight: 600 }}>
+                                                Selected: {form.subcategory}
+                                            </span>
+                                        )}
                                     </div>
-                                )}
+                                    <select
+                                        id="product-subcategory-select"
+                                        value={form.subcategory_id != null ? String(form.subcategory_id) : (form.subcategory || '')}
+                                        disabled={!form.category_id || loadingSubcategories || subcategories.length === 0}
+                                        onChange={e => {
+                                            const val = e.target.value;
+                                            const selSubId = val ? Number(val) : null;
+                                            const selSub = subcategories.find(s => String(s.id) === String(val));
+                                            const subName = selSub ? selSub.name : '';
+                                            setForm(f => ({ ...f, subcategory: subName, subcategory_id: selSubId }));
+                                        }}
+                                        style={{
+                                            width: '100%',
+                                            marginTop: 4,
+                                            padding: '9px 12px',
+                                            borderRadius: 6,
+                                            border: form.subcategory ? '1.5px solid #6366f1' : '1px solid #e5e7eb',
+                                            background: (!form.category_id || loadingSubcategories || subcategories.length === 0)
+                                                ? '#f9fafb'
+                                                : (form.subcategory ? '#f8faff' : '#ffffff'),
+                                            fontWeight: form.subcategory ? 600 : 400,
+                                            color: (!form.category_id || loadingSubcategories || subcategories.length === 0) ? '#6b7280' : '#111827',
+                                            cursor: (!form.category_id || loadingSubcategories || subcategories.length === 0) ? 'not-allowed' : 'pointer',
+                                            boxSizing: 'border-box',
+                                            fontSize: 13
+                                        }}
+                                    >
+                                        {!form.category_id ? (
+                                            <option value="">Select Category First</option>
+                                        ) : loadingSubcategories ? (
+                                            <option value="">Loading subcategories...</option>
+                                        ) : subcategories.length === 0 ? (
+                                            <option value="">No Subcategories Available</option>
+                                        ) : (
+                                            <>
+                                                <option value="">-- Select Subcategory (Optional) --</option>
+                                                {subcategories.map(sub => (
+                                                    <option key={sub.id} value={sub.id}>{sub.name}</option>
+                                                ))}
+                                            </>
+                                        )}
+                                    </select>
+                                </div>
                             </div>
 
                             <div>
