@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import {
     BsSearch, BsPlus, BsDownload, BsPencilFill, BsTrashFill,
     BsChevronLeft, BsChevronRight, BsToggleOn, BsToggleOff, BsImage,
@@ -50,7 +50,7 @@ export const fetchDatabaseCategories = async () => {
                     : [];
         return list
             .map(c => ({
-                id: Number(c.id ?? c.category_id),
+                id: Number(c.id ?? c.category_id), 
                 name: String(c.name ?? c.category_name ?? '').trim()
             }))
             .filter(c => Number.isInteger(c.id) && c.id > 0 && c.name);
@@ -3193,6 +3193,8 @@ const Products = () => {
         }, 300);
         return () => clearTimeout(timer);
     }, [search]);
+
+    const isInitialMount = useRef(true);
 
     useEffect(() => {
         const fetchBackendExpiring = async () => {
