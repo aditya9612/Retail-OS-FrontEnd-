@@ -1820,6 +1820,59 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                     <label style={{ fontSize: 12, fontWeight: 600, color: '#01050c' }}>
                                         Barcode Number <span style={{ color: 'red' }}>*</span>
                                     </label>
+                                    <button
+                                        type="button"
+                                        disabled={generatingBarcode}
+                                        onClick={async () => {
+                                            if (generatingBarcode) return;
+                                            if (effectiveProduct?.id) {
+                                                setGeneratingBarcode(true);
+                                                try {
+                                                    const res = await productService.generateBarcode(effectiveProduct.id, true);
+                                                    const candidateBarcode = (
+                                                        res?.data?.barcode ||
+                                                        res?.data?.data?.barcode ||
+                                                        res?.data?.product?.barcode ||
+                                                        res?.barcode ||
+                                                        (typeof res?.data === 'string' ? res.data : null)
+                                                    );
+                                                    if (candidateBarcode) {
+                                                        set('barcode', candidateBarcode);
+                                                        setErrors(prev => ({ ...prev, barcode: undefined }));
+                                                    }
+                                                } catch (err) {
+                                                    const msg = err?.response?.data?.message || err?.response?.data?.detail || err?.message || 'Failed to generate barcode';
+                                                    notificationService.error(`Failed to generate barcode: ${msg}`);
+                                                } finally {
+                                                    setGeneratingBarcode(false);
+                                                }
+                                            } else {
+                                                const existingBarcodes = new Set(
+                                                    (existingProducts || []).map(p => String(p.barcode || '').trim()).filter(Boolean)
+                                                );
+                                                let nextBarcode = generateEAN13();
+                                                let attempts = 0;
+                                                while (existingBarcodes.has(nextBarcode) && attempts < 20) {
+                                                    nextBarcode = generateEAN13();
+                                                    attempts++;
+                                                }
+                                                set('barcode', nextBarcode);
+                                                setErrors(prev => ({ ...prev, barcode: undefined }));
+                                            }
+                                        }}
+                                        style={{
+                                            background: 'none',
+                                            border: 'none',
+                                            color: '#6366f1',
+                                            fontSize: 11,
+                                            fontWeight: 600,
+                                            cursor: generatingBarcode ? 'wait' : 'pointer',
+                                            padding: 0,
+                                            opacity: generatingBarcode ? 0.7 : 1
+                                        }}
+                                    >
+                                        {generatingBarcode ? 'Generating...' : 'Auto Generate'}
+                                    </button>
                                 </div>
                                 <input
                                     className="adm-search"
@@ -1870,11 +1923,6 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                         <option key={u} value={u}>{u}</option>
                                     ))}
                                 </select>
-                                {errors.unit && (
-                                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
-                                        {errors.unit}
-                                    </div>
-                                )}
                                 {errors.unit && (
                                     <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
                                         {errors.unit}
@@ -2557,7 +2605,7 @@ export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] 
                             )}
                         </div>
                         <p style={{ fontSize: 12, color: '#6b7280', margin: '4px 0 0 0' }}>
-                            Product ID #{product.id} • SKU: {product.sku || '—'}
+                            Product ID #{product.id}
                         </p>
                     </div>
                     <button className="ec-modal-close" onClick={onClose}>✕</button>
@@ -2596,7 +2644,7 @@ export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] 
                                 <div style={{ fontSize: 13, fontWeight: 600, color: '#111827', marginTop: 2 }}>{product.sku || '—'}</div>
                             </div>
                             <div>
-                                <span style={{ fontSize: 11, fontWeight: 600, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Barcode (EAN-13)</span>
+                                <span style={{ fontSize: 11, fontWeight: 600, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Barcode Number</span>
                                 <div style={{ fontSize: 13, fontWeight: 600, color: '#111827', marginTop: 2 }}>{product.barcode || '—'}</div>
                             </div>
                             <div>
@@ -3575,55 +3623,10 @@ const Products = () => {
             notificationService.success(`Product "${prodName}" deleted successfully.`);
             setRefreshTick(t => t + 1);
         } catch (err) {
-            const status = err?.response?.status;
             const detail = err?.response?.data?.detail || err?.response?.data?.message;
             const errMsg = typeof detail === 'string'
                 ? detail
-                : (err?.message || 'Could not delete product.');
-            const errLower = errMsg.toLowerCase();
-
-            // If backend rejects hard deletion due to FK references / dependent records / transaction history,
-            // seamlessly perform soft-delete (deactivate) while preserving all related records and history.
-            const isReferenceConstraint =
-                status !== 401 &&
-                status !== 403 &&
-                status !== 404 &&
-                (
-                    errLower.includes('invalid reference mismatch') ||
-                    errLower.includes('referenced') ||
-                    errLower.includes('dependent') ||
-                    errLower.includes('foreign key') ||
-                    errLower.includes('constraint') ||
-                    errLower.includes('cannot delete') ||
-                    errLower.includes('deactivate')
-                );
-
-            if (isReferenceConstraint) {
-                try {
-                    try {
-                        await productService.update(id, { is_active: false });
-                    } catch (putErr) {
-                        if (prod?.is_active !== false) {
-                            await productService.toggleStatus(id);
-                        } else {
-                            throw putErr;
-                        }
-                    }
-                    saveLocalProductMeta(id, prod?.sku, {
-                        soft_deleted: true,
-                        soft_deleted_at: new Date().toISOString()
-                    });
-                    setProducts(prev => prev.filter(p => p.id !== id));
-                    notificationService.success(`Product "${prodName}" soft-deleted successfully.`);
-                    setRefreshTick(t => t + 1);
-                    return;
-                } catch (softErr) {
-                    const softDetail = softErr?.response?.data?.detail || softErr?.response?.data?.message;
-                    const softMsg = typeof softDetail === 'string' ? softDetail : (softErr?.message || errMsg);
-                    notificationService.error('Could not delete product: ' + softMsg);
-                    return;
-                }
-            }
+                : (detail?.message || err?.message || 'Could not delete product.');
             notificationService.error('Could not delete product: ' + errMsg);
         } finally {
             setDeletingId(null);
@@ -3903,7 +3906,6 @@ const Products = () => {
                     icon={<BsBoxSeam />}
                     title="Total Products"
                     value={kpiStats.total}
-                    subtitle="In product catalog"
                     active={kpiFilter === 'all'}
                     onClick={() => setKpiFilter('all')}
                 />
@@ -3912,7 +3914,6 @@ const Products = () => {
                     icon={<BsStarFill />}
                     title="Featured"
                     value={kpiStats.featured}
-                    subtitle="Promoted catalog items"
                     active={kpiFilter === 'featured'}
                     onClick={() => setKpiFilter(prev => prev === 'featured' ? 'all' : 'featured')}
                 />
@@ -3921,7 +3922,6 @@ const Products = () => {
                     icon={<BsTagFill />}
                     title="Categories"
                     value={kpiStats.categories}
-                    subtitle="Product groupings"
                     active={kpiFilter === 'categories'}
                     onClick={() => setKpiFilter(prev => prev === 'categories' ? 'all' : 'categories')}
                 />
@@ -3930,7 +3930,6 @@ const Products = () => {
                     icon={<BsClockHistory />}
                     title="Expiry Soon"
                     value={kpiStats.expirySoon}
-                    subtitle="Near expiration threshold"
                     active={kpiFilter === 'expirySoon'}
                     onClick={() => setKpiFilter(prev => prev === 'expirySoon' ? 'all' : 'expirySoon')}
                 />

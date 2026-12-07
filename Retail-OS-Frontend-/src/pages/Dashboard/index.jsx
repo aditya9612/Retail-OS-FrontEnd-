@@ -195,7 +195,9 @@ const isCancelledOrVoidTx = (tx) => {
         s === 'void' ||
         s === 'voided' ||
         s === 'failed' ||
-        s === 'rejected'
+        s === 'rejected' ||
+        s === 'returned' ||
+        s === 'refunded'
     );
 };
 
@@ -1308,6 +1310,9 @@ const Dashboard = () => {
                 (isManual && shouldFetch('stores'))
                     ? fetchStoreList(signal, sharedReqConfig)
                     : Promise.resolve(prevValues.stores ?? null),
+                (storeFilter && shouldFetch('storeDetail'))
+                    ? getDashboardStoreById(storeFilter, sharedReqConfig)
+                    : Promise.resolve(null),
             ];
 
             const [
@@ -1600,22 +1605,33 @@ const Dashboard = () => {
                         return Math.max(0, round2(plNetRev));
                     }
                     if (plInvoiced !== null) {
-                        return Math.max(0, round2(plInvoiced - plTax - plRefund));
+                        const taxExclBase = Math.max(0, plInvoiced - plTax);
+                        const taxExclRatio = plInvoiced > 0 ? taxExclBase / plInvoiced : 1;
+                        return Math.max(0, round2(taxExclBase - plRefund * taxExclRatio));
                     }
                 }
 
-                // 2. Sales report (Daily/Monthly reports expose tax_amount + net_sales)
+                // 2. Sales report (Daily/Monthly/Yearly reports)
                 if (salesReport) {
+                    const srGross = parseMetric(salesReport.gross_sales);
+                    const srDisc = parseMetric(salesReport.discount_amount) ?? 0;
                     const srNet = parseMetric(salesReport.net_sales);
                     const srTotal = parseMetric(salesReport.total_sales);
                     const srTax = parseMetric(salesReport.tax_amount);
                     const srRefund = parseMetric(salesReport.refund_amount) ?? 0;
                     if (srNet !== null) {
                         if (srTax !== null && srTax > 0 && srTotal !== null && Math.abs(srNet - (srTotal - srRefund)) <= 0.5) {
-                            return Math.max(0, round2(srNet - srTax));
+                            const netTaxable = Math.max(0, srTotal - srTax);
+                            const ratio = srTotal > 0 ? netTaxable / srTotal : 1;
+                            return Math.max(0, round2(netTaxable - srRefund * ratio));
                         }
-                        if (srTax === null && gstTotalTax !== null && gstTotalTax > 0 && srTotal !== null && Math.abs(srNet - srTotal) <= 0.5 && srNet > gstTotalTax) {
-                            return Math.max(0, round2(srNet - gstTotalTax));
+                        if (srTax === null && gstSummary?.data_found && gstTotalTax !== null && gstTotalTax > 0 && srTotal !== null && srTotal > gstTotalTax) {
+                            const netTaxable = Math.max(0, srTotal - gstTotalTax);
+                            const ratio = srTotal > 0 ? netTaxable / srTotal : 1;
+                            return Math.max(0, round2(netTaxable - srRefund * ratio));
+                        }
+                        if (srGross !== null && (srGross > 0 || !(srTotal > 0))) {
+                            return Math.max(0, round2(srGross - srDisc));
                         }
                         return Math.max(0, round2(srNet));
                     }
@@ -1716,8 +1732,7 @@ const Dashboard = () => {
                     isCogsAvailable = false;
                     cogsLimitationNote = 'Cost of Goods Sold (COGS) is ₹0 or missing from backend (`/reports/profit-loss` / product `cost_price`).';
                 } else if (profProducts.length > 0 && totalProfRev > 0 && revenueCoveredRatio < 0.5) {
-                    isCogsAvailable = false;
-                    cogsLimitationNote = `Missing product cost_price for ${missingCostProducts.length} of ${profProducts.length} sold products (COGS covers only ${(revenueCoveredRatio * 100).toFixed(1)}% of sales revenue).`;
+                    cogsLimitationNote = `Partial COGS: ${missingCostProducts.length} of ${profProducts.length} sold products have ₹0 product/variant/batch cost_price.`;
                 } else if (missingCostProducts.length > 0) {
                     cogsLimitationNote = `Partial COGS: ${missingCostProducts.length} of ${profProducts.length} sold products have ₹0 cost_price.`;
                 }
@@ -2675,6 +2690,9 @@ const Dashboard = () => {
     }, [revCostChartPeriod, selectedYear, calendarYear, revCostMeta.full]);
 
     const totalSalesKpiAmount = useMemo(() => {
+        if (financialBreakdown?.totalSales !== null && financialBreakdown?.totalSales !== undefined) {
+            return Number(financialBreakdown.totalSales);
+        }
         const overviewSum = sortedOverviewData.reduce((acc, curr) => acc + (Number(curr.sales) || 0), 0);
         if (overviewChartPeriod === 'this_year') {
             if (overviewSum > 0) return overviewSum;
@@ -2691,7 +2709,7 @@ const Dashboard = () => {
             return overviewSum;
         }
         return overviewSum;
-    }, [overviewChartPeriod, sortedOverviewData, summary]);
+    }, [financialBreakdown?.totalSales, overviewChartPeriod, sortedOverviewData, summary]);
 
     const totalRevenueKpiAmount = useMemo(() => {
         return effectiveRevCostMetrics.revenue;
@@ -3442,11 +3460,11 @@ const Dashboard = () => {
                     tooltip={`Gross Profit: ${formatExactCurrency(financialMetrics.grossProfit)} (${totalRevenueSubtitle})`}
                 />
 
-                {/* 5. Gross Profit Margin (%) */}
+                {/* 5. Gross Margin (%) */}
                 <KpiCard
                     variant="margin"
-                    title="Gross Profit Margin"
-                    value={financialMetrics.grossMargin !== null ? `${financialMetrics.grossMargin.toFixed(1)}%` : 'N/A'}
+                    title="Gross Margin"
+                    value={financialMetrics.grossMargin !== null ? `${financialMetrics.grossMargin.toFixed(2)}%` : 'N/A'}
                     subtitle={financialMetrics.grossMargin !== null ? 'Click for Details' : 'COGS data unavailable'}
                     subtitleColor={financialMetrics.grossMargin !== null ? '#64748b' : '#b45309'}
                     icon={<BsPercent />}
@@ -3454,8 +3472,8 @@ const Dashboard = () => {
                     onClick={() => setActiveMetricModal('margin')}
                     tooltip={
                         financialMetrics.grossMargin !== null
-                            ? `Gross Profit Margin: ${financialMetrics.grossMargin.toFixed(2)}%${financialMetrics.markup !== null ? ` (Markup: ${financialMetrics.markup.toFixed(2)}%)` : ''}${financialMetrics.cogsLimitationNote ? ` — ${financialMetrics.cogsLimitationNote}` : ''} (${totalRevenueSubtitle})`
-                            : (financialMetrics.cogsLimitationNote || 'COGS data unavailable from backend to compute Gross Profit Margin')
+                            ? `Gross Margin: ${financialMetrics.grossMargin.toFixed(2)}%${financialMetrics.markup !== null ? ` (Markup: ${financialMetrics.markup.toFixed(2)}%)` : ''}${financialMetrics.cogsLimitationNote ? ` — ${financialMetrics.cogsLimitationNote}` : ''} (${totalRevenueSubtitle})`
+                            : (financialMetrics.cogsLimitationNote || 'COGS data unavailable from backend to compute Gross Margin')
                     }
                 />
             </KpiGrid>
@@ -4643,7 +4661,7 @@ const Dashboard = () => {
                                         <h3 id="financial-modal-title" className="financial-modal-title">
                                             {activeMetricModal === 'cost' && 'Total Cost of Goods Sold (COGS)'}
                                             {activeMetricModal === 'profit' && 'Gross Profit Performance'}
-                                            {activeMetricModal === 'margin' && 'Gross Profit Margin & Markup'}
+                                            {activeMetricModal === 'margin' && 'Gross Margin & Markup'}
                                         </h3>
                                         <span className="financial-modal-badge">
                                             Period: {activeDateBounds.label} &bull; {selectedStoreLabel}
@@ -4760,7 +4778,7 @@ const Dashboard = () => {
                                                 <strong>{formatExactCurrency(financialMetrics.grossProfit)}</strong>
                                             </div>
                                             <div className="financial-modal-calc-row total-highlight">
-                                                <span>Gross Profit Margin:</span>
+                                                <span>Gross Margin:</span>
                                                 <strong className={financialMetrics.grossMargin !== null && financialMetrics.grossMargin >= 0 ? 'profit-positive' : ''}>
                                                     {financialMetrics.grossMargin !== null ? `${financialMetrics.grossMargin.toFixed(2)}%` : 'N/A (COGS unavailable)'}
                                                 </strong>
