@@ -182,6 +182,32 @@ export const getQrPayload = async (orderId, options = {}) => {
 };
 
 /**
+ * 4b. GET /api/v1/payments/qr/{order_id}?mode=preview - Fetch QR as an authenticated PNG blob.
+ * The preview endpoint returns image/png directly and requires the Bearer token, so it must be
+ * fetched through the apiClient (a plain <img src> cannot send auth headers).
+ * @param {number|string} orderId
+ * @param {Object} [options]
+ * @param {string} [options.upi_id]
+ * @param {number} [options.amount]
+ * @returns {Promise<Blob>} PNG blob of the QR code
+ */
+export const getQrPreviewBlob = async (orderId, options = {}) => {
+    const cleanOrderId = parseInt(orderId, 10);
+    if (!cleanOrderId || cleanOrderId <= 0) {
+        throw new Error('Order ID must be a positive integer.');
+    }
+    const params = { mode: 'preview' };
+    if (options.amount != null && !isNaN(options.amount) && options.amount > 0) {
+        params.amount = Number(options.amount);
+    }
+    if (options.upi_id && String(options.upi_id).trim()) {
+        params.upi_id = String(options.upi_id).trim();
+    }
+    const res = await apiClient.get(`/payments/qr/${cleanOrderId}`, { params, responseType: 'blob' });
+    return res.data;
+};
+
+/**
  * 5. POST /api/v1/payments/webhook - Process Webhook
  * @param {Object} payload - PaymentWebhookRequest
  * @param {string} payload.event_type

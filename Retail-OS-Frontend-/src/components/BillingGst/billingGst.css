@@ -254,6 +254,7 @@
 
 .bgst-kpi-grid {
   display: grid;
+  width: 100%;
   grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: 16px;
   margin-bottom: 24px;

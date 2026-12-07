@@ -821,15 +821,6 @@ export const CustomerLoyaltyPage = () => {
                     <button
                         type="button"
                         className="adm-btn-secondary"
-                        onClick={() => loadLoyaltyDashboard(true)}
-                        title="Reload live loyalty data"
-                    >
-                        <BsArrowRepeat size={14} className={loading ? 'spin-icon' : ''} /> Refresh
-                    </button>
-
-                    <button
-                        type="button"
-                        className="adm-btn-secondary"
                         onClick={handleExportCSV}
                     >
                         <BsDownload size={14} /> Export Directory
