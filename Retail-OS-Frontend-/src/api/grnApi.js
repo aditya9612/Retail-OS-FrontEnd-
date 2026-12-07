@@ -80,6 +80,8 @@ export const getGRNs = async (params = {}) => {
   });
 };
 
+export const getGRNList = getGRNs;
+
 /**
  * Fetch Goods Receipt Note by ID
  * STRICT ENDPOINT: GET /api/v1/grn/{grn_id}
@@ -102,13 +104,26 @@ export const getGRNById = async (grnId) => {
   return response.data;
 };
 
+export const getGRNDetails = getGRNById;
+
 /**
  * Fetch GRN dashboard statistics and recent GRN records
- * STRICT ENDPOINT: GET /api/v1/grn/stats
+ * STRICT ENDPOINT: GET /api/v1/grn/stats?store_id=1
  */
-export const getGRNStats = async () => {
-  return deduplicateGet("/api/v1/grn/stats", async () => {
-    const response = await axiosInstance.get("/api/v1/grn/stats");
+export const getGRNStats = async (storeId = 1) => {
+  const rawId =
+    storeId && typeof storeId === "object"
+      ? storeId.store_id ?? storeId.storeId
+      : storeId;
+  const cleanParams = {};
+  if (rawId !== undefined && rawId !== null && rawId !== "") {
+    cleanParams.store_id = Number(rawId) || rawId;
+  }
+  const cacheKey = `/api/v1/grn/stats?store_id=${cleanParams.store_id ?? ""}`;
+  return deduplicateGet(cacheKey, async () => {
+    const response = await axiosInstance.get("/api/v1/grn/stats", {
+      params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
+    });
     return response.data;
   });
 };
@@ -156,6 +171,8 @@ export const exportGRNs = async (params = {}) => {
   return response;
 };
 
+export const exportGRN = exportGRNs;
+
 /**
  * Delete Goods Receipt Note (GRN)
  * STRICT ENDPOINT: DELETE /api/v1/grn/{grn_id}
@@ -175,10 +192,32 @@ export const deleteGRN = async (grnId) => {
 };
 
 /**
+ * Update Goods Receipt Note (GRN)
+ * STRICT ENDPOINT: PUT /api/v1/grn/{grn_id}
+ */
+export const updateGRN = async (grnId, payload) => {
+  if (grnId === undefined || grnId === null || String(grnId).trim() === "") {
+    throw new Error("GRN ID is required");
+  }
+
+  const id = Number(grnId);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new Error("Invalid GRN ID");
+  }
+
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Update payload is required");
+  }
+
+  const response = await axiosInstance.put(`/api/v1/grn/${id}`, payload);
+  return response.data;
+};
+
+/**
  * Perform Quality Check on Goods Receipt Note (GRN)
  * STRICT ENDPOINT: POST /api/v1/grn/{grn_id}/quality-check
  */
-export const qualityCheckGRN = async (grnId, payload) => {
+export const submitGRNQualityCheck = async (grnId, payload) => {
   if (grnId === undefined || grnId === null || String(grnId).trim() === "") {
     throw new Error("GRN ID is required");
   }
@@ -195,6 +234,9 @@ export const qualityCheckGRN = async (grnId, payload) => {
   const response = await axiosInstance.post(`/api/v1/grn/${id}/quality-check`, payload);
   return response.data;
 };
+
+export const qualityCheckGRN = submitGRNQualityCheck;
+export const performGRNQualityCheck = submitGRNQualityCheck;
 
 /**
  * Receive Goods Receipt Note (GRN) into Inventory
@@ -230,13 +272,13 @@ export const rejectGRN = async (grnId, reason) => {
   }
 
   const cleanReason = String(reason || "").trim();
-  if (!cleanReason) {
-    throw new Error("Rejection reason is required");
+  if (!cleanReason || cleanReason.length < 3) {
+    throw new Error("Rejection reason must be at least 3 characters");
   }
 
   const response = await axiosInstance.post(
     `/api/v1/grn/${id}/reject`,
-    { reason: cleanReason },
+    null,
     {
       params: { reason: cleanReason },
     }
@@ -421,12 +463,18 @@ export const getGRNPrintSlip = async (grnId) => {
 export default {
   createGRN,
   getGRNs,
+  getGRNList,
   getGRNById,
+  getGRNDetails,
   getGRNByNumber,
   getGRNStats,
   exportGRNs,
+  exportGRN,
+  updateGRN,
   deleteGRN,
   qualityCheckGRN,
+  submitGRNQualityCheck,
+  performGRNQualityCheck,
   receiveGRN,
   rejectGRN,
   printGRN,

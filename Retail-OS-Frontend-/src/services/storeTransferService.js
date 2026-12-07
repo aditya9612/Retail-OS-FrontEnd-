@@ -74,6 +74,9 @@ export const getStoreTransfers = async (params = {}) => {
   return deduplicateListGet(cacheKey, async () => {
     const response = await apiClient.get(STORE_TRANSFERS_API, {
       params: cleanParams,
+      headers: {
+        Accept: "application/json",
+      },
     });
 
     // Direct JSON array of store transfers
@@ -89,7 +92,14 @@ export const getStoreTransfers = async (params = {}) => {
 export const getStoreTransferById = async (transferId) => {
   if (!transferId) throw new Error("transferId is required");
   const id = Number(transferId);
-  const response = await apiClient.get(`${STORE_TRANSFERS_API}/${id}`);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new Error("Invalid transfer ID");
+  }
+  const response = await apiClient.get(`${STORE_TRANSFERS_API}/${id}`, {
+    headers: {
+      Accept: "application/json",
+    },
+  });
   return response.data;
 };
 
@@ -177,7 +187,11 @@ export const approveStoreTransfer = async (transferId) => {
   }
 
   console.log(`APPROVE STORE TRANSFER REQUEST => PUT ${STORE_TRANSFERS_API}/${id}/approve`);
-  const response = await apiClient.put(`${STORE_TRANSFERS_API}/${id}/approve`);
+  const response = await apiClient.put(`${STORE_TRANSFERS_API}/${id}/approve`, undefined, {
+    headers: {
+      Accept: "application/json",
+    },
+  });
   console.log(`APPROVE STORE TRANSFER RESPONSE =>`, response.data);
   return response.data;
 };
@@ -211,7 +225,12 @@ export const rejectStoreTransfer = async (transferId, payloadOrReason = null) =>
   }
 
   console.log(`REJECT STORE TRANSFER REQUEST => PUT ${STORE_TRANSFERS_API}/${id}/reject`, body);
-  const response = await apiClient.put(`${STORE_TRANSFERS_API}/${id}/reject`, body || undefined);
+  const response = await apiClient.put(`${STORE_TRANSFERS_API}/${id}/reject`, body || undefined, {
+    headers: {
+      Accept: "application/json",
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+  });
   console.log(`REJECT STORE TRANSFER RESPONSE =>`, response.data);
   return response.data;
 };
@@ -363,6 +382,9 @@ export const getStoreTransfersSummary = async (storeIdOrParams) => {
   return deduplicateSummaryGet(cacheKey, async () => {
     const response = await apiClient.get(`${STORE_TRANSFERS_API}/summary`, {
       params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
+      headers: {
+        Accept: "application/json",
+      },
     });
     return response.data;
   });
@@ -442,7 +464,12 @@ export const createStoreTransfer = async (payload) => {
   };
 
   console.log("CREATE STORE TRANSFER REQUEST =>", body);
-  const response = await apiClient.post(STORE_TRANSFERS_API, body);
+  const response = await apiClient.post(STORE_TRANSFERS_API, body, {
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+  });
   console.log("CREATE STORE TRANSFER RESPONSE =>", response.data);
 
   return response.data;

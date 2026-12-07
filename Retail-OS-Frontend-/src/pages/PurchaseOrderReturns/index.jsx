@@ -13,6 +13,8 @@ import {
   deletePurchaseOrderReturn,
   downloadPurchaseOrderReturnPdf,
 } from "../../services/purchaseOrderReturnsService";
+import { getPurchaseReturnsList, getPurchaseReturnStats, createPurchaseReturn } from "../../api/purchaseReturnApi";
+import notificationService from "../../utils/notificationService";
 import {
   getPurchaseOrders,
   getPurchaseOrder,
@@ -133,18 +135,20 @@ const PurchaseOrderReturns = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const PAGE_SIZE = 8;
+  const PAGE_SIZE = 20;
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE);
 
   // Search & Filter State
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const listRequestIdRef = useRef(0);
   const [selectedStoreId, setSelectedStoreId] = useState("");
 
   // Dashboard Stats State
   const [stats, setStats] = useState(null);
   const [statsLoading, setStatsLoading] = useState(false);
+  const [statsError, setStatsError] = useState("");
 
   // Return Details View State
   const [selectedReturn, setSelectedReturn] = useState(null);
@@ -235,13 +239,15 @@ const PurchaseOrderReturns = () => {
   // Handles direct array body and headers: x-page, x-page-size, x-total-count, x-total-pages
   // =====================================================
   const fetchPurchaseOrderReturns = useCallback(async () => {
+    const requestId = ++listRequestIdRef.current;
     try {
       setLoading(true);
       setError("");
 
+      const activePageSize = Math.max(1, parseInt(pageSize, 10) || PAGE_SIZE);
       const queryParams = {
         page: Math.max(1, parseInt(page, 10) || 1),
-        page_size: PAGE_SIZE,
+        page_size: activePageSize,
       };
 
       if (searchTerm && searchTerm.trim() !== "") {
@@ -249,7 +255,7 @@ const PurchaseOrderReturns = () => {
       }
 
       if (statusFilter && statusFilter !== "all" && statusFilter.trim() !== "") {
-        queryParams.status = statusFilter.trim();
+        queryParams.status = statusFilter.trim().toLowerCase();
       }
 
       if (
@@ -261,7 +267,7 @@ const PurchaseOrderReturns = () => {
         queryParams.store_id = selectedStoreId;
       }
 
-      const res = await getPurchaseOrderReturns(queryParams);
+      const res = await getPurchaseReturnsList(queryParams);
       console.log("Purchase Order Returns List API Response:", res);
 
       const root = res?.data ?? res;
@@ -328,18 +334,24 @@ const PurchaseOrderReturns = () => {
         pages = Math.max(1, Math.ceil(total / queryParams.page_size));
       }
 
-      setReturns(list);
-      setTotalRecords(total);
-      setTotalPages(Math.max(1, pages));
+      if (requestId === listRequestIdRef.current) {
+        setReturns(list);
+        setTotalRecords(total);
+        setTotalPages(Math.max(1, pages));
+      }
     } catch (err) {
-      console.error("Failed to fetch purchase order returns:", err);
-      const message = extractErrorMessage(err, "Failed to load purchase order returns.");
-      setError(message);
-      setReturns([]);
-      setTotalRecords(0);
-      setTotalPages(1);
+      if (requestId === listRequestIdRef.current) {
+        console.error("Failed to fetch purchase order returns:", err);
+        const message = extractErrorMessage(err, "Failed to load purchase order returns.");
+        setError(message);
+        setReturns([]);
+        setTotalRecords(0);
+        setTotalPages(1);
+      }
     } finally {
-      setLoading(false);
+      if (requestId === listRequestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [page, pageSize, searchTerm, statusFilter, selectedStoreId]);
 
@@ -366,12 +378,21 @@ const PurchaseOrderReturns = () => {
 
   const displayedReturns = useMemo(() => {
     if (!Array.isArray(returns)) return [];
-    if (returns.length > pageSize) {
+    const normalizedFilter =
+      statusFilter && statusFilter !== "all"
+        ? statusFilter.trim().toLowerCase()
+        : "";
+    const filtered = normalizedFilter
+      ? returns.filter(
+          (item) => String(item?.status || "").trim().toLowerCase() === normalizedFilter
+        )
+      : returns;
+    if (filtered.length > pageSize) {
       const startIndex = (page - 1) * pageSize;
-      return returns.slice(startIndex, startIndex + pageSize);
+      return filtered.slice(startIndex, startIndex + pageSize);
     }
-    return returns;
-  }, [returns, page, pageSize]);
+    return filtered;
+  }, [returns, statusFilter, page, pageSize]);
 
   useEffect(() => {
     if (page > effectiveTotalPages && effectiveTotalPages > 0) {
@@ -405,22 +426,32 @@ const PurchaseOrderReturns = () => {
     async (overrideStoreId) => {
       try {
         setStatsLoading(true);
+        setStatsError("");
         const targetStoreId =
           overrideStoreId !== undefined ? overrideStoreId : selectedStoreId;
         const paramStore =
-          targetStoreId && targetStoreId !== "all" ? targetStoreId : undefined;
-        const data = await getPurchaseOrderReturnsStats(paramStore);
+          targetStoreId && targetStoreId !== "all" ? targetStoreId : 1;
+        const data = await getPurchaseReturnStats(paramStore);
         console.log("Purchase Order Returns Stats API Response:", data);
         const statsObj = data?.data ?? data ?? null;
         setStats(statsObj);
       } catch (err) {
         console.warn("Could not fetch return stats from /stats endpoint:", err);
+        setStatsError(
+          extractErrorMessage(err, "Failed to load purchase return statistics.")
+        );
       } finally {
         setStatsLoading(false);
       }
     },
     [selectedStoreId]
   );
+
+  // Clear stale action/delete error & success banners whenever filters or search change
+  const clearActionFeedback = () => {
+    setActionError("");
+    setActionSuccess("");
+  };
 
   // Fetch returns list when page, pageSize, searchTerm, statusFilter, or selectedStoreId changes
   useEffect(() => {
@@ -1034,16 +1065,7 @@ const PurchaseOrderReturns = () => {
       setActionError("");
       setActionSuccess("");
 
-      let data;
-      try {
-        data = await approvePurchaseOrderReturn(id);
-      } catch (postErr) {
-        if (postErr?.response?.status === 404 || postErr?.response?.status === 405) {
-          data = await updatePurchaseOrderReturnStatus(id, "approved");
-        } else {
-          throw postErr;
-        }
-      }
+      const data = await updatePurchaseOrderReturnStatus(id, "approved");
       console.log("Purchase Order Return Status Updated to approved:", data);
 
       const actualReturn = data?.data ?? data;
@@ -1083,6 +1105,10 @@ const PurchaseOrderReturns = () => {
           "Cannot approve this return due to status transition rules."
         );
         setActionError(message);
+      } else if (err?.response?.status === 401) {
+        setActionError("Session expired or unauthorized. Please sign in again.");
+      } else if (err?.response?.status === 403) {
+        setActionError("Permission denied: You do not have access to approve returns.");
       } else if (err?.response?.status === 404) {
         setActionError("Purchase order return not found.");
       } else if (err?.response?.status === 422) {
@@ -1101,7 +1127,7 @@ const PurchaseOrderReturns = () => {
 
   // =====================================================
   // Reject Purchase Order Return
-  // POST /api/v1/purchase-order-returns/{return_id}/reject
+  // PATCH /api/v1/purchase-order-returns/{return_id}/status
   // Requires valid rejection reason (min 3 chars)
   // =====================================================
   const handleReject = async (returnId, currentStatus = null) => {
@@ -1118,6 +1144,11 @@ const PurchaseOrderReturns = () => {
       returns.find((r) => r.id === id)?.status ||
       ""
     ).toLowerCase();
+
+    if (knownStatus === "completed") {
+      setActionError("Cannot change return status from 'completed' to 'rejected'.");
+      return;
+    }
 
     if (knownStatus && knownStatus !== "requested") {
       setActionError(
@@ -1145,7 +1176,7 @@ const PurchaseOrderReturns = () => {
       setActionError("");
       setActionSuccess("");
 
-      const data = await rejectPurchaseOrderReturn(id, trimmedReason);
+      const data = await updatePurchaseOrderReturnStatus(id, "rejected", trimmedReason);
       console.log("Purchase Order Return Rejected:", data);
 
       setActionSuccess(`Purchase Order Return #${id} rejected successfully.`);
@@ -1161,7 +1192,32 @@ const PurchaseOrderReturns = () => {
       }
     } catch (err) {
       console.error("Failed to reject purchase order return:", err);
-      setActionError(extractErrorMessage(err, "Failed to reject purchase order return."));
+      if (err?.response?.status === 409) {
+        const conflictMsg = extractErrorMessage(
+          err,
+          "Cannot change return status due to status transition rules."
+        );
+        setActionError(conflictMsg);
+        try {
+          await Promise.all([fetchPurchaseOrderReturns(), fetchReturnsStats()]);
+          if (selectedReturn?.id === id) {
+            const freshDetails = await getPurchaseOrderReturnById(id);
+            setSelectedReturn(freshDetails?.data ?? freshDetails);
+          }
+        } catch (syncErr) {
+          console.error("Failed to re-sync return state after 409 conflict:", syncErr);
+        }
+      } else if (err?.response?.status === 401) {
+        setActionError("Session expired or unauthorized. Please sign in again.");
+      } else if (err?.response?.status === 403) {
+        setActionError("Permission denied: You do not have access to reject returns.");
+      } else if (err?.response?.status === 404) {
+        setActionError("Purchase order return not found.");
+      } else if (err?.response?.status === 422) {
+        setActionError(extractErrorMessage(err, "Validation error: Invalid rejection payload."));
+      } else {
+        setActionError(extractErrorMessage(err, "Failed to reject purchase order return."));
+      }
     } finally {
       setRejectingId(null);
     }
@@ -1213,7 +1269,7 @@ const PurchaseOrderReturns = () => {
       setActionError("");
       setActionSuccess("");
 
-      const data = await completePurchaseOrderReturn(id);
+      const data = await updatePurchaseOrderReturnStatus(id, "completed");
       console.log("Purchase Order Return Completed:", data);
 
       const actualData = data?.data ?? data;
@@ -1269,6 +1325,10 @@ const PurchaseOrderReturns = () => {
         }
       } else if (err?.response?.status === 400) {
         setActionError(extractErrorMessage(err, "Invalid completion request."));
+      } else if (err?.response?.status === 401) {
+        setActionError("Session expired or unauthorized. Please sign in again.");
+      } else if (err?.response?.status === 403) {
+        setActionError("Permission denied: You do not have access to complete returns.");
       } else if (err?.response?.status === 404) {
         setActionError("Purchase order return not found.");
       } else if (err?.response?.status === 422) {
@@ -1456,13 +1516,16 @@ const PurchaseOrderReturns = () => {
       setActionSuccess("");
 
       console.log("Submitting POST /api/v1/purchase-order-returns payload:", payload);
-      const data = await createPurchaseOrderReturn(payload);
+      const data = await createPurchaseReturn(payload);
       console.log("Purchase Order Return Created:", data);
 
       const createdObj = data?.data ?? data;
       const createdId = createdObj?.id ?? data?.id ?? "";
+      const createdNumber = createdObj?.return_number || (createdId ? `#${createdId}` : "");
+      const successMessage = `Purchase Order Return ${createdNumber} created successfully.`;
 
-      setActionSuccess(`Purchase Order Return #${createdId} created successfully.`);
+      setActionSuccess(successMessage);
+      notificationService.success(successMessage);
       setShowCreateForm(false);
 
       setCreateForm({
@@ -1479,9 +1542,15 @@ const PurchaseOrderReturns = () => {
       setSelectedPoDetails(null);
       setPoItems([]);
 
+      if (statusFilter !== "all") {
+        setStatusFilter("all");
+      }
+      if (searchTerm !== "") {
+        setSearchTerm("");
+      }
       if (page !== 1) {
         setPage(1);
-      } else {
+      } else if (statusFilter === "all" && searchTerm === "") {
         await fetchPurchaseOrderReturns();
       }
       await fetchReturnsStats();
@@ -1493,6 +1562,7 @@ const PurchaseOrderReturns = () => {
       console.error("Failed to create purchase order return:", err);
       const message = extractErrorMessage(err, "Failed to create purchase order return.");
       setActionError(message);
+      notificationService.error(message);
     } finally {
       setCreating(false);
       isSubmittingRef.current = false;
@@ -1588,7 +1658,7 @@ const PurchaseOrderReturns = () => {
       />
 
       {/* DASHBOARD STATS SUMMARY CARDS */}
-      <KpiGrid columns={6} ariaLabel="Purchase Order Returns Summary Indicators">
+      <KpiGrid columns={3} ariaLabel="Purchase Order Returns Summary Indicators">
         <KpiCard
           title="Total Returns"
           value={statsLoading ? "..." : String(totalCount ?? 0)}
@@ -1601,6 +1671,7 @@ const PurchaseOrderReturns = () => {
           active={statusFilter === "all"}
           tooltip="Show all returns"
           onClick={() => {
+            clearActionFeedback();
             setStatusFilter("all");
             setPage(1);
           }}
@@ -1618,6 +1689,7 @@ const PurchaseOrderReturns = () => {
           active={statusFilter === "requested"}
           tooltip="Click to filter requested returns"
           onClick={() => {
+            clearActionFeedback();
             setStatusFilter("requested");
             setPage(1);
           }}
@@ -1635,6 +1707,7 @@ const PurchaseOrderReturns = () => {
           active={statusFilter === "approved"}
           tooltip="Click to filter approved returns"
           onClick={() => {
+            clearActionFeedback();
             setStatusFilter("approved");
             setPage(1);
           }}
@@ -1652,6 +1725,7 @@ const PurchaseOrderReturns = () => {
           active={statusFilter === "completed"}
           tooltip="Click to filter completed returns"
           onClick={() => {
+            clearActionFeedback();
             setStatusFilter("completed");
             setPage(1);
           }}
@@ -1669,6 +1743,7 @@ const PurchaseOrderReturns = () => {
           active={statusFilter === "rejected"}
           tooltip="Click to filter rejected returns"
           onClick={() => {
+            clearActionFeedback();
             setStatusFilter("rejected");
             setPage(1);
           }}
@@ -1686,6 +1761,19 @@ const PurchaseOrderReturns = () => {
           tooltip="Total cumulative debit amount"
         />
       </KpiGrid>
+
+      {statsError && (
+        <div className="purchase-order-returns-error" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+          <span>{String(statsError)}</span>
+          <button
+            type="button"
+            className="adm-btn-secondary"
+            onClick={() => fetchReturnsStats()}
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* TOP RETURN REASONS SECTION */}
       {Array.isArray(stats?.top_reasons) && stats.top_reasons.length > 0 && (
@@ -2049,6 +2137,7 @@ const PurchaseOrderReturns = () => {
               placeholder="Search by Return Number, Debit Note, PO Number, Reason, Supplier..."
               value={searchTerm}
               onChange={(event) => {
+                clearActionFeedback();
                 setSearchTerm(event.target.value);
                 setPage(1);
               }}
@@ -2060,6 +2149,7 @@ const PurchaseOrderReturns = () => {
                 type="button"
                 className="por-search-clear"
                 onClick={() => {
+                  clearActionFeedback();
                   setSearchTerm("");
                   setPage(1);
                 }}
@@ -2072,28 +2162,6 @@ const PurchaseOrderReturns = () => {
           </div>
 
           <div className="por-filter-controls-group por-filters-right">
-            <div className="purchase-order-returns-store-filter">
-              <div className="por-filter-label-wrap">
-                <BsShop size={13} style={{ color: "#6366f1", flexShrink: 0 }} />
-                <span className="por-filter-text-label">Store:</span>
-              </div>
-              <select
-                value={selectedStoreId}
-                onChange={(event) => {
-                  setSelectedStoreId(event.target.value);
-                  setPage(1);
-                }}
-                aria-label="Filter by store"
-              >
-                <option value="">All Stores (Overall Stats)</option>
-                {stores.map((st) => (
-                  <option key={st.id} value={st.id}>
-                    {st.name || st.store_name || `Store #${st.id}`}
-                  </option>
-                ))}
-              </select>
-            </div>
-
             <div className="purchase-order-returns-status-filter">
               <div className="por-filter-label-wrap">
                 <BsFilter size={15} style={{ color: "#6366f1", flexShrink: 0 }} />
@@ -2102,6 +2170,7 @@ const PurchaseOrderReturns = () => {
               <select
                 value={statusFilter}
                 onChange={(event) => {
+                  clearActionFeedback();
                   setStatusFilter(event.target.value);
                   setPage(1);
                 }}
@@ -2120,6 +2189,7 @@ const PurchaseOrderReturns = () => {
                 type="button"
                 className="adm-btn-secondary por-btn-reset-common"
                 onClick={() => {
+                  clearActionFeedback();
                   setSearchTerm("");
                   setSelectedStoreId("");
                   setStatusFilter("all");
@@ -2386,6 +2456,7 @@ const PurchaseOrderReturns = () => {
                   type="button"
                   className="por-btn-clear-empty"
                   onClick={() => {
+                    clearActionFeedback();
                     setSearchTerm("");
                     setSelectedStoreId("");
                     setStatusFilter("all");
@@ -2400,17 +2471,16 @@ const PurchaseOrderReturns = () => {
             <table className="purchase-order-returns-table dashboard-table">
               <thead>
                 <tr>
-                  <th style={{ width: 150 }}>Return Number</th>
-                  <th style={{ width: 140 }}>Debit Note #</th>
-                  <th style={{ width: 130 }}>PO Number</th>
-                  <th style={{ minWidth: 160 }}>Supplier</th>
-                  <th style={{ minWidth: 140 }}>Store</th>
-                  <th style={{ minWidth: 140 }}>Warehouse</th>
-                  <th style={{ minWidth: 160 }}>Reason</th>
+                  <th style={{ minWidth: 195 }}>Return Number</th>
+                  <th style={{ minWidth: 165 }}>Debit Note #</th>
+                  <th style={{ minWidth: 135 }}>PO Number</th>
+                  <th style={{ minWidth: 200 }}>Supplier</th>
+                  <th style={{ minWidth: 185 }}>Warehouse</th>
+                  <th style={{ minWidth: 180 }}>Reason</th>
                   <th style={{ width: 120, textAlign: "center" }}>Status</th>
                   <th style={{ width: 130, textAlign: "right" }}>Total Amount</th>
-                  <th style={{ width: 130 }}>Created Date</th>
-                  <th style={{ width: 170, textAlign: "center" }}>Actions</th>
+                  <th style={{ minWidth: 155 }}>Created Date</th>
+                  <th style={{ minWidth: 220, textAlign: "center" }}>Actions</th>
                 </tr>
               </thead>
 
@@ -2463,9 +2533,6 @@ const PurchaseOrderReturns = () => {
                       </td>
                       <td>
                         <span className="por-supplier-text">{supplierName}</span>
-                      </td>
-                      <td>
-                        <span className="por-location-text">{storeName}</span>
                       </td>
                       <td>
                         <span className="por-location-text">{warehouseName}</span>
@@ -2610,8 +2677,14 @@ const PurchaseOrderReturns = () => {
                             type="button"
                             className="por-action-btn por-btn-delete"
                             onClick={() => handleDelete(item.id)}
-                            disabled={isRowProcessing}
-                            title={deletingId === item.id ? "Deleting..." : "Delete"}
+                            disabled={isRowProcessing || itemStatus === "completed"}
+                            title={
+                              itemStatus === "completed"
+                                ? "Completed returns cannot be deleted"
+                                : deletingId === item.id
+                                  ? "Deleting..."
+                                  : "Delete"
+                            }
                             aria-label={deletingId === item.id ? "Deleting..." : "Delete"}
                           >
                             {deletingId === item.id ? (
@@ -2641,7 +2714,7 @@ const PurchaseOrderReturns = () => {
             setPageSize(newSize);
             setPage(1);
           }}
-          pageSizeOptions={[8, 15, 25, 50]}
+          pageSizeOptions={[10, 20, 50, 100]}
           itemLabel={effectiveTotal === 1 ? "record" : "records"}
         />
       </SectionCard>

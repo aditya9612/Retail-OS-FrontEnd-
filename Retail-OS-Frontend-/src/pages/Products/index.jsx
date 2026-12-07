@@ -3195,6 +3195,17 @@ const Products = () => {
     }, [search]);
 
     useEffect(() => {
+        if (isInitialMount.current) {
+            isInitialMount.current = false;
+            return;
+        }
+        fetchProducts(categoryMap, debouncedSearch);
+        return () => {
+            isInitialMount.current = true;
+        };
+    }, [debouncedSearch]);
+
+    useEffect(() => {
         const fetchBackendExpiring = async () => {
             try {
                 const u = JSON.parse(localStorage.getItem('user') || '{}');

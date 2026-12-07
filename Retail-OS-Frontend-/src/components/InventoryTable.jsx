@@ -227,8 +227,7 @@ const InventoryTable = ({
             <th>SKU</th>
             <th>Category</th>
             <th>Supplier</th>
-            <th>Store Name</th>
-            <th>Store ID</th>
+            <th style={{ textAlign: "center" }}>Store ID</th>
             <th>Available Qty</th>
             <th>Reorder Level</th>
             <th>Expiry Date</th>
@@ -564,15 +563,6 @@ const InventoryTable = ({
                     >
                       {name}
                     </div>
-
-                    <div
-                      style={{
-                        fontSize: 12,
-                        color: "#6b7280",
-                      }}
-                    >
-                      {brand} • {storeName}
-                    </div>
                   </div>
                 </td>
 
@@ -618,11 +608,10 @@ const InventoryTable = ({
                 </td>
 
                 {/* =================================================
-                   STORE NAME / STORE ID
+                   STORE ID
                 ================================================= */}
 
-                <td>{storeName}</td>
-                <td>{storeId}</td>
+                <td style={{ textAlign: "center" }}>{storeId}</td>
 
                 {/* =================================================
                    AVAILABLE STOCK
@@ -793,26 +782,6 @@ const InventoryTable = ({
                       }}
                     >
                       <Eye size={15} />
-                    </button>
-
-                    {/* 1. Add Inventory */}
-                    <button
-                      type="button"
-                      className="inventory-action-btn inventory-action-add"
-                      title="Add Inventory"
-                      aria-label="Add Inventory"
-                      style={{ cursor: "pointer" }}
-                      onClick={() => {
-                        if (typeof setStockModal === "function") {
-                          setStockModal({
-                            ...item,
-                            name: "Add Inventory",
-                            action: "add",
-                          });
-                        }
-                      }}
-                    >
-                      <PackagePlus size={15} />
                     </button>
 
                     {/* 2. Stock In */}

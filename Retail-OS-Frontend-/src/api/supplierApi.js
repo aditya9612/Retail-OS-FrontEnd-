@@ -1,6 +1,21 @@
 import axiosInstance from "./axios";
 
 const inFlightSupplierRequests = new Map();
+const supplierProductsCache = new Map();
+const SUPPLIER_PRODUCTS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const invalidateSupplierProductsCache = (supplierId = null) => {
+  if (supplierId === null || supplierId === undefined) {
+    supplierProductsCache.clear();
+    return;
+  }
+  const prefix = `/suppliers/${parseInt(supplierId, 10)}/products?`;
+  for (const key of supplierProductsCache.keys()) {
+    if (key.startsWith(prefix)) {
+      supplierProductsCache.delete(key);
+    }
+  }
+};
 
 const deduplicateGet = (key, fetcher) => {
   if (inFlightSupplierRequests.has(key)) {
@@ -155,6 +170,7 @@ export const getSupplier = async (id) => {
 
 export const createSupplier = async (body) => {
   const response = await axiosInstance.post("/suppliers", body);
+  invalidateSupplierProductsCache();
   return response.data;
 };
 
@@ -167,6 +183,7 @@ export const updateSupplier = async (id, body) => {
     `/suppliers/${sId}`,
     body
   );
+  invalidateSupplierProductsCache(sId);
   return response.data;
 };
 
@@ -178,6 +195,7 @@ export const deleteSupplier = async (id) => {
   const response = await axiosInstance.delete(
     `/suppliers/${sId}`
   );
+  invalidateSupplierProductsCache(sId);
   return response.data;
 };
 
@@ -191,10 +209,18 @@ export const getSupplierProducts = async (supplierId, params = {}) => {
   if (params.page_size && Number(params.page_size) >= 1) {
     cleanParams.page_size = Math.min(100, Number(params.page_size));
   }
-  const response = await axiosInstance.get(`/suppliers/${sId}/products`, {
-    params: cleanParams,
+  const cacheKey = `/suppliers/${sId}/products?${JSON.stringify(cleanParams)}`;
+  const cached = supplierProductsCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < SUPPLIER_PRODUCTS_CACHE_TTL_MS) {
+    return cached.data;
+  }
+  return deduplicateGet(cacheKey, async () => {
+    const response = await axiosInstance.get(`/suppliers/${sId}/products`, {
+      params: cleanParams,
+    });
+    supplierProductsCache.set(cacheKey, { data: response.data, timestamp: Date.now() });
+    return response.data;
   });
-  return response.data;
 };
 
 export const updateSupplierStatus = async (supplierId, isActive) => {
@@ -205,6 +231,7 @@ export const updateSupplierStatus = async (supplierId, isActive) => {
   const response = await axiosInstance.patch(`/suppliers/${sId}/status`, {
     is_active: Boolean(isActive),
   });
+  invalidateSupplierProductsCache(sId);
   return response.data;
 };
 

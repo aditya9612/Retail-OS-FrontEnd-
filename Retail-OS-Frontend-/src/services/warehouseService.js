@@ -5,8 +5,12 @@ import {
   getWarehouseById,
   createWarehouse,
   updateWarehouse,
+  getWarehouseStatus,
+  updateWarehouseStatus,
   deleteWarehouse,
   getWarehouseTransfers,
+  getWarehouseStock,
+  getWarehouseBlockingProducts,
 } from "../api/warehouseApi";
 
 export const warehouseService = {
@@ -20,11 +24,17 @@ export const warehouseService = {
   createWarehouse,
   updateWarehouse,
   update: updateWarehouse,
+  getWarehouseStatus,
+  getStatus: getWarehouseStatus,
+  updateWarehouseStatus,
+  updateStatus: updateWarehouseStatus,
   deleteWarehouse,
   remove: deleteWarehouse,
   delete: deleteWarehouse,
   getTransfers: getWarehouseTransfers,
   getWarehouseTransfers,
+  getWarehouseStock,
+  getWarehouseBlockingProducts,
 };
 
 export {
@@ -34,7 +44,11 @@ export {
   getWarehouseById,
   createWarehouse,
   updateWarehouse,
+  getWarehouseStatus,
+  updateWarehouseStatus,
   deleteWarehouse,
   getWarehouseTransfers,
+  getWarehouseStock,
+  getWarehouseBlockingProducts,
 };
 export default warehouseService;

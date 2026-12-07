@@ -569,11 +569,6 @@ const SupplierPurchaseHistoryModal = ({ supplier, onClose }) => {
               <h3 className="sup-modal-title">
                 Purchase History: {supplierName}
               </h3>
-              <p className="sup-modal-subtitle">
-                Supplier ID: #{supplier?.id}{" "}
-                {supplier?.email ? `· ${supplier.email}` : ""}{" "}
-                {supplier?.phone ? `· ${supplier.phone}` : ""}
-              </p>
             </div>
           </div>
           <button className="sup-modal-close" onClick={onClose} aria-label="Close modal">
@@ -1770,8 +1765,11 @@ const Supplier = () => {
   };
 
   const loadSummary = loadStats;
+  const hasFetchedSummaryRef = useRef(false);
 
   useEffect(() => {
+    if (hasFetchedSummaryRef.current) return;
+    hasFetchedSummaryRef.current = true;
     loadSummary();
   }, []);
 
@@ -2124,19 +2122,61 @@ const Supplier = () => {
         error.response?.status === 409 ||
         error.response?.status === 400
       ) {
-        const detail =
-          error.response.data?.detail || error.response.data?.message;
+        const detail = error.response.data?.detail;
+        const backendMsg =
+          error.response.data?.message ||
+          detail?.message ||
+          (typeof detail === "string" ? detail : null);
         message =
-          detail && typeof detail === "string"
-            ? detail
-            : "Cannot delete supplier: This supplier has linked purchase orders, inventory, or transaction records.";
+          backendMsg ||
+          "Cannot delete supplier: This supplier has linked purchase orders, inventory, or transaction records.";
+
+        const targetSupplier = suppliers.find((s) => s.id === id);
+        if (
+          error.response?.status === 409 &&
+          targetSupplier &&
+          isSupplierActive(targetSupplier)
+        ) {
+          const shouldDeactivate = window.confirm(
+            `${message}\n\nWould you like to deactivate this supplier instead?`
+          );
+          if (shouldDeactivate) {
+            try {
+              await supplierService.updateStatus(id, false);
+              setSuppliers((prev) =>
+                prev.map((s) =>
+                  s.id === id
+                    ? { ...s, is_active: false, status: "inactive" }
+                    : s
+                )
+              );
+              if (detailsSupplier && detailsSupplier.id === id) {
+                setDetailsSupplier((prev) => ({
+                  ...prev,
+                  is_active: false,
+                  status: "inactive",
+                }));
+              }
+              await loadStats();
+              alert("Supplier deactivated successfully.");
+              return;
+            } catch (statusErr) {
+              alert(
+                getErrorMessage(
+                  statusErr,
+                  "Failed to deactivate supplier."
+                )
+              );
+              return;
+            }
+          }
+          return;
+        }
       } else {
         message = getErrorMessage(error, "Failed to delete supplier");
       }
 
       alert(message);
-      // Synchronize back with server state
-      await loadSuppliers();
     } finally {
       setDeletingId(null);
     }
@@ -2357,7 +2397,7 @@ const Supplier = () => {
             <div className="sup-filter-item">
               <BsFilter size={14} className="sup-filter-icon" />
               <select
-                className="sup-filter-select"
+                className={`sup-filter-select ${statusFilter !== "all" ? "is-active" : ""}`}
                 value={statusFilter}
                 onChange={(e) => {
                   setStatusFilter(e.target.value);

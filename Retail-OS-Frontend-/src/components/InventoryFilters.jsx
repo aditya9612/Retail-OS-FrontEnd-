@@ -39,7 +39,7 @@ const InventoryFilters = ({
   ===================================================== */
 
   const warehouseOptions =
-    Array.isArray(warehouses)
+    Array.isArray(warehouses) && warehouses.length > 0
       ? warehouses.filter((wh) => wh?.is_active !== false)
       : (stores || []).filter(
           (store) =>
@@ -194,9 +194,7 @@ const InventoryFilters = ({
               </option>
             ) : (
               warehouseOptions.map((wh) => {
-                const label = wh.store_name
-                  ? `${wh.name || wh.code || `Warehouse #${wh.id}`} (${wh.store_name})`
-                  : (wh.name || wh.code || `Warehouse #${wh.id}`);
+                const label = wh.name || wh.warehouse_name || wh.code || `Warehouse #${wh.id}`;
                 return (
                   <option
                     key={wh.id}
@@ -273,10 +271,6 @@ const InventoryFilters = ({
               Low Stock
             </option>
 
-            <option value="At Reorder">
-              At Reorder
-            </option>
-
             <option value="Out of Stock">
               Out of Stock
             </option>
@@ -291,32 +285,6 @@ const InventoryFilters = ({
             &nbsp;
           </label>
           <div className="filter-actions-btn-group">
-            {/* Filter */}
-            <button
-              type="button"
-              className="adm-btn-primary inv-filter-action-btn"
-              onClick={handleSearch}
-              title="Filter – Apply the selected filter criteria"
-              aria-label="Filter – Apply the selected filter criteria"
-              data-action="filter"
-            >
-              <FiFilter size={14} />
-              <span>Filter</span>
-            </button>
-
-            {/* Clear */}
-            <button
-              type="button"
-              className="adm-btn-secondary inv-filter-action-btn"
-              onClick={handleReset}
-              title="Clear – Reset all selected filters"
-              aria-label="Clear – Reset all selected filters"
-              data-action="clear"
-            >
-              <FiRotateCcw size={14} />
-              <span>Clear</span>
-            </button>
-
             {/* Export */}
             <button
               type="button"

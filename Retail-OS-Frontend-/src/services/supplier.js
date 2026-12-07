@@ -1,4 +1,5 @@
 import apiClient from "./api";
+import { getSupplierProducts } from "../api/supplierApi";
 
 const inFlightSupplierRequests = new Map();
 
@@ -198,21 +199,7 @@ export const supplier = {
     }
   },
 
-  getProducts: async (supplierId, params = {}) => {
-    const sId = parseInt(supplierId, 10);
-    if (!sId || sId <= 0) {
-      throw new Error("Valid supplier ID greater than zero is required");
-    }
-    const cleanParams = {};
-    if (params.page && Number(params.page) >= 1) cleanParams.page = Number(params.page);
-    if (params.page_size && Number(params.page_size) >= 1) {
-      cleanParams.page_size = Math.min(100, Number(params.page_size));
-    }
-    const response = await apiClient.get(`/suppliers/${sId}/products`, {
-      params: cleanParams,
-    });
-    return response.data;
-  },
+  getProducts: (supplierId, params = {}) => getSupplierProducts(supplierId, params),
 
   updateStatus: async (supplierId, isActive) => {
     const sId = parseInt(supplierId, 10);
