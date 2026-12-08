@@ -56,6 +56,7 @@ import { searchInvoices, getInvoiceById, downloadInvoicePdf } from '../../servic
 import { useStore } from '../../context/StoreContext';
 import { getRefundById, getRefundReceiptPdf } from '../../services/returnRefundService.js';
 import { createPayment } from '../../services/paymentService.js';
+import storeService from '../../services/storeService.js';
 
 export const CreditNotesPage = () => {
     const [searchParams] = useSearchParams();
@@ -67,6 +68,10 @@ export const CreditNotesPage = () => {
     const [kpiServerMeta, setKpiServerMeta] = useState(null);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState(null);
+
+    // ── State: Store details (fetched via GET /api/v1/stores/{store_id}) ─────
+    const [storeDetails, setStoreDetails] = useState(null);
+    const [storeLoading, setStoreLoading] = useState(false);
 
     // ── State: Invoices mapping (to show Invoice # instead of just raw ID) ────
     const [invoicesMap, setInvoicesMap] = useState({});
@@ -200,6 +205,11 @@ export const CreditNotesPage = () => {
             if (Number.isInteger(storeId) && storeId > 0) {
                 const data = await searchInvoices({ store_id: storeId });
                 invList = unwrapInvoices(data);
+                // Strict client-side store-wise filter: only show invoices belonging to the selected store
+                invList = invList.filter((inv) => {
+                    const invStoreId = inv.store_id ?? inv.storeId ?? inv.store?.id;
+                    return invStoreId == null || Number(invStoreId) === storeId;
+                });
             } else {
                 invList = [];
             }
@@ -322,24 +332,37 @@ export const CreditNotesPage = () => {
             setCreateForm({
                 invoice_id: invId,
                 refund_amount: amt || '',
-                reason: reason || `Statutory Credit Note issued for Invoice ${invNum || invId}`,
+                reason: reason || `Statutory Credit Note issued for Invoice ${invNum || 'this invoice'}`,
                 refund_method: 'store_credit',
                 valid_days: '90',
                 notes: '',
             });
             setShowCreateModal(true);
-            showAlert(`Pre-filled Credit Note against Invoice ${invNum || invId}`, 'info');
+            showAlert(`Pre-filled Credit Note against Invoice ${invNum || 'this invoice'}`, 'info');
         }
     }, [searchParams]);
 
-    // Store switch: clear stale data, load store invoices, then credit notes
+    // Store switch: clear stale data, load store details & invoices, then credit notes
     useEffect(() => {
         let cancelled = false;
         setCreditNotes([]);
         setKpiCreditNotes([]);
         setAvailableInvoices([]);
         setInvoicesMap({});
+        setStoreDetails(null);
+        setStoreLoading(true);
         (async () => {
+            try {
+                const storeId = Number(globalStoreId);
+                if (Number.isInteger(storeId) && storeId > 0) {
+                    const storeRes = await storeService.getStore(storeId);
+                    if (!cancelled) setStoreDetails(storeRes);
+                }
+            } catch (e) {
+                if (!cancelled) setStoreDetails(null);
+            } finally {
+                if (!cancelled) setStoreLoading(false);
+            }
             const meta = await loadInvoicesMetadata();
             if (cancelled) return;
             await fetchCreditNotesData(appliedInvoiceFilter, {
@@ -567,7 +590,7 @@ export const CreditNotesPage = () => {
             }
         } catch (err) {
             if (!invoicesMap[invoiceId]) {
-                setInvoiceDetailError(err?.message || `Unable to load Invoice ${invoiceId}.`);
+                setInvoiceDetailError(err?.message || 'Unable to load the selected invoice.');
             }
         } finally {
             setInvoiceDetailLoading(false);
@@ -579,7 +602,7 @@ export const CreditNotesPage = () => {
         setInvoicePdfLoading(true);
         try {
             await downloadInvoicePdf(inv.id, { invoiceNumber: inv.invoice_number });
-            showAlert(`Invoice ${inv.invoice_number || inv.id} PDF downloaded.`, 'success');
+            showAlert(`Invoice ${inv.invoice_number || 'this invoice'} PDF downloaded.`, 'success');
         } catch (err) {
             showAlert(err?.message || 'Unable to download invoice PDF.', 'error');
         } finally {
@@ -924,7 +947,7 @@ export const CreditNotesPage = () => {
         const amt = parseFloat(createForm.refund_amount);
 
         if (!rawInvId) {
-            setCreateFormError('Please select or specify a valid Invoice ID or Number.');
+            setCreateFormError('Please select or specify a valid Invoice Number.');
             return;
         }
 
@@ -1541,7 +1564,7 @@ export const CreditNotesPage = () => {
                                                 All Invoices
                                             </button>
                                             {availableInvoices.map((inv) => {
-                                                const label = inv.invoice_number || `Invoice ${inv.id}`;
+                                                const label = inv.invoice_number || 'Invoice';
                                                 const isSelected = String(appliedInvoiceFilter) === String(inv.id);
                                                 return (
                                                     <button
@@ -2302,7 +2325,7 @@ export const CreditNotesPage = () => {
                                         <option value="">-- Select an Invoice from Store --</option>
                                         {availableInvoices.map((inv) => (
                                             <option key={inv.id} value={inv.id}>
-                                                {inv.invoice_number || `Invoice ${inv.id}`} — {formatCurrency(inv.total_amount)} ({inv.status || 'paid'})
+                                                {inv.invoice_number || 'Invoice'} — {formatCurrency(inv.total_amount)} ({inv.status || 'paid'})
                                             </option>
                                         ))}
                                     </select>
@@ -2310,7 +2333,7 @@ export const CreditNotesPage = () => {
                                     <div>
                                         <input
                                             type="text"
-                                            placeholder="Enter real backend Invoice ID (e.g. 12)"
+                                            placeholder="Enter Invoice Number (e.g. INV-001)"
                                             value={createForm.invoice_id}
                                             onChange={(e) => setCreateForm({ ...createForm, invoice_id: e.target.value })}
                                             required
@@ -2326,7 +2349,7 @@ export const CreditNotesPage = () => {
                                         <div style={{ marginTop: 6, fontSize: 11.5, color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '6px 10px' }}>
                                             {loadingInvoices
                                                 ? 'Loading invoices from server…'
-                                                : 'No backend invoices found yet. Complete a sale in POS Billing first to generate a real invoice, or enter a valid Invoice ID.'}
+                                                : 'No backend invoices found yet. Complete a sale in POS Billing first to generate a real invoice, or enter a valid Invoice Number.'}
                                         </div>
                                     </div>
                                 )}
@@ -3275,7 +3298,7 @@ export const CreditNotesPage = () => {
                                 >
                                     <option value="">-- Counter Adjustment / No Specific Invoice --</option>
                                     {availableInvoices.map((inv) => {
-                                        const invLabel = inv.invoice_number || inv.invoice_no || `Invoice ${inv.id}`;
+                                        const invLabel = inv.invoice_number || inv.invoice_no || 'Invoice';
                                         const amtLabel = formatCurrency(inv.total_amount ?? inv.grand_total ?? 0);
                                         const stLabel = inv.status ? ` (${inv.status})` : '';
                                         return (

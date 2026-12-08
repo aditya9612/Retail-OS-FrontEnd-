@@ -789,7 +789,7 @@ const Customers = () => {
                     }
                     successCount++;
                 } catch (err) {
-                    console.warn(`Birthday greeting failed for customer ${bId}:`, err);
+                    console.warn('Birthday greeting failed for customer:', err);
                 }
             }
             showNotification(`🎉 Successfully sent birthday greetings to ${successCount} shopper${successCount === 1 ? '' : 's'}!`, 'success');

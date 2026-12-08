@@ -29,6 +29,7 @@ import {
     createPayment,
     createPaymentSplit,
     getPaymentGateways,
+    getQrPayload,
 } from '../../services/paymentService';
 import {
     getCustomerLoyalty,
@@ -196,7 +197,8 @@ const extractArray = (res, extraKeys = []) => {
 };
 
 const getInventoryRowQty = (row) => {
-    const raw = row?.quantity ?? row?.qty ?? row?.available_quantity ?? row?.available_stock ?? row?.current_stock ?? row?.stock ?? 0;
+    // Prioritize available stock over total quantity to match backend checkout validation
+    const raw = row?.available_stock ?? row?.available_quantity ?? row?.current_stock ?? row?.stock ?? row?.quantity ?? row?.qty ?? 0;
     const val = Number(raw);
     return Number.isFinite(val) ? Math.max(0, val) : 0;
 };
@@ -436,7 +438,7 @@ const Billing = () => {
             ) || [];
             if (stockCheck && (stockCheck.has_insufficient_stock || stockCheck.valid === false || shortages.length > 0)) {
                 const desc = shortages.length > 0
-                    ? shortages.map(s => s.product_name || `Product ${s.product_id}`).join(', ')
+                    ? shortages.map(s => s.product_name || 'a product').join(', ')
                     : 'one or more cart items';
                 const msg = `Insufficient stock in ${storeLabel} for: ${desc}. Please adjust quantities.`;
                 setStockValidation({ status: 'invalid', message: msg, shortages });
@@ -1170,18 +1172,33 @@ const Billing = () => {
             });
             const serverItems = serverRes?.items || serverRes?.cart?.items || serverRes?.data?.items;
             if (Array.isArray(serverItems) && serverItems.length > 0) {
-                syncCartWithServer(serverItems);
+                // Only allow active + in-stock products (present in filtered products list) to be added via scan
+                const validItems = serverItems.filter(it =>
+                    products.some(p => String(p.id) === String(it.product_id || it.id))
+                );
+                if (validItems.length > 0) {
+                    syncCartWithServer(validItems);
+                }
                 setServerCart(serverRes?.cart || serverRes);
                 setScannerValue('');
                 setManualBarcodeInput('');
-                const matchedItem = serverItems.find(it =>
+                const matchedItem = validItems.find(it =>
                     String(it?.barcode || '').toLowerCase() === val
-                ) || serverItems[serverItems.length - 1];
-                setLastScanned({
-                    barcode: rawBarcode,
-                    name: matchedItem?.product_name || matchedItem?.name || rawBarcode,
-                    success: true,
-                });
+                ) || validItems[validItems.length - 1] || serverItems[serverItems.length - 1];
+                if (validItems.length > 0) {
+                    setLastScanned({
+                        barcode: rawBarcode,
+                        name: matchedItem?.product_name || matchedItem?.name || rawBarcode,
+                        success: true,
+                    });
+                } else {
+                    setLastScanned({
+                        barcode: rawBarcode,
+                        name: matchedItem?.product_name || matchedItem?.name || rawBarcode,
+                        success: false,
+                        error: 'Product is inactive or out of stock for this store.',
+                    });
+                }
                 return;
             }
             if (serverRes) {
@@ -1222,7 +1239,7 @@ const Billing = () => {
             p.name.toLowerCase().includes(val)
         );
         if (product) {
-            const avail = product.stock != null ? Number(product.stock) : MAX_QTY;
+            const avail = product.stock != null ? Number(product.stock) : 0;
             if (isProductOutOfStock(product) || avail <= 0) {
                 setLastScanned({
                     barcode: rawBarcode,
@@ -1364,7 +1381,7 @@ const Billing = () => {
                     totalAmount: parseFloat(serverItem.total_amount || 0),
                     image: resolvedImage,
                     category: existing?.category || 'Uncategorized',
-                    stock: existing?.stock,
+                    stock: existing?.stock ?? 0,
                     isInStock: existing?.isInStock,
                 };
             });
@@ -1383,7 +1400,7 @@ const Billing = () => {
         setApiError(''); // Clear any previous error banner
 
         // ── Enforce backend stock & per-item quantity limits ─────────────────
-        const availableStock = product.stock != null ? Number(product.stock) : MAX_QTY;
+        const availableStock = product.stock != null ? Number(product.stock) : 0;
         if (isProductOutOfStock(product) || availableStock <= 0) {
             showStockWarning(product.name);
             return;
@@ -1488,7 +1505,7 @@ const Billing = () => {
         const catalogProduct = products.find(p => Number(p.id) === Number(id));
         const availableStock = catalogProduct?.stock != null
             ? Number(catalogProduct.stock)
-            : (item.stock != null ? Number(item.stock) : MAX_QTY);
+                                                        : (item.stock != null ? Number(item.stock) : 0);
         if (delta > 0) {
             if (availableStock <= 0 || (catalogProduct && isProductOutOfStock(catalogProduct))) {
                 showStockWarning(item.name);
@@ -1819,12 +1836,22 @@ const Billing = () => {
         setQrLoading(true);
         setQrError('');
         try {
-            // The QR endpoint is order-scoped (GET /payments/qr/{order_id}) and must be tied to the
-            // CURRENT sale's pending order — never a previous order. That pending-order flow requires
-            // backend support (create pending order -> QR -> verify -> confirm), so QR is not fetched
-            // until that API is in place.
-            setQrData(null);
-            setQrError('UPI QR requires a pending order for this sale. Pending-order API is being coordinated with the backend.');
+            const orderId = serverCart?.id || serverCart?.order_id || serverCart?.cart_id;
+            if (!orderId) {
+                setQrData(null);
+                setQrError('UPI QR requires a pending order. Please add items to cart first.');
+                return;
+            }
+            const qrPayload = await getQrPayload(orderId, {
+                amount: activePayableAmount,
+                upi_id: qrData?.upi_id || undefined,
+            });
+            if (qrPayload) {
+                setQrData(qrPayload);
+            } else {
+                setQrData(null);
+                setQrError('Failed to generate QR code from server.');
+            }
         } catch (err) {
             console.warn('[Billing] Error fetching UPI QR:', err);
             setQrData(null);
@@ -1832,7 +1859,7 @@ const Billing = () => {
         } finally {
             setQrLoading(false);
         }
-    }, [activePayableAmount, selectedStoreId]);
+    }, [activePayableAmount, serverCart]);
 
     useEffect(() => {
         if (paymentMode === 'UPI' && activePayableAmount > 0) {
@@ -2249,7 +2276,7 @@ const Billing = () => {
                 const invMatch = errDetail.match(/inventory record for product with ID (\d+) in store with ID (\d+) not found/i);
                 if (invMatch) {
                     const prodName = cart.find(i => String(i.id) === String(invMatch[1]))?.name || `Product ${invMatch[1]}`;
-                    errDetail = `"${prodName}" is not stocked in Store ${invMatch[2]} yet. Please add stock in Inventory → Stock In before billing.`;
+                    errDetail = `"${prodName}" is not stocked in this store yet. Please add stock in Inventory → Stock In before billing.`;
                 } else if (/insufficient stock/i.test(errDetail)) {
                     errDetail = 'Insufficient stock available in this store to fulfill the order.';
                 }
@@ -2427,7 +2454,9 @@ const Billing = () => {
         }
 
         setSaleLoading(false);
-        setShowInvoicePreviewModal(false);
+        // Clear cart and order state for a new transaction, then restore completed invoice for preview
+        resetCurrentOrderFormState();
+        setCompletedInvoice(serverRes);
         setShowPreview(true);
         // Refresh backend inventory quantities after completing checkout
         clearInventoryCache();
@@ -2922,7 +2951,7 @@ const Billing = () => {
                         filteredProducts.map(product => {
                             const inCart = cart.find(i => i.id === product.id);
                             const currentQty = inCart?.qty || 0;
-                            const availableStock = product.stock != null ? Number(product.stock) : MAX_QTY;
+const availableStock = product.stock != null ? Number(product.stock) : 0;
                             const isOutOfStock = isProductOutOfStock(product) || availableStock <= 0;
                             const maxAllowedQty = Math.min(availableStock, MAX_QTY);
                             const isAtMaxLimit = isOutOfStock || currentQty >= maxAllowedQty;
@@ -3694,7 +3723,7 @@ const Billing = () => {
                                                     const catalogItem = products.find(p => Number(p.id) === Number(item.id));
                                                     const itemStock = catalogItem?.stock != null
                                                         ? Number(catalogItem.stock)
-                                                        : (item.stock != null ? Number(item.stock) : MAX_QTY);
+            : (item.stock != null ? Number(item.stock) : 0);
                                                     const itemMaxAllowed = Math.min(itemStock, MAX_QTY);
                                                     const atMax = item.qty >= itemMaxAllowed;
                                                     return (
@@ -5591,7 +5620,7 @@ const Billing = () => {
                                                             {detailItems.map((it, itemIdx) => (
                                                                 <div key={it.id || it.product_id || itemIdx} style={{ display: 'flex', justifyContent: 'space-between', color: '#334155' }}>
                                                                     <span>
-                                                                        <strong>{it.product_name || it.name || `Product ${it.product_id}`}</strong> × {it.quantity ?? it.qty ?? 1}
+                                                                        <strong>{it.product_name || it.name || 'Unknown Product'}</strong> × {it.quantity ?? it.qty ?? 1}
                                                                     </span>
                                                                     <span style={{ fontWeight: 700 }}>
                                                                         ₹{Number((it.line_total ?? it.total) ?? (Number(it.unit_price || 0) * Number(it.quantity || 1))).toFixed(2)}
