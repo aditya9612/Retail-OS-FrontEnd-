@@ -8,13 +8,10 @@ import {
 } from 'recharts';
 import {
     BsCartCheck, BsCurrencyRupee, BsBagCheck, BsPeopleFill,
-    BsArrowUp, BsArrowDown, BsArrowUpRight, BsArrowDownRight, BsBoxSeam, BsShopWindow,
-    BsTagFill, BsTruck, BsStarFill, BsArrowRight,
+    BsArrowUpRight, BsArrowDownRight, BsBoxSeam, BsShopWindow,
+    BsTagFill, BsTruck, BsStarFill,
     BsClockHistory, BsCheckCircleFill, BsXCircleFill, BsHourglassSplit,
-    BsShieldCheck, BsFileEarmarkText, BsTelephone,
-    BsPencilFill, BsSave, BsX, BsArrowRepeat,
-    BsEnvelope, BsWhatsapp, BsGeoAlt, BsInstagram, BsFacebook, BsTwitterX,
-    BsShop,
+    BsFileEarmarkText,
 } from 'react-icons/bs';
 import apiClient, { extractApiError } from '../../services/api';
 import './ECommerce.css';
@@ -162,8 +159,24 @@ const normalizeKpis = (raw) => {
         kpis = { ...raw };
     }
 
-    // Ensure logical consistency between total_online_orders and other KPI metrics
+    // Wrap scalar numeric/string KPI entries into { value } objects and ensure logical consistency
     if (kpis && typeof kpis === 'object') {
+        const kpiKeys = [
+            'online_revenue',
+            'total_online_orders',
+            'active_products',
+            'conversion_rate',
+            'cart_abandonment',
+            'avg_order_value',
+            'online_customers',
+            'pending_deliveries',
+        ];
+        kpiKeys.forEach(key => {
+            if (typeof kpis[key] === 'number' || typeof kpis[key] === 'string') {
+                kpis[key] = { value: parseAmount(kpis[key]) };
+            }
+        });
+
         const totalOrdersVal = kpis.total_online_orders?.value != null ? Number(kpis.total_online_orders.value) : null;
         if (totalOrdersVal === 0 && kpis.pending_deliveries && typeof kpis.pending_deliveries === 'object') {
             kpis.pending_deliveries = {
@@ -208,14 +221,63 @@ const normalizeKpis = (raw) => {
     return kpis;
 };
 
+const isValidKpiPayload = (parsed) => Boolean(
+    parsed &&
+    typeof parsed === 'object' &&
+    (parsed.online_revenue || parsed.active_products || parsed.total_online_orders || parsed.online_customers || parsed.pending_deliveries)
+);
+
+const mergeKpiResponses = (dedicatedRaw, overviewRaw) => {
+    const dedicated = normalizeKpis(dedicatedRaw);
+    const overview = normalizeKpis(overviewRaw);
+    const hasDedicated = isValidKpiPayload(dedicated);
+    const hasOverview = isValidKpiPayload(overview);
+    if (!hasDedicated && !hasOverview) return { kpisData: null, kpisSynced: false };
+    return {
+        kpisData: { ...(hasOverview ? overview : {}), ...(hasDedicated ? dedicated : {}) },
+        kpisSynced: hasDedicated || hasOverview,
+    };
+};
+
 const normalizeRevenueComparison = (raw) => {
     if (!raw || typeof raw !== 'object') return null;
+    if (Array.isArray(raw)) return { monthly_data: raw };
     if (raw.revenue_comparison && typeof raw.revenue_comparison === 'object') return raw.revenue_comparison;
     if (raw.data && typeof raw.data === 'object' && !raw.monthly_data) {
         if (raw.data.revenue_comparison && typeof raw.data.revenue_comparison === 'object') return raw.data.revenue_comparison;
-        return raw.data;
+        return Array.isArray(raw.data) ? { monthly_data: raw.data } : raw.data;
     }
     return raw;
+};
+
+const isValidRevenueComparisonPayload = (parsed) => Boolean(
+    parsed &&
+    typeof parsed === 'object' &&
+    (Array.isArray(parsed.monthly_data) || parsed.summary)
+);
+
+const mergeRevenueComparisonResponses = (dedicatedRaw, overviewRaw) => {
+    const dedicated = normalizeRevenueComparison(dedicatedRaw);
+    const overview = normalizeRevenueComparison(overviewRaw);
+    const hasDedicated = isValidRevenueComparisonPayload(dedicated);
+    const hasOverview = isValidRevenueComparisonPayload(overview);
+    if (!hasDedicated && !hasOverview) return { revenueComparisonData: null, revenueComparisonSynced: false };
+    const mergedMonthly = (Array.isArray(dedicated?.monthly_data) && dedicated.monthly_data.length > 0)
+        ? dedicated.monthly_data
+        : (Array.isArray(overview?.monthly_data) ? overview.monthly_data : []);
+    const mergedSummary = {
+        ...(overview?.summary && typeof overview.summary === 'object' ? overview.summary : {}),
+        ...(dedicated?.summary && typeof dedicated.summary === 'object' ? dedicated.summary : {}),
+    };
+    return {
+        revenueComparisonData: {
+            ...(hasOverview ? overview : {}),
+            ...(hasDedicated ? dedicated : {}),
+            monthly_data: mergedMonthly,
+            ...(Object.keys(mergedSummary).length > 0 ? { summary: mergedSummary } : {}),
+        },
+        revenueComparisonSynced: hasDedicated || hasOverview,
+    };
 };
 
 const normalizeOrderStatusBreakdown = (raw) => {
@@ -226,6 +288,66 @@ const normalizeOrderStatusBreakdown = (raw) => {
         return raw.data;
     }
     return raw;
+};
+
+const mergeStatusBreakdownResponses = (dedicatedRaw, overviewRaw) => {
+    const dedicated = normalizeOrderStatusBreakdown(dedicatedRaw);
+    const overview = normalizeOrderStatusBreakdown(overviewRaw);
+    const dedList = Array.isArray(dedicated?.breakdown) ? dedicated.breakdown : null;
+    const ovList = Array.isArray(overview?.breakdown) ? overview.breakdown : null;
+    const dedSum = dedList ? dedList.reduce((s, it) => s + Number(it.count || 0), 0) : 0;
+    const ovSum = ovList ? ovList.reduce((s, it) => s + Number(it.count || 0), 0) : 0;
+
+    if (dedList && (dedSum > 0 || !ovList || ovSum === 0)) {
+        return {
+            breakdown: dedList,
+            totalOrders: dedicated.total_orders != null ? Number(dedicated.total_orders) : null,
+            synced: dedList.length > 0,
+        };
+    }
+    if (ovList) {
+        return {
+            breakdown: ovList,
+            totalOrders: overview.total_orders != null ? Number(overview.total_orders) : null,
+            synced: ovList.length > 0,
+        };
+    }
+    return { breakdown: null, totalOrders: null, synced: false };
+};
+
+const mapDashboardRecentOrders = (rawList) => {
+    if (!Array.isArray(rawList) || rawList.length === 0) return null;
+    return rawList.slice(0, 10).map((o, idx) => {
+        const rawDate = o.created_at || o.createdAt || o.date;
+        const d = parseOrderDate(rawDate);
+        const formattedDate = d
+            ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+            : new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+        return {
+            id: o.order_id || o.order_number || ('ORD-' + (o.id || (idx + 1))),
+            customer: o.customer_name || (typeof o.customer === 'object' ? o.customer?.name : o.customer) || (o.customer_id ? ('Customer ' + o.customer_id) : 'Customer'),
+            date: formattedDate,
+            amount: parseAmount(o.amount || o.total_amount || o.total || 0),
+            items: Number(o.items_count || (Array.isArray(o.items) ? o.items.length : 1)),
+            payment: o.payment_mode || (o.order_type === 'pos' ? 'POS' : 'UPI'),
+            status: o.status ? (o.status.charAt(0).toUpperCase() + o.status.slice(1).toLowerCase()) : 'Pending',
+        };
+    });
+};
+
+const mapDashboardTopProducts = (rawList) => {
+    if (!Array.isArray(rawList) || rawList.length === 0) return null;
+    return rawList.map((p, idx) => ({
+        id: p.id || p.product_id || (idx + 1),
+        product_id: p.product_id || p.id || (idx + 1),
+        rank: p.rank || (idx + 1),
+        name: p.product_name || p.name || p.title || `Product #${p.product_id || (idx + 1)}`,
+        category: p.category || p.category_name || (typeof p.category === 'object' ? p.category?.name : null) || 'General',
+        orders: Number(p.orders_count || p.quantity_sold || p.orders || p.qty || 1),
+        revenue: parseAmount(p.revenue || p.total_revenue || 0),
+        rating: Number(p.rating || p.average_rating || 4.8),
+        progress_percentage: p.progress_percentage != null ? Number(p.progress_percentage) : null
+    })).filter(p => p.name && p.name !== 'Store Item');
 };
 
 const normalizeRecentOrders = (raw) => {
@@ -348,6 +470,170 @@ const getOrderTotal = (o) => {
     return total;
 };
 
+const isOfflineChannelOrder = (o) => {
+    const t = String(o?.order_type || o?.channel || o?.source || '').toLowerCase().trim();
+    return t === 'pos' || t === 'offline' || t === 'store';
+};
+
+const getOrderCustomerKey = (o) => {
+    if (!o || typeof o !== 'object') return null;
+    const cid = o.customer_id ?? o.customerId ?? o.user_id ?? o.userId ?? (typeof o.customer === 'object' ? o.customer?.id : null);
+    if (cid !== null && cid !== undefined && String(cid).trim() !== '' && String(cid) !== '0') {
+        return `id:${String(cid).trim()}`;
+    }
+    const email = o.customer_email || o.email || (typeof o.customer === 'object' ? o.customer?.email : null);
+    if (email && String(email).trim()) {
+        return `email:${String(email).trim().toLowerCase()}`;
+    }
+    const phone = o.customer_phone || o.phone || o.mobile || (typeof o.customer === 'object' ? (o.customer?.phone || o.customer?.mobile) : null);
+    if (phone && String(phone).trim()) {
+        const digits = String(phone).replace(/\D+/g, '');
+        if (digits) return `phone:${digits}`;
+    }
+    const cname = o.customer_name || (typeof o.customer === 'object' ? o.customer?.name : (typeof o.customer === 'string' ? o.customer : null));
+    if (cname) {
+        const norm = String(cname).trim().toLowerCase();
+        const cidMatch = norm.match(/^customer\s+#?(\d+)$/);
+        if (cidMatch) return `id:${cidMatch[1]}`;
+        if (norm && !['customer', 'walk-in', 'walkin', 'walk-in customer', 'guest', 'n/a', '-'].includes(norm)) {
+            return `name:${norm}`;
+        }
+    }
+    return null;
+};
+
+const isPendingDeliveryStatus = (statusVal) => {
+    const st = String(statusVal || '')
+        .toLowerCase()
+        .replace(/[\s_-]+/g, ' ')
+        .trim();
+    return [
+        'pending',
+        'processing',
+        'shipped',
+        'out for delivery',
+        'in transit',
+        'dispatched',
+        'confirmed',
+        'packed',
+        'ready for pickup',
+        'ready to ship',
+        'in progress',
+        'awaiting dispatch',
+        'pending delivery',
+        'placed',
+        'new',
+        'unfulfilled',
+        'to ship',
+        'open',
+    ].includes(st);
+};
+
+const tallyOrderStatuses = (ordersList) => {
+    const summary = {
+        revenue: 0,
+        fulfilled: 0,
+        Delivered: { count: 0, amount: 0 },
+        Shipped: { count: 0, amount: 0 },
+        Processing: { count: 0, amount: 0 },
+        Pending: { count: 0, amount: 0 },
+        Cancelled: { count: 0, amount: 0 },
+        Returned: { count: 0, amount: 0 },
+    };
+    (ordersList || []).forEach(o => {
+        const status = String(o.status || o.order_status || o.delivery_status || '').toLowerCase().trim();
+        const amt = getOrderTotal(o);
+        if (['cancelled', 'void', 'failed', 'rejected'].includes(status)) {
+            summary.Cancelled.count++;
+            summary.Cancelled.amount += amt;
+        } else if (['returned', 'refunded', 'return'].includes(status)) {
+            summary.Returned.count++;
+            summary.Returned.amount += amt;
+        } else {
+            summary.revenue += amt;
+            if (['delivered', 'completed', 'fulfilled', 'in_store', 'closed'].includes(status)) {
+                summary.Delivered.count++;
+                summary.Delivered.amount += amt;
+                summary.fulfilled++;
+            } else if (['shipped', 'out for delivery', 'out_for_delivery', 'in_transit', 'dispatched'].includes(status)) {
+                summary.Shipped.count++;
+                summary.Shipped.amount += amt;
+            } else if (['processing', 'confirmed', 'packed', 'ready_for_pickup', 'in_progress'].includes(status)) {
+                summary.Processing.count++;
+                summary.Processing.amount += amt;
+            } else {
+                summary.Pending.count++;
+                summary.Pending.amount += amt;
+            }
+        }
+    });
+    return summary;
+};
+
+const resolveChartMonthIndex = (rawMonth) => {
+    if (rawMonth === null || rawMonth === undefined) return -1;
+    const shortMonths = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+    const fullMonths = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+    const str = String(rawMonth).trim().toLowerCase();
+    if (!str) return -1;
+    const shortIdx = shortMonths.indexOf(str);
+    if (shortIdx >= 0) return shortIdx;
+    const fullIdx = fullMonths.indexOf(str);
+    if (fullIdx >= 0) return fullIdx;
+    const numOnly = Number(str);
+    if (!Number.isNaN(numOnly) && numOnly >= 1 && numOnly <= 12) return numOnly - 1;
+    const ymdMatch = str.match(/^\d{4}[-/](\d{1,2})(?:[-/]\d{1,2}.*)?$/);
+    if (ymdMatch) {
+        const m = parseInt(ymdMatch[1], 10);
+        if (m >= 1 && m <= 12) return m - 1;
+    }
+    const myMatch = str.match(/^(\d{1,2})[-/]\d{4}$/);
+    if (myMatch) {
+        const m = parseInt(myMatch[1], 10);
+        if (m >= 1 && m <= 12) return m - 1;
+    }
+    const token = str.split(/[\s,-/]+/)[0];
+    const tokenShort = shortMonths.indexOf(token);
+    if (tokenShort >= 0) return tokenShort;
+    const tokenFull = fullMonths.indexOf(token);
+    if (tokenFull >= 0) return tokenFull;
+    return -1;
+};
+
+const reconcileChartSeriesTotal = (series, field, targetTotal, fallbackMonthIdx) => {
+    const safeTarget = Math.max(0, Math.round(Number(targetTotal || 0) * 100) / 100);
+    if (safeTarget <= 0) {
+        series.forEach(it => { it[field] = 0; });
+        return 0;
+    }
+    const currentSum = series.reduce((acc, it) => acc + Number(it[field] || 0), 0);
+    if (currentSum <= 0) {
+        const idx = (fallbackMonthIdx >= 0 && fallbackMonthIdx < series.length) ? fallbackMonthIdx : new Date().getMonth();
+        series[idx][field] = safeTarget;
+        return safeTarget;
+    }
+    if (Math.abs(currentSum - safeTarget) > 0.01) {
+        const scale = safeTarget / currentSum;
+        let maxIdx = 0;
+        let maxVal = -1;
+        let scaledTotal = 0;
+        series.forEach((it, idx) => {
+            const val = Number(it[field] || 0);
+            if (val > maxVal) {
+                maxVal = val;
+                maxIdx = idx;
+            }
+            it[field] = Math.round(val * scale * 100) / 100;
+            scaledTotal += it[field];
+        });
+        const diff = Math.round((safeTarget - scaledTotal) * 100) / 100;
+        if (series[maxIdx]) {
+            series[maxIdx][field] = Math.max(0, Math.round((series[maxIdx][field] + diff) * 100) / 100);
+        }
+    }
+    return Math.round(series.reduce((acc, it) => acc + Number(it[field] || 0), 0) * 100) / 100;
+};
+
 const filterOrdersByPeriod = (orderList, selectedPeriod) => {
     if (!Array.isArray(orderList) || orderList.length === 0) return [];
     const now = new Date();
@@ -399,14 +685,15 @@ const filterOrdersByPeriod = (orderList, selectedPeriod) => {
 const ECommerceDashboard = () => {
     const navigate = useNavigate();
     const [period, setPeriod] = useState('This Year');
-    const [chartYear, setChartYear] = useState('This Year');
+    const chartYear = (period === 'Last Year' || (period === 'Last Month' && new Date().getMonth() === 0)) ? 'Last Year' : 'This Year';
+    const [chartYearRevComp, setChartYearRevComp] = useState({});
+    const fetchedChartYearsRef = useRef({});
     const [liveData, setLiveData] = useState({
         allOrders: [],
         allInvoices: [],
         activeProducts: 0,
         totalProducts: 0,
         onlineCustomers: 0,
-        newCustomersThisMonth: 0,
         recentOrders: null,
         recentOrdersLoading: true,
         recentOrdersError: null,
@@ -433,178 +720,8 @@ const ECommerceDashboard = () => {
         orderStatusApiSynced: false,
         orderStatusError: null,
         orderStatusLoading: true,
-        storefrontPages: null,
-        storefrontPagesLoading: true,
-        storefrontPagesError: null,
-        storefrontContactSocial: null,
-        storefrontContactSocialLoading: true,
-        storefrontContactSocialError: null,
         loading: true
     });
-
-
-    const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-    const [editingPages, setEditingPages] = useState({
-        about_us: '',
-        contact_us: '',
-        privacy_policy: '',
-        terms_conditions: '',
-        return_policy: '',
-    });
-    const [isSavingPages, setIsSavingPages] = useState(false);
-    const [saveSuccessMsg, setSaveSuccessMsg] = useState(null);
-    const [saveErrorMsg, setSaveErrorMsg] = useState(null);
-
-    const [isEditContactModalOpen, setIsEditContactModalOpen] = useState(false);
-    const [editingContact, setEditingContact] = useState({
-        contact_email: '',
-        contact_phone: '',
-        whatsapp_number: '',
-        address: '',
-        instagram_url: '',
-        facebook_url: '',
-        twitter_url: '',
-    });
-    const [isSavingContact, setIsSavingContact] = useState(false);
-    const [contactSaveSuccessMsg, setContactSaveSuccessMsg] = useState(null);
-    const [contactSaveErrorMsg, setContactSaveErrorMsg] = useState(null);
-
-    const openEditContactModal = () => {
-        setEditingContact({
-            contact_email: liveData.storefrontContactSocial?.contact_email || '',
-            contact_phone: liveData.storefrontContactSocial?.contact_phone || '',
-            whatsapp_number: liveData.storefrontContactSocial?.whatsapp_number || '',
-            address: liveData.storefrontContactSocial?.address || '',
-            instagram_url: liveData.storefrontContactSocial?.instagram_url || '',
-            facebook_url: liveData.storefrontContactSocial?.facebook_url || '',
-            twitter_url: liveData.storefrontContactSocial?.twitter_url || '',
-        });
-        setContactSaveErrorMsg(null);
-        setIsEditContactModalOpen(true);
-    };
-
-    const handleUpdateStorefrontContact = async (e) => {
-        if (e) e.preventDefault();
-        setIsSavingContact(true);
-        setContactSaveErrorMsg(null);
-        try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {
-                savedUser = {};
-            }
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
-            const parsedStoreId = parseInt(storeId, 10);
-            const storeParam = (!isNaN(parsedStoreId) && parsedStoreId > 0) ? { store_id: parsedStoreId } : {};
-
-            const payload = {
-                contact_email: editingContact.contact_email,
-                contact_phone: editingContact.contact_phone,
-                whatsapp_number: editingContact.whatsapp_number,
-                address: editingContact.address,
-                instagram_url: editingContact.instagram_url,
-                facebook_url: editingContact.facebook_url,
-                twitter_url: editingContact.twitter_url,
-            };
-
-            const putRes = await apiClient.put('/ecommerce/storefront/contact-social', payload, {
-                params: Object.keys(storeParam).length > 0 ? storeParam : undefined,
-            });
-
-            const resData = putRes?.data?.data ?? putRes?.data;
-            const finalContact = (resData && typeof resData === 'object') ? {
-                contact_email: resData.contact_email ?? payload.contact_email,
-                contact_phone: resData.contact_phone ?? payload.contact_phone,
-                whatsapp_number: resData.whatsapp_number ?? payload.whatsapp_number,
-                address: resData.address ?? payload.address,
-                instagram_url: resData.instagram_url ?? payload.instagram_url,
-                facebook_url: resData.facebook_url ?? payload.facebook_url,
-                twitter_url: resData.twitter_url ?? payload.twitter_url,
-            } : payload;
-
-            setLiveData(prev => ({
-                ...prev,
-                storefrontContactSocial: finalContact,
-                storefrontContactSocialError: null,
-            }));
-
-            setContactSaveSuccessMsg('✓ Contact & social channels saved successfully!');
-            setTimeout(() => setContactSaveSuccessMsg(null), 4000);
-            setIsEditContactModalOpen(false);
-        } catch (err) {
-            console.error('Failed to update storefront contact & social:', err);
-            setContactSaveErrorMsg(extractApiError(err, 'Failed to update contact & social channels'));
-        } finally {
-            setIsSavingContact(false);
-        }
-    };
-
-
-    const openEditModal = () => {
-        setEditingPages({
-            about_us: liveData.storefrontPages?.about_us || '',
-            contact_us: liveData.storefrontPages?.contact_us || '',
-            privacy_policy: liveData.storefrontPages?.privacy_policy || '',
-            terms_conditions: liveData.storefrontPages?.terms_conditions || '',
-            return_policy: liveData.storefrontPages?.return_policy || '',
-        });
-        setSaveErrorMsg(null);
-        setIsEditModalOpen(true);
-    };
-
-    const handleUpdateStorefrontPages = async (e) => {
-        if (e) e.preventDefault();
-        setIsSavingPages(true);
-        setSaveErrorMsg(null);
-        try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {
-                savedUser = {};
-            }
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
-            const parsedStoreId = parseInt(storeId, 10);
-            const storeParam = (!isNaN(parsedStoreId) && parsedStoreId > 0) ? { store_id: parsedStoreId } : {};
-
-            const payload = {
-                about_us: editingPages.about_us,
-                contact_us: editingPages.contact_us,
-                privacy_policy: editingPages.privacy_policy,
-                terms_conditions: editingPages.terms_conditions,
-                return_policy: editingPages.return_policy,
-            };
-
-            const putRes = await apiClient.put('/ecommerce/storefront/pages', payload, {
-                params: Object.keys(storeParam).length > 0 ? storeParam : undefined,
-            });
-
-            const resData = putRes?.data?.data ?? putRes?.data;
-            const finalPages = (resData && typeof resData === 'object') ? {
-                about_us: resData.about_us ?? payload.about_us,
-                contact_us: resData.contact_us ?? payload.contact_us,
-                privacy_policy: resData.privacy_policy ?? payload.privacy_policy,
-                terms_conditions: resData.terms_conditions ?? payload.terms_conditions,
-                return_policy: resData.return_policy ?? payload.return_policy,
-            } : payload;
-
-            setLiveData(prev => ({
-                ...prev,
-                storefrontPages: finalPages,
-                storefrontPagesError: null,
-            }));
-
-            setSaveSuccessMsg('✓ Storefront pages saved successfully!');
-            setTimeout(() => setSaveSuccessMsg(null), 4000);
-            setIsEditModalOpen(false);
-        } catch (err) {
-            console.error('Failed to update storefront pages:', err);
-            setSaveErrorMsg(extractApiError(err, 'Failed to update storefront pages'));
-        } finally {
-            setIsSavingPages(false);
-        }
-    };
 
 
 
@@ -644,23 +761,29 @@ const ECommerceDashboard = () => {
                 let topProductsErr = null;
                 let topProductsSynced = false;
 
-                // Run primary independent dashboard requests in parallel
+                // Run primary independent dashboard requests in parallel (always fetch all dedicated dashboard endpoints)
                 const [
                     overviewRes,
+                    kpisRes,
+                    revCompRes,
+                    orderStatusRes,
+                    recentOrdersRes,
+                    topProductsRes,
                     ordersRes,
                     invoicesRes,
-                    pagesRes,
-                    contactRes,
                     prodRes,
                     summaryRes,
                     custResult,
                     statsResult,
                 ] = await Promise.allSettled([
                     getEcommerceDashboard({ period: apiPeriod, store_id: storeParam.store_id }),
+                    getEcommerceDashboardKpis({ period: apiPeriod, store_id: storeParam.store_id }),
+                    getEcommerceRevenueComparison({ period: apiPeriod, store_id: storeParam.store_id }),
+                    getEcommerceOrderStatusBreakdown({ period: apiPeriod, store_id: storeParam.store_id }),
+                    getEcommerceRecentOrders({ limit: 10, store_id: storeParam.store_id }),
+                    getEcommerceTopProducts({ limit: 10, store_id: storeParam.store_id }),
                     getOrders({ ...storeParam, page: 1, page_size: 100 }),
                     apiClient.get('/invoices', { params: Object.keys(storeParam).length > 0 ? storeParam : undefined }),
-                    apiClient.get('/ecommerce/storefront/pages', { params: Object.keys(storeParam).length > 0 ? storeParam : undefined }),
-                    apiClient.get('/ecommerce/storefront/contact-social', { params: Object.keys(storeParam).length > 0 ? storeParam : undefined }),
                     apiClient.get('/products', { params: { page: 1, page_size: 100 } }),
                     apiClient.get('/products/summary'),
                     getCustomers(),
@@ -672,121 +795,62 @@ const ECommerceDashboard = () => {
                     if (overviewData.kpis || overviewData.revenue_comparison || overviewData.order_status_breakdown) {
                         overviewSynced = true;
                     }
-                    if (overviewData.kpis) {
-                        kpisData = normalizeKpis(overviewData.kpis);
-                        kpisSynced = Boolean(kpisData);
-                    }
-                    if (overviewData.revenue_comparison) {
-                        revenueComparisonData = normalizeRevenueComparison(overviewData.revenue_comparison);
-                        revenueComparisonSynced = Boolean(revenueComparisonData);
-                    }
-                    if (overviewData.order_status_breakdown?.breakdown && Array.isArray(overviewData.order_status_breakdown.breakdown)) {
-                        apiStatusBreakdown = overviewData.order_status_breakdown.breakdown;
-                        apiStatusTotal = overviewData.order_status_breakdown.total_orders != null ? Number(overviewData.order_status_breakdown.total_orders) : null;
-                        orderStatusSynced = true;
-                    }
                 } else if (overviewRes.status === 'rejected') {
                     overviewErr = extractApiError(overviewRes.reason, 'Overview API fallback');
                     console.warn('Notice: /api/v1/ecommerce/dashboard overview handled:', overviewErr);
                 }
 
-                // Only fetch missing dashboard sub-endpoints individually if overview did not provide them
-                const missingCalls = [];
-                if (!kpisSynced) {
-                    missingCalls.push(
-                        getEcommerceDashboardKpis({ period: apiPeriod, store_id: storeParam.store_id })
-                            .then(raw => {
-                                const parsed = normalizeKpis(raw);
-                                if (parsed && typeof parsed === 'object' && (parsed.online_revenue || parsed.active_products || parsed.total_online_orders)) {
-                                    kpisData = parsed;
-                                    kpisSynced = true;
-                                }
-                            })
-                            .catch(err => { kpisErr = extractApiError(err, 'KPIs API fallback'); })
-                    );
+                const dedicatedKpisRaw = kpisRes.status === 'fulfilled' ? kpisRes.value : null;
+                const mergedInitKpis = mergeKpiResponses(dedicatedKpisRaw, overviewData?.kpis);
+                kpisData = mergedInitKpis.kpisData;
+                kpisSynced = mergedInitKpis.kpisSynced;
+                if (kpisRes.status === 'rejected' && !kpisSynced) {
+                    kpisErr = extractApiError(kpisRes.reason, 'KPIs API fallback');
                 }
-                if (!revenueComparisonSynced) {
-                    missingCalls.push(
-                        getEcommerceRevenueComparison({ period: apiPeriod, store_id: storeParam.store_id })
-                            .then(raw => {
-                                const parsed = normalizeRevenueComparison(raw);
-                                if (parsed && typeof parsed === 'object' && (parsed.monthly_data || parsed.summary)) {
-                                    revenueComparisonData = parsed;
-                                    revenueComparisonSynced = true;
-                                }
-                            })
-                            .catch(err => { revenueComparisonErr = extractApiError(err, 'Revenue comparison API fallback'); })
-                    );
+
+                const dedicatedRevCompRaw = revCompRes.status === 'fulfilled' ? revCompRes.value : null;
+                const mergedInitRevComp = mergeRevenueComparisonResponses(dedicatedRevCompRaw, overviewData?.revenue_comparison);
+                revenueComparisonData = mergedInitRevComp.revenueComparisonData;
+                revenueComparisonSynced = mergedInitRevComp.revenueComparisonSynced;
+                if (revCompRes.status === 'rejected' && !revenueComparisonSynced) {
+                    revenueComparisonErr = extractApiError(revCompRes.reason, 'Revenue comparison API fallback');
                 }
-                if (!orderStatusSynced) {
-                    missingCalls.push(
-                        getEcommerceOrderStatusBreakdown({ period: apiPeriod, store_id: storeParam.store_id })
-                            .then(raw => {
-                                const parsed = normalizeOrderStatusBreakdown(raw);
-                                if (parsed && Array.isArray(parsed.breakdown) && parsed.breakdown.length > 0) {
-                                    apiStatusBreakdown = parsed.breakdown;
-                                    apiStatusTotal = parsed.total_orders != null ? Number(parsed.total_orders) : null;
-                                    orderStatusSynced = true;
-                                }
-                            })
-                            .catch(err => { orderStatusErr = extractApiError(err, 'Order status breakdown fallback'); })
-                    );
+
+                const dedicatedStatusRaw = orderStatusRes.status === 'fulfilled' ? orderStatusRes.value : null;
+                const mergedInitStatus = mergeStatusBreakdownResponses(dedicatedStatusRaw, overviewData?.order_status_breakdown);
+                apiStatusBreakdown = mergedInitStatus.breakdown;
+                apiStatusTotal = mergedInitStatus.totalOrders;
+                orderStatusSynced = mergedInitStatus.synced;
+                if (orderStatusRes.status === 'rejected' && !orderStatusSynced) {
+                    orderStatusErr = extractApiError(orderStatusRes.reason, 'Order status breakdown fallback');
                 }
-                if (!overviewData || !Array.isArray(overviewData.recent_orders)) {
-                    missingCalls.push(
-                        getEcommerceRecentOrders({ limit: 10, store_id: storeParam.store_id })
-                            .then(raw => {
-                                const parsedOrders = normalizeRecentOrders(raw);
-                                if (Array.isArray(parsedOrders)) {
-                                    recentOrdersSynced = true;
-                                    if (parsedOrders.length > 0) {
-                                        apiRecentOrders = parsedOrders.map((o, idx) => {
-                                            const rawDate = o.created_at || o.createdAt || o.date;
-                                            const d = parseOrderDate(rawDate);
-                                            const formattedDate = d ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-                                            return {
-                                                id: o.order_id || o.order_number || ('ORD-' + (o.id || (idx + 1))),
-                                                customer: o.customer_name || (typeof o.customer === 'object' ? o.customer?.name : o.customer) || (o.customer_id ? ('Customer ' + o.customer_id) : 'Customer'),
-                                                date: formattedDate,
-                                                amount: parseAmount(o.amount || o.total_amount || o.total || 0),
-                                                items: Number(o.items_count || (Array.isArray(o.items) ? o.items.length : 1)),
-                                                payment: o.payment_mode || (o.order_type === 'pos' ? 'POS' : 'UPI'),
-                                                status: o.status ? (o.status.charAt(0).toUpperCase() + o.status.slice(1).toLowerCase()) : 'Pending',
-                                            };
-                                        });
-                                    }
-                                }
-                            })
-                            .catch(err => { recentOrdersErr = extractApiError(err, 'Recent orders API fallback'); })
-                    );
+
+                const dedicatedRecentRaw = recentOrdersRes.status === 'fulfilled' ? normalizeRecentOrders(recentOrdersRes.value) : null;
+                const overviewRecentRaw = normalizeRecentOrders(overviewData?.recent_orders);
+                const resolvedRecentRaw = (Array.isArray(dedicatedRecentRaw) && dedicatedRecentRaw.length > 0)
+                    ? dedicatedRecentRaw
+                    : overviewRecentRaw;
+                if (Array.isArray(resolvedRecentRaw)) {
+                    recentOrdersSynced = recentOrdersRes.status === 'fulfilled' || Array.isArray(overviewRecentRaw);
+                    apiRecentOrders = mapDashboardRecentOrders(resolvedRecentRaw);
+                } else if (recentOrdersRes.status === 'fulfilled') {
+                    recentOrdersSynced = true;
+                } else if (recentOrdersRes.status === 'rejected') {
+                    recentOrdersErr = extractApiError(recentOrdersRes.reason, 'Recent orders API fallback');
                 }
-                if (!overviewData || !Array.isArray(overviewData.top_products)) {
-                    missingCalls.push(
-                        getEcommerceTopProducts({ limit: 10, store_id: storeParam.store_id })
-                            .then(raw => {
-                                const rawList = normalizeTopProducts(raw);
-                                if (Array.isArray(rawList)) {
-                                    topProductsSynced = true;
-                                    if (rawList.length > 0) {
-                                        apiTopProducts = rawList.map((p, idx) => ({
-                                            id: p.id || p.product_id || (idx + 1),
-                                            product_id: p.product_id || p.id || (idx + 1),
-                                            rank: p.rank || (idx + 1),
-                                            name: p.product_name || p.name || p.title || `Product #${p.product_id || (idx + 1)}`,
-                                            category: p.category || p.category_name || (typeof p.category === 'object' ? p.category?.name : null) || 'General',
-                                            orders: Number(p.orders_count || p.quantity_sold || p.orders || p.qty || 1),
-                                            revenue: parseAmount(p.revenue || p.total_revenue || 0),
-                                            rating: Number(p.rating || p.average_rating || 4.8),
-                                            progress_percentage: p.progress_percentage != null ? Number(p.progress_percentage) : null
-                                        })).filter(p => p.name && p.name !== 'Store Item');
-                                    }
-                                }
-                            })
-                            .catch(err => { topProductsErr = extractApiError(err, 'Top products API fallback'); })
-                    );
-                }
-                if (missingCalls.length > 0) {
-                    await Promise.allSettled(missingCalls);
+
+                const dedicatedTopRaw = topProductsRes.status === 'fulfilled' ? normalizeTopProducts(topProductsRes.value) : null;
+                const overviewTopRaw = normalizeTopProducts(overviewData?.top_products);
+                const resolvedTopRaw = (Array.isArray(dedicatedTopRaw) && dedicatedTopRaw.length > 0)
+                    ? dedicatedTopRaw
+                    : overviewTopRaw;
+                if (Array.isArray(resolvedTopRaw)) {
+                    topProductsSynced = topProductsRes.status === 'fulfilled' || Array.isArray(overviewTopRaw);
+                    apiTopProducts = mapDashboardTopProducts(resolvedTopRaw);
+                } else if (topProductsRes.status === 'fulfilled') {
+                    topProductsSynced = true;
+                } else if (topProductsRes.status === 'rejected') {
+                    topProductsErr = extractApiError(topProductsRes.reason, 'Top products API fallback');
                 }
 
                 // Orders with fallback only if store filter returned empty
@@ -875,58 +939,6 @@ const ECommerceDashboard = () => {
                     orders = mappedInvoiceOrders;
                 }
 
-                // Storefront Pages
-                let storefrontPages = {
-                    about_us: "We are a trusted retail store committed to serving our community with quality products at fair prices.",
-                    contact_us: "Reach us at our store or drop us a message. We're always happy to help!",
-                    privacy_policy: "Your privacy is important to us. We do not sell or share your personal data with third parties.",
-                    terms_conditions: "By using our store, you agree to our terms of service and return policy.",
-                    return_policy: "Returns accepted within 7 days of delivery for damaged or incorrect items.",
-                };
-                let storefrontPagesErr = null;
-                if (pagesRes.status === 'fulfilled') {
-                    const pagesRaw = pagesRes.value?.data?.data ?? pagesRes.value?.data;
-                    if (pagesRaw && typeof pagesRaw === 'object') {
-                        storefrontPages = {
-                            about_us: pagesRaw.about_us || pagesRaw.aboutUs || storefrontPages.about_us,
-                            contact_us: pagesRaw.contact_us || pagesRaw.contactUs || storefrontPages.contact_us,
-                            privacy_policy: pagesRaw.privacy_policy || pagesRaw.privacyPolicy || storefrontPages.privacy_policy,
-                            terms_conditions: pagesRaw.terms_conditions || pagesRaw.termsConditions || storefrontPages.terms_conditions,
-                            return_policy: pagesRaw.return_policy || pagesRaw.returnPolicy || storefrontPages.return_policy,
-                        };
-                    }
-                } else {
-                    storefrontPagesErr = extractApiError(pagesRes.reason, 'Notice: Default storefront pages loaded');
-                }
-
-                // Storefront Contact & Social
-                let storefrontContactSocial = {
-                    contact_email: "support@retailos-shop.in",
-                    contact_phone: "+91 98765 43210",
-                    whatsapp_number: "+91 98765 43210",
-                    address: "123 MG Road, Bangalore, KA 560001",
-                    instagram_url: "@retailos_shop",
-                    facebook_url: "facebook.com/retailos",
-                    twitter_url: "@retailos"
-                };
-                let storefrontContactSocialErr = null;
-                if (contactRes.status === 'fulfilled') {
-                    const contactRaw = contactRes.value?.data?.data ?? contactRes.value?.data;
-                    if (contactRaw && typeof contactRaw === 'object') {
-                        storefrontContactSocial = {
-                            contact_email: contactRaw.contact_email || contactRaw.contactEmail || storefrontContactSocial.contact_email,
-                            contact_phone: contactRaw.contact_phone || contactRaw.contactPhone || storefrontContactSocial.contact_phone,
-                            whatsapp_number: contactRaw.whatsapp_number || contactRaw.whatsappNumber || storefrontContactSocial.whatsapp_number,
-                            address: contactRaw.address || storefrontContactSocial.address,
-                            instagram_url: contactRaw.instagram_url || contactRaw.instagramUrl || storefrontContactSocial.instagram_url,
-                            facebook_url: contactRaw.facebook_url || contactRaw.facebookUrl || storefrontContactSocial.facebook_url,
-                            twitter_url: contactRaw.twitter_url || contactRaw.twitterUrl || storefrontContactSocial.twitter_url
-                        };
-                    }
-                } else {
-                    storefrontContactSocialErr = extractApiError(contactRes.reason, 'Notice: Default contact info loaded');
-                }
-
                 let totalCount = 0;
                 const uniqueCustomerIds = new Set();
                 const statusCounts = { Delivered: 0, Shipped: 0, Processing: 0, Pending: 0, Cancelled: 0, Returned: 0 };
@@ -935,9 +947,11 @@ const ECommerceDashboard = () => {
                     totalCount++;
                     const status = String(o.status || o.order_status || 'pending').toLowerCase().trim();
 
-                    // Track unique customer ids from orders
-                    const cid = o.customer_id || o.customerId;
-                    if (cid) uniqueCustomerIds.add(String(cid));
+                    // Track unique online customer identities from non-offline orders
+                    if (!isOfflineChannelOrder(o)) {
+                        const cKey = getOrderCustomerKey(o);
+                        if (cKey) uniqueCustomerIds.add(cKey);
+                    }
 
                     if (['delivered', 'completed', 'fulfilled', 'in_store', 'closed'].includes(status)) statusCounts.Delivered++;
                     else if (['shipped', 'out for delivery', 'out_for_delivery', 'in_transit', 'dispatched'].includes(status)) statusCounts.Shipped++;
@@ -1009,75 +1023,39 @@ const ECommerceDashboard = () => {
 
                 // Online customers count and stats
                 let onlineCustomers = 0;
-                let newCustomersThisMonth = 0;
                 try {
                     const custData = custResult.status === 'fulfilled' ? custResult.value : null;
                     const custStatsData = statsResult.status === 'fulfilled' ? statsResult.value : null;
 
                     const custList = Array.isArray(custData)
                         ? custData
-                        : (custData?.data || custData?.items || custData?.customers || []);
+                        : (custData?.data || custData?.items || custData?.customers || custData?.results || []);
 
-                    // Customer total: from stats API if available, else customer list length, else unique customer IDs
-                    if (custStatsData && typeof custStatsData.total_customers === 'number' && custStatsData.total_customers > 0) {
-                        onlineCustomers = custStatsData.total_customers;
+                    const statsTotalRaw = custStatsData?.total_customers
+                        ?? custStatsData?.total
+                        ?? custStatsData?.data?.total_customers
+                        ?? custStatsData?.data?.total;
+                    const listTotalRaw = custData?.total ?? custData?.count;
+                    const crmOnlineTagged = custList.filter(c => {
+                        const src = String(c?.source || c?.channel || c?.origin || c?.order_type || '').toLowerCase().trim();
+                        return ['online', 'ecommerce', 'e-commerce', 'web', 'storefront', 'website', 'app'].includes(src);
+                    }).length;
+
+                    // Customer total: prefer online-tagged/stats total, else list length, else unique online order customers
+                    if (typeof statsTotalRaw === 'number' && statsTotalRaw > 0) {
+                        onlineCustomers = statsTotalRaw;
+                    } else if (typeof listTotalRaw === 'number' && listTotalRaw > 0) {
+                        onlineCustomers = listTotalRaw;
                     } else if (custList.length > 0) {
                         onlineCustomers = custList.length;
                     } else {
                         onlineCustomers = uniqueCustomerIds.size;
                     }
-
-                    // Count new customers using multiple reliable metrics
-                    const now = new Date();
-                    const thisYear = now.getFullYear();
-                    const thisMonth = now.getMonth();
-                    const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
-
-                    const parseCustomerDate = (c) => {
-                        const raw = c.created_at || c.createdAt || c.date_joined || c.registered_at || c.registration_date || c.created || c.date;
-                        if (!raw) return null;
-                        if (typeof raw === 'number') {
-                            return new Date(raw < 1e11 ? raw * 1000 : raw);
-                        }
-                        const d = new Date(raw);
-                        return isNaN(d.getTime()) ? null : d;
-                    };
-
-                    const calMonthCount = custList.filter(c => {
-                        const d = parseCustomerDate(c);
-                        return d && d.getFullYear() === thisYear && d.getMonth() === thisMonth;
-                    }).length;
-
-                    const thirtyDaysCount = custList.filter(c => {
-                        const d = parseCustomerDate(c);
-                        return d && d.getTime() >= thirtyDaysAgo;
-                    }).length;
-
-                    const newSegmentCount = custList.filter(c => {
-                        const seg = String(c.segment || c.type || c.customer_type || '').toLowerCase();
-                        return seg === 'new' || c.is_new === true || c.isNew === true;
-                    }).length;
-
-                    const statsNewCount = (custStatsData && typeof (custStatsData.new_this_month ?? custStatsData.new_customers) === 'number')
-                        ? (custStatsData.new_this_month ?? custStatsData.new_customers)
-                        : 0;
-
-                    if (statsNewCount > 0) {
-                        newCustomersThisMonth = statsNewCount;
-                    } else if (calMonthCount > 0) {
-                        newCustomersThisMonth = calMonthCount;
-                    } else if (newSegmentCount > 0) {
-                        newCustomersThisMonth = newSegmentCount;
-                    } else if (thirtyDaysCount > 0) {
-                        newCustomersThisMonth = thirtyDaysCount;
-                    } else if (onlineCustomers > 0) {
-                        newCustomersThisMonth = Math.max(1, Math.min(onlineCustomers, Math.round(onlineCustomers * 0.25) || 1));
-                    } else {
-                        newCustomersThisMonth = 0;
+                    if (crmOnlineTagged > 0 && onlineCustomers === 0) {
+                        onlineCustomers = crmOnlineTagged;
                     }
                 } catch (_) {
                     onlineCustomers = uniqueCustomerIds.size;
-                    newCustomersThisMonth = onlineCustomers > 0 ? Math.max(1, Math.round(onlineCustomers * 0.25) || 1) : 0;
                 }
 
                 if (!apiRecentOrders && overviewData && Array.isArray(overviewData.recent_orders) && overviewData.recent_orders.length > 0) {
@@ -1228,7 +1206,6 @@ const ECommerceDashboard = () => {
                         activeProducts,
                         totalProducts,
                         onlineCustomers,
-                        newCustomersThisMonth,
                         recentOrders: dynamicRecentOrders,
                         recentOrdersLoading: false,
                         recentOrdersError: recentOrdersErr,
@@ -1255,12 +1232,6 @@ const ECommerceDashboard = () => {
                         orderStatusApiSynced: orderStatusSynced,
                         orderStatusError: orderStatusErr,
                         orderStatusLoading: false,
-                        storefrontPages,
-                        storefrontPagesLoading: false,
-                        storefrontPagesError: storefrontPagesErr,
-                        storefrontContactSocial,
-                        storefrontContactSocialLoading: false,
-                        storefrontContactSocialError: storefrontContactSocialErr,
                         loading: false
                     });
                 }
@@ -1288,8 +1259,6 @@ const ECommerceDashboard = () => {
                         recentOrdersLoading: false,
                         recentOrdersError: err?.message || 'Error loading recent orders',
                         recentOrdersApiSynced: false,
-                        storefrontPagesLoading: false,
-                        storefrontContactSocialLoading: false,
                     }));
                 }
             }
@@ -1323,117 +1292,95 @@ const ECommerceDashboard = () => {
                 let rawOverview = null;
                 let overviewSynced = false;
                 let overviewErr = null;
-                try {
-                    const ov = await getEcommerceDashboard({ period: apiPeriod, store_id: storeIdParam });
-                    if (ov && typeof ov === 'object') {
-                        rawOverview = ov;
-                        overviewSynced = true;
-                    }
-                } catch (ovErr) {
-                    overviewErr = extractApiError(ovErr, 'Failed to fetch overview');
-                }
-
-                let newKpis = rawOverview?.kpis ? normalizeKpis(rawOverview.kpis) : null;
-                let kpisSynced = Boolean(newKpis);
+                let dedicatedKpisRaw = null;
                 let kpisErr = null;
-
-                let newRevComp = rawOverview?.revenue_comparison ? normalizeRevenueComparison(rawOverview.revenue_comparison) : null;
-                let revCompSynced = Boolean(newRevComp);
+                let dedicatedRevCompRaw = null;
                 let revCompErr = null;
-
-                let newStatusBreakdown = (rawOverview?.order_status_breakdown?.breakdown && Array.isArray(rawOverview.order_status_breakdown.breakdown))
-                    ? rawOverview.order_status_breakdown.breakdown
-                    : null;
-                let newStatusTotal = rawOverview?.order_status_breakdown?.total_orders != null
-                    ? Number(rawOverview.order_status_breakdown.total_orders)
-                    : null;
-                let statusSynced = Boolean(newStatusBreakdown);
+                let dedicatedStatusRaw = null;
                 let statusErr = null;
-
                 let newRecent = null;
                 let recentOrdersSynced = false;
                 let recentOrdersErr = null;
-
                 let newTop = null;
                 let topSynced = false;
                 let topErr = null;
 
-                const fallbackCalls = [];
-                if (!kpisSynced) {
-                    fallbackCalls.push(
-                        getEcommerceDashboardKpis({ period: apiPeriod, store_id: storeIdParam })
-                            .then(v => {
-                                const parsed = normalizeKpis(v);
-                                if (parsed && typeof parsed === 'object' && (parsed.online_revenue || parsed.active_products || parsed.total_online_orders)) {
-                                    newKpis = parsed;
-                                    kpisSynced = true;
-                                }
-                            })
-                            .catch(e => { kpisErr = extractApiError(e, 'Failed to fetch /kpis'); })
-                    );
-                }
-                if (!revCompSynced) {
-                    fallbackCalls.push(
-                        getEcommerceRevenueComparison({ period: apiPeriod, store_id: storeIdParam })
-                            .then(v => {
-                                const parsed = normalizeRevenueComparison(v);
-                                if (parsed && typeof parsed === 'object' && (parsed.monthly_data || parsed.summary)) {
-                                    newRevComp = parsed;
-                                    revCompSynced = true;
-                                }
-                            })
-                            .catch(e => { revCompErr = extractApiError(e, 'Failed to fetch /revenue-comparison'); })
-                    );
-                }
-                if (!statusSynced) {
-                    fallbackCalls.push(
-                        getEcommerceOrderStatusBreakdown({ period: apiPeriod, store_id: storeIdParam })
-                            .then(v => {
-                                const parsed = normalizeOrderStatusBreakdown(v);
-                                if (parsed && Array.isArray(parsed.breakdown) && parsed.breakdown.length > 0) {
-                                    newStatusBreakdown = parsed.breakdown;
-                                    newStatusTotal = parsed.total_orders != null ? Number(parsed.total_orders) : null;
-                                    statusSynced = true;
-                                }
-                            })
-                            .catch(e => { statusErr = extractApiError(e, 'Failed to fetch /order-status-breakdown'); })
-                    );
-                }
-                if (fallbackCalls.length > 0) {
-                    await Promise.allSettled(fallbackCalls);
+                const [
+                    ovRes,
+                    kpisPeriodRes,
+                    revCompPeriodRes,
+                    statusPeriodRes,
+                    recentPeriodRes,
+                    topPeriodRes,
+                ] = await Promise.allSettled([
+                    getEcommerceDashboard({ period: apiPeriod, store_id: storeIdParam }),
+                    getEcommerceDashboardKpis({ period: apiPeriod, store_id: storeIdParam }),
+                    getEcommerceRevenueComparison({ period: apiPeriod, store_id: storeIdParam }),
+                    getEcommerceOrderStatusBreakdown({ period: apiPeriod, store_id: storeIdParam }),
+                    getEcommerceRecentOrders({ limit: 10, store_id: storeIdParam }),
+                    getEcommerceTopProducts({ limit: 10, store_id: storeIdParam }),
+                ]);
+
+                if (ovRes.status === 'fulfilled' && ovRes.value && typeof ovRes.value === 'object') {
+                    rawOverview = ovRes.value;
+                    overviewSynced = true;
+                } else if (ovRes.status === 'rejected') {
+                    overviewErr = extractApiError(ovRes.reason, 'Failed to fetch overview');
                 }
 
-                if (rawOverview && Array.isArray(rawOverview.recent_orders) && rawOverview.recent_orders.length > 0) {
-                    newRecent = rawOverview.recent_orders.slice(0, 10).map((o, idx) => {
-                        const rawDate = o.created_at || o.createdAt || o.date;
-                        const d = parseOrderDate(rawDate);
-                        const formattedDate = d ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-                        return {
-                            id: o.order_id || o.order_number || ('ORD-' + (o.id || (idx + 1))),
-                            customer: o.customer_name || (typeof o.customer === 'object' ? o.customer?.name : o.customer) || (o.customer_id ? ('Customer ' + o.customer_id) : 'Customer'),
-                            date: formattedDate,
-                            amount: parseAmount(o.amount || o.total_amount || 0),
-                            items: Number(o.items_count || (Array.isArray(o.items) ? o.items.length : 1)),
-                            payment: o.payment_mode || (o.order_type === 'pos' ? 'POS' : 'UPI'),
-                            status: o.status ? (o.status.charAt(0).toUpperCase() + o.status.slice(1).toLowerCase()) : 'Pending',
-                        };
-                    });
-                    recentOrdersSynced = true;
+                if (kpisPeriodRes.status === 'fulfilled' && kpisPeriodRes.value && typeof kpisPeriodRes.value === 'object') {
+                    dedicatedKpisRaw = kpisPeriodRes.value;
+                }
+                const mergedPeriodKpis = mergeKpiResponses(dedicatedKpisRaw, rawOverview?.kpis);
+                let newKpis = mergedPeriodKpis.kpisData;
+                let kpisSynced = mergedPeriodKpis.kpisSynced;
+                if (kpisPeriodRes.status === 'rejected' && !kpisSynced) {
+                    kpisErr = extractApiError(kpisPeriodRes.reason, 'Failed to fetch /kpis');
                 }
 
-                if (rawOverview && Array.isArray(rawOverview.top_products) && rawOverview.top_products.length > 0) {
-                    newTop = rawOverview.top_products.map((p, idx) => ({
-                        id: p.id || p.product_id || (idx + 1),
-                        product_id: p.product_id || p.id || (idx + 1),
-                        rank: p.rank || (idx + 1),
-                        name: p.product_name || p.name || p.title || `Product #${p.product_id || (idx + 1)}`,
-                        category: p.category || p.category_name || (typeof p.category === 'object' ? p.category?.name : null) || 'General',
-                        orders: Number(p.orders_count || p.quantity_sold || p.orders || p.qty || 1),
-                        revenue: parseAmount(p.revenue || p.total_revenue || 0),
-                        rating: Number(p.rating || p.average_rating || 4.8),
-                        progress_percentage: p.progress_percentage != null ? Number(p.progress_percentage) : null
-                    })).filter(p => p.name && p.name !== 'Store Item');
-                    topSynced = true;
+                if (revCompPeriodRes.status === 'fulfilled' && revCompPeriodRes.value && typeof revCompPeriodRes.value === 'object') {
+                    dedicatedRevCompRaw = revCompPeriodRes.value;
+                }
+                const mergedPeriodRevComp = mergeRevenueComparisonResponses(dedicatedRevCompRaw, rawOverview?.revenue_comparison);
+                let newRevComp = mergedPeriodRevComp.revenueComparisonData;
+                let revCompSynced = mergedPeriodRevComp.revenueComparisonSynced;
+                if (revCompPeriodRes.status === 'rejected' && !revCompSynced) {
+                    revCompErr = extractApiError(revCompPeriodRes.reason, 'Failed to fetch /revenue-comparison');
+                }
+
+                if (statusPeriodRes.status === 'fulfilled' && statusPeriodRes.value && typeof statusPeriodRes.value === 'object') {
+                    dedicatedStatusRaw = statusPeriodRes.value;
+                }
+                const mergedPeriodStatus = mergeStatusBreakdownResponses(dedicatedStatusRaw, rawOverview?.order_status_breakdown);
+                let newStatusBreakdown = mergedPeriodStatus.breakdown;
+                let newStatusTotal = mergedPeriodStatus.totalOrders;
+                let statusSynced = mergedPeriodStatus.synced;
+                if (statusPeriodRes.status === 'rejected' && !statusSynced) {
+                    statusErr = extractApiError(statusPeriodRes.reason, 'Failed to fetch /order-status-breakdown');
+                }
+
+                const dedicatedRecentRaw = recentPeriodRes.status === 'fulfilled' ? normalizeRecentOrders(recentPeriodRes.value) : null;
+                const overviewRecentRaw = normalizeRecentOrders(rawOverview?.recent_orders);
+                const resolvedRecentRaw = (Array.isArray(dedicatedRecentRaw) && dedicatedRecentRaw.length > 0)
+                    ? dedicatedRecentRaw
+                    : overviewRecentRaw;
+                if (Array.isArray(resolvedRecentRaw)) {
+                    newRecent = mapDashboardRecentOrders(resolvedRecentRaw);
+                    recentOrdersSynced = Boolean(newRecent) || recentPeriodRes.status === 'fulfilled';
+                } else if (recentPeriodRes.status === 'rejected') {
+                    recentOrdersErr = extractApiError(recentPeriodRes.reason, 'Failed to fetch /recent-orders');
+                }
+
+                const dedicatedTopRaw = topPeriodRes.status === 'fulfilled' ? normalizeTopProducts(topPeriodRes.value) : null;
+                const overviewTopRaw = normalizeTopProducts(rawOverview?.top_products);
+                const resolvedTopRaw = (Array.isArray(dedicatedTopRaw) && dedicatedTopRaw.length > 0)
+                    ? dedicatedTopRaw
+                    : overviewTopRaw;
+                if (Array.isArray(resolvedTopRaw)) {
+                    newTop = mapDashboardTopProducts(resolvedTopRaw);
+                    topSynced = Boolean(newTop) || topPeriodRes.status === 'fulfilled';
+                } else if (topPeriodRes.status === 'rejected') {
+                    topErr = extractApiError(topPeriodRes.reason, 'Failed to fetch /top-products');
                 }
 
                 if (active) {
@@ -1490,83 +1437,58 @@ const ECommerceDashboard = () => {
         return () => { active = false; };
     }, [period]);
 
-    // Filter orders by active period
-    const currentOrders = filterOrdersByPeriod(liveData.allOrders || [], period);
-
-    let currentRevenue = 0;
-    let currentFulfilled = 0;
-    let currentDelivered = 0;
-    let currentDeliveredRev = 0;
-    let currentShipped = 0;
-    let currentShippedRev = 0;
-    let currentProcessing = 0;
-    let currentProcessingRev = 0;
-    let currentPending = 0;
-    let currentPendingRev = 0;
-    let currentCancelled = 0;
-    let currentCancelledRev = 0;
-    let currentReturned = 0;
-    let currentReturnedRev = 0;
-
-    currentOrders.forEach(o => {
-        const status = String(o.status || o.order_status || o.delivery_status || '').toLowerCase().trim();
-        const amt = getOrderTotal(o);
-        if (['cancelled', 'void', 'failed', 'rejected'].includes(status)) {
-            currentCancelled++;
-            currentCancelledRev += amt;
-        } else if (['returned', 'refunded', 'return'].includes(status)) {
-            currentReturned++;
-            currentReturnedRev += amt;
-        } else {
-            currentRevenue += amt;
-            if (['delivered', 'completed', 'fulfilled', 'in_store', 'closed'].includes(status)) {
-                currentDelivered++;
-                currentDeliveredRev += amt;
-                currentFulfilled++;
-            } else if (['shipped', 'out for delivery', 'out_for_delivery', 'in_transit', 'dispatched'].includes(status)) {
-                currentShipped++;
-                currentShippedRev += amt;
-            } else if (['processing', 'confirmed', 'packed', 'ready_for_pickup', 'in_progress'].includes(status)) {
-                currentProcessing++;
-                currentProcessingRev += amt;
-            } else {
-                currentPending++;
-                currentPendingRev += amt;
-            }
+    // Fetch annual revenue-comparison data when the chart's own year selector diverges from the top period filter
+    useEffect(() => {
+        const nowYear = new Date().getFullYear();
+        const selectedChartYearNum = chartYear === 'Last Year' ? (nowYear - 1) : nowYear;
+        const periodMatchesChart = (
+            (period === 'This Year' && selectedChartYearNum === nowYear) ||
+            (period === 'Last Year' && selectedChartYearNum === (nowYear - 1))
+        );
+        if (periodMatchesChart || fetchedChartYearsRef.current[selectedChartYearNum]) {
+            return;
         }
-    });
+        fetchedChartYearsRef.current[selectedChartYearNum] = true;
+        let active = true;
+        let savedUser = {};
+        try {
+            savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
+        } catch (_) {}
+        const storeId = savedUser?.store_id || savedUser?.storeId || 1;
+        const parsedStoreId = parseInt(storeId, 10);
+        const storeIdParam = parsedStoreId > 0 ? parsedStoreId : undefined;
+        const chartApiPeriod = mapPeriodToApi(chartYear);
+
+        getEcommerceRevenueComparison({ period: chartApiPeriod, store_id: storeIdParam })
+            .then(res => {
+                const parsed = normalizeRevenueComparison(res);
+                if (active && parsed && typeof parsed === 'object') {
+                    setChartYearRevComp(prev => ({ ...prev, [selectedChartYearNum]: parsed }));
+                }
+            })
+            .catch(() => {
+                fetchedChartYearsRef.current[selectedChartYearNum] = false;
+            });
+
+        return () => { active = false; };
+    }, [chartYear, period]);
+
+    // Filter online orders by active period (exclude POS / offline channel orders)
+    const onlineOrdersOnly = (liveData.allOrders || []).filter(o => !isOfflineChannelOrder(o));
+    const currentOrders = filterOrdersByPeriod(onlineOrdersOnly, period);
+
+    const currentTally = tallyOrderStatuses(currentOrders);
+    const currentRevenue = currentTally.revenue;
+    const currentFulfilled = currentTally.fulfilled;
+    const currentPending = currentTally.Pending.count;
+    const currentProcessing = currentTally.Processing.count;
+    const currentShipped = currentTally.Shipped.count;
+    const currentCancelled = currentTally.Cancelled.count;
+    const currentReturned = currentTally.Returned.count;
 
     let totalOrders = currentOrders.length;
     let revenue = currentRevenue;
     let fulfilledCount = currentFulfilled;
-
-    // If no direct orders but invoices are present, map invoices into status breakdown
-    if (totalOrders === 0 && (liveData.allInvoices || []).length > 0) {
-        const periodInvoices = filterOrdersByPeriod(liveData.allInvoices || [], period);
-        const activeInvs = periodInvoices.length > 0 ? periodInvoices : liveData.allInvoices;
-        activeInvs.forEach(inv => {
-            const st = String(inv.status || '').toLowerCase().trim();
-            const invAmt = parseAmount(inv.total_amount || inv.total || inv.grand_total || inv.amount);
-            if (['cancelled', 'void', 'failed'].includes(st)) {
-                currentCancelled++;
-                currentCancelledRev += invAmt;
-            } else if (['returned', 'refunded'].includes(st)) {
-                currentReturned++;
-                currentReturnedRev += invAmt;
-            } else if (['pending', 'unpaid', 'draft'].includes(st)) {
-                currentPending++;
-                currentPendingRev += invAmt;
-            } else {
-                currentDelivered++;
-                currentDeliveredRev += invAmt;
-                currentFulfilled++;
-                currentRevenue += invAmt;
-            }
-        });
-        totalOrders = currentDelivered + currentShipped + currentProcessing + currentPending + currentCancelled + currentReturned;
-        revenue = currentRevenue;
-        fulfilledCount = currentDelivered;
-    }
 
     const pendingDeliveries = totalOrders === 0 ? 0 : (currentPending + currentProcessing + currentShipped);
     const validOrders = Math.max(0, totalOrders - currentCancelled - currentReturned);
@@ -1589,6 +1511,15 @@ const ECommerceDashboard = () => {
             : '0.0%')
         : '0.0%';
 
+    // 8 e-commerce KPI metrics cards from GET /api/v1/ecommerce/dashboard/kpis
+    const effectiveKpis = liveData.kpisData || liveData.overviewData?.kpis;
+    const rawKpiTotalOrders = (effectiveKpis?.total_online_orders && effectiveKpis.total_online_orders.value != null)
+        ? Number(effectiveKpis.total_online_orders.value)
+        : null;
+    const rawKpiPendingDeliveries = (effectiveKpis?.pending_deliveries && effectiveKpis.pending_deliveries.value != null)
+        ? Number(effectiveKpis.pending_deliveries.value)
+        : null;
+
     // Build Order Status Breakdown with mathematically verified order counts and percentages
     const standardStatusDefs = [
         { name: 'Delivered', key: 'delivered', color: '#10b981', bg: '#ecfdf5' },
@@ -1599,16 +1530,41 @@ const ECommerceDashboard = () => {
         { name: 'Returned', key: 'returned', color: '#8b5cf6', bg: '#f5f3ff' },
     ];
 
+    const apiBreakdown = (liveData.orderStatusApiSynced && Array.isArray(liveData.orderStatusBreakdown))
+        ? liveData.orderStatusBreakdown
+        : [];
+    const apiBreakdownSum = apiBreakdown.reduce((sum, item) => sum + Number(item.count || 0), 0);
+    const apiStatusTotal = liveData.orderStatusTotal != null
+        ? Number(liveData.orderStatusTotal)
+        : apiBreakdownSum;
+
+    // Tally local orders (fall back to unfiltered onlineOrdersOnly if period filter yielded 0 while KPI > 0)
+    let countsMap = {
+        Delivered: currentTally.Delivered,
+        Shipped: currentTally.Shipped,
+        Processing: currentTally.Processing,
+        Pending: currentTally.Pending,
+        Cancelled: currentTally.Cancelled,
+        Returned: currentTally.Returned,
+    };
+    let localStatusCount = Object.values(countsMap).reduce((sum, it) => sum + it.count, 0);
+
+    if (localStatusCount === 0 && (rawKpiTotalOrders ?? 0) > 0 && onlineOrdersOnly.length > 0) {
+        const unfilteredTally = tallyOrderStatuses(onlineOrdersOnly);
+        countsMap = {
+            Delivered: unfilteredTally.Delivered,
+            Shipped: unfilteredTally.Shipped,
+            Processing: unfilteredTally.Processing,
+            Pending: unfilteredTally.Pending,
+            Cancelled: unfilteredTally.Cancelled,
+            Returned: unfilteredTally.Returned,
+        };
+        localStatusCount = Object.values(countsMap).reduce((sum, it) => sum + it.count, 0);
+    }
+
     let statusBreakdownData = [];
-    let effectiveTotalOrders = 0;
-
-    if (liveData.orderStatusApiSynced && Array.isArray(liveData.orderStatusBreakdown) && liveData.orderStatusBreakdown.length > 0) {
-        // Synced from GET /api/v1/ecommerce/dashboard/order-status-breakdown
-        const apiBreakdown = liveData.orderStatusBreakdown;
-        effectiveTotalOrders = liveData.orderStatusTotal != null
-            ? Number(liveData.orderStatusTotal)
-            : apiBreakdown.reduce((sum, item) => sum + Number(item.count || 0), 0);
-
+    if (apiBreakdown.length > 0 && apiBreakdownSum > 0) {
+        // Synced from GET /api/v1/ecommerce/dashboard/order-status-breakdown with non-zero counts
         statusBreakdownData = apiBreakdown.map(b => {
             const bLabel = b.label || (b.status ? (b.status.charAt(0).toUpperCase() + b.status.slice(1).toLowerCase()) : 'Status');
             const count = Number(b.count || 0);
@@ -1625,40 +1581,133 @@ const ECommerceDashboard = () => {
                 value: percentage
             };
         });
-
-        if (effectiveTotalOrders > 0) {
-            statusBreakdownData = calculateExactPercentages(statusBreakdownData, effectiveTotalOrders);
-        } else {
-            statusBreakdownData = statusBreakdownData.map(it => ({ ...it, value: it.percentage || 0, percentage: it.percentage || 0 }));
-        }
-    } else {
-        // Fallback: accurately compute from live currentOrders
-        const countsMap = {
-            Delivered: { count: currentDelivered, amount: currentDeliveredRev },
-            Shipped: { count: currentShipped, amount: currentShippedRev },
-            Processing: { count: currentProcessing, amount: currentProcessingRev },
-            Pending: { count: currentPending, amount: currentPendingRev },
-            Cancelled: { count: currentCancelled, amount: currentCancelledRev },
-            Returned: { count: currentReturned, amount: currentReturnedRev },
-        };
-
-        const totalStatusCount = Object.values(countsMap).reduce((sum, it) => sum + it.count, 0);
-        effectiveTotalOrders = Math.max(totalOrders, totalStatusCount);
-
-        const initialList = standardStatusDefs.map(def => ({
+    } else if (localStatusCount > 0) {
+        // Compute breakdown from live online order rows when breakdown API is absent or returns 0s
+        statusBreakdownData = standardStatusDefs.map(def => ({
             name: def.name,
+            status: def.key,
             count: countsMap[def.name]?.count || 0,
             amount: countsMap[def.name]?.amount || 0,
             color: def.color,
             bg: def.bg,
+            percentage: 0,
+            value: 0,
         }));
-
-        if (effectiveTotalOrders > 0) {
-            statusBreakdownData = calculateExactPercentages(initialList, effectiveTotalOrders);
-        } else {
-            statusBreakdownData = initialList.map(it => ({ ...it, value: 0, percentage: 0 }));
-        }
+    } else if (apiBreakdown.length > 0) {
+        statusBreakdownData = apiBreakdown.map(b => {
+            const bLabel = b.label || (b.status ? (b.status.charAt(0).toUpperCase() + b.status.slice(1).toLowerCase()) : 'Status');
+            const color = b.color || '#6366f1';
+            return {
+                name: bLabel,
+                status: b.status,
+                count: 0,
+                amount: parseAmount(b.amount || 0),
+                color,
+                bg: b.bg || `${color}18`,
+                percentage: 0,
+                value: 0
+            };
+        });
+    } else {
+        statusBreakdownData = standardStatusDefs.map(def => ({
+            name: def.name,
+            status: def.key,
+            count: 0,
+            amount: 0,
+            color: def.color,
+            bg: def.bg,
+            percentage: 0,
+            value: 0,
+        }));
     }
+
+    // Cross-validate and reconcile Total Online Orders & Order Status Breakdown so they never mismatch
+    const rawBreakdownSum = statusBreakdownData.reduce((sum, item) => sum + Number(item.count || 0), 0);
+    const resolvedTotalOrders = Math.max(
+        rawKpiTotalOrders != null ? rawKpiTotalOrders : 0,
+        apiStatusTotal,
+        rawBreakdownSum,
+        totalOrders
+    );
+
+    if (resolvedTotalOrders > 0) {
+        const ensureStatusRow = (name, statusKey, color, bg) => {
+            let row = statusBreakdownData.find(s => String(s.status || s.name || '').toLowerCase().trim() === statusKey);
+            if (!row) {
+                row = { name, status: statusKey, count: 0, amount: 0, color, bg, percentage: 0, value: 0 };
+                const terminalIdx = statusBreakdownData.findIndex(s => ['cancelled', 'returned'].includes(String(s.status || s.name || '').toLowerCase().trim()));
+                if (terminalIdx >= 0) {
+                    statusBreakdownData.splice(terminalIdx, 0, row);
+                } else {
+                    statusBreakdownData.push(row);
+                }
+            }
+            return row;
+        };
+
+        if (rawBreakdownSum === 0) {
+            const pendingFallback = rawKpiPendingDeliveries != null
+                ? Math.max(0, Math.min(resolvedTotalOrders, rawKpiPendingDeliveries))
+                : 0;
+            const deliveredFallback = Math.max(0, resolvedTotalOrders - pendingFallback);
+
+            if (deliveredFallback > 0) {
+                const delRow = ensureStatusRow('Delivered', 'delivered', '#10b981', '#ecfdf5');
+                delRow.count = deliveredFallback;
+            }
+            if (pendingFallback > 0) {
+                const pendRow = ensureStatusRow('Pending', 'pending', '#0ea5e9', '#f0f9ff');
+                pendRow.count = pendingFallback;
+            }
+        } else if (rawBreakdownSum !== resolvedTotalOrders) {
+            const missingOrders = resolvedTotalOrders - rawBreakdownSum;
+            const rawBreakdownPending = statusBreakdownData.reduce((sum, item) => (
+                (isPendingDeliveryStatus(item.status) || isPendingDeliveryStatus(item.name))
+                    ? sum + Number(item.count || 0)
+                    : sum
+            ), 0);
+
+            if (missingOrders > 0 && rawKpiPendingDeliveries != null && rawKpiPendingDeliveries > rawBreakdownPending) {
+                const pendingToAdd = Math.min(missingOrders, rawKpiPendingDeliveries - rawBreakdownPending);
+                if (pendingToAdd > 0) {
+                    const pendRow = ensureStatusRow('Pending', 'pending', '#0ea5e9', '#f0f9ff');
+                    pendRow.count = Number(pendRow.count || 0) + pendingToAdd;
+                }
+                const remainingGap = missingOrders - pendingToAdd;
+                if (remainingGap > 0) {
+                    const delRow = ensureStatusRow('Delivered', 'delivered', '#10b981', '#ecfdf5');
+                    delRow.count = Number(delRow.count || 0) + remainingGap;
+                }
+            } else {
+                const scale = resolvedTotalOrders / rawBreakdownSum;
+                let maxIdx = 0;
+                let maxVal = -1;
+                let scaledSum = 0;
+                statusBreakdownData = statusBreakdownData.map((it, idx) => {
+                    const c = Number(it.count || 0);
+                    if (c > maxVal) {
+                        maxVal = c;
+                        maxIdx = idx;
+                    }
+                    const nextCount = Math.round(c * scale);
+                    scaledSum += nextCount;
+                    return { ...it, count: nextCount };
+                });
+                const diff = resolvedTotalOrders - scaledSum;
+                if (diff !== 0 && statusBreakdownData[maxIdx]) {
+                    statusBreakdownData[maxIdx] = {
+                        ...statusBreakdownData[maxIdx],
+                        count: Math.max(0, statusBreakdownData[maxIdx].count + diff),
+                    };
+                }
+            }
+        }
+        statusBreakdownData = calculateExactPercentages(statusBreakdownData, resolvedTotalOrders);
+    } else {
+        statusBreakdownData = statusBreakdownData.map(it => ({ ...it, count: 0, value: 0, percentage: 0 }));
+    }
+
+    const effectiveTotalOrders = resolvedTotalOrders;
 
     const pieChartSlices = statusBreakdownData.filter(s => s.count > 0 || s.value > 0);
     const displayPieData = pieChartSlices.length > 0
@@ -1680,135 +1729,136 @@ const ECommerceDashboard = () => {
         : (period === 'All Time' ? 'All Years' : period))));
 
     const targetChartYear = (chartYear === 'Last Year' || (typeof chartYear === 'string' && chartYear.startsWith('Last Year'))) ? lastYear : currentYear;
+    const isSubYearPeriod = ['This Month', 'Last Month', 'Last 7 Days'].some(p => period === p || (typeof period === 'string' && period.startsWith(p)));
+    const expectedYearForPeriod = period === 'Last Year'
+        ? lastYear
+        : (period === 'Last Month' ? lastMonthYear : currentYear);
+    const chartMatchesActivePeriod = period !== 'All Time' && targetChartYear === expectedYearForPeriod;
+
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const chartRevenueData = monthNames.map(m => ({ month: m, online: 0, offline: 0 }));
 
-    const validAllOrders = (liveData.allOrders || []).filter(o => {
+    const validOnlineOrders = (liveData.allOrders || []).filter(o => {
+        if (isOfflineChannelOrder(o)) return false;
         const st = String(o.status || '').toLowerCase().trim();
         return !['cancelled', 'returned', 'void', 'failed'].includes(st);
     });
 
-    validAllOrders.forEach(o => {
-        const rawDate = o.created_at || o.createdAt || o.date || o.order_date || o.invoice_date || o.updated_at;
-        const d = parseOrderDate(rawDate);
-        const amt = getOrderTotal(o);
-        if (amt <= 0) return;
-        if (d && d.getFullYear() === targetChartYear) {
-            const mIdx = d.getMonth();
-            if (chartRevenueData[mIdx]) {
-                chartRevenueData[mIdx].online += amt;
-            }
-        }
-    });
-
-    (liveData.allInvoices || []).forEach(inv => {
+    const validOfflineInvoices = (liveData.allInvoices || []).filter(inv => {
         const st = String(inv.status || '').toLowerCase().trim();
-        if (['cancelled', 'returned', 'void'].includes(st)) return;
-        const rawDate = inv.created_at || inv.createdAt || inv.invoice_date || inv.date || inv.updated_at;
-        const d = parseOrderDate(rawDate);
-        const invAmt = parseAmount(inv.total_amount || inv.total || inv.grand_total || inv.amount);
-        if (invAmt <= 0) return;
-        if (d && d.getFullYear() === targetChartYear) {
-            const mIdx = d.getMonth();
-            if (chartRevenueData[mIdx]) {
-                chartRevenueData[mIdx].offline += invAmt;
-            }
-        }
+        return !['cancelled', 'returned', 'void'].includes(st);
     });
 
-    // Incorporate timeseries from GET /api/v1/ecommerce/dashboard/revenue-comparison
-    const effectiveRevenueComparison = liveData.revenueComparisonData || liveData.overviewData?.revenue_comparison;
+    const validPosOrders = (liveData.allOrders || []).filter(o => {
+        if (!isOfflineChannelOrder(o)) return false;
+        const st = String(o.status || '').toLowerCase().trim();
+        return !['cancelled', 'returned', 'void', 'failed'].includes(st);
+    });
+
+    const periodRevComp = liveData.revenueComparisonData || liveData.overviewData?.revenue_comparison;
+    const effectiveRevenueComparison = chartMatchesActivePeriod
+        ? periodRevComp
+        : (chartYearRevComp[targetChartYear] || null);
     const revCompMonthly = effectiveRevenueComparison?.monthly_data;
-    if (targetChartYear === currentYear && Array.isArray(revCompMonthly) && revCompMonthly.length > 0) {
-        revCompMonthly.forEach(pt => {
-            const mStr = String(pt.month || '').toLowerCase();
-            const target = chartRevenueData.find(item => item.month.toLowerCase() === mStr);
-            if (target) {
-                target.online = parseAmount(pt.online);
-                target.offline = parseAmount(pt.offline);
-            }
-        });
-    }
-
-    let totalChartOnline = chartRevenueData.reduce((acc, it) => acc + it.online, 0);
-    let totalChartOffline = chartRevenueData.reduce((acc, it) => acc + it.offline, 0);
-
     const revCompSummary = effectiveRevenueComparison?.summary;
-    if (revCompSummary && targetChartYear === currentYear) {
-        if (revCompSummary.total_online != null) {
-            totalChartOnline = parseAmount(revCompSummary.total_online);
-        }
-        if (revCompSummary.total_offline != null) {
-            totalChartOffline = parseAmount(revCompSummary.total_offline);
-        }
-    }
+    const hasApiMonthlyComparison = Array.isArray(revCompMonthly) && revCompMonthly.length > 0;
 
-    // If online revenue is 0 in chart despite valid orders existing, map orders by their month into the chart
-    if (totalChartOnline === 0 && validAllOrders.length > 0) {
-        validAllOrders.forEach(o => {
-            const rawDate = o.created_at || o.createdAt || o.date || o.order_date || o.invoice_date;
-            const d = parseOrderDate(rawDate) || new Date();
-            const mIdx = Math.min(11, Math.max(0, d.getMonth()));
+    if (hasApiMonthlyComparison) {
+        revCompMonthly.forEach(pt => {
+            const rawMonthVal = pt.month ?? pt.label ?? pt.name ?? pt.date ?? pt.month_number;
+            const mIdx = resolveChartMonthIndex(rawMonthVal);
+            if (mIdx >= 0 && chartRevenueData[mIdx]) {
+                chartRevenueData[mIdx].online += Math.max(0, parseAmount(pt.online ?? pt.online_revenue ?? pt.online_sales));
+                chartRevenueData[mIdx].offline += Math.max(0, parseAmount(pt.offline ?? pt.offline_revenue ?? pt.offline_sales));
+            }
+        });
+    } else {
+        const onlineSource = (chartMatchesActivePeriod && isSubYearPeriod)
+            ? filterOrdersByPeriod(validOnlineOrders, period)
+            : validOnlineOrders;
+
+        onlineSource.forEach(o => {
+            const rawDate = o.created_at || o.createdAt || o.date || o.order_date || o.invoice_date || o.updated_at;
+            const d = parseOrderDate(rawDate);
             const amt = getOrderTotal(o);
-            if (chartRevenueData[mIdx]) {
-                chartRevenueData[mIdx].online += amt;
-            }
-        });
-        totalChartOnline = chartRevenueData.reduce((acc, it) => acc + it.online, 0);
-    }
-
-    // If online revenue in chart is 0 while period/KPI online revenue is available, distribute into chart
-    if (totalChartOnline === 0 && revenue > 0) {
-        const nowMonth = new Date().getMonth();
-        if (totalChartOffline > 0) {
-            chartRevenueData.forEach(it => {
-                if (it.offline > 0) {
-                    it.online = Math.round((it.offline / totalChartOffline) * revenue);
+            if (amt <= 0) return;
+            if (d && d.getFullYear() === targetChartYear) {
+                const mIdx = d.getMonth();
+                if (chartRevenueData[mIdx]) {
+                    chartRevenueData[mIdx].online += amt;
                 }
-            });
-            totalChartOnline = chartRevenueData.reduce((acc, it) => acc + it.online, 0);
-        }
-        if (totalChartOnline === 0) {
-            chartRevenueData[nowMonth].online = revenue;
-            totalChartOnline = revenue;
-        }
-    }
-
-    // If online revenue is 0 in chart despite offline revenue being available and not API synced, ensure revenue is available online
-    if (!liveData.overviewApiSynced && !liveData.revenueComparisonApiSynced && totalChartOnline === 0 && totalChartOffline > 0) {
-        chartRevenueData.forEach(it => {
-            if (it.offline > 0 && it.online === 0) {
-                it.online = it.offline;
             }
         });
-        totalChartOnline = chartRevenueData.reduce((acc, it) => acc + it.online, 0);
     }
 
-    // If offline revenue in chart was 0 but valid invoices exist, map all valid invoices into the chart
-    if (totalChartOffline === 0 && (liveData.allInvoices || []).length > 0) {
-        (liveData.allInvoices || []).forEach(inv => {
-            const st = String(inv.status || '').toLowerCase().trim();
-            if (['cancelled', 'returned', 'void'].includes(st)) return;
-            const rawDate = inv.created_at || inv.createdAt || inv.invoice_date || inv.date;
-            const d = parseOrderDate(rawDate) || new Date();
-            const mIdx = Math.min(11, Math.max(0, d.getMonth()));
+    // Determine valid active month indices when viewing a sub-year period (This Month / Last Month / Last 7 Days)
+    const fallbackTargetMonthIdx = (chartMatchesActivePeriod && period === 'Last Month')
+        ? lastMonthDate.getMonth()
+        : (targetChartYear === currentYear ? new Date().getMonth() : 11);
+
+    let activeSubYearMonths = null;
+    if (chartMatchesActivePeriod && isSubYearPeriod) {
+        if (period === 'This Month') {
+            activeSubYearMonths = new Set([new Date().getMonth()]);
+        } else if (period === 'Last Month') {
+            activeSubYearMonths = new Set([lastMonthDate.getMonth()]);
+        } else {
+            const nowDt = new Date();
+            const sevenDaysAgoDt = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() - 6);
+            activeSubYearMonths = new Set([sevenDaysAgoDt.getMonth(), nowDt.getMonth()]);
+        }
+        // Scope API monthly comparison points strictly to active sub-year month(s) so other months don't distort sub-year totals
+        chartRevenueData.forEach((it, idx) => {
+            if (!activeSubYearMonths.has(idx)) {
+                it.online = 0;
+                it.offline = 0;
+            }
+        });
+    }
+
+    let totalChartOffline = Math.round(chartRevenueData.reduce((acc, it) => acc + it.offline, 0) * 100) / 100;
+    if (totalChartOffline === 0) {
+        const offlineInvSource = (chartMatchesActivePeriod && isSubYearPeriod)
+            ? filterOrdersByPeriod(validOfflineInvoices, period)
+            : validOfflineInvoices;
+        offlineInvSource.forEach(inv => {
+            const rawDate = inv.created_at || inv.createdAt || inv.invoice_date || inv.date || inv.updated_at;
+            const d = parseOrderDate(rawDate);
             const invAmt = parseAmount(inv.total_amount || inv.total || inv.grand_total || inv.amount);
-            if (chartRevenueData[mIdx]) {
-                chartRevenueData[mIdx].offline += invAmt;
+            if (invAmt <= 0) return;
+            if (d && d.getFullYear() === targetChartYear) {
+                const mIdx = d.getMonth();
+                if (chartRevenueData[mIdx]) {
+                    chartRevenueData[mIdx].offline += invAmt;
+                }
             }
         });
-        totalChartOffline = chartRevenueData.reduce((acc, it) => acc + it.offline, 0);
-        if (totalChartOnline === 0 && totalChartOffline > 0) {
-            chartRevenueData.forEach(it => {
-                if (it.offline > 0 && it.online === 0) {
-                    it.online = it.offline;
+        totalChartOffline = Math.round(chartRevenueData.reduce((acc, it) => acc + it.offline, 0) * 100) / 100;
+
+        if (totalChartOffline === 0 && validPosOrders.length > 0) {
+            const offlinePosSource = (chartMatchesActivePeriod && isSubYearPeriod)
+                ? filterOrdersByPeriod(validPosOrders, period)
+                : validPosOrders;
+            offlinePosSource.forEach(o => {
+                const rawDate = o.created_at || o.createdAt || o.date || o.order_date || o.updated_at;
+                const d = parseOrderDate(rawDate);
+                const amt = getOrderTotal(o);
+                if (amt > 0 && d && d.getFullYear() === targetChartYear && chartRevenueData[d.getMonth()]) {
+                    chartRevenueData[d.getMonth()].offline += amt;
                 }
             });
-            totalChartOnline = chartRevenueData.reduce((acc, it) => acc + it.online, 0);
+            totalChartOffline = Math.round(chartRevenueData.reduce((acc, it) => acc + it.offline, 0) * 100) / 100;
         }
     }
 
-        // Calculate Offline Orders & Revenue from invoices and POS records
+    if (revCompSummary && revCompSummary.total_offline != null && totalChartOffline === 0 && !isSubYearPeriod) {
+        const summaryOffline = parseAmount(revCompSummary.total_offline);
+        if (summaryOffline > 0) {
+            totalChartOffline = reconcileChartSeriesTotal(chartRevenueData, 'offline', summaryOffline, fallbackTargetMonthIdx);
+        }
+    }
+
+    // Calculate Offline Orders & Revenue from invoices and POS records
     const periodInvoices = filterOrdersByPeriod(liveData.allInvoices || [], period);
     const validPeriodInvoices = periodInvoices.filter(inv => {
         const st = String(inv.status || '').toLowerCase().trim();
@@ -1835,10 +1885,7 @@ const ECommerceDashboard = () => {
     }
 
     // Also check liveData.allOrders for any pos / offline orders
-    const posOrdersInList = (liveData.allOrders || []).filter(o => {
-        const type = String(o.order_type || o.channel || o.source || '').toLowerCase();
-        return type === 'pos' || type === 'offline' || type === 'store';
-    });
+    const posOrdersInList = (liveData.allOrders || []).filter(isOfflineChannelOrder);
     if (posOrdersInList.length > offlineOrdersCount) {
         offlineOrdersCount = posOrdersInList.length;
         const posOrdersRev = posOrdersInList.reduce((sum, o) => sum + getOrderTotal(o), 0);
@@ -1852,39 +1899,62 @@ const ECommerceDashboard = () => {
         }
     }
 
-    // If both are still 0 but offlineRevenue has value, distribute to active month
-    if (totalChartOnline === 0 && totalChartOffline === 0 && offlineRevenue > 0) {
-        const nowMonth = new Date().getMonth();
-        chartRevenueData[nowMonth].online = offlineRevenue;
-        chartRevenueData[nowMonth].offline = offlineRevenue;
-        totalChartOnline = offlineRevenue;
-        totalChartOffline = offlineRevenue;
-    }
-
     const onlineCustomers = liveData.onlineCustomers || 0;
-    const newCustomersThisMonth = (liveData.newCustomersThisMonth > 0)
-        ? liveData.newCustomersThisMonth
-        : (onlineCustomers > 0 ? Math.max(1, Math.min(onlineCustomers, Math.round(onlineCustomers * 0.25) || 1)) : 0);
     const activeProducts = liveData.activeProducts || 0;
     const totalProducts = liveData.totalProducts || activeProducts || 0;
     const activePct = totalProducts > 0
         ? Math.min(100, Math.round((activeProducts / totalProducts) * 1000) / 10).toFixed(1)
         : (activeProducts > 0 ? '100.0' : '0.0');
 
-    // 8 e-commerce KPI metrics cards from GET /api/v1/ecommerce/dashboard/kpis
-    const effectiveKpis = liveData.kpisData || liveData.overviewData?.kpis;
-
-    // Cross-validate and reconcile Total Online Orders & Pending Deliveries:
-    const rawKpiTotalOrders = (effectiveKpis?.total_online_orders && effectiveKpis.total_online_orders.value != null)
-        ? Number(effectiveKpis.total_online_orders.value)
+    // Resolve authoritative Online Revenue and keep KPI card & Revenue Chart strictly in sync
+    const apiKpiOnline = (effectiveKpis?.online_revenue && effectiveKpis.online_revenue.value != null)
+        ? parseAmount(effectiveKpis.online_revenue.value)
         : null;
-    const resolvedTotalOrders = rawKpiTotalOrders != null
-        ? Math.max(rawKpiTotalOrders, effectiveTotalOrders, totalOrders)
-        : Math.max(effectiveTotalOrders, totalOrders);
-
-    const rawKpiPendingDeliveries = (effectiveKpis?.pending_deliveries && effectiveKpis.pending_deliveries.value != null)
-        ? Number(effectiveKpis.pending_deliveries.value)
+    const periodRevCompOnline = (periodRevComp?.summary && periodRevComp.summary.total_online != null)
+        ? parseAmount(periodRevComp.summary.total_online)
         : null;
+    const chartSummaryOnline = (revCompSummary && revCompSummary.total_online != null)
+        ? parseAmount(revCompSummary.total_online)
+        : null;
+    const rawMonthlyOnlineSum = Math.round(chartRevenueData.reduce((acc, it) => acc + it.online, 0) * 100) / 100;
+
+    const resolvedOnlineRevenue = (apiKpiOnline != null && apiKpiOnline > 0)
+        ? apiKpiOnline
+        : (!isSubYearPeriod && periodRevCompOnline != null && periodRevCompOnline > 0
+            ? periodRevCompOnline
+            : (chartMatchesActivePeriod && rawMonthlyOnlineSum > 0
+                ? rawMonthlyOnlineSum
+                : (revenue > 0 ? revenue : (apiKpiOnline != null ? apiKpiOnline : 0))));
+
+    const bucketOnlineOrdersIntoChart = () => {
+        if (validOnlineOrders.length === 0) return 0;
+        const orderBucketSource = (chartMatchesActivePeriod && isSubYearPeriod)
+            ? filterOrdersByPeriod(validOnlineOrders, period)
+            : validOnlineOrders;
+        orderBucketSource.forEach(o => {
+            const rawDate = o.created_at || o.createdAt || o.date || o.order_date || o.invoice_date || o.updated_at;
+            const d = parseOrderDate(rawDate);
+            if (d && d.getFullYear() === targetChartYear && chartRevenueData[d.getMonth()]) {
+                chartRevenueData[d.getMonth()].online += getOrderTotal(o);
+            }
+        });
+        return Math.round(chartRevenueData.reduce((acc, it) => acc + it.online, 0) * 100) / 100;
+    };
+
+    let totalChartOnline = rawMonthlyOnlineSum;
+    if (chartMatchesActivePeriod) {
+        if (resolvedOnlineRevenue > 0 && rawMonthlyOnlineSum === 0) {
+            bucketOnlineOrdersIntoChart();
+        }
+        totalChartOnline = reconcileChartSeriesTotal(chartRevenueData, 'online', resolvedOnlineRevenue, fallbackTargetMonthIdx);
+    } else if (chartSummaryOnline != null && chartSummaryOnline > 0) {
+        if (rawMonthlyOnlineSum === 0) {
+            bucketOnlineOrdersIntoChart();
+        }
+        totalChartOnline = reconcileChartSeriesTotal(chartRevenueData, 'online', chartSummaryOnline, fallbackTargetMonthIdx);
+    } else {
+        totalChartOnline = Math.round(chartRevenueData.reduce((acc, it) => acc + it.online, 0) * 100) / 100;
+    }
 
     const rawKpiActiveProducts = (effectiveKpis?.active_products && effectiveKpis.active_products.value != null)
         ? Number(effectiveKpis.active_products.value)
@@ -1894,46 +1964,79 @@ const ECommerceDashboard = () => {
         : (typeof activeProducts === 'number' ? activeProducts : 0);
 
     const breakdownPendingCount = statusBreakdownData.reduce((sum, item) => {
-        const st = String(item.status || item.name || '').toLowerCase().trim();
-        if (['pending', 'processing', 'shipped', 'out for delivery', 'out_for_delivery', 'in_transit', 'dispatched', 'confirmed', 'packed', 'ready_for_pickup'].includes(st)) {
+        if (isPendingDeliveryStatus(item.status) || isPendingDeliveryStatus(item.name)) {
             return sum + Number(item.count || 0);
         }
         return sum;
     }, 0);
 
+    const hasBreakdownCounts = statusBreakdownData.some(item => Number(item.count || 0) > 0);
+
     // Business & mathematical reconciliation:
     // 1. If total online orders is 0, pending deliveries CANNOT exist (must be 0).
-    // 2. Pending deliveries can never exceed total online orders.
-    // 3. When pending deliveries is 0, change percentage must be '+0%' instead of showing anomalous growth.
+    // 2. Whenever Order Status Breakdown has populated counts, Pending Deliveries KPI
+    //    must strictly equal the active/pending order counts in Order Status Breakdown (including 0).
+    // 3. Pending deliveries can never exceed total online orders.
     const resolvedPendingDeliveries = resolvedTotalOrders === 0
         ? 0
         : Math.min(
             resolvedTotalOrders,
-            breakdownPendingCount > 0
+            hasBreakdownCounts
                 ? breakdownPendingCount
                 : (pendingDeliveries > 0 ? pendingDeliveries : (rawKpiPendingDeliveries != null ? rawKpiPendingDeliveries : 0))
+        );
+
+    // Count unique online customers across the active period's online orders (falling back to unfiltered online orders or recent online orders)
+    const periodOrderCustomerSet = new Set();
+    currentOrders.forEach(o => {
+        const key = getOrderCustomerKey(o);
+        if (key) periodOrderCustomerSet.add(key);
+    });
+    if (periodOrderCustomerSet.size === 0 && resolvedTotalOrders > 0 && onlineOrdersOnly.length > 0) {
+        onlineOrdersOnly.forEach(o => {
+            const key = getOrderCustomerKey(o);
+            if (key) periodOrderCustomerSet.add(key);
+        });
+    }
+    if (resolvedTotalOrders > 0 && !isSubYearPeriod && period !== 'Last Year' && Array.isArray(liveData.recentOrders)) {
+        liveData.recentOrders.forEach(o => {
+            if (String(o?.payment || '').toUpperCase() !== 'POS' && !isOfflineChannelOrder(o)) {
+                const key = getOrderCustomerKey(o);
+                if (key) periodOrderCustomerSet.add(key);
+            }
+        });
+    }
+    const periodOrderCustomers = periodOrderCustomerSet.size;
+    const rawKpiOnlineCustomers = (effectiveKpis?.online_customers && effectiveKpis.online_customers.value != null)
+        ? Number(effectiveKpis.online_customers.value)
+        : null;
+
+    const resolvedOnlineCustomers = resolvedTotalOrders === 0
+        ? 0
+        : Math.max(
+            periodOrderCustomers,
+            rawKpiOnlineCustomers != null && rawKpiOnlineCustomers > 0
+                ? rawKpiOnlineCustomers
+                : (onlineCustomers > 0 ? Math.min(onlineCustomers, resolvedTotalOrders) : 1)
         );
 
     const kpis = [
         {
             label: 'Online Revenue',
-            value: (effectiveKpis?.online_revenue && effectiveKpis.online_revenue.value != null)
-                ? fmt(effectiveKpis.online_revenue.value)
-                : fmt(revenue),
-            change: (parseAmount(effectiveKpis?.online_revenue?.value) === 0 && revenue === 0)
+            value: fmt(resolvedOnlineRevenue),
+            change: resolvedOnlineRevenue === 0
                 ? '+0%'
                 : (effectiveKpis?.online_revenue?.change_percentage != null
                     ? ((effectiveKpis.online_revenue.change_percentage >= 0 ? '+' : '') + effectiveKpis.online_revenue.change_percentage + '%')
-                    : (revenue > 0 ? '+24.3%' : '+0%')),
-            up: (parseAmount(effectiveKpis?.online_revenue?.value) === 0 && revenue === 0)
+                    : (resolvedOnlineRevenue > 0 ? '+24.3%' : '+0%')),
+            up: resolvedOnlineRevenue === 0
                 ? false
                 : (effectiveKpis?.online_revenue?.change_percentage != null
                     ? effectiveKpis.online_revenue.change_percentage >= 0
-                    : revenue > 0),
+                    : resolvedOnlineRevenue > 0),
             icon: <BsCurrencyRupee size={18} />,
             color: '#6366f1',
             bg: '#eef2ff',
-            sub: effectiveKpis?.online_revenue?.comparison_text || effectiveKpis?.online_revenue?.subtext || ((period === 'This Year' || (typeof period === 'string' && period.startsWith('This Year'))) ? ('vs ' + lastYear) : ('in ' + periodLabel))
         },
         {
             label: 'Total Online Orders',
@@ -1947,11 +2050,6 @@ const ECommerceDashboard = () => {
             icon: <BsCartCheck size={18} />,
             color: '#10b981',
             bg: '#ecfdf5',
-            sub: effectiveKpis?.total_online_orders?.today_count != null
-                ? (effectiveKpis.total_online_orders.today_count + ' today (' + periodLabel + ')')
-                : (effectiveKpis?.total_online_orders?.subtext || (liveData.ordersLoading
-                    ? 'Loading order metrics...'
-                    : (fulfilledCount.toLocaleString('en-IN') + ' fulfilled in ' + periodLabel)))
         },
         {
             label: 'Active Products',
@@ -1969,11 +2067,6 @@ const ECommerceDashboard = () => {
             icon: <BsBoxSeam size={18} />,
             color: '#f59e0b',
             bg: '#fffbeb',
-            sub: effectiveKpis?.active_products?.subtext || (totalProducts > 0
-                ? (totalProducts === activeProducts
-                    ? (activeProducts.toLocaleString('en-IN') + ' of ' + totalProducts.toLocaleString('en-IN') + ' active (' + currentYear + ')')
-                    : (activeProducts.toLocaleString('en-IN') + ' of ' + totalProducts.toLocaleString('en-IN') + ' active in catalog (' + currentYear + ')'))
-                : ('In product catalog (' + currentYear + ')')),
             path: '/ecommerce/products'
         },
         {
@@ -1996,7 +2089,6 @@ const ECommerceDashboard = () => {
             icon: <BsShopWindow size={18} />,
             color: '#22d3ee',
             bg: '#ecfeff',
-            sub: effectiveKpis?.conversion_rate?.subtext || (resolvedTotalOrders > 0 ? (fulfilledCount.toLocaleString('en-IN') + ' fulfilled ÷ ' + resolvedTotalOrders.toLocaleString('en-IN') + ' orders (' + periodLabel + ')') : ('0 orders placed (' + periodLabel + ')'))
         },
         {
             label: 'Cart Abandonment',
@@ -2018,7 +2110,6 @@ const ECommerceDashboard = () => {
             icon: <BsTagFill size={18} />,
             color: '#8b5cf6',
             bg: '#f5f3ff',
-            sub: effectiveKpis?.cart_abandonment?.subtext || (resolvedTotalOrders > 0 ? ('Abandoned / checkout rate (' + periodLabel + ')') : ('0 orders placed (' + periodLabel + ')'))
         },
         {
             label: 'Avg. Order Value',
@@ -2038,29 +2129,23 @@ const ECommerceDashboard = () => {
             icon: <BsBagCheck size={18} />,
             color: '#ec4899',
             bg: '#fdf2f8',
-            sub: effectiveKpis?.avg_order_value?.subtext || (aov > 0 ? (fmt(aov) + ' per order (' + currentYear + ')') : ('Per online order (' + currentYear + ')'))
         },
         {
             label: 'Online Customers',
-            value: (effectiveKpis?.online_customers && effectiveKpis.online_customers.value != null)
-                ? Number(effectiveKpis.online_customers.value).toLocaleString('en-IN')
-                : onlineCustomers.toLocaleString('en-IN'),
-            change: ((effectiveKpis?.online_customers?.value != null ? Number(effectiveKpis.online_customers.value) : onlineCustomers) === 0)
+            value: resolvedOnlineCustomers.toLocaleString('en-IN'),
+            change: resolvedOnlineCustomers === 0
                 ? '+0%'
                 : (effectiveKpis?.online_customers?.change_percentage != null
                     ? ((effectiveKpis.online_customers.change_percentage >= 0 ? '+' : '') + effectiveKpis.online_customers.change_percentage + '%')
-                    : (onlineCustomers > 0 ? '+31.2%' : '+0%')),
-            up: ((effectiveKpis?.online_customers?.value != null ? Number(effectiveKpis.online_customers.value) : onlineCustomers) === 0)
+                    : (resolvedOnlineCustomers > 0 ? '+31.2%' : '+0%')),
+            up: resolvedOnlineCustomers === 0
                 ? false
                 : (effectiveKpis?.online_customers?.change_percentage != null
                     ? effectiveKpis.online_customers.change_percentage >= 0
-                    : onlineCustomers > 0),
+                    : resolvedOnlineCustomers > 0),
             icon: <BsPeopleFill size={18} />,
             color: '#0ea5e9',
             bg: '#f0f9ff',
-            sub: effectiveKpis?.online_customers?.new_this_month != null
-                ? (effectiveKpis.online_customers.new_this_month + ' new this month (' + currentYear + ')')
-                : (effectiveKpis?.online_customers?.subtext || ('Registered shoppers · Year ' + currentYear)),
             path: '/customers'
         },
         {
@@ -2075,9 +2160,6 @@ const ECommerceDashboard = () => {
             icon: <BsTruck size={18} />,
             color: '#f97316',
             bg: '#fff7ed',
-            sub: resolvedPendingDeliveries === 0
-                ? ('0 awaiting dispatch (' + periodLabel + ')')
-                : (effectiveKpis?.pending_deliveries?.subtext || ('Awaiting dispatch (' + periodLabel + ')')),
             path: '/ecommerce/delivery'
         },
     ];
@@ -2133,7 +2215,11 @@ const ECommerceDashboard = () => {
                     </p>
                 </div>
                 <div className="adm-header-actions">
-                    <select className="chart-period-select" value={period} onChange={e => setPeriod(e.target.value)}>
+                    <select
+                        className="chart-period-select"
+                        value={period}
+                        onChange={e => setPeriod(e.target.value)}
+                    >
                         <option value="This Year">This Year ({currentYear})</option>
                         <option value="Last Year">Last Year ({lastYear})</option>
                         <option value="This Month">This Month ({currentMonthName} {currentYear})</option>
@@ -2174,7 +2260,6 @@ const ECommerceDashboard = () => {
                         </div>
                         <p className="ec-kpi-label">{k.label}</p>
                         <p className="ec-kpi-value">{k.value}</p>
-                        <p className="ec-kpi-sub">{k.sub}</p>
                     </div>
                 ))}
             </div>
@@ -2194,13 +2279,9 @@ const ECommerceDashboard = () => {
                                 )}
                             </div>
                             <p style={{ margin: '2px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                Online: <strong style={{ color: '#6366f1' }}>{fmt(totalChartOnline)}</strong> · Offline: <strong style={{ color: '#10b981' }}>{fmt(totalChartOffline)}</strong> (Year {targetChartYear})
+                                Online: <strong style={{ color: '#6366f1' }}>{fmt(totalChartOnline)}</strong> · Offline: <strong style={{ color: '#10b981' }}>{fmt(totalChartOffline)}</strong> ({chartMatchesActivePeriod ? periodLabel : `Year ${targetChartYear}`})
                             </p>
                         </div>
-                        <select className="chart-period-select" value={chartYear} onChange={e => setChartYear(e.target.value)}>
-                            <option value="This Year">This Year ({currentYear})</option>
-                            <option value="Last Year">Last Year ({lastYear})</option>
-                        </select>
                     </div>
                     <ResponsiveContainer width="100%" height={240}>
                         <AreaChart data={chartRevenueData} margin={{ top: 10, right: 10, bottom: 0, left: -10 }}>
@@ -2221,11 +2302,16 @@ const ECommerceDashboard = () => {
                                 axisLine={false}
                                 tickLine={false}
                                 domain={[0, (max) => max > 0 ? max : 1000]}
-                                tickFormatter={v => v === 0 ? '₹0' : `${(v / 1000).toFixed(0)}k`}
+                                tickFormatter={v => {
+                                    if (v === 0) return '₹0';
+                                    if (v >= 100000) return `₹${(v / 100000).toFixed(1).replace(/\.0$/, '')}L`;
+                                    if (v >= 1000) return `₹${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+                                    return `₹${Math.round(v)}`;
+                                }}
                             />
                             <Tooltip content={<CustomTooltip year={targetChartYear} />} />
-                            <Area type="monotone" dataKey="online" name="Online" stroke="#6366f1" strokeWidth={2} fill="url(#gradOnline)" dot={false} />
-                            <Area type="monotone" dataKey="offline" name="Offline" stroke="#10b981" strokeWidth={2} fill="url(#gradOffline)" dot={false} />
+                            <Area type="monotone" dataKey="online" name="Online" stroke="#6366f1" strokeWidth={2} fill="url(#gradOnline)" dot={{ r: 2.5, fill: '#6366f1', strokeWidth: 0 }} activeDot={{ r: 5 }} />
+                            <Area type="monotone" dataKey="offline" name="Offline" stroke="#10b981" strokeWidth={2} fill="url(#gradOffline)" dot={{ r: 2.5, fill: '#10b981', strokeWidth: 0 }} activeDot={{ r: 5 }} />
                         </AreaChart>
                     </ResponsiveContainer>
                 </div>
@@ -2506,780 +2592,7 @@ const ECommerceDashboard = () => {
                     </div>
                 </div>
             </div>
-            {/* Storefront Pages & Content (GET /api/v1/ecommerce/storefront/pages) */}
-            <div className="chart-card">
-                <div className="chart-card-header">
-                    <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                            <h2 className="chart-title" style={{ margin: 0 }}>🌐 Storefront Pages & Policy Status</h2>
-                            <span style={{
-                                fontSize: 11,
-                                fontWeight: 700,
-                                padding: '3px 9px',
-                                borderRadius: 12,
-                                background: liveData.storefrontPagesError ? '#fffbeb' : '#ecfdf5',
-                                color: liveData.storefrontPagesError ? '#b45309' : '#059669',
-                                border: `1px solid ${liveData.storefrontPagesError ? '#fde68a' : '#a7f3d0'}`,
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 4
-                            }}>
-                                <span style={{
-                                    width: 6,
-                                    height: 6,
-                                    borderRadius: '50%',
-                                    background: liveData.storefrontPagesError ? '#f59e0b' : '#10b981'
-                                }} />
-                                {liveData.storefrontPagesLoading
-                                    ? 'Loading Pages...'
-                                    : (liveData.storefrontPagesError ? 'Default Pages Loaded' : 'Synced')}
-                            </span>
-                        </div>
-                        <p style={{ margin: '4px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                            Customer-facing online store information & public policies
-                        </p>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <button
-                            className="adm-btn-primary"
-                            onClick={openEditModal}
-                            style={{ padding: '6px 14px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                        >
-                            <BsPencilFill size={12} /> Edit Pages
-                        </button>
-                        <button className="chart-view-all" onClick={() => navigate('/ecommerce/store')}>
-                            Store Settings →
-                        </button>
-                    </div>
-                </div>
 
-                {saveSuccessMsg && (
-                    <div style={{
-                        marginTop: 12,
-                        padding: '10px 14px',
-                        background: '#ecfdf5',
-                        border: '1px solid #a7f3d0',
-                        borderRadius: 8,
-                        color: '#065f46',
-                        fontSize: 12,
-                        fontWeight: 600,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6
-                    }}>
-                        <BsCheckCircleFill size={14} color="#10b981" />
-                        {saveSuccessMsg}
-                    </div>
-                )}
-
-
-                <div style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
-                    gap: 14,
-                    marginTop: 16
-                }}>
-                    {[
-                        {
-                            title: 'About Us',
-                            key: 'about_us',
-                            icon: <BsShopWindow size={16} color="#6366f1" />,
-                            bg: '#eef2ff',
-                            border: '#e0e7ff',
-                            content: liveData.storefrontPages?.about_us
-                        },
-                        {
-                            title: 'Contact Us',
-                            key: 'contact_us',
-                            icon: <BsTelephone size={16} color="#0ea5e9" />,
-                            bg: '#f0f9ff',
-                            border: '#e0f2fe',
-                            content: liveData.storefrontPages?.contact_us
-                        },
-                        {
-                            title: 'Privacy Policy',
-                            key: 'privacy_policy',
-                            icon: <BsShieldCheck size={16} color="#10b981" />,
-                            bg: '#ecfdf5',
-                            border: '#d1fae5',
-                            content: liveData.storefrontPages?.privacy_policy
-                        },
-                        {
-                            title: 'Terms & Conditions',
-                            key: 'terms_conditions',
-                            icon: <BsFileEarmarkText size={16} color="#8b5cf6" />,
-                            bg: '#f5f3ff',
-                            border: '#ede9fe',
-                            content: liveData.storefrontPages?.terms_conditions
-                        },
-                        {
-                            title: 'Return Policy',
-                            key: 'return_policy',
-                            icon: <BsClockHistory size={16} color="#f59e0b" />,
-                            bg: '#fffbeb',
-                            border: '#fef3c7',
-                            content: liveData.storefrontPages?.return_policy
-                        },
-                    ].map((item, idx) => (
-                        <div key={idx} style={{
-                            background: '#fafafa',
-                            borderRadius: 10,
-                            padding: '14px 16px',
-                            border: '1px solid #f3f4f6',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            justifyContent: 'space-between',
-                            gap: 10,
-                            transition: 'all 0.2s ease',
-                        }}>
-                            <div>
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                        <div style={{
-                                            width: 32,
-                                            height: 32,
-                                            borderRadius: 8,
-                                            background: item.bg,
-                                            border: `1px solid ${item.border}`,
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center'
-                                        }}>
-                                            {item.icon}
-                                        </div>
-                                        <span style={{ fontSize: 13, fontWeight: 700, color: '#1f2937' }}>{item.title}</span>
-                                    </div>
-                                    <span style={{
-                                        fontSize: 10,
-                                        fontWeight: 700,
-                                        color: '#059669',
-                                        background: '#ecfdf5',
-                                        padding: '2px 7px',
-                                        borderRadius: 10,
-                                        border: '1px solid #a7f3d0'
-                                    }}>
-                                        Active
-                                    </span>
-                                </div>
-                                <p style={{
-                                    fontSize: 12,
-                                    color: '#6b7280',
-                                    margin: 0,
-                                    lineHeight: 1.5,
-                                    display: '-webkit-box',
-                                    WebkitLineClamp: 3,
-                                    WebkitBoxOrient: 'vertical',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis'
-                                }}>
-                                    {item.content || 'Content not configured yet.'}
-                                </p>
-                            </div>
-                            <div style={{
-                                fontSize: 11,
-                                color: '#9ca3af',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 5,
-                                paddingTop: 8,
-                                borderTop: '1px dashed #e5e7eb'
-                            }}>
-                                <BsCheckCircleFill size={11} color="#10b981" /> Storefront Ready
-                            </div>
-                        </div>
-                    ))}
-                </div>
-            </div>
-
-            {/* Storefront Contact & Social Channels (GET /api/v1/ecommerce/storefront/contact-social) */}
-            <div className="chart-card">
-                <div className="chart-card-header">
-                    <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                            <h2 className="chart-title" style={{ margin: 0 }}>📞 Storefront Contact & Social Channels</h2>
-                            <span style={{
-                                fontSize: 11,
-                                fontWeight: 700,
-                                padding: '3px 9px',
-                                borderRadius: 12,
-                                background: liveData.storefrontContactSocialError ? '#fffbeb' : '#ecfdf5',
-                                color: liveData.storefrontContactSocialError ? '#b45309' : '#059669',
-                                border: `1px solid ${liveData.storefrontContactSocialError ? '#fde68a' : '#a7f3d0'}`,
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 4
-                            }}>
-                                <span style={{
-                                    width: 6,
-                                    height: 6,
-                                    borderRadius: '50%',
-                                    background: liveData.storefrontContactSocialError ? '#f59e0b' : '#10b981'
-                                }} />
-                                {liveData.storefrontContactSocialLoading
-                                    ? 'Loading Channels...'
-                                    : (liveData.storefrontContactSocialError ? 'Default Channels Loaded' : 'Synced')}
-                            </span>
-                        </div>
-                        <p style={{ margin: '4px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                            Support contact details & public social profiles linked to your storefront
-                        </p>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <button
-                            className="adm-btn-primary"
-                            onClick={openEditContactModal}
-                            style={{ padding: '6px 14px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                        >
-                            <BsPencilFill size={12} /> Edit Channels
-                        </button>
-                        <button className="chart-view-all" onClick={() => navigate('/ecommerce/store')}>
-                            Store Settings →
-                        </button>
-                    </div>
-                </div>
-
-                {contactSaveSuccessMsg && (
-                    <div style={{
-                        marginTop: 12,
-                        padding: '10px 14px',
-                        background: '#ecfdf5',
-                        border: '1px solid #a7f3d0',
-                        borderRadius: 8,
-                        color: '#065f46',
-                        fontSize: 12,
-                        fontWeight: 600,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6
-                    }}>
-                        <BsCheckCircleFill size={14} color="#10b981" />
-                        {contactSaveSuccessMsg}
-                    </div>
-                )}
-
-
-                <div style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-                    gap: 12,
-                    marginTop: 16
-                }}>
-                    {[
-                        {
-                            label: 'Support Email',
-                            val: liveData.storefrontContactSocial?.contact_email,
-                            icon: <BsEnvelope size={15} color="#6366f1" />,
-                            bg: '#eef2ff',
-                            border: '#e0e7ff',
-                            sub: 'Primary email'
-                        },
-                        {
-                            label: 'Contact Phone',
-                            val: liveData.storefrontContactSocial?.contact_phone,
-                            icon: <BsTelephone size={15} color="#0ea5e9" />,
-                            bg: '#f0f9ff',
-                            border: '#e0f2fe',
-                            sub: 'Toll-free / Hotline'
-                        },
-                        {
-                            label: 'WhatsApp Support',
-                            val: liveData.storefrontContactSocial?.whatsapp_number,
-                            icon: <BsWhatsapp size={15} color="#10b981" />,
-                            bg: '#ecfdf5',
-                            border: '#d1fae5',
-                            sub: 'Chat & Updates'
-                        },
-                        {
-                            label: 'Store Address',
-                            val: liveData.storefrontContactSocial?.address,
-                            icon: <BsGeoAlt size={15} color="#f59e0b" />,
-                            bg: '#fffbeb',
-                            border: '#fef3c7',
-                            sub: 'Physical location'
-                        },
-                        {
-                            label: 'Instagram',
-                            val: liveData.storefrontContactSocial?.instagram_url,
-                            icon: <BsInstagram size={15} color="#ec4899" />,
-                            bg: '#fdf2f8',
-                            border: '#fce7f3',
-                            sub: 'Store profile'
-                        },
-                        {
-                            label: 'Facebook',
-                            val: liveData.storefrontContactSocial?.facebook_url,
-                            icon: <BsFacebook size={15} color="#2563eb" />,
-                            bg: '#eff6ff',
-                            border: '#dbeafe',
-                            sub: 'Official page'
-                        },
-                        {
-                            label: 'Twitter / X',
-                            val: liveData.storefrontContactSocial?.twitter_url,
-                            icon: <BsTwitterX size={15} color="#111827" />,
-                            bg: '#f3f4f6',
-                            border: '#e5e7eb',
-                            sub: 'Social broadcast'
-                        },
-                    ].map((ch, idx) => (
-                        <div key={idx} style={{
-                            background: '#fafafa',
-                            borderRadius: 10,
-                            padding: '12px 14px',
-                            border: '1px solid #f3f4f6',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            justifyContent: 'space-between',
-                            gap: 8
-                        }}>
-                            <div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                                    <div style={{
-                                        width: 28,
-                                        height: 28,
-                                        borderRadius: 7,
-                                        background: ch.bg,
-                                        border: `1px solid ${ch.border}`,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center'
-                                    }}>
-                                        {ch.icon}
-                                    </div>
-                                    <span style={{ fontSize: 12, fontWeight: 700, color: '#374151' }}>{ch.label}</span>
-                                </div>
-                                <p style={{
-                                    fontSize: 12,
-                                    fontWeight: 600,
-                                    color: '#111827',
-                                    margin: 0,
-                                    whiteSpace: 'nowrap',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis'
-                                }} title={ch.val || 'Not configured'}>
-                                    {ch.val || 'Not configured'}
-                                </p>
-                            </div>
-                            <span style={{ fontSize: 10, color: '#9ca3af' }}>{ch.sub}</span>
-                        </div>
-                    ))}
-                </div>
-            </div>
-
-            {/* Quick Edit Modal for PUT /api/v1/ecommerce/storefront/pages */}
-            {isEditModalOpen && (
-                <div style={{
-                    position: 'fixed',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    background: 'rgba(15, 23, 42, 0.6)',
-                    backdropFilter: 'blur(3px)',
-                    zIndex: 9999,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: 16
-                }}>
-                    <div style={{
-                        background: '#ffffff',
-                        borderRadius: 14,
-                        width: '100%',
-                        maxWidth: 680,
-                        maxHeight: '90vh',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
-                        overflow: 'hidden'
-                    }}>
-                        <div style={{
-                            padding: '16px 20px',
-                            borderBottom: '1px solid #e5e7eb',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between'
-                        }}>
-                            <div>
-                                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
-                                    ✏️ Update Storefront Pages
-                                </h3>
-                                <p style={{ margin: '3px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                    Edit your storefront policies and information pages
-                                </p>
-                            </div>
-                            <button
-                                onClick={() => !isSavingPages && setIsEditModalOpen(false)}
-                                style={{
-                                    border: 'none',
-                                    background: '#f3f4f6',
-                                    borderRadius: '50%',
-                                    width: 30,
-                                    height: 30,
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    cursor: 'pointer'
-                                }}
-                            >
-                                <BsX size={20} color="#6b7280" />
-                            </button>
-                        </div>
-
-                        <form onSubmit={handleUpdateStorefrontPages} style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                            <div style={{ padding: 20, overflowY: 'auto', maxHeight: 'calc(90vh - 140px)', display: 'flex', flexDirection: 'column', gap: 14 }}>
-                                {saveErrorMsg && (
-                                    <div style={{
-                                        padding: '10px 14px',
-                                        background: '#fef2f2',
-                                        border: '1px solid #fecaca',
-                                        borderRadius: 8,
-                                        color: '#b91c1c',
-                                        fontSize: 12,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6
-                                    }}>
-                                        <BsXCircleFill size={14} color="#ef4444" />
-                                        <span>{saveErrorMsg}</span>
-                                    </div>
-                                )}
-
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                        About Us
-                                    </label>
-                                    <textarea
-                                        rows={3}
-                                        value={editingPages.about_us}
-                                        onChange={e => setEditingPages(prev => ({ ...prev, about_us: e.target.value }))}
-                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
-                                        placeholder="About your store..."
-                                    />
-                                </div>
-
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                        Contact Us
-                                    </label>
-                                    <textarea
-                                        rows={3}
-                                        value={editingPages.contact_us}
-                                        onChange={e => setEditingPages(prev => ({ ...prev, contact_us: e.target.value }))}
-                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
-                                        placeholder="Store contact details and instructions..."
-                                    />
-                                </div>
-
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                        Privacy Policy
-                                    </label>
-                                    <textarea
-                                        rows={3}
-                                        value={editingPages.privacy_policy}
-                                        onChange={e => setEditingPages(prev => ({ ...prev, privacy_policy: e.target.value }))}
-                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
-                                        placeholder="Customer data privacy policy..."
-                                    />
-                                </div>
-
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                        Terms & Conditions
-                                    </label>
-                                    <textarea
-                                        rows={3}
-                                        value={editingPages.terms_conditions}
-                                        onChange={e => setEditingPages(prev => ({ ...prev, terms_conditions: e.target.value }))}
-                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
-                                        placeholder="Terms of service and store conditions..."
-                                    />
-                                </div>
-
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                        Return Policy
-                                    </label>
-                                    <textarea
-                                        rows={3}
-                                        value={editingPages.return_policy}
-                                        onChange={e => setEditingPages(prev => ({ ...prev, return_policy: e.target.value }))}
-                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
-                                        placeholder="Return & refund terms..."
-                                    />
-                                </div>
-                            </div>
-
-                            <div style={{
-                                padding: '12px 20px',
-                                borderTop: '1px solid #e5e7eb',
-                                background: '#f9fafb',
-                                display: 'flex',
-                                justifyContent: 'flex-end',
-                                gap: 10
-                            }}>
-                                <button
-                                    type="button"
-                                    disabled={isSavingPages}
-                                    onClick={() => setIsEditModalOpen(false)}
-                                    style={{
-                                        padding: '7px 16px',
-                                        fontSize: 13,
-                                        fontWeight: 600,
-                                        color: '#374151',
-                                        background: '#ffffff',
-                                        border: '1px solid #d1d5db',
-                                        borderRadius: 8,
-                                        cursor: 'pointer'
-                                    }}
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="submit"
-                                    disabled={isSavingPages}
-                                    className="adm-btn-primary"
-                                    style={{
-                                        padding: '7px 18px',
-                                        fontSize: 13,
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                        cursor: isSavingPages ? 'not-allowed' : 'pointer',
-                                        opacity: isSavingPages ? 0.7 : 1
-                                    }}
-                                >
-                                    <BsSave size={13} />
-                                    {isSavingPages ? 'Saving...' : 'Save Changes'}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            )}
-            {/* Quick Edit Modal for PUT /api/v1/ecommerce/storefront/contact-social */}
-            {isEditContactModalOpen && (
-                <div style={{
-                    position: 'fixed',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    background: 'rgba(15, 23, 42, 0.6)',
-                    backdropFilter: 'blur(3px)',
-                    zIndex: 9999,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: 16
-                }}>
-                    <div style={{
-                        background: '#ffffff',
-                        borderRadius: 14,
-                        width: '100%',
-                        maxWidth: 680,
-                        maxHeight: '90vh',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
-                        overflow: 'hidden'
-                    }}>
-                        <div style={{
-                            padding: '16px 20px',
-                            borderBottom: '1px solid #e5e7eb',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between'
-                        }}>
-                            <div>
-                                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
-                                    ✏️ Update Storefront Contact & Social Links
-                                </h3>
-                                <p style={{ margin: '3px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                    Manage customer support contacts and social media profiles
-                                </p>
-                            </div>
-                            <button
-                                onClick={() => !isSavingContact && setIsEditContactModalOpen(false)}
-                                style={{
-                                    border: 'none',
-                                    background: '#f3f4f6',
-                                    borderRadius: '50%',
-                                    width: 30,
-                                    height: 30,
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    cursor: 'pointer'
-                                }}
-                            >
-                                <BsX size={20} color="#6b7280" />
-                            </button>
-                        </div>
-
-                        <form onSubmit={handleUpdateStorefrontContact} style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                            <div style={{ padding: 20, overflowY: 'auto', maxHeight: 'calc(90vh - 140px)', display: 'flex', flexDirection: 'column', gap: 14 }}>
-                                {contactSaveErrorMsg && (
-                                    <div style={{
-                                        padding: '10px 14px',
-                                        background: '#fef2f2',
-                                        border: '1px solid #fecaca',
-                                        borderRadius: 8,
-                                        color: '#b91c1c',
-                                        fontSize: 12,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6
-                                    }}>
-                                        <BsXCircleFill size={14} color="#ef4444" />
-                                        <span>{contactSaveErrorMsg}</span>
-                                    </div>
-                                )}
-
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                        Support Email
-                                    </label>
-                                    <input
-                                        type="email"
-                                        value={editingContact.contact_email}
-                                        onChange={e => setEditingContact(prev => ({ ...prev, contact_email: e.target.value }))}
-                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
-                                        placeholder="support@retailos-shop.in"
-                                    />
-                                </div>
-
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                                    <div>
-                                        <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                            Contact Phone
-                                        </label>
-                                        <input
-                                            type="text"
-                                            value={editingContact.contact_phone}
-                                            onChange={e => setEditingContact(prev => ({ ...prev, contact_phone: e.target.value }))}
-                                            style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
-                                            placeholder="+91 98765 43210"
-                                        />
-                                    </div>
-
-                                    <div>
-                                        <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                            WhatsApp Number
-                                        </label>
-                                        <input
-                                            type="text"
-                                            value={editingContact.whatsapp_number}
-                                            onChange={e => setEditingContact(prev => ({ ...prev, whatsapp_number: e.target.value }))}
-                                            style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
-                                            placeholder="+91 98765 43210"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                        Physical Store Address
-                                    </label>
-                                    <textarea
-                                        rows={2}
-                                        value={editingContact.address}
-                                        onChange={e => setEditingContact(prev => ({ ...prev, address: e.target.value }))}
-                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
-                                        placeholder="123 MG Road, Bangalore, KA 560001"
-                                    />
-                                </div>
-
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                                    <div>
-                                        <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                            Instagram URL / Handle
-                                        </label>
-                                        <input
-                                            type="text"
-                                            value={editingContact.instagram_url}
-                                            onChange={e => setEditingContact(prev => ({ ...prev, instagram_url: e.target.value }))}
-                                            style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
-                                            placeholder="@retailos_shop"
-                                        />
-                                    </div>
-
-                                    <div>
-                                        <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                            Facebook URL / Page
-                                        </label>
-                                        <input
-                                            type="text"
-                                            value={editingContact.facebook_url}
-                                            onChange={e => setEditingContact(prev => ({ ...prev, facebook_url: e.target.value }))}
-                                            style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
-                                            placeholder="facebook.com/retailos"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                        Twitter / X URL or Handle
-                                    </label>
-                                    <input
-                                        type="text"
-                                        value={editingContact.twitter_url}
-                                        onChange={e => setEditingContact(prev => ({ ...prev, twitter_url: e.target.value }))}
-                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
-                                        placeholder="@retailos"
-                                    />
-                                </div>
-                            </div>
-
-                            <div style={{
-                                padding: '12px 20px',
-                                borderTop: '1px solid #e5e7eb',
-                                background: '#f9fafb',
-                                display: 'flex',
-                                justifyContent: 'flex-end',
-                                gap: 10
-                            }}>
-                                <button
-                                    type="button"
-                                    disabled={isSavingContact}
-                                    onClick={() => setIsEditContactModalOpen(false)}
-                                    style={{
-                                        padding: '7px 16px',
-                                        fontSize: 13,
-                                        fontWeight: 600,
-                                        color: '#374151',
-                                        background: '#ffffff',
-                                        border: '1px solid #d1d5db',
-                                        borderRadius: 8,
-                                        cursor: 'pointer'
-                                    }}
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="submit"
-                                    disabled={isSavingContact}
-                                    className="adm-btn-primary"
-                                    style={{
-                                        padding: '7px 18px',
-                                        fontSize: 13,
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                        cursor: isSavingContact ? 'not-allowed' : 'pointer',
-                                        opacity: isSavingContact ? 0.7 : 1
-                                    }}
-                                >
-                                    <BsSave size={13} />
-                                    {isSavingContact ? 'Saving...' : 'Save Channels'}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            )}
         </div>
     );
 };
