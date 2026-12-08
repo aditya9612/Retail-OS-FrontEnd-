@@ -679,7 +679,7 @@ const BillingManagement = () => {
     const handleLookup = async (overrideQuery) => {
         const query = (overrideQuery || searchTerm || '').trim();
         if (!query) {
-            setLookupError('Please enter an Invoice ID, Order ID, or Invoice Number.');
+            setLookupError('Please enter an Invoice Number, Order ID, or Invoice Number.');
             return;
         }
         setLookupLoading(true);
@@ -1087,7 +1087,7 @@ const BillingManagement = () => {
         setVoidLoading(true);
         try {
             const updated = await voidInvoice(voidTargetInvoice.id, voidReason);
-            showAlert(`Invoice ${voidTargetInvoice.invoice_number || voidTargetInvoice.id} successfully cancelled and voided!`, 'success');
+            showAlert(`Invoice ${voidTargetInvoice.invoice_number || 'this invoice'} successfully cancelled and voided!`, 'success');
             setShowVoidModal(false);
             
             // Refresh list from server and update local state
@@ -1123,7 +1123,7 @@ const BillingManagement = () => {
         setWhatsAppLoading(true);
         try {
             const res = await sendInvoiceWhatsApp(whatsAppInvoice.id, whatsAppPhone.trim() || null);
-            showAlert(res?.message || `Invoice ${whatsAppInvoice.invoice_number || whatsAppInvoice.id} queued for WhatsApp delivery!`, 'success');
+            showAlert(res?.message || `Invoice ${whatsAppInvoice.invoice_number || 'this invoice'} queued for WhatsApp delivery!`, 'success');
             setShowWhatsAppModal(false);
         } catch (err) {
             showAlert(err.message || 'Failed to dispatch WhatsApp message.', 'error');
@@ -1298,7 +1298,7 @@ const BillingManagement = () => {
                 setCustomerSearchTerm('');
                 showAlert(`Customer "${custObj.name || cleanName}" added and selected!`, 'success');
             } else {
-                throw new Error('Customer saved, but no Customer ID was returned.');
+                throw new Error('Customer saved, but no customer record was returned by the server.');
             }
         } catch (err) {
             setQuickCustError(err?.message || 'Failed to add customer.');
@@ -1419,7 +1419,7 @@ const BillingManagement = () => {
         setCreateError('');
         try {
             if (!newInvoiceData.store_id || Number(newInvoiceData.store_id) <= 0) {
-                throw new Error('Please select or enter a valid Store ID (must be > 0).');
+                throw new Error('Please select or enter a valid Store (must be > 0).');
             }
             if (newInvoiceData.items.length === 0) {
                 throw new Error('Please add at least one line item.');
@@ -1489,7 +1489,7 @@ const BillingManagement = () => {
             };
 
             const created = await createInvoice(payload);
-            showAlert(`Tax Invoice ${created?.invoice_number || created?.id} created successfully!`, 'success');
+            showAlert(`Tax Invoice ${created?.invoice_number || 'created'} created successfully!`, 'success');
             setShowCreateModal(false);
 
             if (created) {
@@ -1499,8 +1499,14 @@ const BillingManagement = () => {
             }
             fetchInvoicesList();
         } catch (err) {
-            setCreateError(err.message || 'Failed to create tax invoice.');
-            showAlert(`Failed to create invoice: ${err.message}`, 'error');
+            let msg = err.message || 'Failed to create tax invoice.';
+            // Replace product IDs in backend error messages with product names
+            msg = msg.replace(/product\s+(\d+)/gi, (match, id) => {
+                const item = newInvoiceData.items.find(it => String(it.product_id) === String(id));
+                return item?.product_name ? `product "${item.product_name}"` : 'product';
+            });
+            setCreateError(msg);
+            showAlert(`Failed to create invoice: ${msg}`, 'error');
         } finally {
             setCreateLoading(false);
         }
@@ -1535,7 +1541,7 @@ const BillingManagement = () => {
                 amount: amt,
                 transaction_id: payTxnId.trim() || undefined,
             });
-            showAlert(`Payment of ₹${amt.toLocaleString('en-IN', { minimumFractionDigits: 2 })} recorded successfully for Invoice ${payInvoice.invoice_number || payInvoice.id}!`, 'success');
+            showAlert(`Payment of ₹${amt.toLocaleString('en-IN', { minimumFractionDigits: 2 })} recorded successfully for Invoice ${payInvoice.invoice_number || 'this invoice'}!`, 'success');
             setShowPayModal(false);
             fetchInvoicesList();
         } catch (err) {
@@ -2884,8 +2890,8 @@ const BillingManagement = () => {
                                                     {(() => {
                                                         if (!newInvoiceData.customer_id) return 'Walk-in Customer (None)';
                                                         const c = availableCustomers.find(x => Number(x.id) === Number(newInvoiceData.customer_id));
-                                                        if (!c) return `Customer ${newInvoiceData.customer_id}`;
-                                                        const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || `Customer ${c.id}`;
+if (!c) return 'Unknown Customer';
+const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unknown Customer';
                                                         return `${nm}${c.phone ? ` (${c.phone})` : ''}`;
                                                     })()}
                                                 </span>
@@ -2968,7 +2974,7 @@ const BillingManagement = () => {
                                                                 </div>
                                                             ) : (
                                                                 filteredCustomers.map(c => {
-                                                                    const label = `${c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || `Customer ${c.id}`}${c.phone ? ` (${c.phone})` : ''}`;
+                                                                    const label = `${c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unknown Customer'}${c.phone ? ` (${c.phone})` : ''}`;
                                                                     const isSelected = Number(newInvoiceData.customer_id) === Number(c.id);
                                                                     return (
                                                                         <button
@@ -3238,7 +3244,7 @@ const BillingManagement = () => {
                                                                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                                         {selectedProd
                                                                             ? `${selectedProd.name} (₹${selectedProd.price || selectedProd.selling_price || 0})`
-                                                                            : `Product ${item.product_id}`}
+                                                                            : 'Unknown Product'}
                                                                     </span>
                                                                     <svg width="11" height="11" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0, color: '#64748b', transform: activeModalDropdown === productDropdownKey ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }}>
                                                                         <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -3389,7 +3395,7 @@ const BillingManagement = () => {
                                                                 >
                                                                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                                         {selectedVariant
-                                                                            ? (selectedVariant.variant_name || selectedVariant.sku || `Variant ${selectedVariant.id}`)
+                                                                            ? (selectedVariant.variant_name || selectedVariant.sku || 'Variant')
                                                                             : 'Select Variant'}
                                                                     </span>
                                                                     <svg width="11" height="11" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0, color: '#64748b', transform: activeModalDropdown === variantDropdownKey ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }}>
@@ -3438,7 +3444,7 @@ const BillingManagement = () => {
                                                                             const isVarSelected = Number(item.variant_id) === Number(v.id);
                                                                             const vPrice = resolveVariantPrice(v, selectedProd);
                                                                             const meta = [v.size, v.color, v.sku].filter(Boolean).join(' · ');
-                                                                            const vName = v.variant_name || `Variant ${v.id}`;
+                                                                            const vName = v.variant_name || 'Variant';
                                                                             return (
                                                                                 <button
                                                                                     key={v.id}
@@ -4854,7 +4860,7 @@ const BillingManagement = () => {
                                         <div>Date: <b>{formatDate(downloadLookupResult.created_at)}</b></div>
                                         <div>Total: <b style={{ color: '#0f172a' }}>{fmt(downloadLookupResult.total_amount)}</b></div>
                                         <div>Order ID: {downloadLookupResult.order_id ?? '—'}</div>
-                                        <div>Store ID: {downloadLookupResult.store_id ?? '—'}</div>
+                                        <div>Store: {downloadLookupResult.store_name ?? '—'}</div>
                                     </div>
 
                                     {/* Format Selection */}
