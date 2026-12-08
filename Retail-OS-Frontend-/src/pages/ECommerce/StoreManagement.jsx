@@ -4,7 +4,9 @@ import {
     BsImage, BsCheckCircleFill, BsInfoCircle,
     BsSearch, BsFileText, BsToggleOn, BsToggleOff, BsSave,
     BsCodeSlash, BsExclamationTriangleFill, BsShieldLock,
-    BsUpload, BsTrash, BsEye, BsArrowRepeat
+    BsUpload, BsTrash, BsEye, BsArrowRepeat,
+    BsShieldCheck, BsTelephone, BsFileEarmarkText, BsClockHistory,
+    BsWhatsapp, BsGeoAlt, BsInstagram, BsFacebook, BsTwitterX
 } from 'react-icons/bs';
 import apiClient, { extractApiError } from '../../services/api';
 import './ECommerce.css';
@@ -1610,6 +1612,105 @@ const StoreManagement = () => {
                             </div>
                         </div>
 
+                        {/* Storefront Pages & Policy Status Overview */}
+                        <div className="ec-form-card" style={{ gridColumn: '1 / -1' }}>
+                            <div className="ec-form-card-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <BsGlobe size={16} color="#6366f1" />
+                                    <div>
+                                        <h3 style={{ margin: 0 }}>Storefront Pages & Policy Status</h3>
+                                        <p style={{ margin: '2px 0 0 0', fontSize: 12, color: '#6b7280' }}>
+                                            Customer-facing online store information & public policies
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                                gap: 12,
+                                marginTop: 12
+                            }}>
+                                {[
+                                    { title: 'About Us', content: pages.aboutUs, icon: <BsShopWindow size={15} color="#6366f1" />, bg: '#eef2ff', border: '#e0e7ff' },
+                                    { title: 'Contact Us', content: pages.contactUs, icon: <BsTelephone size={15} color="#0ea5e9" />, bg: '#f0f9ff', border: '#e0f2fe' },
+                                    { title: 'Privacy Policy', content: pages.privacyPolicy, icon: <BsShieldCheck size={15} color="#10b981" />, bg: '#ecfdf5', border: '#d1fae5' },
+                                    { title: 'Terms & Conditions', content: pages.termsConditions, icon: <BsFileEarmarkText size={15} color="#8b5cf6" />, bg: '#f5f3ff', border: '#ede9fe' },
+                                    { title: 'Return Policy', content: pages.returnPolicy, icon: <BsClockHistory size={15} color="#f59e0b" />, bg: '#fffbeb', border: '#fef3c7' },
+                                ].map((item, idx) => {
+                                    const hasContent = Boolean(item.content && String(item.content).trim());
+                                    return (
+                                        <div key={idx} style={{
+                                            background: '#fafafa',
+                                            borderRadius: 10,
+                                            padding: '12px 14px',
+                                            border: '1px solid #f3f4f6',
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            justifyContent: 'space-between',
+                                            gap: 8,
+                                        }}>
+                                            <div>
+                                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                                        <div style={{
+                                                            width: 28,
+                                                            height: 28,
+                                                            borderRadius: 7,
+                                                            background: item.bg,
+                                                            border: `1px solid ${item.border}`,
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: 'center'
+                                                        }}>
+                                                            {item.icon}
+                                                        </div>
+                                                        <span style={{ fontSize: 13, fontWeight: 700, color: '#1f2937' }}>{item.title}</span>
+                                                    </div>
+                                                    <span style={{
+                                                        fontSize: 10,
+                                                        fontWeight: 700,
+                                                        color: hasContent ? '#059669' : '#b45309',
+                                                        background: hasContent ? '#ecfdf5' : '#fffbeb',
+                                                        padding: '2px 7px',
+                                                        borderRadius: 10,
+                                                        border: `1px solid ${hasContent ? '#a7f3d0' : '#fde68a'}`
+                                                    }}>
+                                                        {hasContent ? 'Active' : 'Pending'}
+                                                    </span>
+                                                </div>
+                                                <p style={{
+                                                    fontSize: 12,
+                                                    color: '#6b7280',
+                                                    margin: 0,
+                                                    lineHeight: 1.45,
+                                                    display: '-webkit-box',
+                                                    WebkitLineClamp: 2,
+                                                    WebkitBoxOrient: 'vertical',
+                                                    overflow: 'hidden',
+                                                    textOverflow: 'ellipsis'
+                                                }}>
+                                                    {hasContent ? item.content : 'Content not configured yet.'}
+                                                </p>
+                                            </div>
+                                            <div style={{
+                                                fontSize: 11,
+                                                color: '#9ca3af',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: 5,
+                                                paddingTop: 6,
+                                                borderTop: '1px dashed #e5e7eb'
+                                            }}>
+                                                <BsCheckCircleFill size={11} color={hasContent ? '#10b981' : '#d1d5db'} />
+                                                {hasContent ? 'Storefront Ready' : 'Awaiting content'}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
                         {[
                             { label: 'About Us', key: 'aboutUs', icon: '📋' },
                             { label: 'Contact Us', key: 'contactUs', icon: '📞' },
@@ -1733,6 +1834,78 @@ const StoreManagement = () => {
                                         {savingContact ? 'Saving...' : 'Save Contact & Social'}
                                     </button>
                                 </div>
+                            </div>
+                        </div>
+
+                        {/* Storefront Contact & Social Channels Overview */}
+                        <div className="ec-form-card" style={{ gridColumn: '1 / -1' }}>
+                            <div className="ec-form-card-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <BsTelephone size={16} color="#6366f1" />
+                                    <div>
+                                        <h3 style={{ margin: 0 }}>Storefront Contact & Social Channels</h3>
+                                        <p style={{ margin: '2px 0 0 0', fontSize: 12, color: '#6b7280' }}>
+                                            Support contact details & public social profiles linked to your storefront
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                                gap: 12,
+                                marginTop: 12
+                            }}>
+                                {[
+                                    { label: 'Support Email', val: contact.email, icon: <BsEnvelope size={14} color="#6366f1" />, bg: '#eef2ff', border: '#e0e7ff', sub: 'Primary email' },
+                                    { label: 'Contact Phone', val: contact.phone, icon: <BsTelephone size={14} color="#0ea5e9" />, bg: '#f0f9ff', border: '#e0f2fe', sub: 'Toll-free / Hotline' },
+                                    { label: 'WhatsApp Support', val: contact.whatsapp, icon: <BsWhatsapp size={14} color="#10b981" />, bg: '#ecfdf5', border: '#d1fae5', sub: 'Chat & Updates' },
+                                    { label: 'Store Address', val: contact.address, icon: <BsGeoAlt size={14} color="#f59e0b" />, bg: '#fffbeb', border: '#fef3c7', sub: 'Physical location' },
+                                    { label: 'Instagram', val: contact.instagram, icon: <BsInstagram size={14} color="#ec4899" />, bg: '#fdf2f8', border: '#fce7f3', sub: 'Store profile' },
+                                    { label: 'Facebook', val: contact.facebook, icon: <BsFacebook size={14} color="#2563eb" />, bg: '#eff6ff', border: '#dbeafe', sub: 'Official page' },
+                                    { label: 'Twitter / X', val: contact.twitter, icon: <BsTwitterX size={14} color="#111827" />, bg: '#f3f4f6', border: '#e5e7eb', sub: 'Social broadcast' },
+                                ].map((ch, idx) => (
+                                    <div key={idx} style={{
+                                        background: '#fafafa',
+                                        borderRadius: 10,
+                                        padding: '12px 14px',
+                                        border: '1px solid #f3f4f6',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        justifyContent: 'space-between',
+                                        gap: 6
+                                    }}>
+                                        <div>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                                                <div style={{
+                                                    width: 26,
+                                                    height: 26,
+                                                    borderRadius: 7,
+                                                    background: ch.bg,
+                                                    border: `1px solid ${ch.border}`,
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'center'
+                                                }}>
+                                                    {ch.icon}
+                                                </div>
+                                                <span style={{ fontSize: 12, fontWeight: 700, color: '#374151' }}>{ch.label}</span>
+                                            </div>
+                                            <p style={{
+                                                fontSize: 12,
+                                                fontWeight: 600,
+                                                color: ch.val ? '#111827' : '#9ca3af',
+                                                margin: 0,
+                                                whiteSpace: 'nowrap',
+                                                overflow: 'hidden',
+                                                textOverflow: 'ellipsis'
+                                            }} title={ch.val || 'Not configured'}>
+                                                {ch.val || 'Not configured'}
+                                            </p>
+                                        </div>
+                                        <span style={{ fontSize: 10, color: '#9ca3af' }}>{ch.sub}</span>
+                                    </div>
+                                ))}
                             </div>
                         </div>
 
