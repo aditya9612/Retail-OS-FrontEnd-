@@ -1199,7 +1199,7 @@ const Payments = () => {
                                         <th style={{ padding: '9px 14px', width: 155, minWidth: 155, maxWidth: 155, textAlign: 'right', whiteSpace: 'nowrap' }}>Tender / Change</th>
                                         <th style={{ padding: '9px 14px', textAlign: 'center' }}>Status</th>
                                         <th style={{ padding: '9px 14px' }}>Date</th>
-                                        <th style={{ padding: '9px 14px', textAlign: 'center' }}>Available Actions</th>
+                                        <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody>

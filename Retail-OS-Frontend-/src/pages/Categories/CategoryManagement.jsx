@@ -6,6 +6,7 @@ import {
   BsTable,
   BsDiagram3,
   BsFolder,
+  BsChevronLeft,
   BsChevronRight,
   BsChevronDown,
   BsEye,
@@ -395,6 +396,7 @@ const CategoryManagement = () => {
       }
       setError("Failed to load categories. Please try again.");
     } finally {
+      setTogglingStatusId(null);
       setLoading(false);
     }
   }, [debouncedSearch, statusFilter, pageSize]);
@@ -902,6 +904,7 @@ const CategoryManagement = () => {
 
       notificationService.error(errorMsg);
     } finally {
+      setTogglingStatusId(null);
       setLoading(false);
     }
   };
@@ -910,8 +913,10 @@ const CategoryManagement = () => {
      CHANGE CATEGORY STATUS (PATCH activate / deactivate)
   ========================================================= */
 
+  const [togglingStatusId, setTogglingStatusId] = useState(null);
+
   const handleStatusChange = async (item, nextIsActive) => {
-    if (!item?.id) {
+    if (!item?.id || togglingStatusId === item.id) {
       return;
     }
 
@@ -926,31 +931,19 @@ const CategoryManagement = () => {
     }
 
     try {
+      setTogglingStatusId(item.id);
       setLoading(true);
       setError("");
 
       const nextStatus = nextIsActive ? "Active" : "Inactive";
 
       /*
-       * Call dedicated activate / deactivate API
+       * Call dedicated activate / deactivate API (PATCH /api/v1/categories/{id}/activate | /deactivate)
        */
-      try {
-        if (nextIsActive) {
-          await category.activate(item.id);
-        } else {
-          await category.deactivate(item.id);
-        }
-      } catch (apiErr) {
-        console.warn("Direct activate/deactivate failed, trying fallback payload update:", apiErr);
-        const fallbackPayload = {
-          name: formatCategoryName(item.name),
-          parent_id: item.parent_id ?? null,
-          is_active: nextIsActive,
-        };
-        if (item.description && typeof item.description === "string" && item.description.trim().length >= 3) {
-          fallbackPayload.description = item.description.trim();
-        }
-        await category.update(item.id, fallbackPayload);
+      if (nextIsActive) {
+        await category.activate(item.id);
+      } else {
+        await category.deactivate(item.id);
       }
 
       /*
@@ -1001,6 +994,7 @@ const CategoryManagement = () => {
       notificationService.error(errorMsg);
       setError(errorMsg);
     } finally {
+      setTogglingStatusId(null);
       setLoading(false);
     }
   };
@@ -1240,20 +1234,159 @@ const CategoryManagement = () => {
       />
 
       {/* =====================================================
-          CATEGORY CONTENT (Table or Tree)
+          CATEGORY CONTENT (Table + Pagination or Tree)
       ===================================================== */}
       {viewMode === "table" ? (
-        <CategoryTable
-          categories={paginatedCategories}
-          onView={handleView}
-          onEdit={handleEdit}
-          onDelete={handleDelete}
-          onStatusChange={handleStatusChange}
-          searchTerm={searchTerm}
-          onClearSearch={() => setSearchTerm("")}
-          statusFilter={statusFilter}
-          onResetFilter={() => { setStatusFilter("All"); setSearchTerm(""); }}
-        />
+        <div className="category-table-card">
+          <CategoryTable
+            categories={paginatedCategories}
+            onView={handleView}
+            onEdit={handleEdit}
+            onDelete={handleDelete}
+            onStatusChange={handleStatusChange}
+            searchTerm={searchTerm}
+            onClearSearch={() => setSearchTerm("")}
+            statusFilter={statusFilter}
+            onResetFilter={() => { setStatusFilter("All"); setSearchTerm(""); }}
+          />
+
+          {/* =====================================================
+              PAGINATION (Product Master Standard)
+          ===================================================== */}
+          {totalCategories > 0 && (
+            <div className="category-pagination">
+              <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+                <span className="category-pagination-info">
+                  Showing {startIndex + 1}–{endIndex} of {totalCategories}
+                  &nbsp;|&nbsp; Page {currentPage} of {totalPages}
+                </span>
+
+                {/* Entries Per Page Dropdown (10, 20, 50, 100) */}
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ fontSize: 12, color: "#6b7280" }}>Entries per page:</span>
+                  <select
+                    value={pageSize}
+                    onChange={(e) => {
+                      setPageSize(Number(e.target.value));
+                      setCurrentPage(1);
+                    }}
+                    style={{
+                      padding: "3px 8px",
+                      borderRadius: 6,
+                      border: "1px solid #d1d5db",
+                      background: "#fff",
+                      fontSize: 12,
+                      color: "#374151",
+                      cursor: "pointer",
+                      outline: "none",
+                      fontWeight: 500,
+                    }}
+                  >
+                    <option value={10}>10</option>
+                    <option value={20}>20</option>
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="category-pagination-controls">
+                <button
+                  type="button"
+                  className="adm-btn-secondary category-pagination-nav-btn"
+                  aria-label="Previous page"
+                  disabled={currentPage === 1}
+                  onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
+                  style={{
+                    padding: "5px 10px",
+                    borderRadius: 6,
+                    border: "1px solid #e5e7eb",
+                    background: "#fff",
+                    color: currentPage === 1 ? "#cbd5e1" : "#374151",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: currentPage === 1 ? "not-allowed" : "pointer",
+                    flexShrink: 0,
+                  }}
+                >
+                  <BsChevronLeft size={12} style={{ display: "block", flexShrink: 0 }} />
+                </button>
+
+                {(() => {
+                  const pages = [];
+                  if (totalPages <= 7) {
+                    for (let i = 1; i <= totalPages; i++) pages.push(i);
+                  } else {
+                    pages.push(1);
+                    const left = Math.max(2, currentPage - 1);
+                    const right = Math.min(totalPages - 1, currentPage + 1);
+                    if (left > 2) pages.push("...");
+                    for (let i = left; i <= right; i++) pages.push(i);
+                    if (right < totalPages - 1) pages.push("...");
+                    pages.push(totalPages);
+                  }
+                  return pages.map((n, idx) =>
+                    n === "..." ? (
+                      <span
+                        key={`ellipsis-${idx}`}
+                        style={{ padding: "0 4px", color: "#9ca3af", fontSize: 12 }}
+                      >
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setCurrentPage(n)}
+                        style={{
+                          minWidth: 30,
+                          height: 30,
+                          padding: "0 6px",
+                          borderRadius: 6,
+                          border: `1.5px solid ${n === currentPage ? "#6366f1" : "#e5e7eb"}`,
+                          background: n === currentPage ? "#eef2ff" : "#fff",
+                          color: n === currentPage ? "#6366f1" : "#6b7280",
+                          fontSize: 12,
+                          fontWeight: 600,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          cursor: "pointer",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {n}
+                      </button>
+                    )
+                  );
+                })()}
+
+                <button
+                  type="button"
+                  className="adm-btn-secondary category-pagination-nav-btn"
+                  aria-label="Next page"
+                  disabled={currentPage === totalPages}
+                  onClick={() => setCurrentPage((prev) => Math.min(prev + 1, totalPages))}
+                  style={{
+                    padding: "5px 10px",
+                    borderRadius: 6,
+                    border: "1px solid #e5e7eb",
+                    background: "#fff",
+                    color: currentPage === totalPages ? "#cbd5e1" : "#374151",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: currentPage === totalPages ? "not-allowed" : "pointer",
+                    flexShrink: 0,
+                  }}
+                >
+                  <BsChevronRight size={12} style={{ display: "block", flexShrink: 0 }} />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       ) : (
         <div style={{
           background: "#ffffff",
@@ -1285,112 +1418,6 @@ const CategoryManagement = () => {
               ))}
             </div>
           )}
-        </div>
-      )}
-
-      {/* =====================================================
-          PAGINATION
-      ===================================================== */}
-
-      {viewMode === "table" && totalCategories > 0 && (
-        <div className="category-pagination">
-
-          <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
-            <div className="category-pagination-info">
-              Showing {startIndex + 1}–{endIndex} of{" "}
-              {totalCategories}
-            </div>
-
-            {/* Entries Per Page Dropdown (Issue 4: 10, 20, 50, 100) */}
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <span style={{ fontSize: 12, color: "#6b7280" }}>Entries per page:</span>
-              <select
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setCurrentPage(1);
-                }}
-                style={{
-                  padding: "3px 8px",
-                  borderRadius: 6,
-                  border: "1px solid #d1d5db",
-                  background: "#fff",
-                  fontSize: 12,
-                  color: "#374151",
-                  cursor: "pointer",
-                  outline: "none",
-                  fontWeight: 500,
-                }}
-              >
-                <option value={10}>10</option>
-                <option value={20}>20</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="category-pagination-controls">
-
-            {/* Previous */}
-
-            <button
-              type="button"
-              className="category-pagination-btn"
-              onClick={() =>
-                setCurrentPage((prev) =>
-                  Math.max(prev - 1, 1)
-                )
-              }
-              disabled={currentPage === 1}
-            >
-              ←
-            </button>
-
-            {/* Page Numbers */}
-
-            {Array.from(
-              {
-                length: totalPages,
-              },
-              (_, index) => index + 1
-            ).map((page) => (
-              <button
-                key={page}
-                type="button"
-                className={`category-pagination-btn ${currentPage === page
-                    ? "active"
-                    : ""
-                  }`}
-                onClick={() =>
-                  setCurrentPage(page)
-                }
-              >
-                {page}
-              </button>
-            ))}
-
-            {/* Next */}
-
-            <button
-              type="button"
-              className="category-pagination-btn"
-              onClick={() =>
-                setCurrentPage((prev) =>
-                  Math.min(
-                    prev + 1,
-                    totalPages
-                  )
-                )
-              }
-              disabled={
-                currentPage === totalPages
-              }
-            >
-              →
-            </button>
-
-          </div>
         </div>
       )}
 

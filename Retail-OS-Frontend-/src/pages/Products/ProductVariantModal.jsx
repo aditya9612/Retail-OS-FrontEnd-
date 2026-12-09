@@ -130,7 +130,6 @@ export const extractErrorMessage = (err, fallback = 'Operation failed') => {
 };
 
 const PRESET_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '28', '30', '32', '34', '36', '38', '40'];
-const PRESET_COLORS = ['Black', 'White', 'Navy', 'Grey', 'Red', 'Blue', 'Green', 'Yellow', 'Beige', 'Brown'];
 
 const SKU_REGEX = /^[A-Z0-9][A-Z0-9._/-]{1,99}$/;
 const BARCODE_REGEX = /^[0-9]{8,50}$/;
@@ -144,6 +143,7 @@ export const ProductVariantModal = ({
     onRefresh
 }) => {
     const [showColumnMenu, setShowColumnMenu] = useState(false);
+    const [viewingVariant, setViewingVariant] = useState(null);
     const [visibleColumns, setVisibleColumns] = useState({
         sku: false,
         sizeColor: false,
@@ -405,7 +405,6 @@ export const ProductVariantModal = ({
                 }
             });
         }
-        PRESET_COLORS.forEach(c => set.add(c));
         return Array.from(set);
     }, [variants]);
 
@@ -873,7 +872,7 @@ export const ProductVariantModal = ({
     // ----------------------------------------------------
     const [matrixProductId, setMatrixProductId] = useState('');
     const [matrixSizes, setMatrixSizes] = useState(['S', 'M', 'L']);
-    const [matrixColors, setMatrixColors] = useState(['Black', 'Navy']);
+    const [matrixColors, setMatrixColors] = useState([]);
     const [matrixCustomSizeInput, setMatrixCustomSizeInput] = useState('');
     const [matrixCustomColorInput, setMatrixCustomColorInput] = useState('');
     const [matrixSkuPrefix, setMatrixSkuPrefix] = useState('');
@@ -935,7 +934,7 @@ export const ProductVariantModal = ({
         } else {
             setMatrixSizes([]);
         }
-        setMatrixColors(['Black', 'Navy']);
+        setMatrixColors([]);
         setMatrixErrors({});
         setActiveTab('matrix');
     };
@@ -1520,6 +1519,7 @@ export const ProductVariantModal = ({
                                 <table style={{ width: '100%', minWidth: 980, borderCollapse: 'collapse', textAlign: 'left', fontSize: 12 }}>
                                     <thead>
                                         <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontWeight: 600 }}>
+                                            <th style={{ padding: '10px 12px', width: 64, whiteSpace: 'nowrap' }}>Sr. No.</th>
                                             <th style={{ padding: '10px 12px', minWidth: 160 }}>Variant Name</th>
                                             <th style={{ padding: '10px 12px', minWidth: 140 }}>Parent Product</th>
                                             {visibleColumns.sku && <th style={{ padding: '10px 12px', whiteSpace: 'nowrap', minWidth: 120 }}>SKU</th>}
@@ -1574,11 +1574,12 @@ export const ProductVariantModal = ({
                                                 </td>
                                             </tr>
                                         ) : (
-                                            variants.map((v) => {
+                                            variants.map((v, idx) => {
                                                 const parent = productMap.get(Number(v.product_id));
                                                 const parentName = v.product_name || parent?.name || `Product #${v.product_id}`;
                                                 const attrEntries = v.attributes && typeof v.attributes === 'object' ? Object.entries(v.attributes) : [];
                                                 const isTogglingThis = togglingVariantId === v.id;
+                                                const srNo = (page - 1) * pageSize + idx + 1;
 
                                                 return (
                                                     <tr
@@ -1588,6 +1589,9 @@ export const ProductVariantModal = ({
                                                             background: v.is_active ? '#ffffff' : '#fafafa'
                                                         }}
                                                     >
+                                                        <td style={{ padding: '10px 12px', color: '#6b7280', fontWeight: 500, verticalAlign: 'middle' }}>
+                                                            {srNo}
+                                                        </td>
                                                         <td style={{ padding: '10px 14px', fontWeight: 600, color: '#111827' }}>
                                                             {v.variant_name}
                                                         </td>
@@ -1729,7 +1733,7 @@ export const ProductVariantModal = ({
 
                                                             return (
                                                                 <>
-                                                                    <td style={{ padding: '10px 12px', whiteSpace: 'nowrap', textAlign: 'right', verticalAlign: 'middle', fontWeight: 600, color: '#111827' }}>
+                                                                    <td style={{ padding: '10px 12px', whiteSpace: 'nowrap', textAlign: 'right', verticalAlign: 'middle', fontWeight: 400, color: '#111827' }}>
                                                                         {fmt(rawSellingPrice)}
                                                                     </td>
                                                                     <td style={{ padding: '10px 12px', whiteSpace: 'nowrap', textAlign: 'right', verticalAlign: 'middle', color: '#4b5563' }}>
@@ -1765,6 +1769,27 @@ export const ProductVariantModal = ({
                                                                     ) : (
                                                                         <BsToggleOff size={18} color="#9ca3af" />
                                                                     )}
+                                                                </button>
+                                                                {/* View Variant */}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setViewingVariant(v)}
+                                                                    title="View Variant Details"
+                                                                    style={{
+                                                                        width: 28,
+                                                                        height: 28,
+                                                                        padding: 0,
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        justifyContent: 'center',
+                                                                        borderRadius: 6,
+                                                                        border: '1px solid #d1d5db',
+                                                                        background: '#ffffff',
+                                                                        color: '#374151',
+                                                                        cursor: 'pointer'
+                                                                    }}
+                                                                >
+                                                                    <BsEye size={13} />
                                                                 </button>
                                                                 {/* Edit Variant */}
                                                                 <button
@@ -1819,11 +1844,12 @@ export const ProductVariantModal = ({
                                 </table>
                             </div>
 
-                            {/* Pagination Controls & Entries Per Page Dropdown (Issue 4) */}
+                            {/* Product Master-Style Pagination */}
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, flexWrap: 'wrap', gap: 10 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
                                     <span style={{ fontSize: 12, color: '#6b7280' }}>
-                                        Page {page} of {totalPages} ({totalVariants} variants)
+                                        Showing {totalVariants === 0 ? 0 : (page - 1) * pageSize + 1}&ndash;{Math.min(page * pageSize, totalVariants)} of {totalVariants}
+                                        &nbsp;|&nbsp; Page {page} of {totalPages}
                                     </span>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                         <span style={{ fontSize: 12, color: '#6b7280' }}>Entries per page:</span>
@@ -1834,7 +1860,7 @@ export const ProductVariantModal = ({
                                                 setPage(1);
                                             }}
                                             style={{
-                                                padding: '2px 8px',
+                                                padding: '3px 8px',
                                                 borderRadius: 6,
                                                 border: '1px solid #d1d5db',
                                                 background: '#fff',
@@ -1852,7 +1878,7 @@ export const ProductVariantModal = ({
                                         </select>
                                     </div>
                                 </div>
-                                <div style={{ display: 'flex', gap: 6 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                     <button
                                         type="button"
                                         disabled={page <= 1}
@@ -1860,8 +1886,11 @@ export const ProductVariantModal = ({
                                         className="adm-btn-secondary"
                                         style={{ padding: '5px 10px', fontSize: 12, opacity: page <= 1 ? 0.5 : 1, cursor: page <= 1 ? 'not-allowed' : 'pointer' }}
                                     >
-                                        <BsChevronLeft size={10} /> Prev
+                                        <BsChevronLeft size={10} /> Previous
                                     </button>
+                                    <span style={{ fontSize: 12, fontWeight: 600, color: '#374151', padding: '0 6px' }}>
+                                        {page}
+                                    </span>
                                     <button
                                         type="button"
                                         disabled={page >= totalPages}
@@ -2304,8 +2333,9 @@ export const ProductVariantModal = ({
                                     {formErrors.color && (
                                         <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 500 }}>{formErrors.color}</span>
                                     )}
+                                    {availableColorsList.length > 0 && (
                                     <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 6 }}>
-                                        {PRESET_COLORS.slice(0, 6).map(col => (
+                                        {availableColorsList.map(col => (
                                             <button
                                                 key={col}
                                                 type="button"
@@ -2327,6 +2357,7 @@ export const ProductVariantModal = ({
                                             </button>
                                         ))}
                                     </div>
+                                    )}
                                 </div>
                             </div>
 
@@ -2334,7 +2365,7 @@ export const ProductVariantModal = ({
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                                 <div>
                                     <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>
-                                        Selling Price (₹ Override, Optional)
+                                        Selling Price (₹)
                                     </label>
                                     <input
                                         type="number"
@@ -2363,7 +2394,7 @@ export const ProductVariantModal = ({
 
                                 <div>
                                     <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>
-                                        Cost Price (₹ Override, Optional)
+                                        Cost Price (₹)
                                     </label>
                                     <input
                                         type="number"
@@ -2719,17 +2750,6 @@ export const ProductVariantModal = ({
                                     <div style={{ display: 'flex', gap: 6 }}>
                                         <button
                                             type="button"
-                                            onClick={() => {
-                                                setMatrixColors(['Black', 'White', 'Navy', 'Grey']);
-                                                setMatrixErrors(e => ({ ...e, sizes_colors: null }));
-                                            }}
-                                            style={{ fontSize: 11, background: 'none', border: 'none', color: '#6366f1', cursor: 'pointer' }}
-                                        >
-                                            Basic Colors
-                                        </button>
-                                        <span style={{ color: '#d1d5db' }}>|</span>
-                                        <button
-                                            type="button"
                                             onClick={() => setMatrixColors([])}
                                             style={{ fontSize: 11, background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}
                                         >
@@ -2739,7 +2759,7 @@ export const ProductVariantModal = ({
                                 </div>
 
                                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
-                                    {PRESET_COLORS.map(col => {
+                                    {availableColorsList.map(col => {
                                         const selected = matrixColors.includes(col);
                                         return (
                                             <button
@@ -2808,7 +2828,7 @@ export const ProductVariantModal = ({
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
                                 <div>
                                     <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>
-                                        SKU Prefix (Optional)
+                                        SKU Prefix
                                     </label>
                                     <input
                                         type="text"
@@ -2835,7 +2855,7 @@ export const ProductVariantModal = ({
 
                                 <div>
                                     <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>
-                                        Selling Price (₹ Default)
+                                        Selling Price (₹)
                                     </label>
                                     <input
                                         type="number"
@@ -2862,7 +2882,7 @@ export const ProductVariantModal = ({
 
                                 <div>
                                     <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>
-                                        Cost Price (₹ Default)
+                                        Cost Price (₹)
                                     </label>
                                     <input
                                         type="number"
@@ -3029,6 +3049,42 @@ export const ProductVariantModal = ({
                                 >
                                     {deleting && <BsArrowClockwise size={14} className="spin" />}
                                     {deleting ? 'Deleting...' : 'Delete Variant'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {/* View Variant Details Modal */}
+                {viewingVariant && (
+                    <div
+                        style={{
+                            position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.5)',
+                            zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16
+                        }}
+                    >
+                        <div style={{ background: '#fff', borderRadius: 12, maxWidth: 480, width: '100%', padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.1)', border: '1px solid #e2e8f0' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                                <h4 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                                    Variant Details
+                                </h4>
+                                <button type="button" onClick={() => setViewingVariant(null)} style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: '#64748b' }}>
+                                    ✕
+                                </button>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, fontSize: 13 }}>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>Variant Name</span><div style={{ fontWeight: 600 }}>{viewingVariant.variant_name}</div></div>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>SKU</span><div style={{ fontFamily: 'monospace' }}>{viewingVariant.sku}</div></div>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>Barcode Number</span><div style={{ fontFamily: 'monospace' }}>{viewingVariant.barcode || '—'}</div></div>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>Status</span><div>{viewingVariant.is_active ? 'Active' : 'Inactive'}</div></div>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>Size</span><div>{viewingVariant.size || '—'}</div></div>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>Color</span><div>{viewingVariant.color || '—'}</div></div>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>Selling Price</span><div>{fmt(viewingVariant.effective_selling_price ?? viewingVariant.selling_price ?? viewingVariant.price)}</div></div>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>Cost Price</span><div>{fmt(viewingVariant.effective_cost_price ?? viewingVariant.cost_price ?? viewingVariant.cost)}</div></div>
+                            </div>
+                            <div style={{ marginTop: 18, display: 'flex', justifyContent: 'flex-end' }}>
+                                <button type="button" onClick={() => setViewingVariant(null)} className="adm-btn-secondary" style={{ padding: '6px 14px', fontSize: 12 }}>
+                                    Close
                                 </button>
                             </div>
                         </div>

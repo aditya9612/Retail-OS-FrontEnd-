@@ -5,6 +5,7 @@ import storeTargetService from '../../services/storeTargetService';
 import userService from '../../services/userService';
 import notificationService from '../../utils/notificationService';
 import { PageContainer, PageHeader, KpiGrid, KpiCard } from '../../components/Common/PageComponents';
+import '../../components/Common/PageComponents.css';
 import '../../components/Categories/CategoryCards.css';
 import {
     BsBullseye,
@@ -20,8 +21,9 @@ import {
     BsGraphUpArrow,
     BsExclamationTriangle,
     BsHourglassSplit,
-    BsPencilSquare,
+    BsPencilFill,
     BsTrash,
+    BsTrashFill,
     BsEye,
     BsPeopleFill,
     BsBoxes,
@@ -36,7 +38,9 @@ import {
     BsToggleOff,
     BsSearch,
     BsShieldCheck,
-    BsShieldX
+    BsShieldX,
+    BsChevronLeft,
+    BsChevronRight
 } from 'react-icons/bs';
 import {
     INDIAN_STATES,
@@ -49,6 +53,20 @@ import {
     getGstStateCodes
 } from '../../utils/indiaLocationData';
 import SearchableSelect from '../../components/Common/SearchableSelect';
+
+// Action icon button style matching Product Master row actions
+const ACTION_ICON_BTN_STYLE = {
+    width: 28,
+    height: 28,
+    padding: 0,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 6,
+    border: '1px solid #e5e7eb',
+    background: '#fff',
+    cursor: 'pointer',
+};
 
 // Backend TargetType enum options (Requirements 27 & 28)
 const TARGET_TYPES = [
@@ -126,6 +144,8 @@ const Stores = () => {
     const [storeCityFilter, setStoreCityFilter] = useState('all');
     const [includeInactive, setIncludeInactive] = useState(true);
     const [togglingStoreId, setTogglingStoreId] = useState(null);
+    const [storePage, setStorePage] = useState(1);
+    const [storePageSize, setStorePageSize] = useState(100);
 
     // Fetch Stores: GET /api/v1/stores/ (Always maintains full store dataset for KPI metrics)
     const fetchStores = useCallback(async () => {
@@ -198,12 +218,32 @@ const Stores = () => {
         });
     }, [stores, storeKpiFilter, storeSearch, storeTypeFilter, storeStatusFilter, storeCityFilter]);
 
+    useEffect(() => {
+        setStorePage(1);
+    }, [storeKpiFilter, storeSearch, storeTypeFilter, storeStatusFilter, storeCityFilter]);
+
+    const storeTotalCount = filteredStores.length;
+    const storeTotalPages = Math.max(1, Math.ceil(storeTotalCount / storePageSize));
+    const effectiveStorePage = Math.min(storePage, storeTotalPages);
+    const storeStart = storeTotalCount === 0 ? 0 : (effectiveStorePage - 1) * storePageSize + 1;
+    const storeEnd = Math.min(effectiveStorePage * storePageSize, storeTotalCount);
+    const paginatedStores = useMemo(() => {
+        return filteredStores.slice(Math.max(0, storeStart - 1), storeEnd);
+    }, [filteredStores, storeStart, storeEnd]);
+
+    useEffect(() => {
+        if (storePage > storeTotalPages) {
+            setStorePage(storeTotalPages);
+        }
+    }, [storePage, storeTotalPages]);
+
     const resetStoreFilters = () => {
         setStoreKpiFilter('all');
         setStoreSearch('');
         setStoreTypeFilter('all');
         setStoreStatusFilter('all');
         setStoreCityFilter('all');
+        setStorePage(1);
     };
 
     useEffect(() => {
@@ -269,11 +309,7 @@ const Stores = () => {
     };
 
     // ── Add Staff Modal State ──
-    const [showAddStaffModal, setShowAddStaffModal] = useState(false);
-    const [staffRoles, setStaffRoles] = useState([]);
-    const [staffSaving, setStaffSaving] = useState(false);
-    const [staffError, setStaffError] = useState('');
-    const [staffForm, setStaffForm] = useState({
+    const createEmptyStaffForm = () => ({
         full_name: '',
         phone: '',
         email: '',
@@ -282,60 +318,113 @@ const Stores = () => {
         store_id: '',
         is_active: true,
     });
+    const [showAddStaffModal, setShowAddStaffModal] = useState(false);
+    const [staffRoles, setStaffRoles] = useState([]);
+    const [staffSaving, setStaffSaving] = useState(false);
+    const [staffError, setStaffError] = useState('');
+    const [staffForm, setStaffForm] = useState(createEmptyStaffForm);
+
+    const resetStaffFormState = () => {
+        setStaffError('');
+        setStaffForm(createEmptyStaffForm());
+    };
+
+    const closeAddStaffModal = () => {
+        setShowAddStaffModal(false);
+        resetStaffFormState();
+    };
 
     const openAddStaffModal = async () => {
-        setStaffError('');
-        setStaffForm({
-            full_name: '',
-            phone: '',
-            email: '',
-            password: '',
-            role_id: '',
-            store_id: stores?.[0]?.id ? String(stores[0].id) : '',
-            is_active: true,
-        });
+        resetStaffFormState();
         setShowAddStaffModal(true);
         try {
             const rolesRes = await userService.getRoles();
-            const rolesList = Array.isArray(rolesRes) ? rolesRes : (rolesRes?.items || rolesRes?.data || []);
+            const payload = rolesRes?.data ?? rolesRes;
+            const rolesList = Array.isArray(payload)
+                ? payload
+                : (Array.isArray(payload?.items)
+                    ? payload.items
+                    : (Array.isArray(payload?.roles)
+                        ? payload.roles
+                        : (Array.isArray(payload?.data) ? payload.data : [])));
             setStaffRoles(rolesList);
-            if (rolesList.length > 0) {
-                setStaffForm((prev) => ({ ...prev, role_id: prev.role_id || String(rolesList[0].id) }));
-            }
         } catch {
-            // keep empty roles if fetch fails
+            setStaffRoles([]);
         }
     };
 
     const handleCreateStaffSubmit = async (e) => {
         e.preventDefault();
+        if (staffSaving) return;
         setStaffError('');
-        if (!staffForm.full_name.trim() || !staffForm.email.trim() || !staffForm.phone.trim()) {
-            setStaffError('Please fill in Staff Name, Mobile Number, and Email.');
+        const cleanName = staffForm.full_name.trim();
+        const cleanPhone = staffForm.phone.trim();
+        const cleanEmail = staffForm.email.trim().toLowerCase();
+
+        if (cleanName.length < 2) {
+            setStaffError('Staff Name must be at least 2 characters.');
+            return;
+        }
+        if (!/^\d{10}$/.test(cleanPhone)) {
+            setStaffError('Please enter a valid 10-digit Mobile Number.');
+            return;
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+            setStaffError('Please enter a valid Email address.');
+            return;
+        }
+        if (!staffForm.role_id) {
+            setStaffError('Please select a Role / Designation.');
             return;
         }
         if (!staffForm.store_id) {
             setStaffError('Please select an Assigned Store.');
             return;
         }
+        if (staffForm.password && staffForm.password.length < 6) {
+            setStaffError('Password must be at least 6 characters.');
+            return;
+        }
+
         setStaffSaving(true);
         try {
+            // Check duplicate email/phone in existing staff records
+            try {
+                const usersRes = await userService.listUsers({ include_inactive: true, page: 1, page_size: 100 });
+                const usersList = Array.isArray(usersRes) ? usersRes : (usersRes?.items || usersRes?.data || []);
+                const dup = usersList.find(
+                    (u) => String(u.email || '').toLowerCase() === cleanEmail || String(u.phone || '').trim() === cleanPhone
+                );
+                if (dup) {
+                    setStaffError('A staff member with this email or mobile number already exists.');
+                    setStaffSaving(false);
+                    return;
+                }
+            } catch {
+                // Proceed to backend validation if listUsers check fails
+            }
+
             const payload = {
-                full_name: staffForm.full_name.trim(),
-                phone: staffForm.phone.trim(),
-                email: staffForm.email.trim(),
+                full_name: cleanName,
+                phone: cleanPhone,
+                email: cleanEmail,
                 password: staffForm.password || 'Staff@123',
-                role_id: staffForm.role_id ? Number(staffForm.role_id) : undefined,
+                role_id: Number(staffForm.role_id),
                 store_id: Number(staffForm.store_id),
                 is_active: staffForm.is_active,
             };
             await userService.createUser(payload);
-            setShowAddStaffModal(false);
+            closeAddStaffModal();
             setSuccessMsg('Staff member added successfully!');
+            notificationService.success('Staff member added successfully!');
             setTimeout(() => setSuccessMsg(''), 4000);
             fetchStores();
         } catch (err) {
-            setStaffError(err?.response?.data?.detail || err?.message || 'Failed to add staff member.');
+            const detail = err?.response?.data?.detail;
+            const errMsg = typeof detail === 'string'
+                ? detail
+                : (Array.isArray(detail) ? detail.map(d => d.msg || JSON.stringify(d)).join(', ') : (err?.response?.data?.message || err?.message || 'Failed to add staff member.'));
+            setStaffError(errMsg);
         } finally {
             setStaffSaving(false);
         }
@@ -726,6 +815,7 @@ const Stores = () => {
                 };
                 const created = await storeService.createStore(createPayload);
                 showSuccess(`Store "${created.name}" created successfully!`);
+                setStorePage(1);
             }
             closeStoreModal();
             fetchStores();
@@ -1301,7 +1391,7 @@ const Stores = () => {
             window.removeEventListener('resize', handleWindowResize);
             cancelAnimationFrame(rafId);
         };
-    }, [activeTab, filteredStores.length, storesLoading, updateStoresScrollMetrics]);
+    }, [activeTab, filteredStores.length, effectiveStorePage, storePageSize, storesLoading, updateStoresScrollMetrics]);
 
     // Handle horizontal wheel scrolling on the bottom scrollbar
     useEffect(() => {
@@ -1560,44 +1650,18 @@ const Stores = () => {
             {/* VIEW 1: STORES DIRECTORY & BRANCH MANAGEMENT           */}
             {/* ======================================================= */}
             {activeTab === 'stores' && (
-                <div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                     {/* Header */}
                     <PageHeader
                         title="Store"
-                        subtitle={
-                            <span>
-                                Manage branch locations, warehouses, staff and store details (<code>/api/v1/stores</code>)
-                            </span>
-                        }
+                        subtitle="Manage branch locations, warehouses, staff and store details"
                         icon={<BsShop />}
                         actions={
                             <>
                                 <button
-                                    onClick={fetchStores}
-                                    disabled={storesLoading}
-                                    className="adm-btn-secondary"
-                                    style={{
-                                        display: 'inline-flex', alignItems: 'center', gap: 6,
-                                        padding: '10px 14px', borderRadius: 8,
-                                        background: '#fff', border: '1px solid #e2e8f0',
-                                        color: '#475569', fontSize: 13, fontWeight: 600,
-                                        cursor: 'pointer', transition: 'all 0.15s ease'
-                                    }}
-                                >
-                                    <BsArrowRepeat size={14} className={storesLoading ? 'spin-anim' : ''} />
-                                    <span>Refresh</span>
-                                </button>
-                                <button
+                                    type="button"
                                     onClick={openAddStaffModal}
                                     className="adm-btn-primary"
-                                    style={{
-                                        display: 'inline-flex', alignItems: 'center', gap: 6,
-                                        padding: '10px 18px', borderRadius: 8,
-                                        background: '#2563eb', border: 'none',
-                                        color: '#fff', fontSize: 13, fontWeight: 700,
-                                        cursor: 'pointer', boxShadow: '0 4px 14px rgba(37, 99, 235, 0.25)',
-                                        transition: 'all 0.15s ease'
-                                    }}
                                 >
                                     <BsPlus size={18} />
                                     <span>Add Staff</span>
@@ -1612,7 +1676,7 @@ const Stores = () => {
                             display: 'flex', alignItems: 'center', gap: 10,
                             padding: '12px 16px', borderRadius: 10,
                             background: '#ecfdf5', border: '1px solid #a7f3d0',
-                            color: '#065f46', fontSize: 13, fontWeight: 600, marginBottom: 20
+                            color: '#065f46', fontSize: 13, fontWeight: 600
                         }}>
                             <BsCheckCircleFill color="#10b981" size={16} />
                             <span>{successMsg}</span>
@@ -1624,7 +1688,7 @@ const Stores = () => {
                             display: 'flex', alignItems: 'center', gap: 10,
                             padding: '12px 16px', borderRadius: 10,
                             background: '#fef2f2', border: '1px solid #fecaca',
-                            color: '#991b1b', fontSize: 13, fontWeight: 600, marginBottom: 20
+                            color: '#991b1b', fontSize: 13, fontWeight: 600
                         }}>
                             <BsExclamationTriangle color="#ef4444" size={16} />
                             <span>{errorMsg}</span>
@@ -1638,7 +1702,6 @@ const Stores = () => {
                             icon={<BsShop />}
                             title="Total Stores"
                             value={stores.length}
-                            subtitle={storeKpiFilter === 'all' ? '● All registered stores' : 'Click to show all'}
                             tooltip={storeKpiFilter === 'all' ? "Showing all stores" : "Click to view all stores"}
                             active={storeKpiFilter === 'all'}
                             onClick={() => setStoreKpiFilter('all')}
@@ -1648,7 +1711,6 @@ const Stores = () => {
                             icon={<BsCheckCircleFill />}
                             title="Active Branches"
                             value={stores.filter(s => s.is_active).length}
-                            subtitle={storeKpiFilter === 'active' ? '● Filtering active outlets' : 'Operational outlets'}
                             tooltip={storeKpiFilter === 'active' ? "Click to remove filter" : "Click to filter active branches"}
                             active={storeKpiFilter === 'active'}
                             onClick={() => setStoreKpiFilter(prev => prev === 'active' ? 'all' : 'active')}
@@ -1658,7 +1720,6 @@ const Stores = () => {
                             icon={<BsBuilding />}
                             title="Warehouses"
                             value={stores.filter(s => s.is_warehouse).length}
-                            subtitle={storeKpiFilter === 'warehouse' ? '● Filtering warehouses' : 'Fulfillment & storage depots'}
                             tooltip={storeKpiFilter === 'warehouse' ? "Click to remove filter" : "Click to filter warehouses"}
                             active={storeKpiFilter === 'warehouse'}
                             onClick={() => setStoreKpiFilter(prev => prev === 'warehouse' ? 'all' : 'warehouse')}
@@ -1668,7 +1729,6 @@ const Stores = () => {
                             icon={<BsStarFill />}
                             title="Primary Main Store"
                             value={stores.find(s => s.is_main)?.name || 'None Set'}
-                            subtitle={storeKpiFilter === 'main' ? '● Filtering main store' : (stores.find(s => s.is_main) ? `Code: ${stores.find(s => s.is_main)?.code || 'MAIN'}` : 'Designate a main store')}
                             tooltip={storeKpiFilter === 'main' ? "Click to remove filter" : "Click to filter primary main store"}
                             active={storeKpiFilter === 'main'}
                             onClick={() => setStoreKpiFilter(prev => prev === 'main' ? 'all' : 'main')}
@@ -1677,14 +1737,14 @@ const Stores = () => {
 
                     {/* Filter and Search Bar (Requirement 10) */}
                     <div style={{
-                        background: '#fff', borderRadius: 14, padding: '14px 18px',
-                        border: '1px solid #e2e8f0', marginBottom: 20,
+                        background: '#fff', borderRadius: 12, padding: '12px 16px',
+                        border: '1px solid #e2e8f0',
                         display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                         flexWrap: 'wrap', gap: 12
                     }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', flex: 1 }}>
                             {/* Search Store Name / Code */}
-                            <div style={{ display: 'flex', alignItems: 'center', background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, padding: '0 12px', height: 36, minWidth: 260, flex: '1 1 280px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, padding: '0 10px', height: 34, minWidth: 220, maxWidth: 320, flex: '1 1 240px' }}>
                                 <BsSearch size={14} color="#94a3b8" style={{ marginRight: 8, flexShrink: 0 }} />
                                 <input
                                     type="text"
@@ -1799,34 +1859,45 @@ const Stores = () => {
                             className="stores-directory-table-scroll"
                             style={{ overflowX: 'auto' }}
                         >
-                            <table style={{ width: '100%', minWidth: 880, borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
+                            <table style={{ width: '100%', minWidth: 960, borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
                                 <thead>
-                                    <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                                        <th style={{ width: '32%', minWidth: 220, padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Store Details</th>
-                                        <th style={{ width: '18%', minWidth: 140, padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Type / Role</th>
-                                        <th style={{ width: '24%', minWidth: 180, padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Contact</th>
-                                        <th style={{ width: '12%', minWidth: 110, padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Status</th>
-                                        <th style={{ width: '14%', minWidth: 160, padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'right' }}>Actions</th>
+                                    <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb' }}>
+                                        <th style={{ width: 64, padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap' }}>Sr. No.</th>
+                                        <th style={{ minWidth: 200, padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Store Name</th>
+                                        <th style={{ minWidth: 140, padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Contact Person</th>
+                                        <th style={{ minWidth: 130, padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap' }}>Mobile Number</th>
+                                        <th style={{ minWidth: 180, padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Email ID</th>
+                                        <th style={{ minWidth: 200, padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Address</th>
+                                        <th style={{ width: 160, padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right' }}>Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {filteredStores.length === 0 ? (
+                                    {storesLoading ? (
                                         <tr>
-                                            <td colSpan={5} style={{ padding: 48, textAlign: 'center', color: '#94a3b8' }}>
+                                            <td colSpan={7} style={{ padding: 48, textAlign: 'center', color: '#9ca3af' }}>
+                                                Loading stores…
+                                            </td>
+                                        </tr>
+                                    ) : paginatedStores.length === 0 ? (
+                                        <tr>
+                                            <td colSpan={7} style={{ padding: 48, textAlign: 'center', color: '#94a3b8' }}>
                                                 <BsShop size={36} style={{ marginBottom: 10, opacity: 0.5 }} />
                                                 <div style={{ fontSize: 14, fontWeight: 600 }}>No Stores Found</div>
                                                 <div style={{ fontSize: 12, marginTop: 4 }}>
                                                     {stores.length === 0
-                                                        ? 'Click "Add Store" above to register a new store branch or warehouse.'
+                                                        ? 'No stores registered yet.'
                                                         : 'No stores match the active filter criteria. Click "Reset Filters" to view all.'}
                                                 </div>
                                             </td>
                                         </tr>
                                     ) : (
-                                        filteredStores.map((store) => (
-                                            <tr key={store.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                                <td style={{ padding: '14px 18px' }}>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color: '#1e293b' }}>
+                                        paginatedStores.map((store, idx) => (
+                                            <tr key={store.id} style={{ borderBottom: '1px solid #f3f4f6' }}>
+                                                <td style={{ padding: '14px 16px', color: '#6b7280', fontWeight: 500 }}>
+                                                    {storeStart + idx}
+                                                </td>
+                                                <td style={{ padding: '14px 16px' }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color: '#111827' }}>
                                                         <span>{store.name}</span>
                                                         {store.is_main && (
                                                             <span style={{
@@ -1843,89 +1914,77 @@ const Stores = () => {
                                                     </div>
                                                 </td>
 
-                                                <td style={{ padding: '14px 18px' }}>
-                                                    <span style={{
-                                                        display: 'inline-flex', alignItems: 'center', gap: 4,
-                                                        padding: '3px 9px', borderRadius: 6, fontSize: 11, fontWeight: 700,
-                                                        background: store.is_warehouse ? '#f5f3ff' : '#eef2ff',
-                                                        color: store.is_warehouse ? '#7c3aed' : '#4338ca'
-                                                    }}>
-                                                        {store.is_warehouse ? <BsBoxes size={11} /> : <BsShop size={11} />}
-                                                        {store.is_warehouse ? 'Warehouse' : 'Retail Outlet'}
-                                                    </span>
+                                                <td style={{ padding: '14px 16px', fontSize: 13, color: '#374151' }}>
+                                                    {store.manager_name || store.contact_person || '—'}
                                                 </td>
 
-                                                <td style={{ padding: '14px 18px', fontSize: 12, color: '#475569' }}>
-                                                    <div>{store.phone || '—'}</div>
-                                                    <div style={{ fontSize: 11, color: '#94a3b8' }}>{store.email || ''}</div>
+                                                <td style={{ padding: '14px 16px', fontSize: 13, color: '#374151', whiteSpace: 'nowrap' }}>
+                                                    {store.phone || '—'}
                                                 </td>
 
-                                                <td style={{ padding: '14px 18px' }}>
-                                                    <button
-                                                        onClick={() => handleToggleStoreActive(store)}
-                                                        disabled={togglingStoreId === store.id}
-                                                        title={store.is_active ? 'Click to deactivate' : 'Click to activate'}
-                                                        style={{
-                                                            border: 'none', background: 'none', cursor: togglingStoreId === store.id ? 'wait' : 'pointer', padding: 0,
-                                                            display: 'inline-flex', alignItems: 'center', gap: 6
-                                                        }}
-                                                    >
-                                                        <span style={{
-                                                            padding: '3px 9px', borderRadius: 12, fontSize: 11, fontWeight: 700,
-                                                            background: store.is_active ? '#ecfdf5' : '#f1f5f9',
-                                                            color: store.is_active ? '#059669' : '#64748b'
-                                                        }}>
-                                                            {togglingStoreId === store.id ? 'Updating...' : store.is_active ? 'Active' : 'Inactive'}
-                                                        </span>
-                                                    </button>
+                                                <td style={{ padding: '14px 16px', fontSize: 13, color: '#475569' }}>
+                                                    {store.email || '—'}
                                                 </td>
 
-                                                <td style={{ padding: '14px 18px', textAlign: 'right' }}>
-                                                    {/* Consistent Action Buttons (Requirement 2 & 11) */}
-                                                    <div style={{ display: 'inline-flex', gap: 6 }}>
+                                                <td style={{ padding: '14px 16px', fontSize: 12.5, color: '#475569' }}>
+                                                    {[store.address, store.city, store.state, store.pincode].filter(Boolean).join(', ') || '—'}
+                                                </td>
+
+                                                <td style={{ padding: '14px 16px', textAlign: 'right' }}>
+                                                    {/* Action Buttons aligned with Product Master */}
+                                                    <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
                                                         <button
+                                                            className="adm-btn-secondary"
                                                             onClick={() => openStoreDetails(store)}
                                                             title="View Store Details"
                                                             style={{
-                                                                padding: '6px 8px', borderRadius: 6, border: '1px solid #e2e8f0',
-                                                                background: '#fff', color: '#4f46e5', cursor: 'pointer'
+                                                                width: 28, height: 28, padding: 0,
+                                                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                                                borderRadius: 6, border: '1px solid #e5e7eb',
+                                                                background: '#fff', cursor: 'pointer'
                                                             }}
                                                         >
-                                                            <BsEye size={13} />
+                                                            <BsEye size={14} color="#4f46e5" />
                                                         </button>
 
                                                         <button
+                                                            className="adm-btn-secondary"
                                                             onClick={() => openEditStore(store)}
-                                                            title="Edit Store"
+                                                            title="Edit"
                                                             style={{
-                                                                padding: '6px 8px', borderRadius: 6, border: '1px solid #e2e8f0',
-                                                                background: '#fff', color: '#0ea5e9', cursor: 'pointer'
+                                                                width: 28, height: 28, padding: 0,
+                                                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                                                borderRadius: 6, border: '1px solid #e5e7eb',
+                                                                background: '#fff', cursor: 'pointer'
                                                             }}
                                                         >
-                                                            <BsPencilSquare size={13} />
+                                                            <BsPencilFill size={13} color="#6366f1" />
                                                         </button>
 
                                                         <button
+                                                            className="adm-btn-secondary"
                                                             onClick={() => handleToggleStoreActive(store)}
                                                             disabled={togglingStoreId === store.id}
-                                                            title={store.is_active ? 'Deactivate Store' : 'Activate Store'}
+                                                            title={store.is_active ? 'Active (Click to deactivate)' : 'Inactive (Click to activate)'}
                                                             style={{
-                                                                padding: '6px 8px', borderRadius: 6,
-                                                                border: store.is_active ? '1px solid #fed7aa' : '1px solid #bbf7d0',
-                                                                background: store.is_active ? '#fff7ed' : '#f0fdf4',
-                                                                color: store.is_active ? '#ea580c' : '#16a34a',
-                                                                cursor: togglingStoreId === store.id ? 'wait' : 'pointer'
+                                                                width: 28, height: 28, padding: 0,
+                                                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                                                borderRadius: 6, border: '1px solid #e5e7eb',
+                                                                background: '#fff', cursor: togglingStoreId === store.id ? 'wait' : 'pointer'
                                                             }}
                                                         >
-                                                            {store.is_active ? <BsToggleOn size={13} /> : <BsToggleOff size={13} />}
+                                                            {store.is_active ? <BsToggleOn size={16} color="#10b981" /> : <BsToggleOff size={16} color="#9ca3af" />}
                                                         </button>
 
                                                         {!store.is_main && (
                                                             <button
+                                                                className="adm-btn-secondary"
                                                                 onClick={() => handleSetMainStore(store)}
                                                                 title="Designate as Main Store"
                                                                 style={{
-                                                                    padding: '6px 8px', borderRadius: 6, border: '1px solid #fde68a',
+                                                                    width: 28, height: 28, padding: 0,
+                                                                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                                                    borderRadius: 6, border: '1px solid #fde68a',
                                                                     background: '#fffbeb', color: '#b45309', cursor: 'pointer'
                                                                 }}
                                                             >
@@ -1934,14 +1993,17 @@ const Stores = () => {
                                                         )}
 
                                                         <button
+                                                            className="adm-btn-secondary"
                                                             onClick={() => setStoreToDelete(store)}
-                                                            title="Delete Store"
+                                                            title="Delete"
                                                             style={{
-                                                                padding: '6px 8px', borderRadius: 6, border: '1px solid #fecaca',
-                                                                background: '#fef2f2', color: '#dc2626', cursor: 'pointer'
+                                                                width: 28, height: 28, padding: 0,
+                                                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                                                borderRadius: 6, border: '1px solid #e5e7eb',
+                                                                background: '#fff', cursor: 'pointer'
                                                             }}
                                                         >
-                                                            <BsTrash size={13} />
+                                                            <BsTrashFill size={13} color="#ef4444" />
                                                         </button>
                                                     </div>
                                                 </td>
@@ -1951,6 +2013,121 @@ const Stores = () => {
                                 </tbody>
                             </table>
                         </div>
+
+                        {/* PAGINATION (Exact match to Product Master) */}
+                        {!storesLoading && storeTotalCount > 0 && (
+                            <div style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                padding: '12px 16px',
+                                borderTop: '1px solid #f3f4f6',
+                                flexWrap: 'wrap',
+                                gap: 10
+                            }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+                                    <span style={{
+                                        fontSize: 12,
+                                        color: '#6b7280'
+                                    }}>
+                                        Showing {storeStart}–{storeEnd} of {storeTotalCount}
+                                        &nbsp;|&nbsp; Page {effectiveStorePage} of {storeTotalPages}
+                                    </span>
+
+                                    {/* Entries Per Page Dropdown */}
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                        <span style={{ fontSize: 12, color: '#6b7280' }}>Entries per page:</span>
+                                        <select
+                                            value={storePageSize}
+                                            onChange={(e) => {
+                                                setStorePageSize(Number(e.target.value));
+                                                setStorePage(1);
+                                            }}
+                                            style={{
+                                                padding: '3px 8px',
+                                                borderRadius: 6,
+                                                border: '1px solid #d1d5db',
+                                                background: '#fff',
+                                                fontSize: 12,
+                                                color: '#374151',
+                                                cursor: 'pointer',
+                                                outline: 'none',
+                                                fontWeight: 500
+                                            }}
+                                        >
+                                            <option value={10}>10</option>
+                                            <option value={20}>20</option>
+                                            <option value={50}>50</option>
+                                            <option value={100}>100</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                    flexWrap: 'wrap'
+                                }}>
+                                    <button
+                                        type="button"
+                                        className="adm-btn-secondary"
+                                        style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: effectiveStorePage === 1 ? 'not-allowed' : 'pointer' }}
+                                        disabled={effectiveStorePage === 1}
+                                        onClick={() => setStorePage(p => Math.max(1, p - 1))}
+                                    >
+                                        <BsChevronLeft size={12} />
+                                    </button>
+
+                                    {(() => {
+                                        const pages = [];
+                                        if (storeTotalPages <= 7) {
+                                            for (let i = 1; i <= storeTotalPages; i++) pages.push(i);
+                                        } else {
+                                            pages.push(1);
+                                            let left = Math.max(2, effectiveStorePage - 1);
+                                            let right = Math.min(storeTotalPages - 1, effectiveStorePage + 1);
+                                            if (left > 2) pages.push('...');
+                                            for (let i = left; i <= right; i++) pages.push(i);
+                                            if (right < storeTotalPages - 1) pages.push('...');
+                                            pages.push(storeTotalPages);
+                                        }
+                                        return pages.map((n, idx) => n === '...' ? (
+                                            <span key={`ellipsis-${idx}`} style={{ padding: '0 4px', color: '#9ca3af', fontSize: 12 }}>…</span>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                key={n}
+                                                onClick={() => setStorePage(n)}
+                                                style={{
+                                                    width: 30,
+                                                    height: 30,
+                                                    borderRadius: 6,
+                                                    border: `1.5px solid ${n === effectiveStorePage ? '#6366f1' : '#e5e7eb'}`,
+                                                    background: n === effectiveStorePage ? '#eef2ff' : '#fff',
+                                                    color: n === effectiveStorePage ? '#6366f1' : '#6b7280',
+                                                    fontSize: 12,
+                                                    fontWeight: 600,
+                                                    cursor: 'pointer'
+                                                }}
+                                            >
+                                                {n}
+                                            </button>
+                                        ));
+                                    })()}
+
+                                    <button
+                                        type="button"
+                                        className="adm-btn-secondary"
+                                        style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: effectiveStorePage === storeTotalPages ? 'not-allowed' : 'pointer' }}
+                                        disabled={effectiveStorePage === storeTotalPages}
+                                        onClick={() => setStorePage(p => Math.min(storeTotalPages, p + 1))}
+                                    >
+                                        <BsChevronRight size={12} />
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     {/* Single Bottom Synchronized Horizontal Scrollbar for Stores Directory */}
@@ -1987,7 +2164,7 @@ const Stores = () => {
             {/* VIEW 2: STORE TARGETS                                   */}
             {/* ======================================================= */}
             {activeTab === 'targets' && (
-                <div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                     {/* Header */}
                     <PageHeader
                         title="Store Targets"
@@ -1996,17 +2173,10 @@ const Stores = () => {
                         actions={
                             <>
                                 <button
+                                    type="button"
                                     id="create-target-btn"
                                     onClick={openCreateTarget}
                                     className="adm-btn-primary"
-                                    style={{
-                                        display: 'inline-flex', alignItems: 'center', gap: 6,
-                                        padding: '10px 18px', borderRadius: 8,
-                                        background: '#2563eb', border: 'none',
-                                        color: '#fff', fontSize: 13, fontWeight: 700,
-                                        cursor: 'pointer', boxShadow: '0 4px 14px rgba(37, 99, 235, 0.25)',
-                                        transition: 'all 0.15s ease'
-                                    }}
                                 >
                                     <BsPlus size={18} />
                                     <span>Create Target</span>
@@ -2021,7 +2191,7 @@ const Stores = () => {
                             display: 'flex', alignItems: 'center', gap: 10,
                             padding: '12px 16px', borderRadius: 10,
                             background: '#ecfdf5', border: '1px solid #a7f3d0',
-                            color: '#065f46', fontSize: 13, fontWeight: 600, marginBottom: 20
+                            color: '#065f46', fontSize: 13, fontWeight: 600
                         }}>
                             <BsCheckCircleFill color="#10b981" size={16} />
                             <span>{successMsg}</span>
@@ -2033,7 +2203,7 @@ const Stores = () => {
                             display: 'flex', alignItems: 'center', gap: 10,
                             padding: '12px 16px', borderRadius: 10,
                             background: '#fef2f2', border: '1px solid #fecaca',
-                            color: '#991b1b', fontSize: 13, fontWeight: 600, marginBottom: 20
+                            color: '#991b1b', fontSize: 13, fontWeight: 600
                         }}>
                             <BsExclamationTriangle color="#ef4444" size={16} />
                             <span>{errorMsg}</span>
@@ -2047,7 +2217,6 @@ const Stores = () => {
                             icon={<BsBullseye />}
                             title="Total Targets"
                             value={targets.length}
-                            subtitle={targetKpiFilter === 'all' ? '● All configured targets' : 'Click to show all'}
                             tooltip={targetKpiFilter === 'all' ? "Showing all targets" : "Click to view all targets"}
                             active={targetKpiFilter === 'all'}
                             onClick={() => { setTargetKpiFilter('all'); setTargetsView('list'); setTargetPage(1); }}
@@ -2057,7 +2226,6 @@ const Stores = () => {
                             icon={<BsClockHistory />}
                             title="Active Targets"
                             value={targets.filter(t => (t.status || 'active').toLowerCase() === 'active').length}
-                            subtitle={targetKpiFilter === 'active' ? '● Filtering active targets' : 'Active milestones'}
                             tooltip={targetKpiFilter === 'active' ? "Click to remove filter" : "Click to filter active targets"}
                             active={targetKpiFilter === 'active'}
                             onClick={() => { setTargetKpiFilter(prev => prev === 'active' ? 'all' : 'active'); setTargetsView('list'); setTargetPage(1); }}
@@ -2067,7 +2235,6 @@ const Stores = () => {
                             icon={<BsCashStack />}
                             title="Total Target Value"
                             value={`₹${displayTotalRevenueTarget.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                            subtitle={targetKpiFilter === 'revenue' ? '● Filtering revenue targets' : (targetsSummary?.overall_achievement_percentage ? `${targetsSummary.overall_achievement_percentage}% overall reached` : 'Sum of store goals')}
                             tooltip={targetKpiFilter === 'revenue' ? "Click to remove filter" : "Click to view revenue & sales targets"}
                             active={targetKpiFilter === 'revenue'}
                             onClick={() => { setTargetKpiFilter(prev => prev === 'revenue' ? 'all' : 'revenue'); setTargetsView('list'); setTargetPage(1); }}
@@ -2077,7 +2244,6 @@ const Stores = () => {
                             icon={<BsTrophy />}
                             title="Completed Targets"
                             value={targets.filter(t => (t.status || '').toLowerCase() === 'completed').length}
-                            subtitle={targetKpiFilter === 'completed' ? '● Filtering completed targets' : 'Fully reached milestones'}
                             tooltip={targetKpiFilter === 'completed' ? "Click to remove filter" : "Click to filter completed targets"}
                             active={targetKpiFilter === 'completed'}
                             onClick={() => { setTargetKpiFilter(prev => prev === 'completed' ? 'all' : 'completed'); setTargetsView('list'); setTargetPage(1); }}
@@ -2094,7 +2260,6 @@ const Stores = () => {
                             borderRadius: 14,
                             padding: '14px 18px',
                             border: '1px solid #e2e8f0',
-                            marginBottom: 20,
                             display: 'flex',
                             alignItems: 'center',
                             gap: 12,
@@ -2514,7 +2679,7 @@ const Stores = () => {
                                             <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Period</th>
                                             <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Date Range</th>
                                             <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Status</th>
-                                            <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'right' }}>Actions</th>
+                                            <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'center' }}>Actions</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -2581,39 +2746,36 @@ const Stores = () => {
                                                             {item.status || 'active'}
                                                         </span>
                                                     </td>
-                                                    <td style={{ padding: '14px 18px', textAlign: 'right' }}>
-                                                        <div style={{ display: 'inline-flex', gap: 6 }}>
+                                                    <td style={{ padding: '14px 18px', textAlign: 'center' }}>
+                                                        <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'center', alignItems: 'center' }}>
                                                             <button
+                                                                type="button"
+                                                                className="adm-btn-secondary"
                                                                 onClick={() => openTargetProgress(item)}
-                                                                title="View Real-Time Progress"
-                                                                style={{
-                                                                    padding: '6px 8px', borderRadius: 6, border: '1px solid #e2e8f0',
-                                                                    background: '#fff', color: '#4f46e5', cursor: 'pointer'
-                                                                }}
+                                                                title="View Target Progress"
+                                                                style={ACTION_ICON_BTN_STYLE}
                                                             >
-                                                                <BsGraphUpArrow size={13} />
+                                                                <BsEye size={14} color="#4f46e5" />
                                                             </button>
 
                                                             <button
+                                                                type="button"
+                                                                className="adm-btn-secondary"
                                                                 onClick={() => openEditTarget(item)}
-                                                                title="Edit Target"
-                                                                style={{
-                                                                    padding: '6px 8px', borderRadius: 6, border: '1px solid #e2e8f0',
-                                                                    background: '#fff', color: '#0ea5e9', cursor: 'pointer'
-                                                                }}
+                                                                title="Edit"
+                                                                style={ACTION_ICON_BTN_STYLE}
                                                             >
-                                                                <BsPencilSquare size={13} />
+                                                                <BsPencilFill size={13} color="#6366f1" />
                                                             </button>
 
                                                             <button
+                                                                type="button"
+                                                                className="adm-btn-secondary"
                                                                 onClick={() => setTargetToDelete(item)}
-                                                                title="Delete Target"
-                                                                style={{
-                                                                    padding: '6px 8px', borderRadius: 6, border: '1px solid #fecaca',
-                                                                    background: '#fef2f2', color: '#dc2626', cursor: 'pointer'
-                                                                }}
+                                                                title="Delete"
+                                                                style={ACTION_ICON_BTN_STYLE}
                                                             >
-                                                                <BsTrash size={13} />
+                                                                <BsTrashFill size={13} color="#ef4444" />
                                                             </button>
                                                         </div>
                                                     </td>
@@ -3824,7 +3986,7 @@ const Stores = () => {
                             <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#0f172a' }}>Add Staff</h3>
                             <button
                                 type="button"
-                                onClick={() => setShowAddStaffModal(false)}
+                                onClick={closeAddStaffModal}
                                 style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', fontSize: 18 }}
                             >
                                 <BsX />
@@ -3837,7 +3999,7 @@ const Stores = () => {
                             </div>
                         )}
 
-                        <form onSubmit={handleCreateStaffSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <form onSubmit={handleCreateStaffSubmit} autoComplete="off" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                             <div>
                                 <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Staff Name *</label>
                                 <input
@@ -3849,9 +4011,9 @@ const Stores = () => {
                                     style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
                                 />
                             </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
                                 <div>
-                                    <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Mobile Number *</label>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>Mobile Number <span style={{ color: '#ef4444' }}>*</span></label>
                                     <input
                                         type="tel"
                                         required
@@ -3873,16 +4035,16 @@ const Stores = () => {
                                     />
                                 </div>
                             </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
                                 <div>
-                                    <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Role / Designation</label>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>Role / Designation <span style={{ color: '#ef4444' }}>*</span></label>
                                     <select
                                         value={staffForm.role_id}
                                         onChange={(e) => setStaffForm({ ...staffForm, role_id: e.target.value })}
                                         style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
                                     >
                                         <option value="">Select Role</option>
-                                        {staffRoles.map((r) => (
+                                        {Array.isArray(staffRoles) && staffRoles.map((r) => (
                                             <option key={r.id} value={r.id}>{r.name}</option>
                                         ))}
                                     </select>
@@ -3902,9 +4064,9 @@ const Stores = () => {
                                     </select>
                                 </div>
                             </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
                                 <div>
-                                    <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Password</label>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>Password</label>
                                     <input
                                         type="password"
                                         value={staffForm.password}
@@ -3929,7 +4091,7 @@ const Stores = () => {
                             <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
                                 <button
                                     type="button"
-                                    onClick={() => setShowAddStaffModal(false)}
+                                    onClick={closeAddStaffModal}
                                     style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontSize: 13, fontWeight: 600, color: '#475569', cursor: 'pointer' }}
                                 >
                                     Cancel
@@ -3937,7 +4099,7 @@ const Stores = () => {
                                 <button
                                     type="submit"
                                     disabled={staffSaving}
-                                    style={{ padding: '8px 18px', borderRadius: 8, border: 'none', background: '#2563eb', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                                    style={{ padding: '8px 18px', borderRadius: 8, border: 'none', background: '#6366f1', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
                                 >
                                     {staffSaving ? 'Saving...' : 'Save Staff'}
                                 </button>

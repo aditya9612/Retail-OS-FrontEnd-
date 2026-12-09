@@ -113,6 +113,9 @@ export const BarcodePage = () => {
     const [barcodeStandard, setBarcodeStandard] = useState('EAN-13 (Standard Retail)');
     const [labelSize, setLabelSize] = useState('50mm x 25mm (Thermal)');
     const [copies, setCopies] = useState('20');
+    const [barcodeSellingPrice, setBarcodeSellingPrice] = useState('');
+    const [barcodeCostPrice, setBarcodeCostPrice] = useState('');
+    const [priceErrors, setPriceErrors] = useState({});
 
     // Generated label data from backend (GET /api/v1/products/{product_id}/barcode-label)
     const [backendLabel, setBackendLabel] = useState(null);
@@ -232,8 +235,33 @@ export const BarcodePage = () => {
         setSearchQuery(prod.name ? `${prod.name}${prod.sku ? ` (${prod.sku})` : ''}` : '');
         setShowDropdown(false);
         setStatusMessage(null);
+        setPriceErrors({});
+        setBarcodeSellingPrice(prod.selling_price ?? prod.price ?? '');
+        setBarcodeCostPrice(prod.cost_price ?? prod.cost ?? '');
         // Immediately retrieve latest product details via GET /api/v1/products/{product_id}
-        await fetchLatestProductData(prod.id);
+        const freshProd = await fetchLatestProductData(prod.id);
+        if (freshProd) {
+            setBarcodeSellingPrice(freshProd.selling_price ?? freshProd.price ?? prod.selling_price ?? prod.price ?? '');
+            setBarcodeCostPrice(freshProd.cost_price ?? freshProd.cost ?? prod.cost_price ?? prod.cost ?? '');
+        }
+    };
+
+    const validateBarcodePrices = () => {
+        const nextErrors = {};
+        if (barcodeSellingPrice === '' || barcodeSellingPrice === null || barcodeSellingPrice === undefined || isNaN(Number(barcodeSellingPrice)) || Number(barcodeSellingPrice) <= 0) {
+            nextErrors.sellingPrice = 'Selling Price is required and must be greater than 0.';
+        }
+        if (barcodeCostPrice === '' || barcodeCostPrice === null || barcodeCostPrice === undefined || isNaN(Number(barcodeCostPrice)) || Number(barcodeCostPrice) <= 0) {
+            nextErrors.costPrice = 'Cost Price is required and must be greater than 0.';
+        }
+        setPriceErrors(nextErrors);
+        if (Object.keys(nextErrors).length > 0) {
+            const msg = 'Selling Price and Cost Price are required.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
+            return false;
+        }
+        return true;
     };
 
     // 1. Generate Barcode (POST /api/v1/products/{id}/generate-barcode) - Independent (Issue 14)
@@ -242,6 +270,7 @@ export const BarcodePage = () => {
             setStatusMessage({ type: 'error', text: 'Please select a product first.' });
             return;
         }
+        if (!validateBarcodePrices()) return;
 
         setIsGenerating(true);
         setStatusMessage(null);
@@ -494,16 +523,17 @@ export const BarcodePage = () => {
         }
     };
 
-    // 3. Download Barcode Labels as PDF
-    const handleDownloadLabel = () => {
+    // 3. Download Barcode Labels via Backend API (GET /api/v1/products/{product_id}/barcode-label?mode=download)
+    const handleDownloadLabel = async () => {
         if (!selectedProduct) {
             setStatusMessage({ type: 'error', text: 'Please select a product to download barcode labels.' });
             return;
         }
         if (!previewBarcodeNumber) {
-            setStatusMessage({ type: 'error', text: 'No barcode has been generated for this product yet. Click "Generate & Preview Labels" first.' });
+            setStatusMessage({ type: 'error', text: 'No barcode has been generated for this product yet. Click "Generate" first.' });
             return;
         }
+        if (!validateBarcodePrices()) return;
 
         const cleanCopies = parseInt(copies, 10);
         if (isNaN(cleanCopies) || cleanCopies <= 0) {
@@ -515,45 +545,33 @@ export const BarcodePage = () => {
         setStatusMessage(null);
 
         try {
-            const hasMrp = (backendLabel?.mrp !== undefined && backendLabel?.mrp !== null && Number(backendLabel.mrp) > 0)
-                || (selectedProduct?.mrp !== undefined && selectedProduct?.mrp !== null && Number(selectedProduct.mrp) > 0);
-            const priceLabel = hasMrp ? 'MRP' : 'Price';
-            const priceVal = hasMrp
-                ? (backendLabel?.mrp ?? selectedProduct.mrp)
-                : (selectedProduct.selling_price ?? selectedProduct.price ?? backendLabel?.price ?? backendLabel?.mrp ?? selectedProduct.mrp ?? 0);
-
             const rawSku = (backendLabel?.sku || selectedProduct?.sku || '').trim();
             let cleanSku = rawSku;
             while (/^SKU[:\s-]+\s*SKU[:\s-]/i.test(cleanSku)) {
                 cleanSku = cleanSku.replace(/^SKU[:\s-]+\s*/i, '');
             }
 
-            const productForPdf = {
-                id: selectedProduct.id,
-                name: backendLabel?.product_name || selectedProduct.name,
-                sku: cleanSku,
-                barcode: previewBarcodeNumber,
-                mrp: priceVal,
-                priceLabel
-            };
+            const res = await productService.getBarcodeLabel(selectedProduct.id, 'download');
+            const blobData = res?.data ?? res;
+            const contentType = res?.headers?.['content-type'] || blobData?.type || '';
+            const disposition = res?.headers?.['content-disposition'] || '';
+            const match = disposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+            const defaultExt = contentType.includes('pdf') ? 'pdf' : 'png';
+            const filename = match?.[1] || `barcode-label-${cleanSku || selectedProduct.id}.${defaultExt}`;
 
-            generateBarcodeLabelsPDF({
-                product: productForPdf,
-                barcodeStandard,
-                labelSize,
-                copies: cleanCopies,
-                storeName: backendLabel?.store_name || 'RetailOS Store',
-                customBarcodeImage: (backendLabel?.barcode_image_base64 && !String(barcodeStandard).toLowerCase().includes('128') && !String(barcodeStandard).toLowerCase().includes('qr')) ? backendLabel.barcode_image_base64 : null,
-                action: 'download'
-            });
-
-            setStatusMessage({
-                type: 'success',
-                text: `Successfully downloaded ${cleanCopies} barcode label(s) as PDF.`
-            });
+            if (blobData instanceof Blob && blobData.size > 0) {
+                downloadBlob(blobData, filename);
+                const okMsg = `Downloaded barcode label (${filename}).`;
+                setStatusMessage({ type: 'success', text: okMsg });
+                notificationService.success(okMsg);
+            } else {
+                throw new Error('Empty label file received from server.');
+            }
         } catch (err) {
             console.error('Download error:', err);
-            setStatusMessage({ type: 'error', text: err.message || 'Failed to generate PDF download.' });
+            const errMsg = err?.response?.data?.detail || err?.response?.data?.message || err?.message || 'Failed to download barcode label from server.';
+            setStatusMessage({ type: 'error', text: errMsg });
+            notificationService.error(errMsg);
         } finally {
             setIsDownloading(false);
         }
@@ -686,16 +704,17 @@ export const BarcodePage = () => {
                                 background: '#fff',
                                 color: '#374151',
                                 border: `1px solid ${downloadMenuOpen ? '#6366f1' : '#d1d5db'}`,
-                                padding: '10px 14px',
+                                padding: '8px 16px',
                                 borderRadius: 8,
                                 fontWeight: 600,
                                 fontSize: 13,
+                                lineHeight: 1.4,
                                 cursor: isDownloadingBarcode || !previewBarcodeNumber || !selectedProduct ? 'not-allowed' : 'pointer',
-                                display: 'flex',
+                                display: 'inline-flex',
                                 alignItems: 'center',
                                 gap: 6,
                                 opacity: isDownloadingBarcode || !previewBarcodeNumber || !selectedProduct ? 0.6 : 1,
-                                boxShadow: downloadMenuOpen ? '0 0 0 3px rgba(99, 102, 241, 0.12)' : 'none',
+                                boxShadow: downloadMenuOpen ? '0 0 0 3px rgba(99, 102, 241, 0.12)' : '0 1px 2px rgba(0, 0, 0, 0.04)',
                                 transition: 'all 0.15s ease'
                             }}
                         >
@@ -825,18 +844,20 @@ export const BarcodePage = () => {
                             background: '#fff',
                             color: '#374151',
                             border: '1px solid #d1d5db',
-                            padding: '10px 16px',
+                            padding: '8px 16px',
                             borderRadius: 8,
                             fontWeight: 600,
-                            fontSize: 13.5,
+                            fontSize: 13,
+                            lineHeight: 1.4,
+                            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
                             cursor: isDownloading || !previewBarcodeNumber || !selectedProduct ? 'not-allowed' : 'pointer',
-                            display: 'flex',
+                            display: 'inline-flex',
                             alignItems: 'center',
                             gap: 6,
                             opacity: isDownloading || !previewBarcodeNumber || !selectedProduct ? 0.6 : 1
                         }}
                     >
-                        <BsDownload size={16} /> {isDownloading ? 'Downloading...' : 'Download Label'}
+                        <BsDownload size={15} /> {isDownloading ? 'Downloading...' : 'Download Label'}
                     </button>
                     <button
                         type="button"
@@ -847,18 +868,20 @@ export const BarcodePage = () => {
                             background: '#6366f1',
                             color: '#fff',
                             border: 'none',
-                            padding: '10px 18px',
+                            padding: '8px 16px',
                             borderRadius: 8,
                             fontWeight: 600,
-                            fontSize: 13.5,
+                            fontSize: 13,
+                            lineHeight: 1.4,
+                            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)',
                             cursor: isPrinting || !previewBarcodeNumber || !selectedProduct ? 'not-allowed' : 'pointer',
-                            display: 'flex',
+                            display: 'inline-flex',
                             alignItems: 'center',
                             gap: 6,
                             opacity: isPrinting || !previewBarcodeNumber || !selectedProduct ? 0.6 : 1
                         }}
                     >
-                        <BsPrinter size={18} /> {isPrinting ? 'Printing...' : 'Print Barcode Batch'}
+                        <BsPrinter size={16} /> {isPrinting ? 'Printing...' : 'Print Barcode Batch'}
                     </button>
                 </div>
             }
@@ -1014,6 +1037,70 @@ export const BarcodePage = () => {
                                 onChange={e => setCopies(e.target.value)}
                                 style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, boxSizing: 'border-box' }}
                             />
+                        </div>
+
+                        {/* Selling Price & Cost Price (Required Fields) */}
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                            <div>
+                                <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 5 }}>
+                                    Selling Price (₹) <span style={{ color: '#ef4444' }}>*</span>
+                                </label>
+                                <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0.01"
+                                    required
+                                    value={barcodeSellingPrice}
+                                    onChange={e => {
+                                        setBarcodeSellingPrice(e.target.value);
+                                        if (priceErrors.sellingPrice) setPriceErrors(prev => ({ ...prev, sellingPrice: null }));
+                                    }}
+                                    placeholder="0.00"
+                                    style={{
+                                        width: '100%',
+                                        padding: '9px 12px',
+                                        border: `1px solid ${priceErrors.sellingPrice ? '#ef4444' : '#d1d5db'}`,
+                                        borderRadius: 8,
+                                        fontSize: 13,
+                                        boxSizing: 'border-box'
+                                    }}
+                                />
+                                {priceErrors.sellingPrice && (
+                                    <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 500, display: 'block', marginTop: 3 }}>
+                                        {priceErrors.sellingPrice}
+                                    </span>
+                                )}
+                            </div>
+                            <div>
+                                <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 5 }}>
+                                    Cost Price (₹) <span style={{ color: '#ef4444' }}>*</span>
+                                </label>
+                                <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0.01"
+                                    required
+                                    value={barcodeCostPrice}
+                                    onChange={e => {
+                                        setBarcodeCostPrice(e.target.value);
+                                        if (priceErrors.costPrice) setPriceErrors(prev => ({ ...prev, costPrice: null }));
+                                    }}
+                                    placeholder="0.00"
+                                    style={{
+                                        width: '100%',
+                                        padding: '9px 12px',
+                                        border: `1px solid ${priceErrors.costPrice ? '#ef4444' : '#d1d5db'}`,
+                                        borderRadius: 8,
+                                        fontSize: 13,
+                                        boxSizing: 'border-box'
+                                    }}
+                                />
+                                {priceErrors.costPrice && (
+                                    <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 500, display: 'block', marginTop: 3 }}>
+                                        {priceErrors.costPrice}
+                                    </span>
+                                )}
+                            </div>
                         </div>
 
                         {/* Separate Generate and Preview Buttons (Issue 14) */}

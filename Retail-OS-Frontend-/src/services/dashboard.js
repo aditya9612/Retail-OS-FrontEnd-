@@ -103,6 +103,19 @@ export const buildDateFilterParams = (period, year) => {
         params.date_to = `${targetYear}-${mm}-${String(days).padStart(2, "0")}`;
         params.from_date = `${targetYear}-${mm}-01`;
         params.to_date = `${targetYear}-${mm}-${String(days).padStart(2, "0")}`;
+    } else if (period === "today") {
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, "0");
+        const dd = String(now.getDate()).padStart(2, "0");
+        const todayStr = `${yyyy}-${mm}-${dd}`;
+        params.year = yyyy;
+        params.start_date = todayStr;
+        params.end_date = todayStr;
+        params.date_from = todayStr;
+        params.date_to = todayStr;
+        params.from_date = todayStr;
+        params.to_date = todayStr;
     } else if (yr) {
         params.start_date = `${yr}-01-01`;
         params.end_date = `${yr}-12-31`;

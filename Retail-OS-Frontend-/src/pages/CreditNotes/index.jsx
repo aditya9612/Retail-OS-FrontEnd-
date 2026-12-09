@@ -25,7 +25,6 @@ import {
     BsChevronLeft,
     BsChevronRight,
     BsThreeDotsVertical,
-    BsSliders,
     BsFileEarmarkMinus,
 } from 'react-icons/bs';
 import {
@@ -57,6 +56,7 @@ import { searchInvoices, getInvoiceById, downloadInvoicePdf } from '../../servic
 import { useStore } from '../../context/StoreContext';
 import { getRefundById, getRefundReceiptPdf } from '../../services/returnRefundService.js';
 import { createPayment } from '../../services/paymentService.js';
+import storeService from '../../services/storeService.js';
 
 export const CreditNotesPage = () => {
     const [searchParams] = useSearchParams();
@@ -68,6 +68,10 @@ export const CreditNotesPage = () => {
     const [kpiServerMeta, setKpiServerMeta] = useState(null);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState(null);
+
+    // ── State: Store details (fetched via GET /api/v1/stores/{store_id}) ─────
+    const [storeDetails, setStoreDetails] = useState(null);
+    const [storeLoading, setStoreLoading] = useState(false);
 
     // ── State: Invoices mapping (to show Invoice # instead of just raw ID) ────
     const [invoicesMap, setInvoicesMap] = useState({});
@@ -81,11 +85,6 @@ export const CreditNotesPage = () => {
     const [appliedInvoiceFilter, setAppliedInvoiceFilter] = useState('');
     const [sortBy, setSortBy] = useState('newest'); // newest, oldest, amount_high, amount_low
     const [lookupLoading, setLookupLoading] = useState(false);
-    const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
-    const [dateFromFilter, setDateFromFilter] = useState('');
-    const [dateToFilter, setDateToFilter] = useState('');
-    const [minAmountFilter, setMinAmountFilter] = useState('');
-    const [maxAmountFilter, setMaxAmountFilter] = useState('');
 
     // ── State: Row Action & Invoice Filter Dropdown Menus ────────────────────
     const [openActionMenuId, setOpenActionMenuId] = useState(null);
@@ -206,6 +205,11 @@ export const CreditNotesPage = () => {
             if (Number.isInteger(storeId) && storeId > 0) {
                 const data = await searchInvoices({ store_id: storeId });
                 invList = unwrapInvoices(data);
+                // Strict client-side store-wise filter: only show invoices belonging to the selected store
+                invList = invList.filter((inv) => {
+                    const invStoreId = inv.store_id ?? inv.storeId ?? inv.store?.id;
+                    return invStoreId == null || Number(invStoreId) === storeId;
+                });
             } else {
                 invList = [];
             }
@@ -252,11 +256,14 @@ export const CreditNotesPage = () => {
                 }
                 params.invoice_id = invoiceIdFilter;
             }
+            if (Number.isInteger(storeId) && storeId > 0) {
+                params.store_id = storeId;
+            }
 
             const hasInvoiceScope = Boolean(params.invoice_id);
             const [filteredRes, overviewRes] = await Promise.allSettled([
                 getCreditNotes(params),
-                hasInvoiceScope ? getCreditNotes({}) : Promise.resolve(null),
+                hasInvoiceScope ? getCreditNotes({ store_id: storeId }) : Promise.resolve(null),
             ]);
 
             if (filteredRes.status === 'rejected') {
@@ -287,7 +294,7 @@ export const CreditNotesPage = () => {
             if (!hasInvoiceScope) {
                 setKpiCreditNotes(notes);
                 setKpiServerMeta({
-                    total: notes.length,
+                    total: Number(data?.counts?.total ?? notes.length),
                     counts: data?.counts || null,
                 });
             } else if (overviewRes.status === 'fulfilled' && overviewRes.value) {
@@ -295,7 +302,7 @@ export const CreditNotesPage = () => {
                 const ovNotes = filterByStore(unwrapNotes(ov));
                 setKpiCreditNotes(ovNotes);
                 setKpiServerMeta({
-                    total: ovNotes.length,
+                    total: Number(ov?.counts?.total ?? ovNotes.length),
                     counts: ov?.counts || null,
                 });
             }
@@ -325,24 +332,37 @@ export const CreditNotesPage = () => {
             setCreateForm({
                 invoice_id: invId,
                 refund_amount: amt || '',
-                reason: reason || `Statutory Credit Note issued for Invoice ${invNum || invId}`,
+                reason: reason || `Statutory Credit Note issued for Invoice ${invNum || 'this invoice'}`,
                 refund_method: 'store_credit',
                 valid_days: '90',
                 notes: '',
             });
             setShowCreateModal(true);
-            showAlert(`Pre-filled Credit Note against Invoice ${invNum || invId}`, 'info');
+            showAlert(`Pre-filled Credit Note against Invoice ${invNum || 'this invoice'}`, 'info');
         }
     }, [searchParams]);
 
-    // Store switch: clear stale data, load store invoices, then credit notes
+    // Store switch: clear stale data, load store details & invoices, then credit notes
     useEffect(() => {
         let cancelled = false;
         setCreditNotes([]);
         setKpiCreditNotes([]);
         setAvailableInvoices([]);
         setInvoicesMap({});
+        setStoreDetails(null);
+        setStoreLoading(true);
         (async () => {
+            try {
+                const storeId = Number(globalStoreId);
+                if (Number.isInteger(storeId) && storeId > 0) {
+                    const storeRes = await storeService.getStore(storeId);
+                    if (!cancelled) setStoreDetails(storeRes);
+                }
+            } catch (e) {
+                if (!cancelled) setStoreDetails(null);
+            } finally {
+                if (!cancelled) setStoreLoading(false);
+            }
             const meta = await loadInvoicesMetadata();
             if (cancelled) return;
             await fetchCreditNotesData(appliedInvoiceFilter, {
@@ -352,7 +372,7 @@ export const CreditNotesPage = () => {
         })();
         return () => { cancelled = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [globalStoreId, appliedInvoiceFilter, loadInvoicesMetadata]);
+    }, [globalStoreId, loadInvoicesMetadata]);
 
     // Calculate total already-credited amount and remaining refundable balance for an invoice
     const getInvoiceCreditSummary = useCallback((inv) => {
@@ -488,15 +508,19 @@ export const CreditNotesPage = () => {
     }, [selectedInvoiceObj, createForm.refund_amount]);
 
     // ── Handle Filter by Invoice ID ──────────────────────────────────────────
-    const handleApplyInvoiceFilter = (e) => {
+    const handleApplyInvoiceFilter = async (e) => {
         e.preventDefault();
         const trimmed = invoiceFilter.trim();
         setAppliedInvoiceFilter(trimmed);
+        setPage(1);
+        await fetchCreditNotesData(trimmed);
     };
 
-    const handleClearInvoiceFilter = () => {
+    const handleClearInvoiceFilter = async () => {
         setInvoiceFilter('');
         setAppliedInvoiceFilter('');
+        setPage(1);
+        await fetchCreditNotesData('');
     };
 
     // ── Outside Click & Keydown to close invoice filter dropdown ───────────────
@@ -566,7 +590,7 @@ export const CreditNotesPage = () => {
             }
         } catch (err) {
             if (!invoicesMap[invoiceId]) {
-                setInvoiceDetailError(err?.message || `Unable to load Invoice ${invoiceId}.`);
+                setInvoiceDetailError(err?.message || 'Unable to load the selected invoice.');
             }
         } finally {
             setInvoiceDetailLoading(false);
@@ -578,7 +602,7 @@ export const CreditNotesPage = () => {
         setInvoicePdfLoading(true);
         try {
             await downloadInvoicePdf(inv.id, { invoiceNumber: inv.invoice_number });
-            showAlert(`Invoice ${inv.invoice_number || inv.id} PDF downloaded.`, 'success');
+            showAlert(`Invoice ${inv.invoice_number || 'this invoice'} PDF downloaded.`, 'success');
         } catch (err) {
             showAlert(err?.message || 'Unable to download invoice PDF.', 'error');
         } finally {
@@ -605,22 +629,8 @@ export const CreditNotesPage = () => {
         }
 
         // Advanced Date Filters
-        if (dateFromFilter) {
-            result = result.filter((cn) => new Date(cn.created_at || 0) >= new Date(dateFromFilter));
-        }
-        if (dateToFilter) {
-            const end = new Date(dateToFilter);
-            end.setHours(23, 59, 59, 999);
-            result = result.filter((cn) => new Date(cn.created_at || 0) <= end);
-        }
 
         // Advanced Amount Filters
-        if (minAmountFilter && !isNaN(Number(minAmountFilter))) {
-            result = result.filter((cn) => Number(cn.refund_amount || 0) >= Number(minAmountFilter));
-        }
-        if (maxAmountFilter && !isNaN(Number(maxAmountFilter))) {
-            result = result.filter((cn) => Number(cn.refund_amount || 0) <= Number(maxAmountFilter));
-        }
 
         // Sorting
         result.sort((a, b) => {
@@ -640,11 +650,11 @@ export const CreditNotesPage = () => {
         });
 
         return result;
-    }, [creditNotes, searchTerm, sortBy, invoicesMap, dateFromFilter, dateToFilter, minAmountFilter, maxAmountFilter]);
+    }, [creditNotes, searchTerm, sortBy, invoicesMap]);
 
     useEffect(() => {
         setPage(1);
-    }, [searchTerm, appliedInvoiceFilter, sortBy, dateFromFilter, dateToFilter, minAmountFilter, maxAmountFilter]);
+    }, [searchTerm, appliedInvoiceFilter, sortBy]);
 
     const totalPages = Math.max(1, Math.ceil(filteredCreditNotes.length / pageSize));
     const paginatedCreditNotes = filteredCreditNotes.slice((page - 1) * pageSize, page * pageSize);
@@ -658,7 +668,7 @@ export const CreditNotesPage = () => {
         const totalIgst = sourceNotes.reduce((acc, curr) => acc + (parseFloat(curr.igst_amount) || 0), 0);
         const totalGstAdjusted = totalCgst + totalSgst + totalIgst;
         const serverTotal = Number(kpiServerMeta?.counts?.total ?? kpiServerMeta?.total ?? 0);
-        const totalNotes = serverTotal > 0 ? Math.max(serverTotal, sourceNotes.length) : sourceNotes.length;
+        const totalNotes = serverTotal > 0 ? serverTotal : sourceNotes.length;
         const avgNoteValue = sourceNotes.length > 0 ? totalCredited / sourceNotes.length : 0;
 
         return {
@@ -937,7 +947,7 @@ export const CreditNotesPage = () => {
         const amt = parseFloat(createForm.refund_amount);
 
         if (!rawInvId) {
-            setCreateFormError('Please select or specify a valid Invoice ID or Number.');
+            setCreateFormError('Please select or specify a valid Invoice Number.');
             return;
         }
 
@@ -1412,7 +1422,7 @@ export const CreditNotesPage = () => {
                                     <input
                                         ref={searchInputRef}
                                         id="credit-note-search-input"
-                                        placeholder="Search by credit note #, invoice #, refund ref…"
+                                        placeholder="Search by credit note, invoice , refund ref…"
                                         value={searchTerm}
                                         onChange={(e) => {
                                             setSearchTerm(e.target.value);
@@ -1554,7 +1564,7 @@ export const CreditNotesPage = () => {
                                                 All Invoices
                                             </button>
                                             {availableInvoices.map((inv) => {
-                                                const label = inv.invoice_number || `Invoice ${inv.id}`;
+                                                const label = inv.invoice_number || 'Invoice';
                                                 const isSelected = String(appliedInvoiceFilter) === String(inv.id);
                                                 return (
                                                     <button
@@ -1610,131 +1620,8 @@ export const CreditNotesPage = () => {
                                     <option value="amount_high">Highest Amount</option>
                                     <option value="amount_low">Lowest Amount</option>
                                 </select>
-
-                                {/* Expandable Advanced Filters Toggle */}
-                                <button
-                                    id="toggle-advanced-filters-btn"
-                                    type="button"
-                                    onClick={() => setShowAdvancedFilters((prev) => !prev)}
-                                    className="bgst-btn-secondary"
-                                    style={{
-                                        height: 40,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                        borderColor: showAdvancedFilters ? '#4f46e5' : undefined,
-                                        color: showAdvancedFilters ? '#4f46e5' : undefined,
-                                    }}
-                                >
-                                    <BsSliders size={13} />
-                                    {showAdvancedFilters ? 'Hide Filters' : 'More Filters'}
-                                </button>
-
-                                {/* Clear Filters Button */}
-                                {(searchTerm || appliedInvoiceFilter || invoiceFilter || dateFromFilter || dateToFilter || minAmountFilter || maxAmountFilter) && (
-                                    <button
-                                        id="reset-filters-btn"
-                                        type="button"
-                                        onClick={() => {
-                                            setSearchTerm('');
-                                            setInvoiceFilter('');
-                                            setAppliedInvoiceFilter('');
-                                            setDateFromFilter('');
-                                            setDateToFilter('');
-                                            setMinAmountFilter('');
-                                            setMaxAmountFilter('');
-                                            setPage(1);
-                                            fetchCreditNotesData('');
-                                        }}
-                                        className="bgst-btn-secondary"
-                                        style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
-                                    >
-                                        <BsX size={14} /> Clear Filters
-                                    </button>
-                                )}
                             </div>
                         </div>
-
-                        {/* Expandable Advanced Filters */}
-                        {showAdvancedFilters && (
-                            <div
-                                style={{
-                                    display: 'grid',
-                                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                                    gap: 12,
-                                    background: '#f8fafc',
-                                    border: '1px solid #e2e8f0',
-                                    borderRadius: 10,
-                                    padding: '14px 16px',
-                                    animation: 'slideDown 0.2s ease',
-                                }}
-                            >
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
-                                        Direct Invoice ID / Number
-                                    </label>
-                                    <input
-                                        type="text"
-                                        placeholder="e.g. 1001 or INV-2026-001"
-                                        value={invoiceFilter}
-                                        onChange={(e) => setInvoiceFilter(e.target.value)}
-                                        onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
-                                                e.preventDefault();
-                                                handleApplyInvoiceFilter(e);
-                                            }
-                                        }}
-                                        style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                    />
-                                </div>
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
-                                        Date From
-                                    </label>
-                                    <input
-                                        type="date"
-                                        value={dateFromFilter}
-                                        onChange={(e) => { setDateFromFilter(e.target.value); setPage(1); }}
-                                        style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                    />
-                                </div>
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
-                                        Date To
-                                    </label>
-                                    <input
-                                        type="date"
-                                        value={dateToFilter}
-                                        onChange={(e) => { setDateToFilter(e.target.value); setPage(1); }}
-                                        style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                    />
-                                </div>
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
-                                        Min Amount (₹)
-                                    </label>
-                                    <input
-                                        type="number"
-                                        placeholder="e.g. 500"
-                                        value={minAmountFilter}
-                                        onChange={(e) => { setMinAmountFilter(e.target.value); setPage(1); }}
-                                        style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                    />
-                                </div>
-                                <div>
-                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
-                                        Max Amount (₹)
-                                    </label>
-                                    <input
-                                        type="number"
-                                        placeholder="e.g. 5000"
-                                        value={maxAmountFilter}
-                                        onChange={(e) => { setMaxAmountFilter(e.target.value); setPage(1); }}
-                                        style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                    />
-                                </div>
-                            </div>
-                        )}
                     </div>
                 </div>
 
@@ -1774,7 +1661,7 @@ export const CreditNotesPage = () => {
                         <thead>
                             <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                                 <th style={{ padding: '9px 8px', width: 55, textAlign: 'center' }}>Sr. No.</th>
-                                <th style={{ padding: '9px 14px' }}>Credit Note #</th>
+                                <th style={{ padding: '9px 14px' }}>Credit Note</th>
                                 <th style={{ padding: '9px 14px' }}>Original Invoice</th>
                                 <th style={{ padding: '9px 14px' }}>Refund Ref</th>
                                 <th style={{ padding: '9px 14px', width: 125, minWidth: 125, maxWidth: 125, textAlign: 'right', whiteSpace: 'nowrap' }}>Refund Amount</th>
@@ -1784,7 +1671,7 @@ export const CreditNotesPage = () => {
                                 <th style={{ padding: '9px 12px', width: 95, minWidth: 95, maxWidth: 95, textAlign: 'right', whiteSpace: 'nowrap' }}>Total GST</th>
                                 <th style={{ padding: '9px 14px' }}>Date Issued</th>
                                 <th style={{ padding: '9px 14px' }}>Status</th>
-                                <th style={{ padding: '9px 14px', textAlign: 'center' }}>Available Actions</th>
+                                <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -2438,7 +2325,7 @@ export const CreditNotesPage = () => {
                                         <option value="">-- Select an Invoice from Store --</option>
                                         {availableInvoices.map((inv) => (
                                             <option key={inv.id} value={inv.id}>
-                                                {inv.invoice_number || `Invoice ${inv.id}`} — {formatCurrency(inv.total_amount)} ({inv.status || 'paid'})
+                                                {inv.invoice_number || 'Invoice'} — {formatCurrency(inv.total_amount)} ({inv.status || 'paid'})
                                             </option>
                                         ))}
                                     </select>
@@ -2446,7 +2333,7 @@ export const CreditNotesPage = () => {
                                     <div>
                                         <input
                                             type="text"
-                                            placeholder="Enter real backend Invoice ID (e.g. 12)"
+                                            placeholder="Enter Invoice Number (e.g. INV-001)"
                                             value={createForm.invoice_id}
                                             onChange={(e) => setCreateForm({ ...createForm, invoice_id: e.target.value })}
                                             required
@@ -2462,7 +2349,7 @@ export const CreditNotesPage = () => {
                                         <div style={{ marginTop: 6, fontSize: 11.5, color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '6px 10px' }}>
                                             {loadingInvoices
                                                 ? 'Loading invoices from server…'
-                                                : 'No backend invoices found yet. Complete a sale in POS Billing first to generate a real invoice, or enter a valid Invoice ID.'}
+                                                : 'No backend invoices found yet. Complete a sale in POS Billing first to generate a real invoice, or enter a valid Invoice Number.'}
                                         </div>
                                     </div>
                                 )}
@@ -2676,32 +2563,6 @@ export const CreditNotesPage = () => {
                                         outline: 'none',
                                     }}
                                 />
-                                {/* Quick reason suggestion chips */}
-                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-                                    {[
-                                        'Goods Return / Defective',
-                                        'Post-Sale Discount',
-                                        'Invoice Amount Error',
-                                        'Order Cancelled',
-                                    ].map((chip) => (
-                                        <button
-                                            key={chip}
-                                            type="button"
-                                            onClick={() => setCreateForm({ ...createForm, reason: chip })}
-                                            style={{
-                                                background: '#f3f4f6',
-                                                border: '1px solid #e5e7eb',
-                                                borderRadius: 12,
-                                                padding: '2px 8px',
-                                                fontSize: 11,
-                                                color: '#4b5563',
-                                                cursor: 'pointer',
-                                            }}
-                                        >
-                                            + {chip}
-                                        </button>
-                                    ))}
-                                </div>
                             </div>
 
                             {/* Refund Method & Validity Period */}
@@ -3437,7 +3298,7 @@ export const CreditNotesPage = () => {
                                 >
                                     <option value="">-- Counter Adjustment / No Specific Invoice --</option>
                                     {availableInvoices.map((inv) => {
-                                        const invLabel = inv.invoice_number || inv.invoice_no || `Invoice ${inv.id}`;
+                                        const invLabel = inv.invoice_number || inv.invoice_no || 'Invoice';
                                         const amtLabel = formatCurrency(inv.total_amount ?? inv.grand_total ?? 0);
                                         const stLabel = inv.status ? ` (${inv.status})` : '';
                                         return (

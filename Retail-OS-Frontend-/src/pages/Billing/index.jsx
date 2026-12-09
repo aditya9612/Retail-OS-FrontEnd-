@@ -26,10 +26,10 @@ import { getEffectiveBranding, normalizeLogoUrl } from '../../services/documentS
 import { exportReport, getTopSellingProducts } from '../../services/reportService';
 import { validateCreditNote, redeemCreditNote } from '../../services/creditNoteService';
 import {
-    getQrPayload,
     createPayment,
     createPaymentSplit,
     getPaymentGateways,
+    getQrPayload,
 } from '../../services/paymentService';
 import {
     getCustomerLoyalty,
@@ -197,7 +197,8 @@ const extractArray = (res, extraKeys = []) => {
 };
 
 const getInventoryRowQty = (row) => {
-    const raw = row?.quantity ?? row?.qty ?? row?.available_quantity ?? row?.available_stock ?? row?.current_stock ?? row?.stock ?? 0;
+    // Prioritize available stock over total quantity to match backend checkout validation
+    const raw = row?.available_stock ?? row?.available_quantity ?? row?.current_stock ?? row?.stock ?? row?.quantity ?? row?.qty ?? 0;
     const val = Number(raw);
     return Number.isFinite(val) ? Math.max(0, val) : 0;
 };
@@ -338,6 +339,7 @@ const Billing = () => {
         return getActiveStoreId();
     });
     const [storeStockCounts, setStoreStockCounts] = useState({});
+    const [selectedStoreDetails, setSelectedStoreDetails] = useState(null);
     const userSelectedStoreRef = useRef(false);
     const catalogRequestIdRef = useRef(0);
     /** After a store switch, skip getCart hydration so Current Order starts empty. */
@@ -380,11 +382,14 @@ const Billing = () => {
     const [apiError, setApiError] = useState('');
     // ── Cash tendered & change calculation ─────────────────────────────────
     const [cashTendered, setCashTendered] = useState('');
+    // Manual confirmation that UPI/Card payment has been received (QR/EDC cannot be auto-verified)
+    const [paymentConfirmed, setPaymentConfirmed] = useState(false);
     const [tenderChangeResult, setTenderChangeResult] = useState(null);
     const [billingPreview, setBillingPreview] = useState(null);
     // ── UPI Dynamic QR state ───────────────────────────────────────────────
     const [qrData, setQrData] = useState(null);
     const [qrLoading, setQrLoading] = useState(false);
+    const qrObjectUrlRef = useRef(null);
     const [qrError, setQrError] = useState('');
     const [showQrModal, setShowQrModal] = useState(false);
     // ── Card Payment & Gateway state (/api/v1/payments/payment-gateways) ───
@@ -420,9 +425,9 @@ const Billing = () => {
             setStockWarning(`"${productName}" is currently Out of Stock.`);
         }
         setTimeout(() => setStockWarning(''), 3000);
-    }, [selectedStoreId]);
+    }, []);
 
-    const runValidateCartStock = useCallback(async (overrideStoreId = null) => {
+    const runValidateCartStock = useCallback(async (overrideStoreId = null, { autoClear = false } = {}) => {
         const targetStoreId = Number(overrideStoreId ?? selectedStoreId) || getActiveStoreId();
         const storeLabel = stores.find(s => Number(s.id) === targetStoreId)?.name || `Store ${targetStoreId}`;
         setStockValidation(prev => ({ ...prev, status: 'loading' }));
@@ -433,10 +438,29 @@ const Billing = () => {
             ) || [];
             if (stockCheck && (stockCheck.has_insufficient_stock || stockCheck.valid === false || shortages.length > 0)) {
                 const desc = shortages.length > 0
-                    ? shortages.map(s => s.product_name || `Product ${s.product_id}`).join(', ')
+                    ? shortages.map(s => s.product_name || 'a product').join(', ')
                     : 'one or more cart items';
                 const msg = `Insufficient stock in ${storeLabel} for: ${desc}. Please adjust quantities.`;
                 setStockValidation({ status: 'invalid', message: msg, shortages });
+
+                if (autoClear && shortages.length > 0) {
+                    const shortageIds = new Set(shortages.map(s => s.product_id));
+                    setCart(prev => prev.filter(item => !shortageIds.has(item.id)));
+                    
+                    // Also remove out-of-stock items from server cart
+                    try {
+                        for (const shortage of shortages) {
+                            if (shortage.product_id) {
+                                await removeCartItem(shortage.product_id);
+                            }
+                        }
+                    } catch (syncErr) {
+                        console.warn('[Billing] Failed to sync server cart after auto-clear:', syncErr);
+                    }
+                    
+                    setApiError(`Removed ${shortages.length} out-of-stock item${shortages.length > 1 ? 's' : ''} from cart.`);
+                    setTimeout(() => setApiError(''), 3000);
+                }
                 return { valid: false, message: msg, shortages };
             }
             const okMsg = `All cart items verified in stock (${storeLabel})`;
@@ -607,7 +631,7 @@ const Billing = () => {
         };
         loadSettings();
         return () => { isMounted = false; };
-    }, [selectedStoreId]);
+    }, []);
 
     // Reset logo error state when preview opens or logo URL changes
     useEffect(() => {
@@ -714,10 +738,31 @@ const Billing = () => {
         return () => { cancelled = true; };
     }, []);
 
+    // Fetch the selected store's details from GET /api/v1/stores/{store_id} whenever it changes
+    useEffect(() => {
+        const storeId = Number(selectedStoreId);
+        if (!Number.isInteger(storeId) || storeId <= 0) {
+            setSelectedStoreDetails(null);
+            return;
+        }
+        let cancelled = false;
+        storeService.getStore(storeId)
+            .then((res) => {
+                if (cancelled) return;
+                const detail = res?.data ?? res ?? null;
+                setSelectedStoreDetails(detail && detail.id != null ? detail : null);
+            })
+            .catch(() => {
+                if (!cancelled) setSelectedStoreDetails(null);
+            });
+        return () => { cancelled = true; };
+    }, [selectedStoreId]);
+
     const selectedStoreName = useMemo(() => {
         const matched = stores.find(s => Number(s.id) === Number(selectedStoreId));
-        return matched?.name || `Store ${selectedStoreId}`;
-    }, [stores, selectedStoreId]);
+        const detailName = selectedStoreDetails?.name || selectedStoreDetails?.store_name;
+        return detailName || matched?.name || `Store ${selectedStoreId}`;
+    }, [stores, selectedStoreId, selectedStoreDetails]);
 
     /** Reset entire Current Order form UI (does not touch held bills). */
     const resetCurrentOrderFormState = useCallback(() => {
@@ -831,7 +876,6 @@ const Billing = () => {
                 setProductsError('Select a store to load products for this location.');
                 return;
             }
-            clearInventoryCache();
             const [prodRes, catRes, invRes] = await Promise.allSettled([
                 // Active products only — inactive catalog items are excluded from POS
                 productService.getAllPages(false),
@@ -1023,8 +1067,10 @@ const Billing = () => {
                             status: inStock ? 'In Stock' : 'Out of Stock',
                         };
                     })
-                    // Only show products that have an inventory record in the selected store
-                    .filter(p => invLoaded ? p.hasStoreInventory : true);
+// Only show active products that have an inventory record AND positive stock for the selected store.
+// Never fall back to the full catalog: if store inventory cannot be loaded, show nothing rather than
+// listing unavailable / out-of-stock / inactive products.
+                    .filter(p => p.hasStoreInventory && p.isInStock);
 
                 if (requestId !== catalogRequestIdRef.current) return;
                 console.info('[Billing Stock]', {
@@ -1042,6 +1088,14 @@ const Billing = () => {
         } catch (err) {
             if (requestId !== catalogRequestIdRef.current) return;
             console.error('[Billing] Live products API error:', err);
+            const status = err?.status ?? err?.response?.status;
+            // 401 is handled globally by the axios interceptor (token refresh / redirect to login).
+            // Do not surface a raw 401 banner to the user.
+            if (status === 401) {
+                setProductsError(null);
+                setProducts([]);
+                return;
+            }
             const errMsg = err?.response?.data?.detail || err?.response?.data?.message || err?.message || 'Error connecting to live product catalog';
             setProductsError(errMsg);
             setProducts([]);
@@ -1054,14 +1108,13 @@ const Billing = () => {
 
     useEffect(() => {
         loadProducts();
-    }, [loadProducts, selectedStoreId]);
+    }, [loadProducts]);
 
     // Automatically reflect category and product changes from backend when window/tab regains focus
     useEffect(() => {
         const handleRefreshOnFocus = () => {
             if (document.visibilityState === 'visible' && Date.now() - lastCatalogFetchRef.current > 3000) {
-                clearInventoryCache();
-            loadProducts();
+                loadProducts();
             }
         };
         window.addEventListener('focus', handleRefreshOnFocus);
@@ -1119,18 +1172,33 @@ const Billing = () => {
             });
             const serverItems = serverRes?.items || serverRes?.cart?.items || serverRes?.data?.items;
             if (Array.isArray(serverItems) && serverItems.length > 0) {
-                syncCartWithServer(serverItems);
+                // Only allow active + in-stock products (present in filtered products list) to be added via scan
+                const validItems = serverItems.filter(it =>
+                    products.some(p => String(p.id) === String(it.product_id || it.id))
+                );
+                if (validItems.length > 0) {
+                    syncCartWithServer(validItems);
+                }
                 setServerCart(serverRes?.cart || serverRes);
                 setScannerValue('');
                 setManualBarcodeInput('');
-                const matchedItem = serverItems.find(it =>
+                const matchedItem = validItems.find(it =>
                     String(it?.barcode || '').toLowerCase() === val
-                ) || serverItems[serverItems.length - 1];
-                setLastScanned({
-                    barcode: rawBarcode,
-                    name: matchedItem?.product_name || matchedItem?.name || rawBarcode,
-                    success: true,
-                });
+                ) || validItems[validItems.length - 1] || serverItems[serverItems.length - 1];
+                if (validItems.length > 0) {
+                    setLastScanned({
+                        barcode: rawBarcode,
+                        name: matchedItem?.product_name || matchedItem?.name || rawBarcode,
+                        success: true,
+                    });
+                } else {
+                    setLastScanned({
+                        barcode: rawBarcode,
+                        name: matchedItem?.product_name || matchedItem?.name || rawBarcode,
+                        success: false,
+                        error: 'Product is inactive or out of stock for this store.',
+                    });
+                }
                 return;
             }
             if (serverRes) {
@@ -1171,7 +1239,7 @@ const Billing = () => {
             p.name.toLowerCase().includes(val)
         );
         if (product) {
-            const avail = product.stock != null ? Number(product.stock) : MAX_QTY;
+            const avail = product.stock != null ? Number(product.stock) : 0;
             if (isProductOutOfStock(product) || avail <= 0) {
                 setLastScanned({
                     barcode: rawBarcode,
@@ -1280,7 +1348,7 @@ const Billing = () => {
         }
         if (cartLoading) return;
         const timer = setTimeout(() => {
-            runValidateCartStock(selectedStoreId);
+            runValidateCartStock(selectedStoreId, { autoClear: true });
         }, 450);
         return () => clearTimeout(timer);
     }, [cartValidationKey, cart.length, cartLoading, selectedStoreId, isOrderPanelOpen, runValidateCartStock]);
@@ -1313,7 +1381,7 @@ const Billing = () => {
                     totalAmount: parseFloat(serverItem.total_amount || 0),
                     image: resolvedImage,
                     category: existing?.category || 'Uncategorized',
-                    stock: existing?.stock,
+                    stock: existing?.stock ?? 0,
                     isInStock: existing?.isInStock,
                 };
             });
@@ -1324,7 +1392,7 @@ const Billing = () => {
     const showQtyLimitWarning = useCallback((productName) => {
         setQtyLimitWarning(`"${productName}" has reached the maximum limit of ${MAX_QTY} units per item.`);
         setTimeout(() => setQtyLimitWarning(''), 3000);
-    }, [selectedStoreId]);
+    }, []);
 
     const addToCart = useCallback(async (product) => {
         // Automatically open Current Order panel on the right
@@ -1332,7 +1400,7 @@ const Billing = () => {
         setApiError(''); // Clear any previous error banner
 
         // ── Enforce backend stock & per-item quantity limits ─────────────────
-        const availableStock = product.stock != null ? Number(product.stock) : MAX_QTY;
+        const availableStock = product.stock != null ? Number(product.stock) : 0;
         if (isProductOutOfStock(product) || availableStock <= 0) {
             showStockWarning(product.name);
             return;
@@ -1393,18 +1461,7 @@ const Billing = () => {
                 err?.message?.includes('Failed to fetch') ||
                 err?.code === 'ERR_NETWORK'
             );
-            if (isRealNetworkDrop) {
-                setOfflineMode(true);
-            } else {
-                // Roll back optimistic cart update on backend validation/stock error
-                setCart(prev => {
-                    if (existingItem) {
-                        return prev.map(i => i.id === product.id ? { ...i, qty: existingItem.qty } : i);
-                    }
-                    return prev.filter(i => i.id !== product.id);
-                });
-                setApiError(err?.message || `Failed to add "${product.name}" to cart.`);
-            }
+            if (isRealNetworkDrop) setOfflineMode(true);
         }
 
         setAddingItemId(null);
@@ -1448,7 +1505,7 @@ const Billing = () => {
         const catalogProduct = products.find(p => Number(p.id) === Number(id));
         const availableStock = catalogProduct?.stock != null
             ? Number(catalogProduct.stock)
-            : (item.stock != null ? Number(item.stock) : MAX_QTY);
+                                                        : (item.stock != null ? Number(item.stock) : 0);
         if (delta > 0) {
             if (availableStock <= 0 || (catalogProduct && isProductOutOfStock(catalogProduct))) {
                 showStockWarning(item.name);
@@ -1463,7 +1520,6 @@ const Billing = () => {
                 return; // Block increment — already at limit
             }
         }
-        setApiError('');
         // ─────────────────────────────────────────────────────────────────────
 
         // Optimistic local update
@@ -1492,12 +1548,7 @@ const Billing = () => {
                 err?.message?.includes('Failed to fetch') ||
                 err?.code === 'ERR_NETWORK'
             );
-            if (isRealNetworkDrop) {
-                setOfflineMode(true);
-            } else {
-                setCart(prev => prev.map(i => i.id === id ? { ...i, qty: item.qty } : i));
-                setApiError(err?.message || `Failed to update quantity for "${item.name}".`);
-            }
+            if (isRealNetworkDrop) setOfflineMode(true);
         }
     }, [cart, products, removeFromCart, syncCartWithServer, showQtyLimitWarning, showStockWarning]);
 
@@ -1643,6 +1694,56 @@ const Billing = () => {
         return localChangeDue;
     }, [tenderChangeResult, cashTendered, activePayableAmount, localChangeDue]);
 
+    // Reset the manual payment confirmation whenever the payment mode changes
+    useEffect(() => {
+        setPaymentConfirmed(false);
+    }, [paymentMode]);
+
+    // Payment readiness gate: a sale can only be completed once payment is settled.
+    // - Cash: amount tendered must cover the payable total.
+    // - UPI / Card: cashier must explicitly confirm payment was received (QR/EDC not auto-verified).
+    const isPaymentComplete = useMemo(() => {
+        if (cart.length === 0) return false;
+        const payable = Number(activePayableAmount) || 0;
+        if (payable <= 0) return true;
+        if (paymentMode === 'Cash') {
+            const tendered = Number(cashTendered);
+            return Number.isFinite(tendered) && tendered >= payable;
+        }
+        return paymentConfirmed === true;
+    }, [cart.length, activePayableAmount, paymentMode, cashTendered, paymentConfirmed]);
+
+    // Human-readable hint shown when the sale cannot be completed yet
+    const paymentGateHint = useMemo(() => {
+        if (cart.length === 0) return '';
+        const payable = Number(activePayableAmount) || 0;
+        if (payable <= 0) return '';
+        if (paymentMode === 'Cash') {
+            const tendered = Number(cashTendered);
+            if (!Number.isFinite(tendered) || tendered <= 0) {
+                return `Enter cash tendered to finalize the sale (₹${payable.toFixed(2)} due).`;
+            }
+            if (tendered < payable) {
+                return `Cash tendered is short by ₹${(payable - tendered).toFixed(2)}.`;
+            }
+            return '';
+        }
+        return 'Confirm that payment has been received to finalize the sale.';
+    }, [cart.length, activePayableAmount, paymentMode, cashTendered]);
+
+    // Cash tender suggestions derived from the actual payable total (no hardcoded amounts).
+    // Includes the exact amount plus sensible round-ups (next 100 / 500 / 1000 / 2000).
+    const cashTenderSuggestions = useMemo(() => {
+        const payable = Number(activePayableAmount) || 0;
+        if (payable <= 0) return { exact: 0, roundUps: [] };
+        const exact = Math.ceil(payable);
+        const roundUpTo = (unit) => Math.ceil(payable / unit) * unit;
+        const roundUps = Array.from(new Set(
+            [100, 500, 1000, 2000].map(roundUpTo).filter(v => v > exact)
+        )).sort((a, b) => a - b).slice(0, 4);
+        return { exact, roundUps };
+    }, [activePayableAmount]);
+
     // ── Live Billing Preview (POST /api/v1/billing/preview) ─────────────────
     useEffect(() => {
         if (cart.length === 0) {
@@ -1735,24 +1836,43 @@ const Billing = () => {
         setQrLoading(true);
         setQrError('');
         try {
-            const data = await getQrPayload(1, {
+            const orderId = serverCart?.id || serverCart?.order_id || serverCart?.cart_id;
+            if (!orderId) {
+                setQrData(null);
+                setQrError('UPI QR requires a pending order. Please add items to cart first.');
+                return;
+            }
+            const qrPayload = await getQrPayload(orderId, {
                 amount: activePayableAmount,
-                mode: 'json'
+                upi_id: qrData?.upi_id || undefined,
             });
-            setQrData(data);
+            if (qrPayload) {
+                setQrData(qrPayload);
+            } else {
+                setQrData(null);
+                setQrError('Failed to generate QR code from server.');
+            }
         } catch (err) {
             console.warn('[Billing] Error fetching UPI QR:', err);
+            setQrData(null);
             setQrError(err?.message || 'Failed to generate QR code');
         } finally {
             setQrLoading(false);
         }
-    }, [activePayableAmount]);
+    }, [activePayableAmount, serverCart]);
 
     useEffect(() => {
         if (paymentMode === 'UPI' && activePayableAmount > 0) {
             fetchUpiQr();
         }
     }, [paymentMode, activePayableAmount, fetchUpiQr]);
+
+    // Revoke the QR object URL on unmount to avoid memory leaks
+    useEffect(() => () => {
+        if (qrObjectUrlRef.current) {
+            URL.revokeObjectURL(qrObjectUrlRef.current);
+        }
+    }, []);
 
     // Fetch active Payment Gateways / EDC Terminals (GET /api/v1/payments/payment-gateways)
     useEffect(() => {
@@ -1771,7 +1891,7 @@ const Billing = () => {
         };
         loadPaymentGateways();
         return () => { mounted = false; };
-    }, [selectedStoreId]);
+    }, []);
 
     // Numeric keypad press handler
     const handleNumpadPress = (val) => {
@@ -1970,14 +2090,14 @@ const Billing = () => {
     };
 
     const handleCompleteSalePreview = async () => {
-        if (cart.length === 0 || saleLoading || previewLoading) return;
+        if (cart.length === 0 || saleLoading || previewLoading || !isPaymentComplete) return;
         setPreviewLoading(true);
         setApiError('');
 
         const activeBillingStoreId = Number(selectedStoreId) || getActiveStoreId();
 
-        // 1. Validate cart stock first
-        const stockResult = await runValidateCartStock(activeBillingStoreId);
+        // 1. Validate cart stock first (auto-clear out-of-stock items)
+        const stockResult = await runValidateCartStock(activeBillingStoreId, { autoClear: true });
         if (stockResult.valid === false) {
             setApiError(stockResult.message);
             setPreviewLoading(false);
@@ -2005,7 +2125,7 @@ const Billing = () => {
             }
         } catch (err) {
             const status = err?.status ?? err?.response?.status;
-            if (status && status !== 404 && status !== 405 && status !== 501) {
+            if (status && status !== 401 && status !== 404 && status !== 405 && status !== 501) {
                 setApiError(err?.message || 'Unable to generate billing preview');
                 setPreviewLoading(false);
                 return;
@@ -2018,14 +2138,30 @@ const Billing = () => {
     };
 
     const handleFinishSale = async () => {
-        if (cart.length === 0 || saleLoading) return;
+        if (cart.length === 0 || saleLoading || !isPaymentComplete) return;
         setSaleLoading(true);
         setApiError('');
 
         const finalGrandTotal = summaryTotals.grandTotal;
         const targetPayable = summaryTotals.netPayable != null ? summaryTotals.netPayable : finalGrandTotal;
-        const tenderVal = paymentMode === 'Cash' && cashTendered ? Number(cashTendered) : targetPayable;
-        const changeVal = paymentMode === 'Cash' ? Math.max(0, tenderVal - targetPayable) : 0;
+        let tenderVal = paymentMode === 'Cash' && cashTendered ? Number(cashTendered) : targetPayable;
+        let changeVal = 0;
+        if (paymentMode === 'Cash') {
+            // Use the backend tender-change engine as the source of truth (no local/hardcoded adjustment).
+            try {
+                const tc = await calculateTenderChange({ payable_amount: targetPayable, tendered_amount: tenderVal });
+                if (tc && tc.change_due != null) {
+                    changeVal = Number(tc.change_due) || 0;
+                    if (tc.tendered_amount != null && Number.isFinite(Number(tc.tendered_amount))) {
+                        tenderVal = Number(tc.tendered_amount);
+                    }
+                } else {
+                    changeVal = Math.max(0, Number((tenderVal - targetPayable).toFixed(2)));
+                }
+            } catch (_) {
+                changeVal = Math.max(0, Number((tenderVal - targetPayable).toFixed(2)));
+            }
+        }
 
         const selectedGw = availableGateways.find(g => String(g.id) === String(selectedGatewayId));
         const gwPrefix = selectedGw?.gateway_name ? `${selectedGw.gateway_name.toUpperCase().replace(/\s+/g, '-')}-` : '';
@@ -2056,23 +2192,6 @@ const Billing = () => {
             }
         }
 
-        for (const cartItem of cart) {
-            const catalogProd = products.find(p => Number(p.id) === Number(cartItem.id));
-            if (catalogProd) {
-                const avail = Number(catalogProd.stock ?? 0);
-                if (avail <= 0) {
-                    setApiError(`"${cartItem.name}" is not stocked in Store #${activeStoreId} yet. Please add stock in Inventory → Stock In before billing.`);
-                    setSaleLoading(false);
-                    return;
-                }
-                if (Number(cartItem.qty) > avail) {
-                    setApiError(`Insufficient stock for "${cartItem.name}" in Store #${activeStoreId} (Available: ${avail}, Requested: ${cartItem.qty}).`);
-                    setSaleLoading(false);
-                    return;
-                }
-            }
-        }
-
         // Prepare payment splits (including credit note tender if applied)
         const paymentSplits = [];
         const creditNoteDeduction = Number(totals.creditNoteApplied || 0);
@@ -2099,6 +2218,7 @@ const Billing = () => {
         const cartLineBases = cart.map(item => Math.max(0, (Number(item.price) - Number(item.discountPerItem || 0)) * Number(item.qty)));
         const totalLineBase = cartLineBases.reduce((s, v) => s + v, 0);
         let remainingExtraDiscount = extraBillDiscount;
+
         // Prepare live backend InvoiceCreate payload
         const activeBillingStoreId = Number(selectedStoreId) || getActiveStoreId();
         const invoicePayload = {
@@ -2127,8 +2247,8 @@ const Billing = () => {
             payments: paymentSplits,
         };
 
-        // Pre-validate stock availability via GET /api/v1/billing/cart/validate-stock
-        const stockResult = await runValidateCartStock(activeBillingStoreId);
+        // Pre-validate stock availability via GET /api/v1/billing/cart/validate-stock (auto-clear out-of-stock items)
+        const stockResult = await runValidateCartStock(activeBillingStoreId, { autoClear: true });
         if (stockResult.valid === false) {
             setApiError(stockResult.message);
             setSaleLoading(false);
@@ -2138,11 +2258,14 @@ const Billing = () => {
         let serverRes = null;
         try {
             serverRes = await createInvoice(invoicePayload);
-            clearInventoryCache();
-            clearInventoryCache();
-            loadProducts();
         } catch (err) {
             console.error('[Billing] Live createInvoice API error:', err);
+            const status = err?.status ?? err?.response?.status;
+            // 401 is handled globally by the axios interceptor (refresh / redirect). Don't show a raw 401.
+            if (status === 401) {
+                setSaleLoading(false);
+                return;
+            }
             let errDetail = err?.response?.data?.detail
                 || (typeof err?.response?.data === 'string' ? err.response.data : null)
                 || err?.message
@@ -2153,7 +2276,7 @@ const Billing = () => {
                 const invMatch = errDetail.match(/inventory record for product with ID (\d+) in store with ID (\d+) not found/i);
                 if (invMatch) {
                     const prodName = cart.find(i => String(i.id) === String(invMatch[1]))?.name || `Product ${invMatch[1]}`;
-                    errDetail = `"${prodName}" is not stocked in Store ${invMatch[2]} yet. Please add stock in Inventory → Stock In before billing.`;
+                    errDetail = `"${prodName}" is not stocked in this store yet. Please add stock in Inventory → Stock In before billing.`;
                 } else if (/insufficient stock/i.test(errDetail)) {
                     errDetail = 'Insufficient stock available in this store to fulfill the order.';
                 }
@@ -2331,7 +2454,9 @@ const Billing = () => {
         }
 
         setSaleLoading(false);
-        setShowInvoicePreviewModal(false);
+        // Clear cart and order state for a new transaction, then restore completed invoice for preview
+        resetCurrentOrderFormState();
+        setCompletedInvoice(serverRes);
         setShowPreview(true);
         // Refresh backend inventory quantities after completing checkout
         clearInventoryCache();
@@ -2383,7 +2508,7 @@ const Billing = () => {
                 setTimeout(cleanup, 1000);
             }, 60);
         });
-    }, [selectedStoreId]);
+    }, []);
 
     // ── Export GSTR-1 Report directly from POS Billing ─────────────────────
     const handleDownloadGstr1 = async () => {
@@ -2505,7 +2630,7 @@ const Billing = () => {
         setDiscountApplied(false);
         // Remove discount from server cart totals by resetting to raw cart
         setServerCart(prev => prev ? { ...prev, discount_amount: '0.00', coupon_code: null } : prev);
-    }, [selectedStoreId]);
+    }, []);
     // ──────────────────────────────────────────────────────────────────────
 
     return (
@@ -2826,7 +2951,7 @@ const Billing = () => {
                         filteredProducts.map(product => {
                             const inCart = cart.find(i => i.id === product.id);
                             const currentQty = inCart?.qty || 0;
-                            const availableStock = product.stock != null ? Number(product.stock) : MAX_QTY;
+const availableStock = product.stock != null ? Number(product.stock) : 0;
                             const isOutOfStock = isProductOutOfStock(product) || availableStock <= 0;
                             const maxAllowedQty = Math.min(availableStock, MAX_QTY);
                             const isAtMaxLimit = isOutOfStock || currentQty >= maxAllowedQty;
@@ -3598,7 +3723,7 @@ const Billing = () => {
                                                     const catalogItem = products.find(p => Number(p.id) === Number(item.id));
                                                     const itemStock = catalogItem?.stock != null
                                                         ? Number(catalogItem.stock)
-                                                        : (item.stock != null ? Number(item.stock) : MAX_QTY);
+            : (item.stock != null ? Number(item.stock) : 0);
                                                     const itemMaxAllowed = Math.min(itemStock, MAX_QTY);
                                                     const atMax = item.qty >= itemMaxAllowed;
                                                     return (
@@ -4035,24 +4160,26 @@ const Billing = () => {
                                         </div>
                                     </div>
 
-                                    {/* Quick Cash Number Pills */}
+                                    {/* Quick Cash Pills — exact + round-ups computed from the payable total */}
                                     <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                                        <button
-                                            type="button"
-                                            onClick={() => setCashTendered(Math.round(totals.grandTotal).toString())}
-                                            style={{
-                                                border: '1px solid #c7d2fe', background: '#eef2ff', color: '#4338ca',
-                                                borderRadius: 5, padding: '3px 7px', fontSize: 11, fontWeight: 700, cursor: 'pointer'
-                                            }}
-                                            title="Tender Exact Total Amount"
-                                        >
-                                            Exact (₹{Math.round(totals.grandTotal)})
-                                        </button>
-                                        {[100, 200, 500, 1000, 2000].map(amt => (
+                                        {cashTenderSuggestions.exact > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setCashTendered(String(cashTenderSuggestions.exact))}
+                                                style={{
+                                                    border: '1px solid #c7d2fe', background: '#eef2ff', color: '#4338ca',
+                                                    borderRadius: 5, padding: '3px 7px', fontSize: 11, fontWeight: 700, cursor: 'pointer'
+                                                }}
+                                                title="Tender Exact Total Amount"
+                                            >
+                                                Exact (₹{cashTenderSuggestions.exact})
+                                            </button>
+                                        )}
+                                        {cashTenderSuggestions.roundUps.map(amt => (
                                             <button
                                                 key={amt}
                                                 type="button"
-                                                onClick={() => setCashTendered(amt.toString())}
+                                                onClick={() => setCashTendered(String(amt))}
                                                 style={{
                                                     border: '1px solid #e2e8f0', background: '#fff', color: '#334155',
                                                     borderRadius: 5, padding: '3px 7px', fontSize: 11, fontWeight: 700, cursor: 'pointer'
@@ -4150,16 +4277,16 @@ const Billing = () => {
                                     {/* QR Code Canvas / Base64 Display (click to enlarge) */}
                                     <div
                                         role="button"
-                                        tabIndex={!qrLoading && (qrData?.qr_code_base64 || qrData?.qr_payload) ? 0 : -1}
+                                        tabIndex={!qrLoading && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload) ? 0 : -1}
                                         aria-label="Enlarge UPI QR code"
-                                        title={!qrLoading && (qrData?.qr_code_base64 || qrData?.qr_payload) ? 'Click to enlarge QR code' : undefined}
+                                        title={!qrLoading && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload) ? 'Click to enlarge QR code' : undefined}
                                         onClick={() => {
-                                            if (!qrLoading && (qrData?.qr_code_base64 || qrData?.qr_payload)) {
+                                            if (!qrLoading && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload)) {
                                                 setShowQrModal(true);
                                             }
                                         }}
                                         onKeyDown={(e) => {
-                                            if ((e.key === 'Enter' || e.key === ' ') && !qrLoading && (qrData?.qr_code_base64 || qrData?.qr_payload)) {
+                                            if ((e.key === 'Enter' || e.key === ' ') && !qrLoading && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload)) {
                                                 e.preventDefault();
                                                 setShowQrModal(true);
                                             }
@@ -4176,13 +4303,19 @@ const Billing = () => {
                                             justifyContent: 'center',
                                             boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
                                             position: 'relative',
-                                            cursor: !qrLoading && (qrData?.qr_code_base64 || qrData?.qr_payload) ? 'pointer' : 'default',
+                                            cursor: !qrLoading && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload) ? 'pointer' : 'default',
                                         }}
                                     >
                                         {qrLoading ? (
                                             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
                                                 <span style={{ fontSize: 11, color: '#64748b' }}>Generating QR…</span>
                                             </div>
+                                        ) : qrData?.qr_image_url ? (
+                                            <img
+                                                src={qrData.qr_image_url}
+                                                alt="UPI QR Code"
+                                                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                                            />
                                         ) : qrData?.qr_code_base64 ? (
                                             <img
                                                 src={`data:image/png;base64,${qrData.qr_code_base64}`}
@@ -4198,6 +4331,11 @@ const Billing = () => {
                                                     e.target.style.display = 'none';
                                                 }}
                                             />
+                                        ) : qrError ? (
+                                            <div style={{ textAlign: 'center', color: '#dc2626', padding: '0 6px' }}>
+                                                <BsExclamationTriangle size={28} color="#dc2626" />
+                                                <p style={{ margin: '6px 0 0', fontSize: 10, lineHeight: 1.3 }}>{qrError}</p>
+                                            </div>
                                         ) : (
                                             <div style={{ textAlign: 'center', color: '#94a3b8' }}>
                                                 <BsQrCode size={48} />
@@ -4316,6 +4454,27 @@ const Billing = () => {
                                     </span>
                                 </div>
                             )}
+
+                            {/* Payment received confirmation (UPI / Card — cannot be auto-verified) */}
+                            {(paymentMode === 'UPI' || paymentMode === 'Card') && (
+                                <label style={{
+                                    display: 'flex', alignItems: 'center', gap: 8,
+                                    marginTop: 10, padding: '8px 10px',
+                                    background: paymentConfirmed ? '#ecfdf5' : '#fffbeb',
+                                    border: `1px solid ${paymentConfirmed ? '#a7f3d0' : '#fde68a'}`,
+                                    borderRadius: 8, cursor: 'pointer',
+                                    fontSize: 11.5, fontWeight: 600,
+                                    color: paymentConfirmed ? '#047857' : '#92400e',
+                                }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={paymentConfirmed}
+                                        onChange={e => setPaymentConfirmed(e.target.checked)}
+                                        style={{ width: 15, height: 15, cursor: 'pointer' }}
+                                    />
+                                    I confirm the {paymentMode} payment of ₹{(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal).toFixed(2)} has been received.
+                                </label>
+                            )}
                             </div>
 
                             {/* End pos-right-options and pos-right-content */}
@@ -4361,6 +4520,19 @@ const Billing = () => {
                             </div>
                         )}
 
+                        {paymentGateHint && !apiError && (
+                            <div style={{
+                                background: '#eff6ff', color: '#1e40af',
+                                borderRadius: 8, padding: '7px 10px',
+                                fontSize: 11, lineHeight: 1.4,
+                                border: '1px solid #bfdbfe',
+                                display: 'flex', alignItems: 'center', gap: 6,
+                            }}>
+                                <span style={{ fontSize: 13, flexShrink: 0 }}>ℹ️</span>
+                                <span>{paymentGateHint}</span>
+                            </div>
+                        )}
+
                         <div className="pos-action-row">
                             <button
                                 type="button"
@@ -4375,8 +4547,9 @@ const Billing = () => {
                             <button
                                 type="button"
                                 className="pos-btn-checkout"
-                                disabled={cart.length === 0 || saleLoading || previewLoading}
+                                disabled={cart.length === 0 || saleLoading || previewLoading || !isPaymentComplete}
                                 onClick={handleCompleteSalePreview}
+                                title={!isPaymentComplete ? (paymentGateHint || 'Complete payment first') : 'Proceed to complete the sale'}
                             >
                                 <BsCheckCircleFill size={16} />
                                 {previewLoading ? 'Loading Preview…' : (saleLoading ? 'Generating Invoice…' : 'Complete Sale')}
@@ -4539,7 +4712,7 @@ const Billing = () => {
                                 type="button"
                                 id="pos-generate-invoice-btn"
                                 onClick={handleFinishSale}
-                                disabled={saleLoading}
+                                disabled={saleLoading || !isPaymentComplete}
                                 style={{
                                     padding: '9px 18px',
                                     borderRadius: 10,
@@ -5249,6 +5422,12 @@ const Billing = () => {
                                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                                     <span style={{ fontSize: 12, color: '#64748b' }}>Generating Dynamic QR…</span>
                                 </div>
+                            ) : qrData?.qr_image_url ? (
+                                <img
+                                    src={qrData.qr_image_url}
+                                    alt="UPI QR Code"
+                                    style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                                />
                             ) : qrData?.qr_code_base64 ? (
                                 <img
                                     src={`data:image/png;base64,${qrData.qr_code_base64}`}
@@ -5441,7 +5620,7 @@ const Billing = () => {
                                                             {detailItems.map((it, itemIdx) => (
                                                                 <div key={it.id || it.product_id || itemIdx} style={{ display: 'flex', justifyContent: 'space-between', color: '#334155' }}>
                                                                     <span>
-                                                                        <strong>{it.product_name || it.name || `Product ${it.product_id}`}</strong> × {it.quantity ?? it.qty ?? 1}
+                                                                        <strong>{it.product_name || it.name || 'Unknown Product'}</strong> × {it.quantity ?? it.qty ?? 1}
                                                                     </span>
                                                                     <span style={{ fontWeight: 700 }}>
                                                                         ₹{Number((it.line_total ?? it.total) ?? (Number(it.unit_price || 0) * Number(it.quantity || 1))).toFixed(2)}

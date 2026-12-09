@@ -61,6 +61,9 @@ export const getCreditNotes = async (params = {}) => {
         if (params.invoice_id && Number(params.invoice_id) > 0) {
             cleanParams.invoice_id = Number(params.invoice_id);
         }
+        if (params.store_id && Number(params.store_id) > 0) {
+            cleanParams.store_id = Number(params.store_id);
+        }
 
         const unwrapList = (payload) => {
             if (Array.isArray(payload)) return payload;

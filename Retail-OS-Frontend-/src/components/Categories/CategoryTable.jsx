@@ -496,36 +496,20 @@ const CategoryTable = ({
                             "category"
                             }`}
                           title="View Details"
-                        >
-                          <BsEye />
-                        </button>
-
-                        {/* =================
-                          VIEW PRODUCTS
-                      ================= */}
-
-                        <button
-                          type="button"
-                          className="view-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (
-                              typeof onView ===
-                              "function"
-                            ) {
-                              onView(item, "products");
-                            }
-                          }}
-                          aria-label={`View products for ${formatCategoryName(item.name) ||
-                            "category"
-                            }`}
-                          title="View Products"
                           style={{
-                            color: "#2563eb",
-                            borderColor: "#bfdbfe",
+                            width: 28,
+                            height: 28,
+                            padding: 0,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            borderRadius: 6,
+                            border: "1px solid #e5e7eb",
+                            background: "#fff",
+                            color: "#4f46e5",
                           }}
                         >
-                          <BsBoxes size={13} />
+                          <BsEye size={14} />
                         </button>
 
                         {/* =================
