@@ -1475,3 +1475,22 @@ main:has(.grn-page-root) {
         justify-content: center;
     }
 }
+
+/* Full-width table alignment */
+.warehouse-page-root .wh-table-wrap table {
+    width: 100% !important;
+    min-width: 780px;
+}
+
+.warehouse-page-root .wh-table-wrap,
+.warehouse-page-root .dashboard-table-wrap {
+    width: 100% !important;
+    max-width: 100% !important;
+}
+
+.warehouse-page-root .wh-table-wrap table,
+.warehouse-page-root .dashboard-table-wrap table {
+    width: 100% !important;
+    max-width: 100% !important;
+    table-layout: auto !important;
+}

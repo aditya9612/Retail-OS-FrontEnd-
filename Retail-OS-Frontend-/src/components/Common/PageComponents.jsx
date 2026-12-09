@@ -416,7 +416,7 @@ export const Pagination = ({
                 </span>
             </div>
 
-            {totalPages > 1 && (
+            {totalPages >= 1 && totalItems > 0 && (
                 <div className="dashboard-pagination-controls">
                     <button
                         type="button"
@@ -426,7 +426,7 @@ export const Pagination = ({
                         aria-label="Previous page"
                         title="Previous page"
                     >
-                        ‹
+                        Previous
                     </button>
                     {getPages().map((p, idx) =>
                         p === '...' ? (
@@ -454,7 +454,7 @@ export const Pagination = ({
                         aria-label="Next page"
                         title="Next page"
                     >
-                        ›
+                        Next
                     </button>
                 </div>
             )}

@@ -12,6 +12,7 @@
     box-sizing: border-box;
     color: #0f172a;
     background: #f8fafc;
+    overflow-x: auto;
 }
 
 .store-transfers-page-root .st-search-input-container {

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useStore } from "../../context/StoreContext";
 import { calculateStockStatus, getItemStock, getItemMinStock } from "../../utils/stockStatus";
 
 import InventoryFilters from "../../components/InventoryFilters";
@@ -926,16 +927,7 @@ const StockUpdateModal = ({
                                             item?.name ||
                                             item?.product_name ||
                                             (selectedProduct ? `Product #${selectedProduct}` : `Product #${item?.product_id || item?.id || ''}`)}
-                                    </span>
-                                    <span style={{ color: '#d1d5db' }}>·</span>
-                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                        <span style={{ color: '#6b7280' }}>Current:</span>
-                                        <strong style={{ color: '#111827', fontWeight: 600 }}>
-                                            {action === "transfer" && fromStore > 0 && storeStockMap.has(Number(fromStore))
-                                                ? selectedSourceStock
-                                                : currentStock}
-                                        </strong>
-                                        <span style={{ color: '#6b7280' }}>{selectedProductData?.unit || item?.unit || "Pcs"}</span>
+                                        {(selectedProductData?.sku || item?.sku) ? ` (${selectedProductData?.sku || item?.sku})` : ""}
                                     </span>
                                 </>
                             )}
@@ -971,44 +963,30 @@ const StockUpdateModal = ({
                        ACTION
                     ================================================= */}
 
-                    <div className="ec-field">
-                        <label>
-                            Stock Action
-                        </label>
+                    {action !== "transfer" && (
+                        <div className="ec-field">
+                            <label>
+                                Stock Action
+                            </label>
 
-                        <select
-                            className="ec-input"
-                            value={action}
-                            onChange={(e) => {
-                                const val = e.target.value;
-                                setAction(val);
-                                if (val === "transfer" && (reason === "Purchase" || !reason)) {
-                                    setReason("Transfer");
-                                }
-                                setModalError("");
-                            }}
-                        >
-                            <option value="add">
-                                Stock In
-                            </option>
-
-                            <option value="remove">
-                                Stock Out
-                            </option>
-
-                            <option value="adjustment">
-                                Adjustment
-                            </option>
-
-                            <option value="transfer">
-                                Transfer
-                            </option>
-
-                            <option value="purchase">
-                                Purchase
-                            </option>
-                        </select>
-                    </div>
+                            <select
+                                className="ec-input"
+                                value={action}
+                                onChange={(e) => {
+                                    const val = e.target.value;
+                                    setAction(val);
+                                    if (val === "transfer" && (reason === "Purchase" || !reason)) {
+                                        setReason("Transfer");
+                                    }
+                                    setModalError("");
+                                }}
+                            >
+                                <option value="add">
+                                    Stock In
+                                </option>
+                            </select>
+                        </div>
+                    )}
 
                     {/* =================================================
                        PRODUCT
@@ -1046,13 +1024,7 @@ const StockUpdateModal = ({
                                             product.id
                                         }
                                     >
-                                        {`${product.id} - ${
-                                            product.name
-                                        }${
-                                            product.sku
-                                                ? ` (${product.sku})`
-                                                : ""
-                                        }`}
+                                        {product.name}
                                     </option>
                                 )
                             )}
@@ -1086,24 +1058,14 @@ const StockUpdateModal = ({
                                 Select Store
                             </option>
 
-                            {stores.map(
-                                (store) => {
-                                    const stock = storeStockMap.get(Number(store.id));
-                                    return (
-                                        <option
-                                            key={store.id}
-                                            value={store.id}
-                                        >
-                                            {store.name} (ID: {store.id})
-                                            {action === "transfer" && selectedProduct > 0
-                                                ? stock !== undefined
-                                                    ? ` - Stock: ${stock}`
-                                                    : " - Stock: 0"
-                                                : ""}
-                                        </option>
-                                    );
-                                }
-                            )}
+                            {stores.map((store) => (
+                                <option
+                                    key={store.id}
+                                    value={store.id}
+                                >
+                                    {store.name}
+                                </option>
+                            ))}
                         </select>
                         {action === "transfer" && selectedProduct > 0 && (
                             <div
@@ -1186,14 +1148,7 @@ const StockUpdateModal = ({
                                                     store.id
                                                 }
                                             >
-                                                {
-                                                    store.name
-                                                }{" "}
-                                                (ID:{" "}
-                                                {
-                                                    store.id
-                                                }
-                                                )
+                                                {store.name}
                                             </option>
                                         )
                                     )}
@@ -1262,42 +1217,44 @@ const StockUpdateModal = ({
                             />
                         </div>
 
-                        <div className="ec-field">
-                            <label>
-                                Reason
-                            </label>
+                        {action !== "transfer" && (
+                            <div className="ec-field">
+                                <label>
+                                    Reason
+                                </label>
 
-                            <select
-                                className="ec-input"
-                                value={reason}
-                                onChange={(e) =>
-                                    setReason(
-                                        e.target
-                                            .value
-                                    )
-                                }
-                            >
-                                {[
-                                    "Purchase",
-                                    "Return",
-                                    "Adjustment",
-                                    "Damaged",
-                                    "Expired",
-                                    "Transfer",
-                                    "Stock Correction",
-                                ].map(
-                                    (r) => (
-                                        <option
-                                            key={
-                                                r
-                                            }
-                                        >
-                                            {r}
-                                        </option>
-                                    )
-                                )}
-                            </select>
-                        </div>
+                                <select
+                                    className="ec-input"
+                                    value={reason}
+                                    onChange={(e) =>
+                                        setReason(
+                                            e.target
+                                                .value
+                                        )
+                                    }
+                                >
+                                    {[
+                                        "Purchase",
+                                        "Return",
+                                        "Adjustment",
+                                        "Damaged",
+                                        "Expired",
+                                        "Transfer",
+                                        "Stock Correction",
+                                    ].map(
+                                        (r) => (
+                                            <option
+                                                key={
+                                                    r
+                                                }
+                                            >
+                                                {r}
+                                            </option>
+                                        )
+                                    )}
+                                </select>
+                            </div>
+                        )}
                     </div>
                     {/* =================================================
    EXPIRY DATE
@@ -1363,22 +1320,6 @@ const StockUpdateModal = ({
                         />
                     </div>
 
-                    {/* =================================================
-                       NEW STOCK
-                    ================================================= */}
-
-                    <div className="ec-new-stock">
-                        <div className="ec-new-stock-inner">
-                            <span className="ec-new-stock-label">
-                                New Stock Level
-                            </span>
-
-                            <strong className="ec-new-stock-value">
-                                {newStock}{" "}
-                                {selectedProductData?.unit || item?.unit || "Pcs"}
-                            </strong>
-                        </div>
-                    </div>
                 </div>
 
                 {/* =================================================
@@ -2503,7 +2444,7 @@ const BulkAdjustModal = ({
                             </div>
 
                             {adjustmentDetails.length > 0 && (
-                                <div style={{ border: "1px solid #e2e8f0", borderRadius: "10px", overflowX: "auto" }}>
+                                <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "10px", overflowX: "auto" }}>
                                     <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
                                         <thead>
                                             <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", textAlign: "left" }}>
@@ -2610,7 +2551,7 @@ const BulkAdjustModal = ({
 
                             <div className="bulk-adj-section-bar">
                                 <span className="bulk-adj-section-title">
-                                    Products to Adjust ({rows.length})
+                                    Products to Adjust
                                 </span>
                                 <button
                                     type="button"
@@ -2797,7 +2738,9 @@ const ValuationBreakdownModal = ({
                     display: "flex",
                     flexDirection: "column",
                     padding: "24px",
+                    background: "#ffffff",
                     borderRadius: "14px",
+                    boxShadow: "0 20px 50px rgba(15, 23, 42, 0.22)",
                     boxSizing: "border-box",
                 }}
             >
@@ -2885,8 +2828,8 @@ const ValuationBreakdownModal = ({
                             <div
                                 style={{
                                     display: "grid",
-                                    gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-                                    gap: "10px",
+                                    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                                    gap: "12px",
                                     marginBottom: "20px",
                                 }}
                             >
@@ -2921,7 +2864,7 @@ const ValuationBreakdownModal = ({
                             <h4 style={{ fontSize: "14px", fontWeight: 700, color: "#111827", margin: "0 0 8px 0" }}>
                                 Stores Breakdown ({storesBreakdown.length})
                             </h4>
-                            <div style={{ border: "1px solid #e2e8f0", borderRadius: "10px", overflowX: "auto", marginBottom: "20px" }}>
+                            <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "10px", overflowX: "auto", marginBottom: "20px" }}>
                                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
                                     <thead>
                                         <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", textAlign: "left" }}>
@@ -2961,7 +2904,7 @@ const ValuationBreakdownModal = ({
                             <h4 style={{ fontSize: "14px", fontWeight: 700, color: "#111827", margin: "0 0 8px 0" }}>
                                 Categories Breakdown ({categoriesBreakdown.length})
                             </h4>
-                            <div style={{ border: "1px solid #e2e8f0", borderRadius: "10px", overflowX: "auto" }}>
+                            <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "10px", overflowX: "auto" }}>
                                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
                                     <thead>
                                         <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", textAlign: "left" }}>
@@ -3178,6 +3121,7 @@ const NearExpiryModal = ({
 ========================================================= */
 
 const Inventory = () => {
+    const { selectedStoreId } = useStore();
     const [inventory, setInventory] =
         useState([]);
 
@@ -3218,6 +3162,8 @@ const Inventory = () => {
         useState(1);
     const [pageSize, setPageSize] =
         useState(8);
+    const [serverTotalItems, setServerTotalItems] =
+        useState(null);
 
     const [stockModal, setStockModal] =
         useState(null);
@@ -3544,8 +3490,9 @@ const Inventory = () => {
                 rawLowStockData = rawInventoryRef.current.rawLowStockData || [];
             } else {
                 const apiParams = { page: 1, page_size: 100 };
-                if (!storeInfo.isAll && storeInfo.validStoreId != null) {
-                    apiParams.store_id = storeInfo.validStoreId;
+                const effectiveStoreId = storeInfo.validStoreId != null ? Number(storeInfo.validStoreId) : Number(selectedStoreId);
+                if (Number.isInteger(effectiveStoreId) && effectiveStoreId > 0) {
+                    apiParams.store_id = effectiveStoreId;
                 }
                 if (search && search.trim()) {
                     apiParams.search = search.trim();
@@ -3574,6 +3521,15 @@ const Inventory = () => {
                 if (Array.isArray(items)) {
                     rawData = items;
                 }
+                const apiTotal = Number(
+                    invRes?.total ??
+                    invRes?.total_items ??
+                    invRes?.totalCount ??
+                    invRes?.count ??
+                    invRes?.pagination?.total ??
+                    invRes?.pagination?.total_items
+                );
+                setServerTotalItems(Number.isFinite(apiTotal) && apiTotal >= 0 ? apiTotal : null);
             }
 
             // Sync with existing lowStockItems if available
@@ -3701,29 +3657,7 @@ const Inventory = () => {
                 )
             );
 
-            if (missingProductIds.length > 0) {
-                const fetchedResults = await Promise.allSettled(
-                    missingProductIds.map((pid) => getProductById(pid))
-                );
-                fetchedResults.forEach((res) => {
-                    if (res.status === "fulfilled" && res.value) {
-                        const rawProd = res.value?.data || res.value;
-                        if (rawProd) {
-                            const normProd = normalizeProduct(rawProd);
-                            if (normProd && normProd.id !== null && normProd.id !== undefined) {
-                                activeProductMap.set(normProd.id, normProd);
-                                activeProductMap.set(String(normProd.id), normProd);
-                                if (normProd.sku) {
-                                    activeProductMap.set(
-                                        `sku:${String(normProd.sku).trim().toLowerCase()}`,
-                                        normProd
-                                    );
-                                }
-                            }
-                        }
-                    }
-                });
-            }
+            // Per-ID getProductById loop removed: product catalog is already loaded via getAllPages()
 
             const mergedInventory =
                 uniqueInventory
@@ -3977,7 +3911,9 @@ const Inventory = () => {
                                 lowStockThreshold,
 
                             is_low_stock:
-                                calculateStockStatus(item, lowStockThreshold).label === "Low Stock",
+                                !isItemExpired(item) &&
+                                (calculateStockStatus(item, lowStockThreshold).label === "Low Stock" ||
+                                    item.is_low_stock === true),
 
                             stock_status:
                                 calculateStockStatus(item, lowStockThreshold).label,
@@ -4411,10 +4347,11 @@ const Inventory = () => {
        FETCH INVENTORY DASHBOARD
     ===================================================== */
 
-    const fetchDashboard = async () => {
+    const fetchDashboard = async (overrideStoreId = null) => {
         try {
+            const targetStoreId = Number(overrideStoreId ?? selectedStoreId);
             const response =
-                await inventoryDashboard();
+                await inventoryDashboard(Number.isInteger(targetStoreId) && targetStoreId > 0 ? targetStoreId : null);
 
             const dashboardData =
                 response?.data?.data ??
@@ -4438,9 +4375,12 @@ const Inventory = () => {
    FETCH INVENTORY VALUATION
 ===================================================== */
 
-const fetchValuation = async () => {
+const fetchValuation = async (overrideStoreId = null) => {
     try {
-        const response = await getInventoryValuation();
+        const targetStoreId = Number(overrideStoreId ?? selectedStoreId);
+        const response = await getInventoryValuation(
+            Number.isInteger(targetStoreId) && targetStoreId > 0 ? targetStoreId : null
+        );
 
         console.log(
             "INVENTORY VALUATION RESPONSE =>",
@@ -4476,11 +4416,14 @@ const fetchValuation = async () => {
     }
 };
 
-const fetchValuationBreakdown = async () => {
+const fetchValuationBreakdown = async (overrideStoreId = null) => {
     try {
         setValuationBreakdownLoading(true);
         setValuationBreakdownError("");
-        const response = await getInventoryValuationBreakdown();
+        const targetStoreId = Number(overrideStoreId ?? selectedStoreId);
+        const response = await getInventoryValuationBreakdown(
+            Number.isInteger(targetStoreId) && targetStoreId > 0 ? targetStoreId : null
+        );
         const data =
             response?.data && typeof response.data === "object" && !Array.isArray(response.data)
                 ? response.data
@@ -4596,39 +4539,22 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
                 }
 
                 if (storeInfo.isAll) {
-                    // Only query low stock for ACTIVE stores
-                    const activeStoreIds = currentStores
-                        .filter(isStoreActive)
-                        .map((s) => Number(s?.id ?? s?.store_id))
-                        .filter((id) => Number.isFinite(id) && id > 0);
-
-                    if (activeStoreIds.length === 0) {
+                    const contextStoreId = Number(selectedStoreId);
+                    if (!Number.isFinite(contextStoreId) || contextStoreId <= 0) {
                         setLowStockItems([]);
                         setLowStockLoading(false);
                         return;
                     }
-
-                    const results = await Promise.allSettled(
-                        activeStoreIds.map((sid) => lowStock(sid))
-                    );
-                    const seen = new Set();
-                    results.forEach((res, idx) => {
-                        if (res.status === "fulfilled") {
-                            const items = getArrayFromResponse(res.value);
-                            if (Array.isArray(items)) {
-                                items.forEach((it) => {
-                                    const key = it?.id ?? `${it?.product_id}-${it?.store_id ?? activeStoreIds[idx]}`;
-                                    if (!seen.has(key)) {
-                                        seen.add(key);
-                                        data.push({
-                                            ...it,
-                                            store_id: it?.store_id ?? activeStoreIds[idx],
-                                        });
-                                    }
-                                });
-                            }
-                        }
-                    });
+                    const res = await lowStock(contextStoreId);
+                    const items = getArrayFromResponse(res);
+                    if (Array.isArray(items)) {
+                        items.forEach((it) => {
+                            data.push({
+                                ...it,
+                                store_id: it?.store_id ?? contextStoreId,
+                            });
+                        });
+                    }
                 } else {
                     const response = await lowStock(storeInfo.validStoreId);
                     data = getArrayFromResponse(response) || [];
@@ -4985,13 +4911,11 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
                 fetchStores(),
                 fetchWarehouses(),
                 fetchProducts(),
-                fetchCategories(),
                 fetchSuppliers(),
                 fetchPurchaseOrders(),
                 fetchDashboard(),
                 fetchValuation(),
                 fetchValuationBreakdown(),
-                getInventoryExpiry(),
                 fetchNearExpiry(30),
             ]);
 
@@ -4999,10 +4923,7 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
             const warehouseData = warehousesRes.status === "fulfilled" && Array.isArray(warehousesRes.value) ? warehousesRes.value : [];
             const productData = productsRes.status === "fulfilled" && Array.isArray(productsRes.value) ? productsRes.value : [];
 
-            // Supplement categories dynamically with all product catalog categories
-            if (productData.length > 0) {
-                await fetchCategories(productData);
-            }
+            await fetchCategories(productData.length > 0 ? productData : null);
 
             await Promise.allSettled([
                 fetchInventory(storeData, warehouseData, false, productData),
@@ -5013,6 +4934,23 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
 
         loadInitialData();
     }, []);
+
+    const isInitialStoreMountRef = useRef(true);
+    useEffect(() => {
+        if (isInitialStoreMountRef.current) {
+            isInitialStoreMountRef.current = false;
+            return;
+        }
+        if (selectedStoreId) {
+            fetchDashboard(selectedStoreId);
+            fetchInventory();
+            fetchLowStock();
+            fetchMovements();
+            fetchNearExpiry(30, selectedStoreId);
+            fetchValuation(selectedStoreId);
+            fetchValuationBreakdown(selectedStoreId);
+        }
+    }, [selectedStoreId]);
 
     /* =====================================================
        RE-ENRICH INVENTORY IN-MEMORY AFTER METADATA UPDATES
@@ -5075,7 +5013,6 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
                 fetchDashboard(),
                 fetchValuation(),
                 fetchValuationBreakdown(),
-                getInventoryExpiry(),
                 fetchNearExpiry(30),
             ]);
             await Promise.allSettled([
@@ -5404,9 +5341,21 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
        PAGINATION
     ===================================================== */
 
+    const hasClientOnlyFilters =
+        (filterCat && filterCat !== "All Categories" && filterCat !== "all") ||
+        (filterStatus && filterStatus !== "All Status" && filterStatus !== "all") ||
+        (activeTab && activeTab !== "all");
+
+    const effectiveTotalItems =
+        filtered.length === 0
+            ? 0
+            : !hasClientOnlyFilters && serverTotalItems != null && serverTotalItems > filtered.length
+              ? serverTotalItems
+              : filtered.length;
+
     const totalPages =
         Math.ceil(
-            filtered.length /
+            effectiveTotalItems /
                 pageSize
         ) || 1;
 
@@ -5771,7 +5720,7 @@ if (action === "transfer") {
     const lowStockCount = useMemo(
         () =>
             (baseFiltered || []).filter(
-                (item) => stockStatus(item).label === "Low Stock"
+                (item) => !isItemExpired(item) && stockStatus(item).label === "Low Stock"
             ).length,
         [baseFiltered]
     );
@@ -5779,7 +5728,7 @@ if (action === "transfer") {
     const atReorderCount = useMemo(
         () =>
             (baseFiltered || []).filter(
-                (item) => stockStatus(item).label === "At Reorder"
+                (item) => !isItemExpired(item) && stockStatus(item).label === "At Reorder"
             ).length,
         [baseFiltered]
     );
@@ -5787,7 +5736,7 @@ if (action === "transfer") {
     const outOfStockCount = useMemo(
         () =>
             (baseFiltered || []).filter(
-                (item) => stockStatus(item).label === "Out of Stock"
+                (item) => !isItemExpired(item) && stockStatus(item).label === "Out of Stock"
             ).length,
         [baseFiltered]
     );
@@ -5887,7 +5836,13 @@ if (action === "transfer") {
         [baseFiltered, isItemExpired]
     );
 
-    const expiredProductsCount = calculatedExpiredCount;
+    const expiredProductsCount = hasBaseFilter
+        ? calculatedExpiredCount
+        : (dashboardExpired ?? calculatedExpiredCount);
+
+    const displayedLowStock = hasBaseFilter
+        ? lowStockCount
+        : (dashboardLowStock ?? lowStockCount);
 
     const displayedTotalProducts = hasBaseFilter
         ? uniqueFilteredProductCount
@@ -5943,24 +5898,13 @@ if (action === "transfer") {
         {
             label: "Low Stock",
             variant: "warning",
-            value: lowStockCount.toLocaleString("en-IN"),
+            value: displayedLowStock.toLocaleString("en-IN"),
             subtitle: "Click to filter low stock",
             subtitleColor: "#d97706",
             icon: <BsExclamationTriangle />,
             accentColor: "#f59e0b",
             valueColor: "#d97706",
             filterKey: "Low Stock",
-        },
-        {
-            label: "Out of Stock",
-            variant: "cost",
-            value: outOfStockCount.toLocaleString("en-IN"),
-            subtitle: "Click to filter out of stock",
-            subtitleColor: "#dc2626",
-            icon: <BsXCircle />,
-            accentColor: "#ef4444",
-            valueColor: "#dc2626",
-            filterKey: "Out of Stock",
         },
         {
             label: "Expired Products",
@@ -6017,17 +5961,17 @@ if (action === "transfer") {
                             className="adm-btn-primary inv-btn-add"
                             onClick={() =>
                                 setStockModal({
-                                    name: "Add Inventory",
+                                    name: "Stock In",
                                     quantity: 0,
                                     unit: "Pcs",
                                     action: "add",
                                 })
                             }
-                            title="Add new inventory stock"
-                            aria-label="Add new inventory stock"
+                            title="Stock In inventory"
+                            aria-label="Stock In inventory"
                         >
                             <BsPlusLg size={13} />
-                            <span>Add Inventory</span>
+                            <span>Stock In</span>
                         </button>
                     </div>
                 }
@@ -6097,54 +6041,47 @@ if (action === "transfer") {
                 })}
             </KpiGrid>
 
-            {/* SEARCH & FILTERS */}
-            <SectionCard
-                title="Search & Filter Stock"
-                subtitle="Quickly narrow inventory by product name, SKU, warehouse, category, or stock status."
-                icon={<BsFunnel />}
-                iconVariant="blue"
-            >
-                <InventoryFilters
-                    search={search}
-                    setSearch={(val) => {
-                        setSearch(val);
-                        setPage(1);
-                    }}
-                    inventory={inventory}
-                    stores={stores}
-                    categories={filterCategories}
-                    warehouses={warehouses}
-                    filterWarehouse={filterWarehouse}
-                    setFilterWarehouse={(val) => {
-                        setFilterWarehouse(val);
-                        setPage(1);
-                    }}
-                    filterCat={filterCat}
-                    setFilterCat={(val) => {
-                        setFilterCat(val);
-                        setPage(1);
-                    }}
-                    filterStatus={filterStatus}
-                    setFilterStatus={(val) => {
-                        setFilterStatus(val);
-                        setActiveTab(val);
-                        setPage(1);
-                    }}
-                    onSearch={handleSearch}
-                    onExport={handleExportInventory}
-                />
-            </SectionCard>
-
             {/* STOCK TABLE CARD */}
             <SectionCard
                 title="Inventory Stock Overview"
-                subtitle={`Showing ${filtered.length} matching ${filtered.length === 1 ? "item" : "items"} across your stores and warehouses`}
                 icon={<BsBoxSeam />}
                 iconVariant="blue"
                 className="inv-table-card"
             >
+                <div style={{ marginBottom: 14 }}>
+                    <InventoryFilters
+                        search={search}
+                        setSearch={(val) => {
+                            setSearch(val);
+                            setPage(1);
+                        }}
+                        inventory={inventory}
+                        stores={stores}
+                        categories={filterCategories}
+                        warehouses={warehouses}
+                        filterWarehouse={filterWarehouse}
+                        setFilterWarehouse={(val) => {
+                            setFilterWarehouse(val);
+                            setPage(1);
+                        }}
+                        filterCat={filterCat}
+                        setFilterCat={(val) => {
+                            setFilterCat(val);
+                            setPage(1);
+                        }}
+                        filterStatus={filterStatus}
+                        setFilterStatus={(val) => {
+                            setFilterStatus(val);
+                            setActiveTab(val);
+                            setPage(1);
+                        }}
+                        onSearch={handleSearch}
+                        onExport={handleExportInventory}
+                    />
+                </div>
                 <InventoryTable
                     paginated={paginated}
+                    stores={stores}
                     stockStatus={stockStatus}
                     fmt={fmt}
                     setStockModal={setStockModal}
@@ -6155,7 +6092,7 @@ if (action === "transfer") {
                 <Pagination
                     page={page}
                     totalPages={totalPages}
-                    totalItems={filtered.length}
+                    totalItems={effectiveTotalItems}
                     pageSize={pageSize}
                     onPageChange={setPage}
                     onPageSizeChange={(newSize) => {

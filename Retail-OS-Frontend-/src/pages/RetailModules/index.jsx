@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import apiClient from '../../services/api';
 import { getInvoices } from '../../services/billingService';
@@ -17,7 +17,7 @@ import './Warehouse.css';
 import './StoreTransfers.css';
 import { getStoreTransfers, getStoreTransfersSummary, getStoreTransferById, approveStoreTransfer, rejectStoreTransfer, dispatchStoreTransfer, receiveStoreTransfer, receiveStoreTransferWithDiscrepancy, checkStoreActiveStatus } from '../../services/storeTransferService';
 import notificationService from '../../utils/notificationService';
-import { getSelectedStoreId } from '../../context/StoreContext';
+import { getSelectedStoreId, useStore } from '../../context/StoreContext';
 import '../../components/Common/PageComponents.css';
 import '../../components/Categories/CategoryCards.css';
 import {
@@ -2739,11 +2739,9 @@ export const WarehousesPage = () => {
                                 </colgroup>
                                 <thead className="wh-thead">
                                     <tr className="wh-thead-row">
-                                        <th className="wh-th wh-col-id" style={{ textAlign: 'left' }}>ID</th>
                                         <th className="wh-th wh-col-code" style={{ textAlign: 'left' }}>Warehouse Code</th>
                                         <th className="wh-th wh-col-name" style={{ textAlign: 'left' }}>Warehouse Name</th>
                                         <th className="wh-th wh-col-location" style={{ textAlign: 'left' }}>Address / Location</th>
-                                        <th className="wh-th wh-col-tenant" style={{ textAlign: 'center' }}>Tenant ID</th>
                                         <th className="wh-th wh-col-date" style={{ textAlign: 'center' }}>Created Date</th>
                                         <th className="wh-th wh-col-status" style={{ textAlign: 'center' }}>Status</th>
                                         <th className="wh-th wh-col-action" style={{ textAlign: 'center' }}>Actions</th>
@@ -2764,7 +2762,6 @@ export const WarehousesPage = () => {
 
                                         return (
                                             <tr key={wh.id || i} className="wh-tbody-row">
-                                                <td className="wh-col-id" style={{ textAlign: 'left', color: '#64748b', fontWeight: 600 }}>#{wh.id ?? (i + 1)}</td>
                                                 <td className="wh-col-code" style={{ textAlign: 'left' }}>
                                                     {code !== "Ã¢â‚¬â€" ? (
                                                         <span className="wh-code-badge">{code}</span>
@@ -2786,13 +2783,13 @@ export const WarehousesPage = () => {
                                                         {wh.city && <span className="wh-city-sub">{wh.city}{wh.state ? `, ${wh.state}` : ''}</span>}
                                                     </div>
                                                 </td>
-                                                <td className="wh-col-tenant" style={{ textAlign: 'center' }}>
+                                                {false && (<td className="wh-col-tenant" style={{ textAlign: 'center' }}>
                                                     {tenantId !== undefined && tenantId !== null ? (
                                                         <span className="wh-tenant-badge">#{tenantId}</span>
                                                     ) : (
                                                         <span className="wh-empty-dash">Ã¢â‚¬â€</span>
                                                     )}
-                                                </td>
+                                                </td>)}
                                                 <td className="wh-col-date wh-td-date" style={{ textAlign: 'center' }}>
                                                     {wh.created_at ? new Date(wh.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'Ã¢â‚¬â€'}
                                                 </td>
@@ -11030,9 +11027,11 @@ export const StoreTransfersPage = () => {
     // Inactive store IDs tracked to disable invalid transfer approvals
     const [inactiveStoreIds, setInactiveStoreIds] = useState(new Set());
 
+    const { selectedStoreId: globalStoreId } = useStore();
+
     // Determine initial store ID dynamically from StoreContext or authorized user context
     const [selectedStoreId, setSelectedStoreId] = useState(() => {
-        const ctxStoreId = getSelectedStoreId();
+        const ctxStoreId = globalStoreId ?? getSelectedStoreId();
         if (ctxStoreId && Number(ctxStoreId) > 0) return String(ctxStoreId);
         try {
             const user = JSON.parse(localStorage.getItem("user") || "{}");
@@ -11043,6 +11042,14 @@ export const StoreTransfersPage = () => {
         }
         return "all";
     });
+
+    // Keep Store Transfer page synced with the global top-level Store Selector
+    useEffect(() => {
+        if (globalStoreId && Number(globalStoreId) > 0) {
+            setSelectedStoreId(String(globalStoreId));
+            setPage(1);
+        }
+    }, [globalStoreId]);
 
     // Toggle for Analytics panel (default true / open when summary is loaded)
     const [showAnalytics, setShowAnalytics] = useState(true);
@@ -12888,7 +12895,7 @@ export const StoreTransfersPage = () => {
                     <div className="st-search-input-container">
                         <SearchInput
                             className="st-search-input-wrap"
-                            placeholder="Search by transfer #, store, product, SKU, or approver..."
+                            placeholder="Search transfer #, store, product, SKU..."
                             value={searchTerm}
                             onChange={(e) => {
                                 setSearchTerm(e.target.value);
@@ -12911,26 +12918,6 @@ export const StoreTransfersPage = () => {
                                 <BsX size={14} />
                             </button>
                         )}
-                    </div>
-
-                    {/* Store Selector (Dynamic from stores list, no hardcoded store_id=1) */}
-                    <div className="st-filter-group">
-                        <label className="st-filter-label" htmlFor="st-store-filter">
-                            <BsShop size={14} /> Store:
-                        </label>
-                        <select
-                            id="st-store-filter"
-                            value={selectedStoreId}
-                            onChange={(e) => setSelectedStoreId(e.target.value)}
-                            className="st-filter-select"
-                        >
-                            <option value="all">All Stores (Company-wide)</option>
-                            {Array.isArray(stores) && stores.map((st) => (
-                                <option key={st.id} value={String(st.id)}>
-                                    {st.name || st.store_name || `Store #${st.id}`}
-                                </option>
-                            ))}
-                        </select>
                     </div>
 
                     {/* Status Filter */}
@@ -12956,13 +12943,12 @@ export const StoreTransfersPage = () => {
                         </select>
                     </div>
 
-                    {(searchTerm || selectedStoreId !== 'all' || statusFilter !== 'all') && (
+                    {(searchTerm || statusFilter !== 'all') && (
                         <button
                             type="button"
                             className="adm-btn-secondary st-reset-btn"
                             onClick={() => {
                                 setSearchTerm('');
-                                setSelectedStoreId('all');
                                 setStatusFilter('all');
                                 setPage(1);
                             }}
@@ -12988,9 +12974,9 @@ export const StoreTransfersPage = () => {
                             <col className="st-col-tr-num" style={{ width: '14%' }} />
                             <col className="st-col-src-store" style={{ width: '11%' }} />
                             <col className="st-col-dst-store" style={{ width: '12%' }} />
-                            <col className="st-col-product" style={{ width: '16%' }} />
+                            <col className="st-col-product" style={{ width: '14%' }} />
                             <col className="st-col-items" style={{ width: '6%' }} />
-                            <col className="st-col-qty" style={{ width: '6%' }} />
+                            <col className="st-col-qty" style={{ width: '8%' }} />
                             <col className="st-col-status" style={{ width: '9%' }} />
                             <col className="st-col-date" style={{ width: '10%' }} />
                             <col className="st-col-approver" style={{ width: '8%' }} />
@@ -13005,7 +12991,7 @@ export const StoreTransfersPage = () => {
                                 <th className="st-th st-col-items st-th-center">Total Items</th>
                                 <th className="st-th st-col-qty st-th-center">Quantity</th>
                                 <th className="st-th st-col-status st-th-center">Status</th>
-                                <th className="st-th st-col-date st-th-center">Created Date</th>
+                                <th className="st-th st-col-date st-th-center">Created Date &amp; Time</th>
                                 <th className="st-th st-col-approver">Approved By</th>
                                 <th className="st-th st-col-actions st-th-center">Actions</th>
                             </tr>
@@ -13087,7 +13073,6 @@ export const StoreTransfersPage = () => {
                                             <td className="st-col-tr-num">
                                                 <div className="st-tr-num-wrap">
                                                     <span className="st-code-badge">{trNum}</span>
-                                                    {trId && <span className="st-id-sub">ID: #{trId}</span>}
                                                 </div>
                                             </td>
 

@@ -243,6 +243,14 @@ export const NotificationProvider = ({ children }) => {
     // ── Check real backend inventory status and generate low stock notification ──
     const syncBackendAlerts = useCallback(async () => {
         try {
+            if (typeof window !== 'undefined' && (
+                window.location.pathname.startsWith('/inventory') ||
+                window.location.pathname === '/stock' ||
+                window.location.pathname.startsWith('/purchases') ||
+                window.location.pathname.startsWith('/purchase')
+            )) {
+                return;
+            }
             const summary = await getDashboardSummary();
             if (summary && typeof summary.low_stock_products === 'number') {
                 const lowStockCount = summary.low_stock_products;

@@ -412,8 +412,31 @@ export const deleteSupplier = async (id) => {
 
 export const stockIn = async (body) => {
     try {
-        console.log("STOCK IN API REQUEST =>", body);
-        const response = await apiClient.post("/inventory/stock-in", body);
+        const payload = {
+            store_id: parseInt(body?.store_id, 10),
+            product_id: parseInt(body?.product_id, 10),
+            quantity: parseInt(body?.quantity, 10),
+        };
+        const supplierId = parseInt(body?.supplier_id, 10);
+        if (Number.isInteger(supplierId) && supplierId > 0) {
+            payload.supplier_id = supplierId;
+        }
+        if (typeof body?.batch_number === "string" && body.batch_number.trim()) {
+            payload.batch_number = body.batch_number.trim().slice(0, 100);
+        }
+        if (typeof body?.expiry_date === "string" && body.expiry_date.trim()) {
+            payload.expiry_date = body.expiry_date.trim().split("T")[0];
+        }
+        const unitCost = Number(body?.unit_cost);
+        if (body?.unit_cost !== "" && body?.unit_cost != null && Number.isFinite(unitCost) && unitCost >= 1) {
+            payload.unit_cost = unitCost;
+        }
+        if (typeof body?.notes === "string" && body.notes.trim()) {
+            payload.notes = body.notes.trim().slice(0, 500);
+        }
+
+        console.log("STOCK IN API REQUEST =>", payload);
+        const response = await apiClient.post("/inventory/stock-in", payload);
         console.log("STOCK IN SUCCESS =>", response.data);
         clearInventoryCache();
         return response.data;
@@ -764,11 +787,16 @@ export const listStores = async () => {
    14. INVENTORY DASHBOARD
 ========================================================= */
 
-export const inventoryDashboard = async () => {
-    return deduplicateGet("/inventory/dashboard", async () => {
+export const inventoryDashboard = async (storeId = null) => {
+    const validId = Number(storeId);
+    const hasStore = Number.isInteger(validId) && validId > 0;
+    const cacheKey = hasStore ? `/inventory/dashboard?store_id=${validId}` : "/inventory/dashboard";
+
+    return deduplicateGet(cacheKey, async () => {
         try {
-            console.log("INVENTORY DASHBOARD API REQUEST");
-            const response = await apiClient.get("/inventory/dashboard");
+            const config = hasStore ? { params: { store_id: validId } } : undefined;
+            console.log("INVENTORY DASHBOARD API REQUEST", hasStore ? { store_id: validId } : {});
+            const response = await apiClient.get("/inventory/dashboard", config);
             console.log("INVENTORY DASHBOARD API RESPONSE =>", response.data);
             return response.data;
         } catch (error) {
@@ -782,11 +810,15 @@ export const inventoryDashboard = async () => {
    15. INVENTORY VALUATION
 ========================================================= */
 
-export const getInventoryValuation = async () => {
-    return deduplicateGet("/inventory/valuation", async () => {
+export const getInventoryValuation = async (storeId = null) => {
+    const numericStoreId = storeId !== null && storeId !== undefined && storeId !== "" ? Number(storeId) : NaN;
+    const hasValidStore = Number.isSafeInteger(numericStoreId) && numericStoreId > 0;
+    const params = hasValidStore ? { store_id: numericStoreId } : {};
+    const cacheKey = hasValidStore ? `/inventory/valuation?store_id=${numericStoreId}` : "/inventory/valuation";
+    return deduplicateGet(cacheKey, async () => {
         try {
-            console.log("INVENTORY VALUATION API REQUEST");
-            const response = await apiClient.get("/inventory/valuation");
+            console.log("INVENTORY VALUATION API REQUEST", params);
+            const response = await apiClient.get("/inventory/valuation", { params });
             console.log("INVENTORY VALUATION API RESPONSE =>", response.data);
             return response.data;
         } catch (error) {
@@ -800,11 +832,15 @@ export const getInventoryValuation = async () => {
    15B. INVENTORY VALUATION BREAKDOWN
 ========================================================= */
 
-export const getInventoryValuationBreakdown = async () => {
-    return deduplicateGet("/inventory/valuation/breakdown", async () => {
+export const getInventoryValuationBreakdown = async (storeId = null) => {
+    const numericStoreId = storeId !== null && storeId !== undefined && storeId !== "" ? Number(storeId) : NaN;
+    const hasValidStore = Number.isSafeInteger(numericStoreId) && numericStoreId > 0;
+    const params = hasValidStore ? { store_id: numericStoreId } : {};
+    const cacheKey = hasValidStore ? `/inventory/valuation/breakdown?store_id=${numericStoreId}` : "/inventory/valuation/breakdown";
+    return deduplicateGet(cacheKey, async () => {
         try {
-            console.log("INVENTORY VALUATION BREAKDOWN API REQUEST");
-            const response = await apiClient.get("/inventory/valuation/breakdown");
+            console.log("INVENTORY VALUATION BREAKDOWN API REQUEST", params);
+            const response = await apiClient.get("/inventory/valuation/breakdown", { params });
             console.log("INVENTORY VALUATION BREAKDOWN API RESPONSE =>", response.data);
             return response.data;
         } catch (error) {

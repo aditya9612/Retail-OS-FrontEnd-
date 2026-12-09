@@ -144,6 +144,7 @@ const InventoryFilters = ({
             <SearchInput
               id="inventory-search"
               className="inv-filter-search"
+              style={{ paddingLeft: 36 }}
               value={search || ""}
               onChange={(e) => setSearch && setSearch(e.target.value)}
               onKeyDown={(e) => {
@@ -205,41 +206,6 @@ const InventoryFilters = ({
                 );
               })
             )}
-          </select>
-        </div>
-
-        {/* =====================
-            Category
-        ===================== */}
-
-        <div className="filter-group">
-          <label htmlFor="inventory-category">
-            Category
-          </label>
-
-          <select
-            id="inventory-category"
-            value={filterCat}
-            onChange={(e) =>
-              setFilterCat(e.target.value)
-            }
-          >
-            <option value="All Categories">
-              All Categories
-            </option>
-
-            {(categories || []).map((cat, idx) => {
-              const catValue = String(cat.id != null ? cat.id : (cat.name || cat.category_name || cat)).trim();
-              const catLabel = String(cat.name || cat.category_name || (cat.id ? `Category ${cat.id}` : cat)).trim();
-              return (
-                <option
-                  key={cat.id != null ? String(cat.id) : (cat.name || idx)}
-                  value={catValue}
-                >
-                  {catLabel}
-                </option>
-              );
-            })}
           </select>
         </div>
 

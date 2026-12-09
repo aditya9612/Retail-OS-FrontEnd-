@@ -100,6 +100,7 @@ const extractMrpFromObject = (obj, depth = 0) => {
 
 const InventoryTable = ({
   paginated = [],
+  stores = [],
   stockStatus,
   fmt,
   setStockModal,
@@ -110,6 +111,18 @@ const InventoryTable = ({
   onHistory,
   onAdjust,
 }) => {
+  const storeNameById = React.useMemo(() => {
+    const map = new Map();
+    (stores || []).forEach((s) => {
+      const sid = s?.id ?? s?.store_id;
+      const sname = s?.name || s?.store_name;
+      if (sid != null && sname) {
+        map.set(String(sid), String(sname).trim());
+      }
+    });
+    return map;
+  }, [stores]);
+
   /* =========================================================
      EXPIRY STATUS
   ========================================================= */
@@ -127,11 +140,12 @@ const InventoryTable = ({
 
     today.setHours(0, 0, 0, 0);
 
-    const parts = String(expiryDate).split("-");
+    const dateOnly = String(expiryDate).trim().split(/[T ]/)[0];
+    const parts = dateOnly.split("-");
 
     let expiry;
 
-    if (parts.length === 3) {
+    if (parts.length === 3 && /^\d{4}$/.test(parts[0])) {
       expiry = new Date(
         Number(parts[0]),
         Number(parts[1]) - 1,
@@ -224,16 +238,13 @@ const InventoryTable = ({
         <thead>
           <tr>
             <th>Product</th>
-            <th>SKU</th>
-            <th>Category</th>
             <th>Supplier</th>
-            <th style={{ textAlign: "center" }}>Store ID</th>
+            <th>Store</th>
             <th>Available Qty</th>
             <th>Reorder Level</th>
             <th>Expiry Date</th>
             <th style={{ textAlign: "right" }}>MRP Price</th>
             <th style={{ textAlign: "right" }}>Selling Price</th>
-            <th style={{ textAlign: "right" }}>Margin</th>
             <th style={{ textAlign: "center" }}>Status</th>
             <th style={{ textAlign: "center" }}>Actions</th>
           </tr>
@@ -515,7 +526,13 @@ const InventoryTable = ({
             ===================================================== */
 
             let st;
-            if (typeof stockStatus === "function") {
+            if (expiryStatus.label === "Expired") {
+              st = {
+                label: "Expired",
+                color: "#dc2626",
+                bg: "#fef2f2",
+              };
+            } else if (typeof stockStatus === "function") {
               st = stockStatus(item);
             } else {
               st = calculateStockStatus(item);
@@ -567,31 +584,6 @@ const InventoryTable = ({
                 </td>
 
                 {/* =================================================
-                   SKU
-                ================================================= */}
-
-                <td>{sku}</td>
-
-                {/* =================================================
-                   CATEGORY
-                ================================================= */}
-
-                <td>
-                  <span
-                    style={{
-                      background: category && category !== "—" ? "#eef2ff" : "#f3f4f6",
-                      color: category && category !== "—" ? "#6366f1" : "#9ca3af",
-                      padding: "4px 8px",
-                      borderRadius: 20,
-                      fontSize: 12,
-                      fontWeight: 600,
-                    }}
-                  >
-                    {category || "—"}
-                  </span>
-                </td>
-
-                {/* =================================================
                    SUPPLIER
                 ================================================= */}
 
@@ -607,11 +599,13 @@ const InventoryTable = ({
                   </span>
                 </td>
 
-                {/* =================================================
-                   STORE ID
-                ================================================= */}
-
-                <td style={{ textAlign: "center" }}>{storeId}</td>
+                <td>
+                  {item.store_name ||
+                    item.storeName ||
+                    item.store?.name ||
+                    storeNameById.get(String(storeId)) ||
+                    "-"}
+                </td>
 
                 {/* =================================================
                    AVAILABLE STOCK
@@ -702,7 +696,7 @@ const InventoryTable = ({
                    MRP PRICE
                 ================================================= */}
 
-                <td>
+                <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
                   {mrpPrice !== null && mrpPrice !== undefined
                     ? (typeof fmt === "function" ? fmt(mrpPrice) : `₹${Number(mrpPrice).toLocaleString("en-IN")}`)
                     : "—"}
@@ -714,6 +708,8 @@ const InventoryTable = ({
 
                 <td
                   style={{
+                    textAlign: "right",
+                    fontVariantNumeric: "tabular-nums",
                     fontWeight: 700,
                     color:
                       sellingPrice <= 0
@@ -722,26 +718,6 @@ const InventoryTable = ({
                   }}
                 >
                   {fmt(sellingPrice)}
-                </td>
-
-                {/* =================================================
-                   MARGIN
-                ================================================= */}
-
-                <td>
-                  <span
-                    style={{
-                      color:
-                        margin > 40
-                          ? "#10b981"
-                          : margin > 20
-                            ? "#f59e0b"
-                            : "#ef4444",
-                      fontWeight: 700,
-                    }}
-                  >
-                    {formattedMargin}%
-                  </span>
                 </td>
 
                 {/* =================================================
