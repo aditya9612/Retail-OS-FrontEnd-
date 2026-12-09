@@ -57,10 +57,23 @@ const isCanceledError = (err) => err?.name === "CanceledError" || err?.code === 
  * @returns {Promise<Object>} DashboardResponse: { today_sales, monthly_sales, total_customers, total_revenue, low_stock_products, mode, stores_summary }
  */
 /**
+ * Returns current calendar components in IST (Asia/Kolkata) to stay aligned with backend IST queries.
+ */
+const getIstNowParts = () => {
+    const istDate = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+    return {
+        year: istDate.getUTCFullYear(),
+        month: istDate.getUTCMonth(), // 0-indexed
+        day: istDate.getUTCDate(),
+    };
+};
+
+/**
  * Converts period and selected year into date query parameters (year, start_date, end_date, date_from, date_to, from_date, to_date).
  */
 export const buildDateFilterParams = (period, year) => {
     const params = {};
+    const ist = getIstNowParts();
     const yr = (year !== null && year !== undefined && year !== "") ? Number(year) : null;
     if (yr) {
         params.year = yr;
@@ -68,7 +81,7 @@ export const buildDateFilterParams = (period, year) => {
     const isYearPeriod = period === "this_year" || (yr && !period) || (typeof period === "string" && /^\d{4}$/.test(period.trim()));
     if (isYearPeriod) {
         const parsedYear = (typeof period === "string" && /^\d{4}$/.test(period.trim())) ? Number(period.trim()) : null;
-        const targetYear = yr || parsedYear || new Date().getFullYear();
+        const targetYear = yr || parsedYear || ist.year;
         params.year = targetYear;
         params.start_date = `${targetYear}-01-01`;
         params.end_date = `${targetYear}-12-31`;
@@ -77,11 +90,11 @@ export const buildDateFilterParams = (period, year) => {
         params.from_date = `${targetYear}-01-01`;
         params.to_date = `${targetYear}-12-31`;
     } else if (period === "this_month") {
-        const now = new Date();
-        const targetYear = yr || now.getFullYear();
-        const m = now.getMonth();
-        const days = new Date(targetYear, m + 1, 0).getDate();
+        const targetYear = yr || ist.year;
+        const m = ist.month;
+        const days = new Date(Date.UTC(targetYear, m + 1, 0)).getUTCDate();
         const mm = String(m + 1).padStart(2, "0");
+        params.year = targetYear;
         params.start_date = `${targetYear}-${mm}-01`;
         params.end_date = `${targetYear}-${mm}-${String(days).padStart(2, "0")}`;
         params.date_from = `${targetYear}-${mm}-01`;
@@ -89,12 +102,11 @@ export const buildDateFilterParams = (period, year) => {
         params.from_date = `${targetYear}-${mm}-01`;
         params.to_date = `${targetYear}-${mm}-${String(days).padStart(2, "0")}`;
     } else if (period === "last_month") {
-        const now = new Date();
-        const baseYear = yr || now.getFullYear();
-        const lastMonthDate = new Date(baseYear, now.getMonth() - 1, 1);
-        const targetYear = lastMonthDate.getFullYear();
-        const m = lastMonthDate.getMonth();
-        const days = new Date(targetYear, m + 1, 0).getDate();
+        const baseYear = yr || ist.year;
+        const lastMonthDate = new Date(Date.UTC(baseYear, ist.month - 1, 1));
+        const targetYear = lastMonthDate.getUTCFullYear();
+        const m = lastMonthDate.getUTCMonth();
+        const days = new Date(Date.UTC(targetYear, m + 1, 0)).getUTCDate();
         const mm = String(m + 1).padStart(2, "0");
         params.year = targetYear;
         params.start_date = `${targetYear}-${mm}-01`;
@@ -104,10 +116,9 @@ export const buildDateFilterParams = (period, year) => {
         params.from_date = `${targetYear}-${mm}-01`;
         params.to_date = `${targetYear}-${mm}-${String(days).padStart(2, "0")}`;
     } else if (period === "today") {
-        const now = new Date();
-        const yyyy = now.getFullYear();
-        const mm = String(now.getMonth() + 1).padStart(2, "0");
-        const dd = String(now.getDate()).padStart(2, "0");
+        const yyyy = ist.year;
+        const mm = String(ist.month + 1).padStart(2, "0");
+        const dd = String(ist.day).padStart(2, "0");
         const todayStr = `${yyyy}-${mm}-${dd}`;
         params.year = yyyy;
         params.start_date = todayStr;
@@ -208,15 +219,18 @@ export const getRevenueVsCost = async (period = "this_year", storeId = null, yea
  * @returns {Promise<Object>} TopProductsResponse: { top_products: Array<{ product_name, quantity_sold, revenue }> }
  */
 export const getTopProducts = async (limit = 10, storeId = null, period = null, year = null, config = {}) => {
+    const isYearNumber = typeof period === "string" && /^\d{4}$/.test(period.trim());
+    const effectivePeriod = isYearNumber ? "this_year" : period;
+    const effectiveYear = isYearNumber ? Number(period.trim()) : year;
     const params = {
         limit,
-        ...buildDateFilterParams(period, year),
+        ...buildDateFilterParams(period, effectiveYear),
     };
     if (storeId !== null && storeId !== undefined && storeId !== "") {
         params.store_id = Number(storeId);
     }
-    if (period) {
-        params.period = period;
+    if (effectivePeriod) {
+        params.period = effectivePeriod;
     }
     const response = await apiClient.get(resolveUrl("/api/v1/dashboard/top-products"), buildRequestConfig(config, { params }));
     return response.data;
@@ -545,15 +559,60 @@ export const getDashboardInvoiceByNumber = async (invoiceNumber, config = {}) =>
 };
 
 /**
- * Fetch product details (including barcode and variant barcodes) when missing from historical order/invoice lines.
+ * Fetch product details (including barcode, variant barcodes, and authoritative selling_price).
  * Endpoint: GET /api/v1/products/{product_id}
  */
-export const getDashboardProductById = async (productId, config = {}) => {
+export const getDashboardProductById = async (productId, storeIdOrConfig = {}, maybeConfig = {}) => {
     if (!productId) return null;
+    const isConfigObj = typeof storeIdOrConfig === "object" && storeIdOrConfig !== null;
+    const config = isConfigObj ? storeIdOrConfig : (maybeConfig || {});
+    const storeIdParam = !isConfigObj && storeIdOrConfig ? { store_id: Number(storeIdOrConfig) } : {};
+    const mergedParams = { ...(config.params || {}), ...storeIdParam };
     return fetchOptionalGet(`/api/v1/products/${encodeURIComponent(productId)}`, {
         config,
+        ...(Object.keys(mergedParams).length > 0 ? { params: mergedParams } : {}),
         fallback: null,
-        warnLabel: "Could not fetch product details for receipt barcode",
+        warnLabel: "Could not fetch product details",
+    });
+};
+
+/**
+ * Fetch selected store's inventory records (includes product_id, product_sku, product_name, selling_price).
+ * Endpoint: GET /api/v1/inventory
+ */
+export const getDashboardStoreInventory = async (params = {}, config = {}) => {
+    const cleanParams = {};
+    if (params.store_id) cleanParams.store_id = Number(params.store_id);
+    if (params.product_id) cleanParams.product_id = Number(params.product_id);
+    if (params.search) cleanParams.search = String(params.search).trim();
+    cleanParams.page = Math.max(1, Number(params.page) || 1);
+    cleanParams.page_size = Math.min(Math.max(1, Number(params.page_size) || 100), 100);
+    return fetchOptionalGet("/api/v1/inventory", {
+        config,
+        params: cleanParams,
+        fallback: [],
+        warnLabel: "Could not fetch store inventory for product prices",
+        transform: (data) => (Array.isArray(data) ? data : (data?.items || data?.data || [])),
+    });
+};
+
+/**
+ * Fetch Product Master records via search (fallback when top-products omits product_id).
+ * Endpoint: GET /api/v1/products
+ */
+export const getDashboardProductsSearch = async (params = {}, config = {}) => {
+    const cleanParams = {
+        page: Math.max(1, Number(params.page) || 1),
+        page_size: Math.min(Math.max(1, Number(params.page_size) || 20), 100),
+        include_inactive: params.include_inactive !== false,
+    };
+    if (params.search) cleanParams.search = String(params.search).trim();
+    return fetchOptionalGet("/api/v1/products", {
+        config,
+        params: cleanParams,
+        fallback: [],
+        warnLabel: "Could not search product catalog for top products",
+        transform: (data) => (Array.isArray(data) ? data : (data?.items || data?.data || data?.products || [])),
     });
 };
 
@@ -582,6 +641,8 @@ const dashboardService = {
     getDashboardStoreById,
     getDashboardInvoiceByNumber,
     getDashboardProductById,
+    getDashboardStoreInventory,
+    getDashboardProductsSearch,
 };
 
 export default dashboardService;

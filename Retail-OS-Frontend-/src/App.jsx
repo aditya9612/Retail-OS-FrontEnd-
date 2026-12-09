@@ -150,6 +150,7 @@ function App() {
 
                         {/* 8. MULTI-STORE */}
                         <Route path="/stores" element={<Stores />} />
+                        <Route path="/staff" element={<Stores />} />
                         <Route path="/stores/targets" element={<Stores />} />
 
                         {/* 9. WHATSAPP */}

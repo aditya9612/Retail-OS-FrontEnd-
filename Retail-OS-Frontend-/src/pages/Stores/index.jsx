@@ -5,6 +5,7 @@ import storeTargetService from '../../services/storeTargetService';
 import userService from '../../services/userService';
 import notificationService from '../../utils/notificationService';
 import { PageContainer, PageHeader, KpiGrid, KpiCard } from '../../components/Common/PageComponents';
+import StaffManagement from './StaffManagement';
 import '../../components/Common/PageComponents.css';
 import '../../components/Categories/CategoryCards.css';
 import {
@@ -99,19 +100,16 @@ const toDateOnly = (val) => {
     }
 };
 
-const Stores = () => {
+const StoreTargetsContent = () => {
     const location = useLocation();
     const navigate = useNavigate();
 
-    // Determine initial active tab based on route
-    const isTargetsRoute = location.pathname.includes('/targets');
-    const [activeTab, setActiveTab] = useState(isTargetsRoute ? 'targets' : 'stores');
+    // Preserved exclusively for Store Targets (/stores/targets); /stores and /staff render StaffManagement
+    const [activeTab, setActiveTab] = useState('targets');
 
     useEffect(() => {
         if (location.pathname.includes('/targets')) {
             setActiveTab('targets');
-        } else {
-            setActiveTab('stores');
         }
     }, [location.pathname]);
 
@@ -320,12 +318,15 @@ const Stores = () => {
     });
     const [showAddStaffModal, setShowAddStaffModal] = useState(false);
     const [staffRoles, setStaffRoles] = useState([]);
+    const [staffRolesLoading, setStaffRolesLoading] = useState(false);
+    const [staffRolesError, setStaffRolesError] = useState('');
     const [staffSaving, setStaffSaving] = useState(false);
     const [staffError, setStaffError] = useState('');
     const [staffForm, setStaffForm] = useState(createEmptyStaffForm);
 
     const resetStaffFormState = () => {
         setStaffError('');
+        setStaffRolesError('');
         setStaffForm(createEmptyStaffForm());
     };
 
@@ -334,9 +335,9 @@ const Stores = () => {
         resetStaffFormState();
     };
 
-    const openAddStaffModal = async () => {
-        resetStaffFormState();
-        setShowAddStaffModal(true);
+    const loadStaffRoles = useCallback(async () => {
+        setStaffRolesLoading(true);
+        setStaffRolesError('');
         try {
             const rolesRes = await userService.getRoles();
             const payload = rolesRes?.data ?? rolesRes;
@@ -346,11 +347,29 @@ const Stores = () => {
                     ? payload.items
                     : (Array.isArray(payload?.roles)
                         ? payload.roles
-                        : (Array.isArray(payload?.data) ? payload.data : [])));
+                        : (Array.isArray(payload?.data) ? payload.data : null)));
+            if (!Array.isArray(rolesList)) {
+                setStaffRoles([]);
+                setStaffRolesError('Unexpected roles response from server.');
+                return;
+            }
             setStaffRoles(rolesList);
-        } catch {
+        } catch (err) {
+            const detail = err?.response?.data?.detail;
+            const msg = typeof detail === 'string'
+                ? detail
+                : (err?.response?.data?.message || err?.message || 'Failed to load roles.');
             setStaffRoles([]);
+            setStaffRolesError(msg);
+        } finally {
+            setStaffRolesLoading(false);
         }
+    }, []);
+
+    const openAddStaffModal = async () => {
+        resetStaffFormState();
+        setShowAddStaffModal(true);
+        await loadStaffRoles();
     };
 
     const handleCreateStaffSubmit = async (e) => {
@@ -419,6 +438,9 @@ const Stores = () => {
             notificationService.success('Staff member added successfully!');
             setTimeout(() => setSuccessMsg(''), 4000);
             fetchStores();
+            if (detailStore && Number(detailStore.id) === Number(payload.store_id)) {
+                openStoreDetails(detailStore);
+            }
         } catch (err) {
             const detail = err?.response?.data?.detail;
             const errMsg = typeof detail === 'string'
@@ -1327,12 +1349,21 @@ const Stores = () => {
     }, [targets, targetKpiFilter, filterPeriod, targetStatusFilter, targetTypeFilter, targetSearch]);
 
     // Paginated targets (Requirement 22: Display all returned records)
-    const paginatedTargets = useMemo(() => {
-        const start = (targetPage - 1) * targetPageSize;
-        return filteredTargets.slice(start, start + targetPageSize);
-    }, [filteredTargets, targetPage, targetPageSize]);
-
     const totalTargetPages = Math.max(1, Math.ceil(filteredTargets.length / targetPageSize));
+    const effectiveTargetPage = Math.min(targetPage, totalTargetPages);
+    const targetStart = filteredTargets.length === 0 ? 0 : (effectiveTargetPage - 1) * targetPageSize + 1;
+    const targetEnd = Math.min(effectiveTargetPage * targetPageSize, filteredTargets.length);
+
+    const paginatedTargets = useMemo(() => {
+        const start = (effectiveTargetPage - 1) * targetPageSize;
+        return filteredTargets.slice(start, start + targetPageSize);
+    }, [filteredTargets, effectiveTargetPage, targetPageSize]);
+
+    useEffect(() => {
+        if (targetPage > totalTargetPages) {
+            setTargetPage(totalTargetPages);
+        }
+    }, [targetPage, totalTargetPages]);
 
     const displayTotalRevenueTarget = useMemo(() => {
         if (targetsSummary?.total_target_value && Number(targetsSummary.total_target_value) > 0) {
@@ -1650,7 +1681,7 @@ const Stores = () => {
             {/* VIEW 1: STORES DIRECTORY & BRANCH MANAGEMENT           */}
             {/* ======================================================= */}
             {activeTab === 'stores' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <>
                     {/* Header */}
                     <PageHeader
                         title="Store"
@@ -1744,14 +1775,14 @@ const Stores = () => {
                     }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', flex: 1 }}>
                             {/* Search Store Name / Code */}
-                            <div style={{ display: 'flex', alignItems: 'center', background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, padding: '0 10px', height: 34, minWidth: 220, maxWidth: 320, flex: '1 1 240px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 8, padding: '0 10px', height: 36, minWidth: 190, maxWidth: 270, flex: '1 1 210px', boxSizing: 'border-box' }}>
                                 <BsSearch size={14} color="#94a3b8" style={{ marginRight: 8, flexShrink: 0 }} />
                                 <input
                                     type="text"
                                     value={storeSearch}
                                     onChange={e => setStoreSearch(e.target.value)}
                                     placeholder="Search by store name, code, city..."
-                                    style={{ border: 'none', outline: 'none', fontSize: 13, width: '100%' }}
+                                    style={{ border: 'none', outline: 'none', fontSize: 13, width: '100%', background: 'transparent' }}
                                 />
                                 {storeSearch && (
                                     <button
@@ -1850,8 +1881,8 @@ const Stores = () => {
 
                     {/* Stores Table (Requirements 1 & 9: OD/ID column removed) */}
                     <div style={{
-                        background: '#fff', borderRadius: 14, border: '1px solid #e2e8f0',
-                        overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.03)'
+                        background: '#fff', borderRadius: 12, border: '1px solid #edf0f2',
+                        overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)'
                     }}>
                         <div
                             ref={storesTableContainerRef}
@@ -1868,7 +1899,7 @@ const Stores = () => {
                                         <th style={{ minWidth: 130, padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap' }}>Mobile Number</th>
                                         <th style={{ minWidth: 180, padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Email ID</th>
                                         <th style={{ minWidth: 200, padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Address</th>
-                                        <th style={{ width: 160, padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right' }}>Actions</th>
+                                        <th style={{ width: 160, padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'center' }}>Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -1893,10 +1924,10 @@ const Stores = () => {
                                     ) : (
                                         paginatedStores.map((store, idx) => (
                                             <tr key={store.id} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                                                <td style={{ padding: '14px 16px', color: '#6b7280', fontWeight: 500 }}>
+                                                <td style={{ padding: '12px 16px', color: '#6b7280', fontWeight: 500 }}>
                                                     {storeStart + idx}
                                                 </td>
-                                                <td style={{ padding: '14px 16px' }}>
+                                                <td style={{ padding: '12px 16px' }}>
                                                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color: '#111827' }}>
                                                         <span>{store.name}</span>
                                                         {store.is_main && (
@@ -1914,25 +1945,25 @@ const Stores = () => {
                                                     </div>
                                                 </td>
 
-                                                <td style={{ padding: '14px 16px', fontSize: 13, color: '#374151' }}>
+                                                <td style={{ padding: '12px 16px', fontSize: 13, color: '#374151' }}>
                                                     {store.manager_name || store.contact_person || '—'}
                                                 </td>
 
-                                                <td style={{ padding: '14px 16px', fontSize: 13, color: '#374151', whiteSpace: 'nowrap' }}>
+                                                <td style={{ padding: '12px 16px', fontSize: 13, color: '#374151', whiteSpace: 'nowrap' }}>
                                                     {store.phone || '—'}
                                                 </td>
 
-                                                <td style={{ padding: '14px 16px', fontSize: 13, color: '#475569' }}>
+                                                <td style={{ padding: '12px 16px', fontSize: 13, color: '#475569' }}>
                                                     {store.email || '—'}
                                                 </td>
 
-                                                <td style={{ padding: '14px 16px', fontSize: 12.5, color: '#475569' }}>
+                                                <td style={{ padding: '12px 16px', fontSize: 12.5, color: '#475569' }}>
                                                     {[store.address, store.city, store.state, store.pincode].filter(Boolean).join(', ') || '—'}
                                                 </td>
 
-                                                <td style={{ padding: '14px 16px', textAlign: 'right' }}>
+                                                <td style={{ padding: '12px 16px', textAlign: 'center' }}>
                                                     {/* Action Buttons aligned with Product Master */}
-                                                    <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                                                    <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'center', alignItems: 'center' }}>
                                                         <button
                                                             className="adm-btn-secondary"
                                                             onClick={() => openStoreDetails(store)}
@@ -2139,7 +2170,7 @@ const Stores = () => {
                             width: '100%',
                             overflowX: 'auto',
                             overflowY: 'hidden',
-                            marginTop: 12,
+                            marginTop: 0,
                             display: isStoresScrollable ? 'block' : 'none',
                             background: '#f8fafc',
                             borderRadius: 8,
@@ -2157,14 +2188,14 @@ const Stores = () => {
                             }}
                         />
                     </div>
-                </div>
+                </>
             )}
 
             {/* ======================================================= */}
             {/* VIEW 2: STORE TARGETS                                   */}
             {/* ======================================================= */}
             {activeTab === 'targets' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <>
                     {/* Header */}
                     <PageHeader
                         title="Store Targets"
@@ -2257,8 +2288,8 @@ const Stores = () => {
                         className="store-targets-filter-row"
                         style={{
                             background: '#fff',
-                            borderRadius: 14,
-                            padding: '14px 18px',
+                            borderRadius: 12,
+                            padding: '12px 16px',
                             border: '1px solid #e2e8f0',
                             display: 'flex',
                             alignItems: 'center',
@@ -2271,12 +2302,12 @@ const Stores = () => {
                             display: 'flex',
                             alignItems: 'center',
                             background: '#fff',
-                            border: '1px solid #cbd5e1',
+                            border: '1px solid #e5e7eb',
                             borderRadius: 8,
                             padding: '0 10px',
-                            height: 38,
+                            height: 36,
                             minWidth: 180,
-                            maxWidth: 240,
+                            maxWidth: 250,
                             flex: '1 1 200px',
                             boxSizing: 'border-box'
                         }}>
@@ -2661,8 +2692,8 @@ const Stores = () => {
                         </div>
                     ) : (
                         <div style={{
-                            background: '#fff', borderRadius: 14, border: '1px solid #e2e8f0',
-                            overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.03)'
+                            background: '#fff', borderRadius: 12, border: '1px solid #edf0f2',
+                            overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)'
                         }}>
                             <div
                                 ref={targetsTableContainerRef}
@@ -2672,14 +2703,14 @@ const Stores = () => {
                             >
                                 <table style={{ width: '100%', minWidth: 920, borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
                                     <thead>
-                                        <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                                            <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Store</th>
-                                            <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Target Type</th>
-                                            <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Target Value</th>
-                                            <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Period</th>
-                                            <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Date Range</th>
-                                            <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Status</th>
-                                            <th style={{ padding: '12px 18px', fontWeight: 700, color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'center' }}>Actions</th>
+                                        <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb' }}>
+                                            <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Store</th>
+                                            <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Target Type</th>
+                                            <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Target Value</th>
+                                            <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Period</th>
+                                            <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Date Range</th>
+                                            <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Status</th>
+                                            <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'center' }}>Actions</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -2697,8 +2728,8 @@ const Stores = () => {
                                             </tr>
                                         ) : (
                                             paginatedTargets.map((item) => (
-                                                <tr key={item.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                                    <td style={{ padding: '14px 18px' }}>
+                                                <tr key={item.id} style={{ borderBottom: '1px solid #f3f4f6' }}>
+                                                    <td style={{ padding: '12px 16px' }}>
                                                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color: '#1e293b' }}>
                                                             <BsShop color="#64748b" size={13} />
                                                             <span>{item.store_name || `Store #${item.store_id}`}</span>
@@ -2707,7 +2738,7 @@ const Stores = () => {
                                                             <div style={{ fontSize: 11, color: '#94a3b8' }}>Code: {item.store_code}</div>
                                                         )}
                                                     </td>
-                                                    <td style={{ padding: '14px 18px' }}>
+                                                    <td style={{ padding: '12px 16px' }}>
                                                         <span style={{
                                                             display: 'inline-flex', alignItems: 'center', gap: 4,
                                                             padding: '3px 9px', borderRadius: 6, fontSize: 11, fontWeight: 700,
@@ -2716,19 +2747,19 @@ const Stores = () => {
                                                             <BsGraphUpArrow size={10} /> {item.target_type}
                                                         </span>
                                                     </td>
-                                                    <td style={{ padding: '14px 18px', fontWeight: 800, color: '#0f172a' }}>
+                                                    <td style={{ padding: '12px 16px', fontWeight: 800, color: '#0f172a' }}>
                                                         ₹{Number(item.target_value).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                                     </td>
-                                                    <td style={{ padding: '14px 18px', textTransform: 'capitalize', color: '#475569', fontWeight: 600 }}>
+                                                    <td style={{ padding: '12px 16px', textTransform: 'capitalize', color: '#475569', fontWeight: 600 }}>
                                                         {item.period}
                                                     </td>
                                                     {/* Requirement 26: Date-only range display */}
-                                                    <td style={{ padding: '14px 18px', fontSize: 12, color: '#64748b' }}>
+                                                    <td style={{ padding: '12px 16px', fontSize: 12, color: '#64748b' }}>
                                                         <div>{item.start_date ? item.start_date.slice(0, 10) : '—'}</div>
                                                         <div style={{ fontSize: 10, color: '#94a3b8' }}>to {item.end_date ? item.end_date.slice(0, 10) : '—'}</div>
                                                     </td>
                                                     {/* Requirement 15: Status Mapping */}
-                                                    <td style={{ padding: '14px 18px' }}>
+                                                    <td style={{ padding: '12px 16px' }}>
                                                         <span style={{
                                                             padding: '3px 8px', borderRadius: 12, fontSize: 11, fontWeight: 700,
                                                             background:
@@ -2746,7 +2777,7 @@ const Stores = () => {
                                                             {item.status || 'active'}
                                                         </span>
                                                     </td>
-                                                    <td style={{ padding: '14px 18px', textAlign: 'center' }}>
+                                                    <td style={{ padding: '12px 16px', textAlign: 'center' }}>
                                                         <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'center', alignItems: 'center' }}>
                                                             <button
                                                                 type="button"
@@ -2786,41 +2817,116 @@ const Stores = () => {
                                 </table>
                             </div>
 
-                            {/* Pagination Controls (Requirement 22: Display all records) */}
+                            {/* PAGINATION (Exact match to Product Master) */}
                             {filteredTargets.length > 0 && (
                                 <div style={{
-                                    padding: '12px 18px', borderTop: '1px solid #f1f5f9',
-                                    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                                    background: '#f8fafc', fontSize: 12, color: '#64748b', flexWrap: 'wrap', gap: 10
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    padding: '12px 16px',
+                                    borderTop: '1px solid #f3f4f6',
+                                    flexWrap: 'wrap',
+                                    gap: 10
                                 }}>
-                                    <div>
-                                        Showing {filteredTargets.length === 0 ? 0 : (targetPage - 1) * targetPageSize + 1} to {Math.min(targetPage * targetPageSize, filteredTargets.length)} of {filteredTargets.length} targets
-                                    </div>
-                                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                                        <button
-                                            disabled={targetPage <= 1}
-                                            onClick={() => setTargetPage(prev => Math.max(1, prev - 1))}
-                                            style={{
-                                                padding: '4px 10px', borderRadius: 6, border: '1px solid #cbd5e1',
-                                                background: '#fff', cursor: targetPage <= 1 ? 'not-allowed' : 'pointer',
-                                                opacity: targetPage <= 1 ? 0.5 : 1
-                                            }}
-                                        >
-                                            Prev
-                                        </button>
-                                        <span style={{ fontWeight: 600, color: '#334155' }}>
-                                            Page {targetPage} of {totalTargetPages}
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+                                        <span style={{
+                                            fontSize: 12,
+                                            color: '#6b7280'
+                                        }}>
+                                            Showing {targetStart}–{targetEnd} of {filteredTargets.length}
+                                            &nbsp;|&nbsp; Page {effectiveTargetPage} of {totalTargetPages}
                                         </span>
+
+                                        {/* Entries Per Page Dropdown */}
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                            <span style={{ fontSize: 12, color: '#6b7280' }}>Entries per page:</span>
+                                            <select
+                                                value={targetPageSize}
+                                                onChange={(e) => {
+                                                    setTargetPageSize(Number(e.target.value));
+                                                    setTargetPage(1);
+                                                }}
+                                                style={{
+                                                    padding: '3px 8px',
+                                                    borderRadius: 6,
+                                                    border: '1px solid #d1d5db',
+                                                    background: '#fff',
+                                                    fontSize: 12,
+                                                    color: '#374151',
+                                                    cursor: 'pointer',
+                                                    outline: 'none',
+                                                    fontWeight: 500
+                                                }}
+                                            >
+                                                <option value={10}>10</option>
+                                                <option value={20}>20</option>
+                                                <option value={50}>50</option>
+                                                <option value={100}>100</option>
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    <div style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        flexWrap: 'wrap'
+                                    }}>
                                         <button
-                                            disabled={targetPage >= totalTargetPages}
-                                            onClick={() => setTargetPage(prev => Math.min(totalTargetPages, prev + 1))}
-                                            style={{
-                                                padding: '4px 10px', borderRadius: 6, border: '1px solid #cbd5e1',
-                                                background: '#fff', cursor: targetPage >= totalTargetPages ? 'not-allowed' : 'pointer',
-                                                opacity: targetPage >= totalTargetPages ? 0.5 : 1
-                                            }}
+                                            type="button"
+                                            className="adm-btn-secondary"
+                                            style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: effectiveTargetPage === 1 ? 'not-allowed' : 'pointer' }}
+                                            disabled={effectiveTargetPage === 1}
+                                            onClick={() => setTargetPage(p => Math.max(1, p - 1))}
                                         >
-                                            Next
+                                            <BsChevronLeft size={12} />
+                                        </button>
+
+                                        {(() => {
+                                            const pages = [];
+                                            if (totalTargetPages <= 7) {
+                                                for (let i = 1; i <= totalTargetPages; i++) pages.push(i);
+                                            } else {
+                                                pages.push(1);
+                                                let left = Math.max(2, effectiveTargetPage - 1);
+                                                let right = Math.min(totalTargetPages - 1, effectiveTargetPage + 1);
+                                                if (left > 2) pages.push('...');
+                                                for (let i = left; i <= right; i++) pages.push(i);
+                                                if (right < totalTargetPages - 1) pages.push('...');
+                                                pages.push(totalTargetPages);
+                                            }
+                                            return pages.map((n, idx) => n === '...' ? (
+                                                <span key={`target-ellipsis-${idx}`} style={{ padding: '0 4px', color: '#9ca3af', fontSize: 12 }}>…</span>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    key={n}
+                                                    onClick={() => setTargetPage(n)}
+                                                    style={{
+                                                        width: 30,
+                                                        height: 30,
+                                                        borderRadius: 6,
+                                                        border: `1.5px solid ${n === effectiveTargetPage ? '#6366f1' : '#e5e7eb'}`,
+                                                        background: n === effectiveTargetPage ? '#eef2ff' : '#fff',
+                                                        color: n === effectiveTargetPage ? '#6366f1' : '#6b7280',
+                                                        fontSize: 12,
+                                                        fontWeight: 600,
+                                                        cursor: 'pointer'
+                                                    }}
+                                                >
+                                                    {n}
+                                                </button>
+                                            ));
+                                        })()}
+
+                                        <button
+                                            type="button"
+                                            className="adm-btn-secondary"
+                                            style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: effectiveTargetPage === totalTargetPages ? 'not-allowed' : 'pointer' }}
+                                            disabled={effectiveTargetPage === totalTargetPages}
+                                            onClick={() => setTargetPage(p => Math.min(totalTargetPages, p + 1))}
+                                        >
+                                            <BsChevronRight size={12} />
                                         </button>
                                     </div>
                                 </div>
@@ -2837,7 +2943,7 @@ const Stores = () => {
                             width: '100%',
                             overflowX: 'auto',
                             overflowY: 'hidden',
-                            marginTop: 12,
+                            marginTop: 0,
                             display: isScrollable ? 'block' : 'none',
                             background: '#f8fafc',
                             borderRadius: 8,
@@ -2855,7 +2961,7 @@ const Stores = () => {
                             }}
                         />
                     </div>
-                </div>
+                </>
             )}
 
             {/* ======================================================= */}
@@ -4039,15 +4145,35 @@ const Stores = () => {
                                 <div>
                                     <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>Role / Designation <span style={{ color: '#ef4444' }}>*</span></label>
                                     <select
+                                        required
+                                        disabled={staffRolesLoading || Boolean(staffRolesError)}
                                         value={staffForm.role_id}
                                         onChange={(e) => setStaffForm({ ...staffForm, role_id: e.target.value })}
                                         style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
                                     >
-                                        <option value="">Select Role</option>
+                                        <option value="">
+                                            {staffRolesLoading
+                                                ? 'Loading roles...'
+                                                : (staffRolesError
+                                                    ? 'Unable to load roles'
+                                                    : (!Array.isArray(staffRoles) || staffRoles.length === 0 ? 'No roles available' : 'Select Role'))}
+                                        </option>
                                         {Array.isArray(staffRoles) && staffRoles.map((r) => (
                                             <option key={r.id} value={r.id}>{r.name}</option>
                                         ))}
                                     </select>
+                                    {staffRolesError && (
+                                        <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11, color: '#dc2626' }}>
+                                            <span>{staffRolesError}</span>
+                                            <button
+                                                type="button"
+                                                onClick={loadStaffRoles}
+                                                style={{ background: 'none', border: 'none', color: '#4f46e5', fontWeight: 600, fontSize: 11, cursor: 'pointer', padding: 0, textDecoration: 'underline', flexShrink: 0 }}
+                                            >
+                                                Retry
+                                            </button>
+                                        </div>
+                                    )}
                                 </div>
                                 <div>
                                     <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Assigned Store *</label>
@@ -4058,7 +4184,7 @@ const Stores = () => {
                                         style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
                                     >
                                         <option value="">Select Store</option>
-                                        {stores.map((s) => (
+                                        {Array.isArray(stores) && stores.map((s) => (
                                             <option key={s.id} value={s.id}>{s.name}</option>
                                         ))}
                                     </select>
@@ -4110,6 +4236,17 @@ const Stores = () => {
             )}
         </PageContainer>
     );
+};
+
+const Stores = () => {
+    const location = useLocation();
+    const isTargetsRoute = location.pathname.includes('/targets');
+
+    if (!isTargetsRoute) {
+        return <StaffManagement />;
+    }
+
+    return <StoreTargetsContent />;
 };
 
 export default Stores;

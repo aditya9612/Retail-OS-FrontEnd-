@@ -113,7 +113,7 @@ export const menuGroups = [
         id: 'multi_store',
         label: 'MULTI-STORE',
         items: [
-            { name: 'Store', icon: <BsShop />, path: '/stores' },
+            { name: 'Staff', icon: <BsPeopleFill />, path: '/stores', aliasPaths: ['/staff'] },
             { name: 'Store Targets', icon: <BsBullseye />, path: '/stores/targets' },
         ],
     },
@@ -136,6 +136,7 @@ export const menuGroups = [
     {
         id: 'settings',
         label: 'SETTINGS',
+        hidden: true,
         items: [
             { name: 'Business', icon: <BsGearFill />, path: '/settings', aliasPaths: ['/settings/business'] },
             { name: 'Integrations', icon: <BsPlug />, path: '/settings/integrations' },
@@ -150,6 +151,7 @@ export const NO_COLLAPSE_ROUTES = [
     '/products/barcode',
     '/categories',
     '/stores',
+    '/staff',
     '/inventory/store-transfers',
     // Billing & GST Module (/billing supports responsive/user collapse)
     '/invoices',
@@ -278,12 +280,13 @@ const Sidebar = ({ collapsed, onToggle, isMobile = false, mobileOpen = false, on
         }));
     };
 
-    // Filter groups based on search input
+    // Filter groups based on visibility and search input (Settings group is hidden from Admin navigation)
     const filteredGroups = useMemo(() => {
-        if (!searchQuery.trim()) return menuGroups;
+        const visibleGroups = menuGroups.filter((group) => !group.hidden && group.id !== 'settings');
+        if (!searchQuery.trim()) return visibleGroups;
 
         const query = searchQuery.toLowerCase().trim();
-        return menuGroups
+        return visibleGroups
             .map(group => {
                 const groupMatches = group.label.toLowerCase().includes(query);
                 const matchingItems = group.items.filter(item =>

@@ -193,7 +193,7 @@
 .category-cards.kpi-cards-grid {
     width: 100% !important;
     max-width: 100% !important;
-    margin: 0 0 14px 0 !important;
+    margin: 0 !important;
     padding: 0 !important;
     display: grid !important;
     gap: 14px !important;
