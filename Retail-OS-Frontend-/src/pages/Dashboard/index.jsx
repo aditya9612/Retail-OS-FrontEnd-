@@ -55,6 +55,8 @@ import {
     getDashboardStoreById,
     getDashboardInvoiceByNumber,
     getDashboardProductById,
+    getDashboardStoreInventory,
+    getDashboardProductsSearch,
     getSales,
     buildDateFilterParams,
 } from '../../services/dashboard';
@@ -486,6 +488,374 @@ export const formatShortIndianCurrency = (val) => {
 export const formatExactNumber = (val) => {
     if (val === null || val === undefined || isNaN(Number(val))) return '—';
     return Number(val).toLocaleString('en-IN');
+};
+
+/**
+ * Resolves the authoritative GST-exclusive Product Master selling price for a Top-Selling Product.
+ * Strictly reads `selling_price` / `price` (never `mrp`, `cost_price`, or `purchase_price`).
+ */
+export const resolveTopProductSellingPrice = (topItem, masterProduct = null) => {
+    if (topItem && typeof topItem === 'object') {
+        const netRev = parseMetric(topItem.revenue ?? topItem.total_revenue);
+        const qty = parseMetric(topItem.quantity_sold ?? topItem.total_quantity_sold);
+        const isAuthoritativeTopItem =
+            topItem.effective_selling_price != null ||
+            topItem.product_selling_price != null ||
+            topItem.product_id != null ||
+            topItem._computedFromTransactions === true;
+
+        if (isAuthoritativeTopItem) {
+            const apiAvg = parseMetric(topItem.effective_selling_price ?? topItem.selling_price);
+            if (apiAvg !== null) return apiAvg;
+            if (netRev !== null && qty !== null && qty > 0) {
+                return round2(netRev / qty);
+            }
+        }
+    }
+    if (masterProduct && typeof masterProduct === 'object') {
+        if (topItem?.sku && Array.isArray(masterProduct.variants)) {
+            const skuKey = String(topItem.sku).trim().toLowerCase();
+            const matchedVariant = masterProduct.variants.find(
+                (v) => v && v.sku && String(v.sku).trim().toLowerCase() === skuKey
+            );
+            if (matchedVariant) {
+                const variantSp = parseMetric(matchedVariant.selling_price ?? matchedVariant.price);
+                if (variantSp !== null) return variantSp;
+            }
+        }
+        const masterSp = parseMetric(masterProduct.selling_price ?? masterProduct.price);
+        if (masterSp !== null) return masterSp;
+    }
+    if (!topItem || typeof topItem !== 'object') return null;
+    const netRev = parseMetric(topItem.revenue ?? topItem.total_revenue);
+    const qty = parseMetric(topItem.quantity_sold ?? topItem.total_quantity_sold);
+    if (netRev !== null && qty !== null && qty > 0) {
+        return round2(netRev / qty);
+    }
+    return parseMetric(
+        topItem.selling_price ??
+        topItem.product_selling_price ??
+        topItem.master_selling_price
+    );
+};
+
+const TOP_EXCLUDED_ORDER_STATUSES = new Set([
+    'draft', 'pending', 'cancelled', 'canceled', 'void', 'deleted', 'returned', 'refunded',
+]);
+const TOP_EXCLUDED_PAYMENT_STATUSES = new Set([
+    'failed', 'refunded', 'cancelled', 'canceled', 'void',
+]);
+const TOP_EXCLUDED_INVOICE_STATUSES = new Set([
+    'cancelled', 'canceled', 'void', 'refunded',
+]);
+
+const toIstDateYmd = (rawDate) => {
+    if (!rawDate) return null;
+    const str = String(rawDate).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    const parsed = new Date(str);
+    if (isNaN(parsed.getTime())) return null;
+    const ist = new Date(parsed.getTime() + 5.5 * 60 * 60 * 1000);
+    const y = ist.getUTCFullYear();
+    const m = String(ist.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(ist.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+};
+
+/**
+ * Reconstructs GST-exclusive Net Revenue, Net Quantity Sold, and Effective Average Selling Price
+ * from actual sales transaction line items (orders + invoices deduplicated by order_id).
+ */
+export const aggregateTopProductsFromTransactions = (
+    ordersList = [],
+    invoicesList = [],
+    { storeId = null, startDate = null, endDate = null, limit = 10 } = {}
+) => {
+    const orders = Array.isArray(ordersList) ? ordersList : [];
+    const invoices = Array.isArray(invoicesList) ? invoicesList : [];
+
+    const invoiceByOrderId = new Map();
+    invoices.forEach((inv) => {
+        if (!inv || inv.order_id == null) return;
+        const key = String(inv.order_id);
+        if (!invoiceByOrderId.has(key)) {
+            invoiceByOrderId.set(key, inv);
+        }
+    });
+
+    const seenOrderIds = new Set();
+    const bucketByProduct = new Map();
+
+    const processTx = (ord, inv) => {
+        if (ord?.id != null) {
+            const ordKey = String(ord.id);
+            if (seenOrderIds.has(ordKey)) return;
+            seenOrderIds.add(ordKey);
+        } else if (inv?.order_id != null) {
+            const ordKey = String(inv.order_id);
+            if (seenOrderIds.has(ordKey)) return;
+            seenOrderIds.add(ordKey);
+        }
+
+        const effectiveStoreId = ord?.store_id ?? inv?.store_id ?? null;
+        if (storeId !== null && storeId !== undefined && storeId !== '') {
+            if (Number(effectiveStoreId) !== Number(storeId)) return;
+        }
+
+        const ymd = toIstDateYmd(ord?.created_at ?? inv?.created_at);
+        if (startDate && (!ymd || ymd < startDate)) return;
+        if (endDate && (!ymd || ymd > endDate)) return;
+
+        const ordStatus = String(ord?.status || '').trim().toLowerCase();
+        if (ordStatus && TOP_EXCLUDED_ORDER_STATUSES.has(ordStatus)) return;
+
+        const payStatus = String(ord?.payment_status || '').trim().toLowerCase();
+        if (payStatus && TOP_EXCLUDED_PAYMENT_STATUSES.has(payStatus)) return;
+
+        const invStatus = String(inv?.status || '').trim().toLowerCase();
+        if (invStatus && TOP_EXCLUDED_INVOICE_STATUSES.has(invStatus)) return;
+
+        const invItems = Array.isArray(inv?.items) && inv.items.length > 0 ? inv.items : null;
+        const ordItems = Array.isArray(ord?.items) && ord.items.length > 0 ? ord.items : null;
+        const items = invItems || ordItems;
+        if (!items || items.length === 0) return;
+
+        // If using Order.items, still check matching Invoice.items for returned_quantity by product/sku
+        const retByProdKey = new Map();
+        if (!invItems && inv?.items) {
+            inv.items.forEach((iit) => {
+                const k = iit?.product_id != null ? `id:${iit.product_id}` : normalizeCatalogKey(iit?.product_name);
+                retByProdKey.set(k, (retByProdKey.get(k) || 0) + (Number(iit?.returned_quantity) || 0));
+            });
+        }
+
+        const rawLineTaxableSum = items.reduce((sum, it) => {
+            const qty = Number(it?.quantity) || 0;
+            const unitPrice = Number(it?.unit_price) || 0;
+            const lineDisc = Number(it?.discount_amount ?? it?.discount) || 0;
+            return sum + Math.max(0, unitPrice * qty - lineDisc);
+        }, 0);
+
+        const ordSubRaw = Number(ord?.subtotal) || 0;
+        const invSubRaw = Number(inv?.subtotal) || 0;
+        const orderSub = ordSubRaw > 0 ? ordSubRaw : (invSubRaw > 0 ? invSubRaw : rawLineTaxableSum);
+
+        const invDiscRaw = Number(inv?.discount_amount) || 0;
+        const ordDiscRaw = Number(ord?.discount_amount) || 0;
+        const orderDisc = invDiscRaw > 0 ? invDiscRaw : ordDiscRaw;
+
+        let orderDiscountFactor = 1;
+        if (orderSub > 0 && orderDisc > 0) {
+            orderDiscountFactor = orderDisc < orderSub ? (orderSub - orderDisc) / orderSub : 0;
+        }
+
+        items.forEach((it) => {
+            const origQty = Number(it?.quantity) || 0;
+            if (origQty <= 0) return;
+
+            const pidNum = Number(it?.product_id);
+            const hasPid = Number.isInteger(pidNum) && pidNum > 0;
+            const fallbackRetKey = hasPid ? `id:${pidNum}` : normalizeCatalogKey(it?.product_name);
+            const rawRet = it?.returned_quantity != null
+                ? (Number(it.returned_quantity) || 0)
+                : (retByProdKey.get(fallbackRetKey) || 0);
+            const effectiveRet = Math.min(origQty, Math.max(0, rawRet));
+            const netQty = Math.max(0, origQty - effectiveRet);
+            if (netQty <= 0) return;
+
+            const unitPrice = Number(it?.unit_price) || 0;
+            const lineDisc = Number(it?.discount_amount ?? it?.discount) || 0;
+            const lineTaxable = Math.max(0, unitPrice * origQty - lineDisc);
+            const netLineRev = lineTaxable * orderDiscountFactor * (netQty / origQty);
+
+            const groupKey = hasPid
+                ? `id:${pidNum}`
+                : (normalizeCatalogKey(it?.sku) ? `sku:${normalizeCatalogKey(it?.sku)}` : `name:${normalizeCatalogKey(it?.product_name)}`);
+            if (!groupKey) return;
+
+            const existing = bucketByProduct.get(groupKey) || {
+                product_id: hasPid ? pidNum : null,
+                sku: it?.sku || null,
+                product_name: it?.product_name || 'Unknown Product',
+                quantity_sold: 0,
+                revenue: 0,
+                _computedFromTransactions: true,
+            };
+            existing.quantity_sold += netQty;
+            existing.revenue += netLineRev;
+            if (!existing.sku && it?.sku) existing.sku = it.sku;
+            if ((!existing.product_name || existing.product_name === 'Unknown Product') && it?.product_name) {
+                existing.product_name = it.product_name;
+            }
+            bucketByProduct.set(groupKey, existing);
+        });
+    };
+
+    orders.forEach((ord) => {
+        if (!ord) return;
+        const inv = ord.id != null ? invoiceByOrderId.get(String(ord.id)) : null;
+        processTx(ord, inv);
+    });
+
+    invoices.forEach((inv) => {
+        if (!inv) return;
+        processTx(null, inv);
+    });
+
+    return Array.from(bucketByProduct.values())
+        .filter((item) => item.quantity_sold > 0)
+        .map((item) => {
+            const qty = Math.round(item.quantity_sold);
+            const rev = round2(item.revenue);
+            const effSp = qty > 0 ? round2(rev / qty) : 0;
+            return {
+                ...item,
+                quantity_sold: qty,
+                revenue: rev,
+                selling_price: effSp,
+                effective_selling_price: effSp,
+            };
+        })
+        .sort((a, b) => (b.revenue - a.revenue) || (b.quantity_sold - a.quantity_sold))
+        .slice(0, limit);
+};
+
+export const resolveTopProductRevenue = (
+    topItem,
+    authoritativeSellingPrice = null,
+    qtySold = null,
+    masterProduct = null,
+    storeObj = null
+) => {
+    if (!topItem || typeof topItem !== 'object') return null;
+    const rawRev = parseMetric(topItem.revenue ?? topItem.total_revenue);
+
+    // Updated backend (`product_selling_price` or `product_id` returned) computes
+    // authoritative GST-exclusive net revenue (after discounts and returns).
+    const isUpdatedBackend =
+        topItem.product_selling_price != null ||
+        topItem.master_selling_price != null ||
+        topItem.product_id != null;
+
+    if (isUpdatedBackend && rawRev !== null) {
+        return round2(rawRev);
+    }
+
+    const sp = authoritativeSellingPrice ?? resolveTopProductSellingPrice(topItem, masterProduct);
+    const qty = qtySold ?? parseMetric(topItem.quantity_sold ?? topItem.total_quantity_sold);
+    const expectedBase = sp !== null && qty !== null ? round2(sp * qty) : null;
+
+    if (rawRev === null) {
+        return expectedBase;
+    }
+
+    // Legacy backend returned SUM(OrderItem.total_amount) (GST-inclusive).
+    // When the store charges GST and rawRev exceeds GST-exclusive SP * Qty, strip GST.
+    const storeIsNonGst = storeObj && (storeObj.gst_registered === false || storeObj.is_gst_registered === false);
+    const gstRate = parseMetric(
+        masterProduct?.effective_gst_rate ??
+        masterProduct?.gst_rate ??
+        masterProduct?.tax_rate ??
+        topItem?.gst_rate ??
+        topItem?.tax_rate
+    );
+
+    if (!storeIsNonGst && gstRate !== null && gstRate > 0) {
+        const gstMultiplier = 1 + gstRate / 100;
+        if (expectedBase !== null) {
+            const expectedIncl = round2(expectedBase * gstMultiplier);
+            if (
+                (Math.abs(rawRev - expectedIncl) <= Math.max(1, expectedBase * 0.02) && Math.abs(rawRev - expectedBase) > 0.05) ||
+                rawRev > expectedBase + 0.05
+            ) {
+                return round2(rawRev / gstMultiplier);
+            }
+            return round2(rawRev);
+        }
+        return round2(rawRev / gstMultiplier);
+    }
+
+    return round2(rawRev);
+};
+
+const normalizeCatalogKey = (val) => String(val || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+export const createTopProductCatalogIndex = (records = []) => {
+    const masterById = new Map();
+    const masterBySku = new Map();
+    const masterByName = new Map();
+    const discoveredIdBySku = new Map();
+    const discoveredIdByName = new Map();
+
+    const indexRecord = (rec) => {
+        if (!rec || typeof rec !== 'object') return;
+        const recPid = Number(rec.product_id ?? rec.id);
+        const validPid = Number.isInteger(recPid) && recPid > 0 ? recPid : null;
+        const skuVal = normalizeCatalogKey(rec.sku || rec.product_sku);
+        const nameVal = normalizeCatalogKey(rec.name || rec.product_name);
+
+        if (validPid) {
+            if (skuVal && !discoveredIdBySku.has(skuVal)) discoveredIdBySku.set(skuVal, validPid);
+            if (nameVal && !discoveredIdByName.has(nameVal)) discoveredIdByName.set(nameVal, validPid);
+        }
+
+        const recSp = parseMetric(rec.selling_price ?? rec.price);
+        const hasVariantSp = Array.isArray(rec.variants) && rec.variants.some(
+            (v) => v && parseMetric(v.selling_price ?? v.price) !== null
+        );
+        // Never index records without an authoritative selling_price/price so unpriced inventory rows don't short-circuit master lookup
+        if (recSp === null && !hasVariantSp) return;
+
+        if (validPid && !masterById.has(validPid)) {
+            masterById.set(validPid, rec);
+        }
+        if (skuVal && !masterBySku.has(skuVal)) {
+            masterBySku.set(skuVal, rec);
+        }
+        if (Array.isArray(rec.variants)) {
+            rec.variants.forEach((v) => {
+                const vSku = normalizeCatalogKey(v?.sku);
+                if (vSku && !masterBySku.has(vSku)) {
+                    masterBySku.set(vSku, rec);
+                }
+            });
+        }
+        if (nameVal && !masterByName.has(nameVal)) {
+            masterByName.set(nameVal, rec);
+        }
+    };
+
+    (Array.isArray(records) ? records : []).forEach(indexRecord);
+
+    const findMasterForTopItem = (item) => {
+        if (!item || typeof item !== 'object') return null;
+        const pid = Number(item.product_id);
+        if (Number.isInteger(pid) && pid > 0 && masterById.has(pid)) {
+            return masterById.get(pid);
+        }
+        const skuKey = normalizeCatalogKey(item.sku);
+        if (skuKey && masterBySku.has(skuKey)) {
+            return masterBySku.get(skuKey);
+        }
+        const nameKey = normalizeCatalogKey(item.product_name || item.name);
+        if (nameKey && masterByName.has(nameKey)) {
+            return masterByName.get(nameKey);
+        }
+        return null;
+    };
+
+    const resolveDiscoveredId = (item) => {
+        if (!item || typeof item !== 'object') return null;
+        const pid = Number(item.product_id);
+        if (Number.isInteger(pid) && pid > 0) return pid;
+        const skuKey = normalizeCatalogKey(item.sku);
+        if (skuKey && discoveredIdBySku.has(skuKey)) return discoveredIdBySku.get(skuKey);
+        const nameKey = normalizeCatalogKey(item.product_name || item.name);
+        if (nameKey && discoveredIdByName.has(nameKey)) return discoveredIdByName.get(nameKey);
+        return null;
+    };
+
+    return { indexRecord, findMasterForTopItem, resolveDiscoveredId };
 };
 
 const getNiceAxisMax = (val, defaultMax = 1000) => {
@@ -939,7 +1309,7 @@ const Dashboard = () => {
 
     // ── Global & Dropdown Selectors ──
     const [stores, setStores] = useState([]);
-    const { selectedStoreId: selectedStore, setSelectedStoreId: setSelectedStore, setStores: setContextStores } = useStore();
+    const { selectedStoreId: selectedStore, selectedStore: selectedStoreObj, setSelectedStoreId: setSelectedStore, setStores: setContextStores } = useStore();
     const [dateFilter, setDateFilter] = useState('this_year');
 
     // Automatically detect calendar year change (e.g. at midnight or simulated dates)
@@ -1591,18 +1961,231 @@ const Dashboard = () => {
                 setRevenueVsCost(null);
             }
 
-            // 4. Top Selling Products (exact backend response from GET /api/v1/dashboard/top-products)
+            // 4. Top Selling Products (exact backend response + authoritative store/master selling_price)
             if (topProductsResult.status === 'fulfilled' && topProductsResult.value) {
-                const prods = Array.isArray(topProductsResult.value.top_products)
-                    ? topProductsResult.value.top_products
-                    : [];
+                const rawTpPayload = topProductsResult.value;
+                const prods = Array.isArray(rawTpPayload?.top_products)
+                    ? rawTpPayload.top_products
+                    : Array.isArray(rawTpPayload?.data?.top_products)
+                        ? rawTpPayload.data.top_products
+                        : Array.isArray(rawTpPayload?.products)
+                            ? rawTpPayload.products
+                            : Array.isArray(rawTpPayload?.items)
+                                ? rawTpPayload.items
+                                : Array.isArray(rawTpPayload)
+                                    ? rawTpPayload
+                                    : [];
 
-                const normalized = prods.map((p) => ({
-                    ...p,
-                    quantity_sold: parseMetric(p.quantity_sold ?? p.total_quantity_sold),
-                    selling_price: parseMetric(p.selling_price),
-                    revenue: parseMetric(p.revenue ?? p.total_revenue),
-                }));
+                const isLegacyTopProducts =
+                    prods.length > 0 &&
+                    prods.every((p) => (
+                        p &&
+                        p.product_id == null &&
+                        p.product_selling_price == null &&
+                        p.effective_selling_price == null
+                    ));
+
+                let sourceProds = prods;
+
+                // When running against legacy backend that omitted product_id & returned GST-inclusive OrderItem.total_amount,
+                // aggregate exact GST-exclusive line-item revenue and effective average SP directly from transactions.
+                if (isLegacyTopProducts) {
+                    const allOrders = [...rawOrdersList];
+                    const allInvoices = [...rawInvoicesList];
+
+                    const ordTotalPages = Math.min(Number(ordersResult?.value?.total_pages || 1), 10);
+                    const invTotalPages = Math.min(Number(invoicesResult?.value?.total_pages || 1), 10);
+
+                    const extraRequests = [];
+                    for (let pg = 2; pg <= ordTotalPages; pg++) {
+                        extraRequests.push(
+                            getDashboardOrders({
+                                store_id: storeFilter || undefined,
+                                page: pg,
+                                page_size: 100,
+                                start_date: bounds.startDate,
+                                end_date: bounds.endDate,
+                                date_from: bounds.startDate,
+                                date_to: bounds.endDate,
+                                ...buildDateFilterParams(apiPeriod, targetYear),
+                            }, optionalReqConfig).then((res) => ({ kind: 'ord', res }))
+                        );
+                    }
+                    for (let pg = 2; pg <= invTotalPages; pg++) {
+                        extraRequests.push(
+                            getDashboardInvoices({
+                                store_id: storeFilter || undefined,
+                                date_from: bounds.startDate,
+                                date_to: bounds.endDate,
+                                page: pg,
+                                page_size: 100,
+                            }, optionalReqConfig).then((res) => ({ kind: 'inv', res }))
+                        );
+                    }
+
+                    if (extraRequests.length > 0) {
+                        const extraSettled = await Promise.allSettled(extraRequests);
+                        if (signal.aborted || currentSeq !== reqSeqRef.current) return;
+                        extraSettled.forEach((s) => {
+                            if (s.status === 'fulfilled' && s.value?.res) {
+                                const list = Array.isArray(s.value.res)
+                                    ? s.value.res
+                                    : (s.value.res?.items || s.value.res?.data || []);
+                                if (s.value.kind === 'ord') allOrders.push(...list);
+                                else allInvoices.push(...list);
+                            }
+                        });
+                    }
+
+                    const txAggregated = aggregateTopProductsFromTransactions(allOrders, allInvoices, {
+                        storeId: storeFilter,
+                        startDate: bounds.startDate,
+                        endDate: bounds.endDate,
+                        limit: 10,
+                    });
+                    if (txAggregated.length > 0) {
+                        sourceProds = txAggregated;
+                    }
+                }
+
+                const catalogIndex = createTopProductCatalogIndex();
+
+                const unresolvedItems = sourceProds.filter(
+                    (p) => p && parseMetric(p.effective_selling_price ?? p.selling_price ?? p.product_selling_price) === null
+                );
+
+                if (unresolvedItems.length > 0) {
+                    // A. Fetch exact product records by product_id (passing selected store_id) and store inventory
+                    const idsToFetch = Array.from(new Set(
+                        unresolvedItems
+                            .map((p) => Number(p.product_id))
+                            .filter((id) => Number.isInteger(id) && id > 0)
+                    ));
+
+                    const productReqCfg = {
+                        ...optionalReqConfig,
+                        ...(storeFilter ? { params: { store_id: Number(storeFilter) } } : {}),
+                    };
+
+                    const [byIdResults, storeInvResults] = await Promise.all([
+                        idsToFetch.length > 0
+                            ? Promise.allSettled(idsToFetch.map((pid) => getDashboardProductById(pid, productReqCfg)))
+                            : Promise.resolve([]),
+                        storeFilter && Number(storeFilter) > 0
+                            ? getDashboardStoreInventory({ store_id: Number(storeFilter), page: 1, page_size: 100 }, optionalReqConfig)
+                            : Promise.resolve([]),
+                    ]);
+
+                    if (signal.aborted || currentSeq !== reqSeqRef.current) return;
+
+                    const fetchedIds = new Set(idsToFetch);
+                    byIdResults.forEach((res) => {
+                        if (res.status === 'fulfilled' && res.value) {
+                            const rawProd = res.value?.selling_price == null && res.value?.data?.selling_price != null
+                                ? res.value.data
+                                : res.value;
+                            catalogIndex.indexRecord(rawProd);
+                        }
+                    });
+
+                    // Inventory rows may carry selling_price and/or missing product_ids for matching
+                    if (Array.isArray(storeInvResults)) {
+                        storeInvResults.forEach(catalogIndex.indexRecord);
+                    }
+
+                    // B. If store inventory revealed product_ids for previously id-less items without a priced match, fetch by id
+                    const discoveredIds = Array.from(new Set(
+                        unresolvedItems
+                            .filter((p) => !catalogIndex.findMasterForTopItem(p))
+                            .map((p) => catalogIndex.resolveDiscoveredId(p))
+                            .filter((id) => Number.isInteger(id) && id > 0 && !fetchedIds.has(id))
+                    ));
+
+                    if (discoveredIds.length > 0) {
+                        const extraById = await Promise.allSettled(
+                            discoveredIds.map((pid) => getDashboardProductById(pid, productReqCfg))
+                        );
+                        if (signal.aborted || currentSeq !== reqSeqRef.current) return;
+                        extraById.forEach((res) => {
+                            if (res.status === 'fulfilled' && res.value) {
+                                const rawProd = res.value?.selling_price == null && res.value?.data?.selling_price != null
+                                    ? res.value.data
+                                    : res.value;
+                                catalogIndex.indexRecord(rawProd);
+                            }
+                        });
+                    }
+
+                    // C. Fallback to Product Master catalog list & targeted SKU/name search if still unresolved
+                    const stillUnresolvedAfterById = unresolvedItems.filter((p) => !catalogIndex.findMasterForTopItem(p));
+                    if (stillUnresolvedAfterById.length > 0) {
+                        const catalogPage = await getDashboardProductsSearch(
+                            { page: 1, page_size: 100, include_inactive: true },
+                            optionalReqConfig
+                        );
+                        if (signal.aborted || currentSeq !== reqSeqRef.current) return;
+                        if (Array.isArray(catalogPage)) {
+                            catalogPage.forEach(catalogIndex.indexRecord);
+                        }
+
+                        const stillMissingTerms = Array.from(new Set(
+                            stillUnresolvedAfterById
+                                .filter((p) => !catalogIndex.findMasterForTopItem(p))
+                                .map((p) => String(p.sku || p.product_name || '').trim())
+                                .filter(Boolean)
+                        ));
+
+                        if (stillMissingTerms.length > 0) {
+                            const searchResults = await Promise.allSettled(
+                                stillMissingTerms.map((term) =>
+                                    getDashboardProductsSearch(
+                                        { search: term, page: 1, page_size: 20, include_inactive: true },
+                                        optionalReqConfig
+                                    )
+                                )
+                            );
+                            if (signal.aborted || currentSeq !== reqSeqRef.current) return;
+                            searchResults.forEach((res) => {
+                                if (res.status === 'fulfilled' && Array.isArray(res.value)) {
+                                    res.value.forEach(catalogIndex.indexRecord);
+                                }
+                            });
+                        }
+                    }
+                }
+
+                const freshStoresList = (storesResult?.status === 'fulfilled' && Array.isArray(storesResult.value))
+                    ? storesResult.value
+                    : stores;
+                const currentStoreObj = storeFilter
+                    ? (freshStoresList.find((s) => Number(s.id) === Number(storeFilter))
+                        || (Number(selectedStoreObj?.id) === Number(storeFilter) ? selectedStoreObj : null))
+                    : null;
+
+                const normalized = sourceProds.map((p) => {
+                    const masterProd = catalogIndex.findMasterForTopItem(p);
+                    const qtySold = parseMetric(p.quantity_sold ?? p.total_quantity_sold);
+                    const effectiveSellingPrice = resolveTopProductSellingPrice(p, masterProd);
+                    const authoritativeRevenue = p._computedFromTransactions
+                        ? parseMetric(p.revenue)
+                        : resolveTopProductRevenue(
+                            p,
+                            effectiveSellingPrice,
+                            qtySold,
+                            masterProd,
+                            currentStoreObj
+                        );
+                    const finalEffectiveSp = (authoritativeRevenue !== null && qtySold !== null && qtySold > 0)
+                        ? round2(authoritativeRevenue / qtySold)
+                        : effectiveSellingPrice;
+                    return {
+                        ...p,
+                        quantity_sold: qtySold,
+                        selling_price: finalEffectiveSp,
+                        effective_selling_price: finalEffectiveSp,
+                        revenue: authoritativeRevenue,
+                    };
+                });
 
                 setTopProducts(normalized);
             } else if (!isSilent && !isManual) {
@@ -3832,7 +4415,7 @@ const Dashboard = () => {
                                     {topProducts.map((p, idx) => {
                                         const qtySold = parseMetric(p.quantity_sold);
                                         const totalRev = parseMetric(p.revenue);
-                                        const avgSellingPrice = parseMetric(p.selling_price);
+                                        const displaySellingPrice = resolveTopProductSellingPrice(p);
                                         return (
                                             <tr
                                                 key={idx}
@@ -3855,9 +4438,9 @@ const Dashboard = () => {
                                                     {formatExactNumber(qtySold)}
                                                 </td>
                                                 <td style={{ textAlign: 'right', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
-                                                    {formatExactCurrency(avgSellingPrice)}
+                                                    {formatExactCurrency(displaySellingPrice)}
                                                 </td>
-                                                <td style={{ textAlign: 'right', fontWeight: 400, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                                                <td style={{ textAlign: 'right', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
                                                     {formatExactCurrency(totalRev)}
                                                 </td>
                                             </tr>

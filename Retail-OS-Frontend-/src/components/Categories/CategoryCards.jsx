@@ -66,7 +66,6 @@ const CategoryCards = ({ categories = [], statusFilter = "All", onCardClick }) =
     {
       title: "Total Categories",
       value: totalCategories,
-      subtitle: "In category catalog",
       variant: "revenue",
       icon: <BsFolderFill />,
       filterKey: "All",
@@ -74,7 +73,6 @@ const CategoryCards = ({ categories = [], statusFilter = "All", onCardClick }) =
     {
       title: "Active Categories",
       value: activeCategories,
-      subtitle: "Currently enabled",
       variant: "profit",
       icon: <BsCheckCircleFill />,
       filterKey: "Active",
@@ -82,7 +80,6 @@ const CategoryCards = ({ categories = [], statusFilter = "All", onCardClick }) =
     {
       title: "Inactive Categories",
       value: inactiveCategories,
-      subtitle: "Disabled categories",
       variant: "cost",
       icon: <BsXCircleFill />,
       filterKey: "Inactive",
@@ -90,7 +87,6 @@ const CategoryCards = ({ categories = [], statusFilter = "All", onCardClick }) =
     {
       title: "Total Products",
       value: totalProducts,
-      subtitle: "Active category items",
       variant: "margin",
       icon: <BsBoxSeam />,
       filterKey: "Products",

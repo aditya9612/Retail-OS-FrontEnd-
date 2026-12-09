@@ -5,6 +5,7 @@ import storeTargetService from '../../services/storeTargetService';
 import userService from '../../services/userService';
 import notificationService from '../../utils/notificationService';
 import { PageContainer, PageHeader, KpiGrid, KpiCard } from '../../components/Common/PageComponents';
+import StaffManagement from './StaffManagement';
 import '../../components/Common/PageComponents.css';
 import '../../components/Categories/CategoryCards.css';
 import {
@@ -99,19 +100,16 @@ const toDateOnly = (val) => {
     }
 };
 
-const Stores = () => {
+const StoreTargetsContent = () => {
     const location = useLocation();
     const navigate = useNavigate();
 
-    // Determine initial active tab based on route
-    const isTargetsRoute = location.pathname.includes('/targets');
-    const [activeTab, setActiveTab] = useState(isTargetsRoute ? 'targets' : 'stores');
+    // Preserved exclusively for Store Targets (/stores/targets); /stores and /staff render StaffManagement
+    const [activeTab, setActiveTab] = useState('targets');
 
     useEffect(() => {
         if (location.pathname.includes('/targets')) {
             setActiveTab('targets');
-        } else {
-            setActiveTab('stores');
         }
     }, [location.pathname]);
 
@@ -4238,6 +4236,17 @@ const Stores = () => {
             )}
         </PageContainer>
     );
+};
+
+const Stores = () => {
+    const location = useLocation();
+    const isTargetsRoute = location.pathname.includes('/targets');
+
+    if (!isTargetsRoute) {
+        return <StaffManagement />;
+    }
+
+    return <StoreTargetsContent />;
 };
 
 export default Stores;

@@ -559,15 +559,60 @@ export const getDashboardInvoiceByNumber = async (invoiceNumber, config = {}) =>
 };
 
 /**
- * Fetch product details (including barcode and variant barcodes) when missing from historical order/invoice lines.
+ * Fetch product details (including barcode, variant barcodes, and authoritative selling_price).
  * Endpoint: GET /api/v1/products/{product_id}
  */
-export const getDashboardProductById = async (productId, config = {}) => {
+export const getDashboardProductById = async (productId, storeIdOrConfig = {}, maybeConfig = {}) => {
     if (!productId) return null;
+    const isConfigObj = typeof storeIdOrConfig === "object" && storeIdOrConfig !== null;
+    const config = isConfigObj ? storeIdOrConfig : (maybeConfig || {});
+    const storeIdParam = !isConfigObj && storeIdOrConfig ? { store_id: Number(storeIdOrConfig) } : {};
+    const mergedParams = { ...(config.params || {}), ...storeIdParam };
     return fetchOptionalGet(`/api/v1/products/${encodeURIComponent(productId)}`, {
         config,
+        ...(Object.keys(mergedParams).length > 0 ? { params: mergedParams } : {}),
         fallback: null,
-        warnLabel: "Could not fetch product details for receipt barcode",
+        warnLabel: "Could not fetch product details",
+    });
+};
+
+/**
+ * Fetch selected store's inventory records (includes product_id, product_sku, product_name, selling_price).
+ * Endpoint: GET /api/v1/inventory
+ */
+export const getDashboardStoreInventory = async (params = {}, config = {}) => {
+    const cleanParams = {};
+    if (params.store_id) cleanParams.store_id = Number(params.store_id);
+    if (params.product_id) cleanParams.product_id = Number(params.product_id);
+    if (params.search) cleanParams.search = String(params.search).trim();
+    cleanParams.page = Math.max(1, Number(params.page) || 1);
+    cleanParams.page_size = Math.min(Math.max(1, Number(params.page_size) || 100), 100);
+    return fetchOptionalGet("/api/v1/inventory", {
+        config,
+        params: cleanParams,
+        fallback: [],
+        warnLabel: "Could not fetch store inventory for product prices",
+        transform: (data) => (Array.isArray(data) ? data : (data?.items || data?.data || [])),
+    });
+};
+
+/**
+ * Fetch Product Master records via search (fallback when top-products omits product_id).
+ * Endpoint: GET /api/v1/products
+ */
+export const getDashboardProductsSearch = async (params = {}, config = {}) => {
+    const cleanParams = {
+        page: Math.max(1, Number(params.page) || 1),
+        page_size: Math.min(Math.max(1, Number(params.page_size) || 20), 100),
+        include_inactive: params.include_inactive !== false,
+    };
+    if (params.search) cleanParams.search = String(params.search).trim();
+    return fetchOptionalGet("/api/v1/products", {
+        config,
+        params: cleanParams,
+        fallback: [],
+        warnLabel: "Could not search product catalog for top products",
+        transform: (data) => (Array.isArray(data) ? data : (data?.items || data?.data || data?.products || [])),
     });
 };
 
@@ -596,6 +641,8 @@ const dashboardService = {
     getDashboardStoreById,
     getDashboardInvoiceByNumber,
     getDashboardProductById,
+    getDashboardStoreInventory,
+    getDashboardProductsSearch,
 };
 
 export default dashboardService;

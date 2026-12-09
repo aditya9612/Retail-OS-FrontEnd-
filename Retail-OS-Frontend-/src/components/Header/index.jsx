@@ -72,7 +72,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     const isInventoryStock = currentPath === '/inventory' || currentPath === '/inventory/' || currentPath === '/inventory/dashboard' || currentPath === '/inventory/stock' || currentPath === '/stock';
     const isProductModule = currentPath.startsWith('/products');
     const isCategoryModule = currentPath.startsWith('/categories');
-    const isStoreModule = currentPath.startsWith('/stores') || currentPath === '/ecommerce/store';
+    const isStoreModule = currentPath.startsWith('/stores') || currentPath.startsWith('/staff') || currentPath === '/ecommerce/store';
     const isOrderReturns = currentPath.toLowerCase().includes('/ecommerce/returns') || currentPath.toLowerCase().endsWith('/returns');
 
     const shouldHideSearchBar = (
