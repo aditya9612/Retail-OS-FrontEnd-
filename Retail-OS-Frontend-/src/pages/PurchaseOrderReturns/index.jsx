@@ -2472,7 +2472,7 @@ const PurchaseOrderReturns = () => {
               <thead>
                 <tr>
                   <th style={{ minWidth: 195 }}>Return Number</th>
-                  <th style={{ minWidth: 165 }}>Debit Note #</th>
+                  <th style={{ minWidth: 165 }}>Debit Note</th>
                   <th style={{ minWidth: 135 }}>PO Number</th>
                   <th style={{ minWidth: 200 }}>Supplier</th>
                   <th style={{ minWidth: 185 }}>Warehouse</th>

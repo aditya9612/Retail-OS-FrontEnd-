@@ -816,6 +816,7 @@ const PurchaseFormModal = ({
 const PurchaseDetailsModal = ({
   purchase,
   onClose,
+  onDownloadPdf,
 }) => {
   if (!purchase) return null;
 
@@ -1319,6 +1320,20 @@ const PurchaseDetailsModal = ({
             {fmt(purchase.total)}
           </span>
         </div>
+
+        {typeof onDownloadPdf === "function" && (
+          <div style={{ marginTop: 16, display: "flex", justifyContent: "flex-end", gap: 10 }}>
+            <button
+              type="button"
+              className="ec-btn-primary"
+              onClick={() => onDownloadPdf(purchase)}
+              style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+            >
+              <BsDownload size={14} />
+              Download PDF
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -3603,9 +3618,9 @@ const Purchases = () => {
             <thead>
               <tr>
                 {[
-                  { label: "Purchase Order #", align: "left", minWidth: "180px" },
+                  { label: "Purchase Order", align: "left", minWidth: "180px" },
                   { label: "Supplier", align: "left", minWidth: "170px" },
-                  { label: "Invoice #", align: "left", minWidth: "110px" },
+                  { label: "Invoice", align: "left", minWidth: "110px" },
                   { label: "Date", align: "left", minWidth: "110px" },
                   { label: "Items", align: "left", minWidth: "90px" },
                   { label: "Total", align: "left", minWidth: "110px" },
@@ -3689,6 +3704,7 @@ const Purchases = () => {
                           color: "#475569",
                           fontWeight: 500,
                           fontFamily: purchase.invoiceNumber ? "monospace" : "inherit",
+                          whiteSpace: "nowrap",
                           verticalAlign: "middle",
                         }}
                       >
@@ -4090,6 +4106,7 @@ const Purchases = () => {
             onClose={() =>
               setModal(null)
             }
+            onDownloadPdf={handleDownloadPdf}
           />
         )}
 

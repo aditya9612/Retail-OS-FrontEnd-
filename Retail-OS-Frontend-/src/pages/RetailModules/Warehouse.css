@@ -1479,7 +1479,7 @@ main:has(.grn-page-root) {
 /* Full-width table alignment */
 .warehouse-page-root .wh-table-wrap table {
     width: 100% !important;
-    min-width: 780px;
+    min-width: 0 !important;
 }
 
 .warehouse-page-root .wh-table-wrap,
@@ -1490,6 +1490,7 @@ main:has(.grn-page-root) {
 
 .warehouse-page-root .wh-table-wrap table,
 .warehouse-page-root .dashboard-table-wrap table {
+    display: table !important;
     width: 100% !important;
     max-width: 100% !important;
     table-layout: auto !important;

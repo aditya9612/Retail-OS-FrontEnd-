@@ -697,9 +697,30 @@ const InventoryTable = ({
                 ================================================= */}
 
                 <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-                  {mrpPrice !== null && mrpPrice !== undefined
-                    ? (typeof fmt === "function" ? fmt(mrpPrice) : `₹${Number(mrpPrice).toLocaleString("en-IN")}`)
-                    : "—"}
+                  {mrpPrice !== null && mrpPrice !== undefined ? (
+                    <>
+                      <div>
+                        {typeof fmt === "function" ? fmt(mrpPrice) : `₹${Number(mrpPrice).toLocaleString("en-IN")}`}
+                      </div>
+                      {(() => {
+                        const taxInc =
+                          item?.mrp_tax_inclusive ??
+                          item?.is_tax_inclusive ??
+                          item?.tax_inclusive ??
+                          item?.product?.is_tax_inclusive ??
+                          item?.product?.tax_inclusive;
+                        if (taxInc === true || taxInc === "true" || taxInc === 1) {
+                          return <div style={{ fontSize: 10, color: "#64748b", fontWeight: 500, marginTop: 2 }}>Incl. of Tax</div>;
+                        }
+                        if (taxInc === false || taxInc === "false" || taxInc === 0) {
+                          return <div style={{ fontSize: 10, color: "#64748b", fontWeight: 500, marginTop: 2 }}>Excl. of Tax</div>;
+                        }
+                        return null;
+                      })()}
+                    </>
+                  ) : (
+                    "—"
+                  )}
                 </td>
 
                 {/* =================================================
@@ -717,7 +738,22 @@ const InventoryTable = ({
                         : "#111827",
                   }}
                 >
-                  {fmt(sellingPrice)}
+                  <div>{fmt(sellingPrice)}</div>
+                  {(() => {
+                    const taxInc =
+                      item?.selling_price_tax_inclusive ??
+                      item?.is_tax_inclusive ??
+                      item?.tax_inclusive ??
+                      item?.product?.is_tax_inclusive ??
+                      item?.product?.tax_inclusive;
+                    if (taxInc === true || taxInc === "true" || taxInc === 1) {
+                      return <div style={{ fontSize: 10, color: "#64748b", fontWeight: 500, marginTop: 2 }}>Incl. of Tax</div>;
+                    }
+                    if (taxInc === false || taxInc === "false" || taxInc === 0) {
+                      return <div style={{ fontSize: 10, color: "#64748b", fontWeight: 500, marginTop: 2 }}>Excl. of Tax</div>;
+                    }
+                    return null;
+                  })()}
                 </td>
 
                 {/* =================================================

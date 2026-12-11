@@ -1768,6 +1768,7 @@
    ===================================================== */
 main:has(.purchase-page-wrapper) {
   overflow-x: hidden !important;
+  overflow-y: auto !important;
   min-width: 0 !important;
 }
 
@@ -1776,7 +1777,8 @@ main:has(.purchase-page-wrapper) {
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  overflow-x: hidden;
+  overflow-x: clip;
+  overflow-y: visible;
   box-sizing: border-box;
 }
 

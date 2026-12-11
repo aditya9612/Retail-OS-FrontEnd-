@@ -679,6 +679,39 @@
   }
 }
 
+/* =====================================================
+   CLEAN SINGLE-ROW FILTER BAR POLISH
+   ===================================================== */
+.inventory-filters .filters-row-middle {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.inventory-filters .filter-group.search-product-group {
+  flex: 2 1 280px;
+  min-width: 220px;
+}
+
+.inventory-filters .filter-group {
+  flex: 1 1 180px;
+  min-width: 160px;
+}
+
+.inventory-filters .filter-group.filter-action-group {
+  flex: 0 0 auto;
+  min-width: auto;
+}
+
+.inventory-filters .inv-filter-search,
+.inventory-filters .filter-group select,
+.inventory-filters .filter-actions-btn-group button {
+  height: 40px;
+  border-radius: 8px;
+  box-sizing: border-box;
+}
+
 
 /* =========================================================
    MOBILE

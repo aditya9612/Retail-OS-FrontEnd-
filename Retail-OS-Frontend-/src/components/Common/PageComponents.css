@@ -433,3 +433,19 @@
     font-weight: 600;
     user-select: none;
 }
+
+.common-pagination .dashboard-pagination-controls {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.common-pagination .dashboard-pagination-nav-btn {
+    width: auto;
+    min-width: auto;
+    padding: 6px 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}

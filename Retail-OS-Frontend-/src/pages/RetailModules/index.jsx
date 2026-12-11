@@ -2424,7 +2424,7 @@ export const WarehousesPage = () => {
         <PageContainer className="warehouse-page-root">
             {/* 1. Page Header */}
             <PageHeader
-                title="Warehouses & Stock Locations"
+                title="Warehouses"
                 subtitle="Central depots, store stockrooms, transit hubs and multi-location inventory levels"
                 icon={<BsBuildings />}
                 actions={
@@ -2815,14 +2815,12 @@ export const WarehousesPage = () => {
                         <div className="warehouse-table-scroll dashboard-table-wrap custom-scrollbar">
                             <table className="warehouse-table dashboard-table">
                                 <colgroup>
-                                    <col className="wh-col-id" style={{ width: '6%' }} />
-                                    <col className="wh-col-code" style={{ width: '13%' }} />
-                                    <col className="wh-col-name" style={{ width: '22%' }} />
-                                    <col className="wh-col-location" style={{ width: '25%' }} />
-                                    <col className="wh-col-tenant" style={{ width: '8%' }} />
-                                    <col className="wh-col-date" style={{ width: '11%' }} />
-                                    <col className="wh-col-status" style={{ width: '8%' }} />
-                                    <col className="wh-col-action" style={{ width: '7%' }} />
+                                    <col className="wh-col-code" style={{ width: '14%' }} />
+                                    <col className="wh-col-name" style={{ width: '23%' }} />
+                                    <col className="wh-col-location" style={{ width: '30%' }} />
+                                    <col className="wh-col-date" style={{ width: '13%' }} />
+                                    <col className="wh-col-status" style={{ width: '10%' }} />
+                                    <col className="wh-col-action" style={{ width: '10%' }} />
                                 </colgroup>
                                 <thead className="wh-thead">
                                     <tr className="wh-thead-row">
@@ -4879,9 +4877,16 @@ export const GRNPage = () => {
     const formatGrnDate = (val, withTime = false) => {
         if (!val) return 'Ã¢â‚¬â€';
         try {
+            const raw = String(val).trim();
+            if (!withTime && /^\d{4}-\d{2}-\d{2}/.test(raw)) {
+                const [y, m, day] = raw.slice(0, 10).split('-');
+                return `${day}/${m}/${y}`;
+            }
             const d = new Date(val);
-            if (isNaN(d.getTime())) return String(val);
-            return withTime ? d.toLocaleString() : d.toLocaleDateString();
+            if (isNaN(d.getTime())) return raw;
+            return withTime
+                ? d.toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+                : d.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' });
         } catch {
             return String(val);
         }
@@ -7247,11 +7252,40 @@ export const GRNPage = () => {
         }
     }, [currentPage, totalPages]);
 
-    const paginatedGrns = useMemo(() => {
+    const filteredGrns = useMemo(() => {
         if (!Array.isArray(grns)) return [];
+        const q = (search || '').trim().toLowerCase();
+        if (!q) return grns;
+        return grns.filter((row) => {
+            const fields = [
+                row.grn_number,
+                row.purchase_order_number,
+                row.invoice_number,
+                row.supplier_name,
+                row.supplier?.name,
+                row.warehouse_name,
+                row.warehouse?.name,
+                row.store_name,
+                row.store?.name,
+                row.supplier_phone,
+                row.supplier?.phone,
+                row.supplier?.contact_number,
+                row.contact_number,
+                row.phone,
+                row.supplier_email,
+                row.supplier?.email,
+                row.email,
+                row.status,
+                row.grn_status,
+            ];
+            return fields.some((f) => f != null && String(f).toLowerCase().includes(q));
+        });
+    }, [grns, search]);
+
+    const paginatedGrns = useMemo(() => {
         const startIndex = (currentPage - 1) * pageSize;
-        return grns.slice(startIndex, startIndex + pageSize);
-    }, [grns, currentPage, pageSize]);
+        return filteredGrns.slice(startIndex, startIndex + pageSize);
+    }, [filteredGrns, currentPage, pageSize]);
 
     const getPageNumbers = () => {
         const total = totalPages;
@@ -8347,8 +8381,8 @@ export const GRNPage = () => {
                         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, textAlign: 'left' }}>
                             <thead>
                                 <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0', color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>GRN #</th>
-                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>PO #</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>GRN</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>PO</th>
                                     <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>Supplier</th>
                                     <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>Warehouse</th>
                                     <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>Status</th>
@@ -8377,7 +8411,7 @@ export const GRNPage = () => {
                                             {rg.total_cost_value != null ? `₹${Number(rg.total_cost_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-'}
                                         </td>
                                         <td style={{ padding: '9px 12px', color: '#64748b' }}>
-                                            {rg.received_at || rg.received_date || rg.created_at ? new Date(rg.received_at || rg.received_date || rg.created_at).toLocaleDateString() : '-'}
+                                            {rg.received_at || rg.received_date || rg.created_at ? formatGrnDate(rg.received_at || rg.received_date || rg.created_at) : '-'}
                                         </td>
                                         <td style={{ padding: '9px 12px', textAlign: 'center' }}>
                                             <button
@@ -8411,7 +8445,7 @@ export const GRNPage = () => {
                         <form onSubmit={handleSearchSubmit} className="grn-search-input-container" style={{ margin: 0, flex: '1 1 320px', maxWidth: 520 }}>
                             <SearchInput
                                 className="grn-search-input-wrap"
-                                placeholder="Search GRN #, invoice, PO #..."
+                                placeholder="Search by name, contact, email, status, GRN #..."
                                 value={search}
                                 onChange={e => setSearch(e.target.value)}
                                 icon={<BsSearch size={14} />}
@@ -8627,7 +8661,7 @@ export const GRNPage = () => {
                         <table className="grn-table dashboard-table" style={{ width: '100%', minWidth: '1120px' }}>
                             <thead>
                                 <tr>
-                                    <th>GRN #</th>
+                                    <th>GRN Number</th>
                                     <th>PO Reference</th>
                                     <th>Supplier</th>
                                     <th>Warehouse</th>
@@ -8673,9 +8707,6 @@ export const GRNPage = () => {
                                         <tr key={grnId || i} style={{ borderBottom: '1px solid #f1f5f9' }}>
                                             <td style={{ padding: '14px 16px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                                                 <div style={{ fontWeight: 700, color: '#4f46e5', fontSize: 13 }}>{grnLabel}</div>
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', fontSize: 10.5, color: '#64748b', background: '#f1f5f9', padding: '1px 6px', borderRadius: 4, fontWeight: 600, marginTop: 4 }}>
-                                                    ID: #{grnId ?? '-'}
-                                                </div>
                                             </td>
                                             <td style={{ padding: '14px 16px', color: '#1e293b', fontWeight: 600, fontSize: 13, verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                                                 {poLabel}
@@ -8690,11 +8721,11 @@ export const GRNPage = () => {
                                                 <div style={{ fontWeight: 600, color: '#1e293b', fontSize: 13 }}>{invoiceNo}</div>
                                                 {invoiceDate && <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{invoiceDate}</div>}
                                             </td>
-                                            <td style={{ padding: '14px 16px', textAlign: 'right', verticalAlign: 'middle' }}>
-                                                <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 13 }}>
+                                            <td style={{ padding: '14px 16px', textAlign: 'right', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                                                <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 13, whiteSpace: 'nowrap' }}>
                                                     {itemsCount} {itemsCount === 1 ? 'item' : 'items'} <span style={{ fontSize: 11.5, color: '#64748b', fontWeight: 500 }}>({receivedQty} pcs)</span>
                                                 </div>
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 3 }}>
+                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 4, whiteSpace: 'nowrap' }}>
                                                     <span style={{ fontSize: 11, color: '#15803d', fontWeight: 700, background: '#ecfdf5', padding: '1px 6px', borderRadius: 4 }}>
                                                         Acc: {acceptedQty}
                                                     </span>
@@ -8715,7 +8746,7 @@ export const GRNPage = () => {
                                             </td>
                                             <td style={{ padding: '14px 16px', verticalAlign: 'middle' }}>
                                                 <div style={{ color: '#1e293b', fontWeight: 600, fontSize: 12.5 }}>
-                                                    {receivedAt ? new Date(receivedAt).toLocaleDateString() : (createdAt ? new Date(createdAt).toLocaleDateString() : '-')}
+                                                    {receivedAt ? formatGrnDate(receivedAt) : (createdAt ? formatGrnDate(createdAt) : '-')}
                                                 </div>
                                                 <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
                                                     {receivedAt ? 'Received' : (createdAt ? 'Created' : '')}
@@ -12015,10 +12046,11 @@ export const StoreTransfersPage = () => {
             if (Number.isNaN(d.getTime())) return String(dateStr);
             return d.toLocaleString("en-IN", {
                 year: "numeric",
-                month: "short",
-                day: "numeric",
+                month: "2-digit",
+                day: "2-digit",
                 hour: "2-digit",
                 minute: "2-digit",
+                hour12: true,
             });
         } catch {
             return String(dateStr);

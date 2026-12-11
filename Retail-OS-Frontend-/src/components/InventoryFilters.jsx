@@ -170,46 +170,6 @@ const InventoryFilters = ({
         </div>
 
         {/* =====================
-            Warehouse
-        ===================== */}
-
-        <div className="filter-group">
-          <label htmlFor="inventory-warehouse">
-            Warehouse
-          </label>
-
-          <select
-            id="inventory-warehouse"
-            value={filterWarehouse}
-            onChange={(e) =>
-              setFilterWarehouse(e.target.value)
-            }
-          >
-            <option value="All Warehouses">
-              All Warehouses
-            </option>
-
-            {warehouseOptions.length === 0 ? (
-              <option value="" disabled>
-                No warehouses found
-              </option>
-            ) : (
-              warehouseOptions.map((wh) => {
-                const label = wh.name || wh.warehouse_name || wh.code || `Warehouse #${wh.id}`;
-                return (
-                  <option
-                    key={wh.id}
-                    value={String(wh.id)}
-                  >
-                    {label}
-                  </option>
-                );
-              })
-            )}
-          </select>
-        </div>
-
-        {/* =====================
             Stock Status
         ===================== */}
 

@@ -854,11 +854,15 @@ export const getInventoryValuationBreakdown = async (storeId = null) => {
    15A. INVENTORY EXPIRY
 ========================================================= */
 
-export const getInventoryExpiry = async () => {
-    return deduplicateGet("/inventory/expiry", async () => {
+export const getInventoryExpiry = async (storeId = null) => {
+    const numericStoreId = storeId !== null && storeId !== undefined && storeId !== "" ? Number(storeId) : NaN;
+    const hasValidStore = Number.isSafeInteger(numericStoreId) && numericStoreId > 0;
+    const params = hasValidStore ? { store_id: numericStoreId } : {};
+    const cacheKey = hasValidStore ? `/inventory/expiry?store_id=${numericStoreId}` : "/inventory/expiry";
+    return deduplicateGet(cacheKey, async () => {
         try {
-            console.log("INVENTORY EXPIRY API REQUEST");
-            const response = await apiClient.get("/inventory/expiry");
+            console.log("INVENTORY EXPIRY API REQUEST", params);
+            const response = await apiClient.get("/inventory/expiry", { params });
             console.log("INVENTORY EXPIRY API RESPONSE =>", response.data);
             return response.data;
         } catch (error) {

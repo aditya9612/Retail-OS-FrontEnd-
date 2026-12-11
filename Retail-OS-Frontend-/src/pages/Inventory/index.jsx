@@ -981,9 +981,15 @@ const StockUpdateModal = ({
                                     setModalError("");
                                 }}
                             >
-                                <option value="add">
-                                    Stock In
-                                </option>
+                                {action === "remove" ? (
+                                    <option value="remove">
+                                        Stock Out
+                                    </option>
+                                ) : (
+                                    <option value="add">
+                                        Stock In
+                                    </option>
+                                )}
                             </select>
                         </div>
                     )}
@@ -2441,6 +2447,12 @@ const BulkAdjustModal = ({
                                         {Number(netChange) > 0 ? `+${netChange}` : netChange}
                                     </div>
                                 </div>
+                                {result?.audit_reference && (
+                                    <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                                        <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 600, textTransform: "uppercase" }}>Audit Reference</div>
+                                        <div style={{ fontSize: "14px", fontWeight: 700, color: "#0f172a", marginTop: "4px" }}>{result.audit_reference}</div>
+                                    </div>
+                                )}
                             </div>
 
                             {adjustmentDetails.length > 0 && (
@@ -2449,6 +2461,7 @@ const BulkAdjustModal = ({
                                         <thead>
                                             <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", textAlign: "left" }}>
                                                 <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Product</th>
+                                                <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>SKU</th>
                                                 <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Previous</th>
                                                 <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Counted</th>
                                                 <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Difference</th>
@@ -2489,6 +2502,7 @@ const BulkAdjustModal = ({
                                                 return (
                                                     <tr key={pid || idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
                                                         <td style={{ padding: "10px 12px", fontWeight: 600, color: "#0f172a" }}>{prodName}</td>
+                                                        <td style={{ padding: "10px 12px", color: "#475569", fontFamily: "monospace", fontSize: "12px" }}>{adj?.product_sku || adj?.sku || "—"}</td>
                                                         <td style={{ padding: "10px 12px", color: "#475569" }}>{prevStock}</td>
                                                         <td style={{ padding: "10px 12px", color: "#0f172a", fontWeight: 600 }}>{counted}</td>
                                                         <td
@@ -4916,6 +4930,7 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
                 fetchDashboard(),
                 fetchValuation(),
                 fetchValuationBreakdown(),
+                getInventoryExpiry(selectedStoreId),
                 fetchNearExpiry(30),
             ]);
 
@@ -4947,6 +4962,7 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
             fetchLowStock();
             fetchMovements();
             fetchNearExpiry(30, selectedStoreId);
+            getInventoryExpiry(selectedStoreId);
             fetchValuation(selectedStoreId);
             fetchValuationBreakdown(selectedStoreId);
         }
@@ -5013,6 +5029,7 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
                 fetchDashboard(),
                 fetchValuation(),
                 fetchValuationBreakdown(),
+                getInventoryExpiry(selectedStoreId),
                 fetchNearExpiry(30),
             ]);
             await Promise.allSettled([
@@ -5256,7 +5273,15 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
                 ? baseFiltered
                 : effectiveStatusFilter === "Expired"
                   ? baseFiltered.filter((item) => isItemExpired(item))
-                  : baseFiltered.filter((item) => stockStatus(item).label === effectiveStatusFilter);
+                  : effectiveStatusFilter === "Low Stock"
+                    ? baseFiltered.filter((item) => {
+                        if (isItemExpired(item)) return false;
+                        const label = stockStatus(item).label;
+                        return label === "Low Stock" || label === "At Reorder";
+                      })
+                    : effectiveStatusFilter === "In Stock"
+                      ? baseFiltered.filter((item) => !isItemExpired(item) && stockStatus(item).label === "In Stock")
+                      : baseFiltered.filter((item) => stockStatus(item).label === effectiveStatusFilter);
 
         return [...result].sort((a, b) => {
             const tsDiff = getItemActivityTimestamp(b) - getItemActivityTimestamp(a);
@@ -5342,6 +5367,7 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
     ===================================================== */
 
     const hasClientOnlyFilters =
+        Boolean(search && search.trim()) ||
         (filterCat && filterCat !== "All Categories" && filterCat !== "all") ||
         (filterStatus && filterStatus !== "All Status" && filterStatus !== "all") ||
         (activeTab && activeTab !== "all");
