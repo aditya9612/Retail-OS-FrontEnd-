@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
     BsSearch, BsPlus, BsDownload, BsPencilFill, BsTrashFill,
     BsChevronLeft, BsChevronRight, BsToggleOn, BsToggleOff, BsImage,
@@ -16,6 +16,14 @@ import { resolveProductImage } from "../../utils/productImages";
 import notificationService from "../../utils/notificationService";
 
 export const fetchDatabaseCategories = async () => {
+    const mapCategoryRecord = (c) => ({
+        id: Number(c.id ?? c.category_id),
+        name: String(c.name ?? c.category_name ?? '').trim(),
+        parent_id: c.parent_id != null && c.parent_id !== '' ? Number(c.parent_id) : null,
+        parent_name: c.parent_name ? String(c.parent_name).trim() : null,
+        is_active: c.is_active !== false,
+    });
+
     try {
         const res = await categoryService.getAll();
         const body = res?.data ?? res;
@@ -28,10 +36,7 @@ export const fetchDatabaseCategories = async () => {
                     : [];
         if (list.length > 0) {
             return list
-                .map(c => ({
-                    id: Number(c.id ?? c.category_id),
-                    name: String(c.name ?? c.category_name ?? '').trim()
-                }))
+                .map(mapCategoryRecord)
                 .filter(c => Number.isInteger(c.id) && c.id > 0 && c.name);
         }
     } catch {
@@ -49,10 +54,7 @@ export const fetchDatabaseCategories = async () => {
                     ? body.items
                     : [];
         return list
-            .map(c => ({
-                id: Number(c.id ?? c.category_id), 
-                name: String(c.name ?? c.category_name ?? '').trim()
-            }))
+            .map(mapCategoryRecord)
             .filter(c => Number.isInteger(c.id) && c.id > 0 && c.name);
     } catch {
         return [];
@@ -524,20 +526,110 @@ const getValidRemoteImageUrl = (url) => {
     return trimmed;
 };
 
-// Payload builder for POST /api/v1/products (ProductCreate schema)
-export const toCreatePayload = (form, categories = []) => {
-    let resolvedCategoryId = null;
-    if (form.category_id != null && Number.isInteger(Number(form.category_id)) && Number(form.category_id) > 0) {
-        resolvedCategoryId = Number(form.category_id);
-    } else if (form.category && Array.isArray(categories)) {
+export const filterSubcategoriesForCategory = (list = [], categoryId, { requireExplicitParent = false } = {}) => {
+    const parentId = Number(categoryId);
+    if (!Number.isInteger(parentId) || parentId <= 0 || !Array.isArray(list)) {
+        return [];
+    }
+    return list
+        .map(sub => {
+            const hasExplicitParent = sub?.parent_id !== undefined;
+            const parsedParent = sub?.parent_id != null && sub?.parent_id !== '' ? Number(sub.parent_id) : null;
+            return {
+                ...sub,
+                id: Number(sub?.id ?? sub?.category_id),
+                name: String(sub?.name ?? sub?.category_name ?? '').trim(),
+                parent_id: hasExplicitParent ? parsedParent : (requireExplicitParent ? null : parentId),
+            };
+        })
+        .filter(sub => (
+            Number.isInteger(sub.id) &&
+            sub.id > 0 &&
+            sub.name &&
+            sub.id !== parentId &&
+            sub.parent_id != null &&
+            Number(sub.parent_id) === parentId &&
+            sub.is_active !== false
+        ));
+};
+
+export const resolveCategoryAndSubcategorySelection = (product, allCategories = []) => {
+    if (!product) {
+        return { category: '', category_id: null, subcategory: '', subcategory_id: null };
+    }
+
+    const cats = Array.isArray(allCategories) ? allCategories : [];
+    const prodCatName = (product.category_name || (typeof product.category === 'object' ? product.category?.name : product.category) || '').trim();
+    const rawCatId = product.category_id ?? (product.category && typeof product.category === 'object' ? product.category.id : null);
+    const prodCatId = rawCatId != null && Number.isInteger(Number(rawCatId)) && Number(rawCatId) > 0 ? Number(rawCatId) : null;
+
+    const matchedCat = (prodCatId != null ? cats.find(c => Number(c.id) === prodCatId) : null) ||
+        (prodCatName ? cats.find(c => (c.name || '').trim().toLowerCase() === prodCatName.toLowerCase()) : null);
+
+    if (matchedCat && matchedCat.parent_id != null && Number(matchedCat.parent_id) > 0) {
+        const parentId = Number(matchedCat.parent_id);
+        const parentObj = cats.find(c => Number(c.id) === parentId);
+        return {
+            category: parentObj?.name || matchedCat.parent_name || '',
+            category_id: parentId,
+            subcategory: matchedCat.name || prodCatName || '',
+            subcategory_id: Number(matchedCat.id),
+        };
+    }
+
+    const variants = (typeof product.variants === 'object' && product.variants !== null && !Array.isArray(product.variants))
+        ? product.variants
+        : {};
+    const explicitSubIdRaw = product.subcategory_id ?? variants.subcategory_id ?? null;
+    const explicitSubId = explicitSubIdRaw != null && Number.isInteger(Number(explicitSubIdRaw)) && Number(explicitSubIdRaw) > 0
+        ? Number(explicitSubIdRaw)
+        : null;
+    const explicitSubObj = explicitSubId != null ? cats.find(c => Number(c.id) === explicitSubId) : null;
+
+    return {
+        category: matchedCat?.name || prodCatName || '',
+        category_id: prodCatId ?? matchedCat?.id ?? null,
+        subcategory: explicitSubObj?.name || String(product.subcategory ?? variants.subcategory ?? '').trim(),
+        subcategory_id: explicitSubId,
+    };
+};
+
+export const resolveEffectiveCategoryId = (form, categories = []) => {
+    const subId = form?.subcategory_id != null && Number.isInteger(Number(form.subcategory_id)) && Number(form.subcategory_id) > 0
+        ? Number(form.subcategory_id)
+        : null;
+    if (subId != null) {
+        return subId;
+    }
+    if (form?.subcategory && Array.isArray(categories)) {
+        const matchedSub = categories.find(c =>
+            c.parent_id != null &&
+            (!form.category_id || Number(c.parent_id) === Number(form.category_id)) &&
+            c.name &&
+            String(c.name).trim().toLowerCase() === String(form.subcategory).trim().toLowerCase()
+        );
+        if (matchedSub && Number.isInteger(Number(matchedSub.id)) && Number(matchedSub.id) > 0) {
+            return Number(matchedSub.id);
+        }
+    }
+    if (form?.category_id != null && Number.isInteger(Number(form.category_id)) && Number(form.category_id) > 0) {
+        return Number(form.category_id);
+    }
+    if (form?.category && Array.isArray(categories)) {
         const matched = categories.find(c =>
             String(c.id) === String(form.category) ||
             (c.name && String(c.name).trim().toLowerCase() === String(form.category).trim().toLowerCase())
         );
         if (matched && Number.isInteger(Number(matched.id)) && Number(matched.id) > 0) {
-            resolvedCategoryId = Number(matched.id);
+            return Number(matched.id);
         }
     }
+    return null;
+};
+
+// Payload builder for POST /api/v1/products (ProductCreate schema)
+export const toCreatePayload = (form, categories = []) => {
+    const resolvedCategoryId = resolveEffectiveCategoryId(form, categories);
 
     const validImageUrl = getValidRemoteImageUrl(form.imageUrl);
     const sellingPriceNum = Number(form.sellingPrice) || 0;
@@ -584,18 +676,7 @@ export const toCreatePayload = (form, categories = []) => {
 // Payload builder for PATCH /api/v1/products/{product_id} (ProductUpdate schema)
 // Sends only modified fields according to industry-standard RESTful PATCH specifications
 export const toUpdatePayload = (form, categories = [], existingProduct = null) => {
-    let resolvedCategoryId = null;
-    if (form.category_id != null && Number.isInteger(Number(form.category_id)) && Number(form.category_id) > 0) {
-        resolvedCategoryId = Number(form.category_id);
-    } else if (form.category && Array.isArray(categories)) {
-        const matched = categories.find(c =>
-            String(c.id) === String(form.category) ||
-            (c.name && String(c.name).trim().toLowerCase() === String(form.category).trim().toLowerCase())
-        );
-        if (matched && Number.isInteger(Number(matched.id)) && Number(matched.id) > 0) {
-            resolvedCategoryId = Number(matched.id);
-        }
-    }
+    const resolvedCategoryId = resolveEffectiveCategoryId(form, categories);
 
     let finalImageUrl = null;
     if (form.imageRemoved) {
@@ -986,14 +1067,11 @@ const buildEditProductInitialState = (product, availableCategories = []) => {
         ? product.variants
         : {};
 
-    const prodCatName = (product.category_name || (typeof product.category === 'object' ? product.category?.name : product.category) || '').trim();
-    const prodCatId = product.category_id || (product.category && typeof product.category === 'object' ? product.category.id : null);
-
-    const initialCatObj = availableCategories.find(c => String(c.id) === String(prodCatId)) ||
-        (prodCatName ? availableCategories.find(c => (c.name || '').trim().toLowerCase() === prodCatName.toLowerCase()) : null);
-
-    const initialCategoryId = prodCatId ?? initialCatObj?.id ?? null;
-    const initialCategoryName = initialCatObj?.name || prodCatName || '';
+    const resolvedCats = resolveCategoryAndSubcategorySelection(product, availableCategories);
+    const initialCategoryId = resolvedCats.category_id;
+    const initialCategoryName = resolvedCats.category;
+    const initialSubcategoryId = resolvedCats.subcategory_id;
+    const initialSubcategoryName = resolvedCats.subcategory;
 
     const existingServerImage = getValidRemoteImageUrl(
         product.image_url ||
@@ -1023,6 +1101,8 @@ const buildEditProductInitialState = (product, availableCategories = []) => {
         description: String(product.description ?? ''),
         category: initialCategoryName,
         category_id: initialCategoryId,
+        subcategory: initialSubcategoryName,
+        subcategory_id: initialSubcategoryId,
         gst: product.gst_rate != null
             ? `${Number(product.gst_rate)}%`
             : (product.gst || '18%'),
@@ -1052,20 +1132,20 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
     const isNew = mode ? mode === 'add' : !product;
     const effectiveProduct = isNew ? null : product;
 
-    const availableCategories = useMemo(() => {
+    const allCategoryRecords = useMemo(() => {
         const list = Array.isArray(categories) ? [...categories] : [];
-        const existingIds = new Set(list.map(c => c.id).filter(Boolean));
+        const existingIds = new Set(list.map(c => Number(c.id)).filter(Boolean));
         const existingNames = new Set(list.map(c => (c.name || '').trim().toLowerCase()).filter(Boolean));
 
         let fallbackId = 1000;
         if (Array.isArray(existingProducts)) {
             existingProducts.forEach(p => {
                 const catName = (p.category_name || (typeof p.category === 'object' ? p.category?.name : p.category) || '').trim();
-                if (catName && catName !== '—' && !existingNames.has(catName.toLowerCase())) {
-                    const catId = p.category_id || (p.category && typeof p.category === 'object' ? p.category.id : null) || fallbackId++;
-                    existingIds.add(catId);
+                const catId = p.category_id || (p.category && typeof p.category === 'object' ? p.category.id : null) || fallbackId++;
+                if (catName && catName !== '—' && !existingIds.has(Number(catId)) && !existingNames.has(catName.toLowerCase())) {
+                    existingIds.add(Number(catId));
                     existingNames.add(catName.toLowerCase());
-                    list.push({ id: catId, name: catName });
+                    list.push({ id: Number(catId), name: catName, parent_id: null, is_active: true });
                 }
             });
         }
@@ -1076,7 +1156,7 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
             if (pCatName && pCatName !== '—' && pCatId && Number.isInteger(Number(pCatId)) && Number(pCatId) > 0) {
                 if (!existingIds.has(Number(pCatId))) {
                     existingIds.add(Number(pCatId));
-                    list.push({ id: Number(pCatId), name: pCatName });
+                    list.push({ id: Number(pCatId), name: pCatName, parent_id: null, is_active: true });
                 }
             }
         }
@@ -1086,8 +1166,19 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
     const [form, setForm] = useState(() => (
         isNew
             ? createAddProductInitialState()
-            : buildEditProductInitialState(effectiveProduct, availableCategories)
+            : buildEditProductInitialState(effectiveProduct, allCategoryRecords)
     ));
+
+    const availableCategories = useMemo(() => {
+        const roots = allCategoryRecords.filter(c => (c.parent_id == null || Number(c.parent_id) <= 0) && c.is_active !== false);
+        if (form.category_id != null && !roots.some(c => Number(c.id) === Number(form.category_id))) {
+            const activeMatch = allCategoryRecords.find(c => Number(c.id) === Number(form.category_id) && (c.parent_id == null || Number(c.parent_id) <= 0));
+            if (activeMatch) {
+                return [...roots, activeMatch];
+            }
+        }
+        return roots;
+    }, [allCategoryRecords, form.category_id]);
     const [errors, setErrors] = useState({});
     const [saving, setSaving] = useState(false);
     const [featuredConfirm, setFeaturedConfirm] = useState(false);
@@ -1129,44 +1220,60 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
         onClose();
     }, [resetModalState, onClose]);
 
-    // Synchronize form cleanly when mode or effectiveProduct changes
+    // Synchronize form cleanly when mode, effectiveProduct, or loaded category hierarchy changes
     useEffect(() => {
         if (isNew || !effectiveProduct) {
             resetModalState();
         } else {
+            const editInitial = buildEditProductInitialState(effectiveProduct, allCategoryRecords);
             setForm(prev => ({
-                ...buildEditProductInitialState(effectiveProduct, availableCategories),
+                ...editInitial,
                 description: prev.description || String(effectiveProduct.description ?? ''),
                 hsnCode: prev.hsnCode || String(effectiveProduct.hsn_code ?? effectiveProduct.hsnCode ?? ''),
                 brand: prev.brand || String(effectiveProduct.brand ?? effectiveProduct.brand_name ?? ''),
             }));
         }
-    }, [isNew, effectiveProduct, resetModalState]);
+    }, [isNew, effectiveProduct, allCategoryRecords, resetModalState]);
 
     useEffect(() => {
         let active = true;
+        const selectedCatId = form.category_id != null ? Number(form.category_id) : null;
+
         const fetchSubcats = async () => {
-            if (!form.category_id) {
+            if (!selectedCatId || !Number.isInteger(selectedCatId) || selectedCatId <= 0) {
                 setSubcategories([]);
+                setLoadingSubcategories(false);
                 return;
             }
             setLoadingSubcategories(true);
+            let filtered = [];
             try {
-                const res = await categoryService.getSubcategories(form.category_id);
+                const res = await categoryService.getSubcategories(selectedCatId);
                 const body = res?.data ?? res;
                 const list = Array.isArray(body?.data) ? body.data : (Array.isArray(body) ? body : (Array.isArray(body?.items) ? body.items : []));
-                if (active) {
-                    setSubcategories(list);
-                }
+                filtered = filterSubcategoriesForCategory(list, selectedCatId);
             } catch {
-                if (active) setSubcategories([]);
-            } finally {
-                if (active) setLoadingSubcategories(false);
+                filtered = filterSubcategoriesForCategory(allCategoryRecords, selectedCatId, { requireExplicitParent: true });
+            }
+
+            if (active) {
+                setSubcategories(filtered);
+                setLoadingSubcategories(false);
+                setForm(prev => {
+                    if (Number(prev.category_id) !== selectedCatId) return prev;
+                    if (prev.subcategory_id == null && !prev.subcategory) return prev;
+                    const stillValid = filtered.some(s =>
+                        (prev.subcategory_id != null && Number(s.id) === Number(prev.subcategory_id)) ||
+                        (prev.subcategory && s.name.toLowerCase() === String(prev.subcategory).trim().toLowerCase())
+                    );
+                    if (stillValid) return prev;
+                    return { ...prev, subcategory: '', subcategory_id: null };
+                });
             }
         };
         fetchSubcats();
         return () => { active = false; };
-    }, [form.category_id]);
+    }, [form.category_id, allCategoryRecords]);
 
     useEffect(() => {
         let active = true;
@@ -1493,8 +1600,8 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                 barcode: effectiveBarcode,
             };
             const payload = isNew
-                ? toCreatePayload(formForPayload, categories)
-                : toUpdatePayload(formForPayload, categories, effectiveProduct);
+                ? toCreatePayload(formForPayload, allCategoryRecords)
+                : toUpdatePayload(formForPayload, allCategoryRecords, effectiveProduct);
             const enrichedForm = {
                 ...formForPayload,
                 selectedFiles: selectedNewFiles.map(x => x.file),
@@ -1573,57 +1680,141 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                 </div>
             )}
             <div className="ec-modal-overlay" onClick={handleClose}>
+                <style>{`
+                    .pm-modal-shell {
+                        max-width: 780px !important;
+                        width: 92% !important;
+                        padding: 0 !important;
+                        display: flex !important;
+                        flex-direction: column !important;
+                        max-height: 90vh !important;
+                        overflow: hidden !important;
+                    }
+                    .pm-modal-header {
+                        flex-shrink: 0;
+                        margin-bottom: 0 !important;
+                        padding: 18px 24px 14px !important;
+                        border-bottom: 1px solid #e5e7eb !important;
+                        background: #ffffff;
+                    }
+                    .pm-modal-body {
+                        flex: 1;
+                        min-height: 0;
+                        overflow-y: auto;
+                        padding: 20px 24px 24px;
+                    }
+                    .pm-form-grid {
+                        display: grid;
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                        gap: 16px 18px;
+                        align-items: start;
+                    }
+                    .pm-form-col-full {
+                        grid-column: 1 / -1;
+                    }
+                    .pm-field-wrap {
+                        display: flex;
+                        flex-direction: column;
+                        min-width: 0;
+                    }
+                    .pm-field-label-row {
+                        display: flex;
+                        justify-content: space-between;
+                        align-items: center;
+                        min-height: 20px;
+                        margin-bottom: 6px;
+                        gap: 8px;
+                    }
+                    .pm-field-label {
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: #374151;
+                        line-height: 1.3;
+                    }
+                    .pm-field-control {
+                        width: 100%;
+                        height: 40px;
+                        padding: 0 12px;
+                        border-radius: 8px;
+                        border: 1px solid #e5e7eb;
+                        font-size: 13px;
+                        color: #111827;
+                        background: #ffffff;
+                        box-sizing: border-box;
+                        outline: none;
+                        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+                    }
+                    .pm-field-control:focus {
+                        border-color: #6366f1;
+                        box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+                    }
+                    .pm-field-error {
+                        color: #dc2626;
+                        font-size: 11px;
+                        margin-top: 4px;
+                        line-height: 1.35;
+                    }
+                    @media (max-width: 640px) {
+                        .pm-modal-shell {
+                            width: 96% !important;
+                        }
+                        .pm-form-grid {
+                            grid-template-columns: 1fr;
+                            gap: 14px;
+                        }
+                        .pm-modal-header {
+                            padding: 14px 16px 12px !important;
+                        }
+                        .pm-modal-body {
+                            padding: 16px !important;
+                        }
+                    }
+                `}</style>
                 <div
-                    className="ec-modal"
-                    style={{ maxWidth: 720, width: '90%' }}
+                    className="ec-modal pm-modal-shell"
                     onClick={e => e.stopPropagation()}
                 >
-                    <div className="ec-modal-header">
+                    <div className="ec-modal-header pm-modal-header">
                         <div>
-                            <h3 style={{ fontWeight: 700, fontSize: 16, color: '#111827' }}>
+                            <h3 style={{ fontWeight: 700, fontSize: 16, color: '#111827', margin: 0 }}>
                                 {isNew ? 'Add New Product' : `Edit: ${effectiveProduct?.name || ''}`}
                             </h3>
-                            <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>
+                            <p style={{ fontSize: 12, color: '#6b7280', marginTop: 3, marginBottom: 0 }}>
                                 Fill in all required product details
                             </p>
                         </div>
-                        <button type="button" className="ec-modal-close" onClick={handleClose}>✕</button>
+                        <button type="button" className="ec-modal-close" onClick={handleClose} aria-label="Close modal">✕</button>
                     </div>
 
-                    <form onSubmit={handleSubmit} autoComplete="off" style={{ padding: 20, display: 'grid', gap: 14 }}>
-                        {/* Product + SKU */}
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                            <div>
-                                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                    Product Name <span style={{ color: 'red' }}>*</span>
-                                </label>
+                    <form onSubmit={handleSubmit} autoComplete="off" className="pm-modal-body custom-scrollbar">
+                        <div className="pm-form-grid">
+                            {/* Row 1 Left: Product Name * */}
+                            <div className="pm-field-wrap">
+                                <div className="pm-field-label-row">
+                                    <label htmlFor="product-name-input" className="pm-field-label">
+                                        Product Name <span style={{ color: '#ef4444' }}>*</span>
+                                    </label>
+                                </div>
                                 <input
-                                    className="adm-search"
+                                    id="product-name-input"
+                                    className="pm-field-control"
                                     name="product_name"
                                     autoComplete="off"
                                     value={form.name}
                                     onChange={e => set('name', e.target.value)}
                                     placeholder="e.g. Wireless Earbuds Pro"
-                                    style={{
-                                        width: '100%',
-                                        marginTop: 4,
-                                        padding: '10px',
-                                        borderRadius: 6,
-                                        border: '1px solid #e5e7eb',
-                                        boxSizing: 'border-box'
-                                    }}
+                                    style={{ borderColor: errors.name ? '#dc2626' : '#e5e7eb' }}
                                 />
                                 {errors.name && (
-                                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
-                                        {errors.name}
-                                    </div>
+                                    <div className="pm-field-error">{errors.name}</div>
                                 )}
                             </div>
 
-                            <div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                    <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                        SKU <span style={{ color: 'red' }}>*</span>
+                            {/* Row 1 Right: SKU * */}
+                            <div className="pm-field-wrap">
+                                <div className="pm-field-label-row">
+                                    <label htmlFor="product-sku-input" className="pm-field-label">
+                                        SKU <span style={{ color: '#ef4444' }}>*</span>
                                     </label>
                                     {isNew && (
                                         <button
@@ -1640,7 +1831,8 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                                 fontSize: 11,
                                                 fontWeight: 600,
                                                 cursor: 'pointer',
-                                                padding: 0
+                                                padding: 0,
+                                                whiteSpace: 'nowrap'
                                             }}
                                         >
                                             Auto Generate
@@ -1648,7 +1840,8 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                     )}
                                 </div>
                                 <input
-                                    className="adm-search"
+                                    id="product-sku-input"
+                                    className="pm-field-control"
                                     name="product_sku"
                                     autoComplete="off"
                                     value={form.sku}
@@ -1660,29 +1853,18 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                         }
                                     }}
                                     placeholder="e.g. SURF EXCEL 001, NIKE123, ABC 250"
-                                    style={{
-                                        width: '100%',
-                                        marginTop: 4,
-                                        padding: '10px',
-                                        borderRadius: 6,
-                                        border: '1px solid #e5e7eb',
-                                        boxSizing: 'border-box'
-                                    }}
+                                    style={{ borderColor: errors.sku ? '#dc2626' : '#e5e7eb' }}
                                 />
                                 {errors.sku && (
-                                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
-                                        {errors.sku}
-                                    </div>
+                                    <div className="pm-field-error">{errors.sku}</div>
                                 )}
                             </div>
-                        </div>
 
-                        {/* Category + Brand */}
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                            <div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                    <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                        Category Name <span style={{ color: 'red' }}>*</span>
+                            {/* Row 2 Left: Category Name * */}
+                            <div className="pm-field-wrap">
+                                <div className="pm-field-label-row">
+                                    <label htmlFor="product-category-select" className="pm-field-label">
+                                        Category Name <span style={{ color: '#ef4444' }}>*</span>
                                     </label>
                                     {form.category && (
                                         <span style={{
@@ -1692,7 +1874,11 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                             background: '#eef2ff',
                                             padding: '1px 8px',
                                             borderRadius: 12,
-                                            border: '1px solid #c7d2fe'
+                                            border: '1px solid #c7d2fe',
+                                            whiteSpace: 'nowrap',
+                                            maxWidth: '55%',
+                                            overflow: 'hidden',
+                                            textOverflow: 'ellipsis'
                                         }}>
                                             Selected: {form.category}
                                         </span>
@@ -1700,26 +1886,21 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                 </div>
                                 <select
                                     id="product-category-select"
+                                    className="pm-field-control"
                                     value={form.category_id != null ? String(form.category_id) : (form.category && availableCategories.find(c => (c.name || '').trim().toLowerCase() === (form.category || '').trim().toLowerCase())?.id != null ? String(availableCategories.find(c => (c.name || '').trim().toLowerCase() === (form.category || '').trim().toLowerCase()).id) : '')}
                                     onChange={e => {
                                         const val = e.target.value;
                                         const selId = val ? Number(val) : null;
                                         const selCat = availableCategories.find(c => String(c.id) === String(val));
                                         const catName = selCat ? selCat.name : val;
+                                        setSubcategories([]);
                                         setForm(f => ({ ...f, category: catName, category_id: selId, subcategory: '', subcategory_id: null }));
                                         set('category', catName);
                                     }}
                                     style={{
-                                        width: '100%',
-                                        marginTop: 4,
-                                        padding: '9px 12px',
-                                        borderRadius: 6,
                                         border: errors.category ? '1px solid #dc2626' : (form.category ? '1.5px solid #6366f1' : '1px solid #e5e7eb'),
                                         background: form.category ? '#f8faff' : '#ffffff',
-                                        fontWeight: form.category ? 600 : 400,
-                                        color: '#111827',
-                                        boxSizing: 'border-box',
-                                        fontSize: 13
+                                        fontWeight: form.category ? 600 : 400
                                     }}
                                 >
                                     <option value="">Select Category</option>
@@ -1728,65 +1909,22 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                     ))}
                                 </select>
                                 {errors.category && (
-                                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
-                                        {errors.category}
-                                    </div>
-                                )}
-
-                                {/* Dynamic Subcategory dropdown when subcategories exist in backend */}
-                                {subcategories.length > 0 && (
-                                    <div style={{ marginTop: 10 }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                            <label htmlFor="product-subcategory-select" style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                                Subcategory (Optional)
-                                            </label>
-                                            {form.subcategory && (
-                                                <span style={{ fontSize: 11, color: '#4f46e5', fontWeight: 600 }}>
-                                                    Selected: {form.subcategory}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <select
-                                            id="product-subcategory-select"
-                                            value={form.subcategory_id != null ? String(form.subcategory_id) : (form.subcategory || '')}
-                                            onChange={e => {
-                                                const val = e.target.value;
-                                                const selSubId = val ? Number(val) : null;
-                                                const selSub = subcategories.find(s => String(s.id) === String(val));
-                                                const subName = selSub ? selSub.name : val;
-                                                setForm(f => ({ ...f, subcategory: subName, subcategory_id: selSubId }));
-                                            }}
-                                            style={{
-                                                width: '100%',
-                                                marginTop: 4,
-                                                padding: '9px 12px',
-                                                borderRadius: 6,
-                                                border: form.subcategory ? '1.5px solid #6366f1' : '1px solid #e5e7eb',
-                                                background: form.subcategory ? '#f8faff' : '#ffffff',
-                                                fontWeight: form.subcategory ? 600 : 400,
-                                                color: '#111827',
-                                                boxSizing: 'border-box',
-                                                fontSize: 13
-                                            }}
-                                        >
-                                            <option value="">-- Select Subcategory (Optional) --</option>
-                                            {subcategories.map(sub => (
-                                                <option key={sub.id} value={sub.id}>{sub.name}</option>
-                                            ))}
-                                        </select>
-                                    </div>
+                                    <div className="pm-field-error">{errors.category}</div>
                                 )}
                             </div>
 
-                            <div>
-                                <label htmlFor="product-brand-input" style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                    Brand <span style={{ color: 'red' }}>*</span>
-                                </label>
+                            {/* Row 2 Right: Brand * */}
+                            <div className="pm-field-wrap">
+                                <div className="pm-field-label-row">
+                                    <label htmlFor="product-brand-input" className="pm-field-label">
+                                        Brand <span style={{ color: '#ef4444' }}>*</span>
+                                    </label>
+                                </div>
                                 <input
                                     id="product-brand-input"
                                     name="brand"
                                     autoComplete="off"
-                                    className="adm-search"
+                                    className="pm-field-control"
                                     value={form.brand}
                                     onChange={e => set('brand', e.target.value)}
                                     onBlur={() => {
@@ -1796,29 +1934,104 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                         }));
                                     }}
                                     placeholder="e.g. Nike, Nike123, ABC 123"
-                                    style={{
-                                        width: '100%',
-                                        marginTop: 4,
-                                        padding: '10px',
-                                        borderRadius: 6,
-                                        border: errors.brand ? '1px solid #dc2626' : '1px solid #e5e7eb',
-                                        boxSizing: 'border-box'
-                                    }}
+                                    style={{ borderColor: errors.brand ? '#dc2626' : '#e5e7eb' }}
                                 />
                                 {errors.brand && (
-                                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
-                                        {errors.brand}
-                                    </div>
+                                    <div className="pm-field-error">{errors.brand}</div>
                                 )}
                             </div>
-                        </div>
 
-                        {/* Barcode + Unit */}
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                            <div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                    <label style={{ fontSize: 12, fontWeight: 600, color: '#01050c' }}>
-                                        Barcode Number <span style={{ color: 'red' }}>*</span>
+                            {/* Row 3 Left: Subcategory */}
+                            <div className="pm-field-wrap">
+                                <div className="pm-field-label-row">
+                                    <label htmlFor="product-subcategory-select" className="pm-field-label">
+                                        Subcategory <span style={{ color: '#9ca3af', fontWeight: 400 }}>(Optional)</span>
+                                    </label>
+                                    {form.subcategory && (
+                                        <span style={{
+                                            fontSize: 11,
+                                            color: '#4f46e5',
+                                            fontWeight: 600,
+                                            whiteSpace: 'nowrap',
+                                            maxWidth: '50%',
+                                            overflow: 'hidden',
+                                            textOverflow: 'ellipsis'
+                                        }}>
+                                            Selected: {form.subcategory}
+                                        </span>
+                                    )}
+                                </div>
+                                <select
+                                    id="product-subcategory-select"
+                                    className="pm-field-control"
+                                    value={form.subcategory_id != null ? String(form.subcategory_id) : (form.subcategory || '')}
+                                    disabled={!form.category_id || loadingSubcategories || subcategories.length === 0}
+                                    onChange={e => {
+                                        const val = e.target.value;
+                                        const selSubId = val ? Number(val) : null;
+                                        const selSub = subcategories.find(s => String(s.id) === String(val));
+                                        const subName = selSub ? selSub.name : '';
+                                        setForm(f => ({ ...f, subcategory: subName, subcategory_id: selSubId }));
+                                    }}
+                                    style={{
+                                        border: form.subcategory ? '1.5px solid #6366f1' : '1px solid #e5e7eb',
+                                        background: (!form.category_id || loadingSubcategories || subcategories.length === 0)
+                                            ? '#f9fafb'
+                                            : (form.subcategory ? '#f8faff' : '#ffffff'),
+                                        fontWeight: form.subcategory ? 600 : 400,
+                                        color: (!form.category_id || loadingSubcategories || subcategories.length === 0) ? '#6b7280' : '#111827',
+                                        cursor: (!form.category_id || loadingSubcategories || subcategories.length === 0) ? 'not-allowed' : 'pointer'
+                                    }}
+                                >
+                                    {!form.category_id ? (
+                                        <option value="">Select Category First</option>
+                                    ) : loadingSubcategories ? (
+                                        <option value="">Loading subcategories...</option>
+                                    ) : subcategories.length === 0 ? (
+                                        <option value="">No Subcategories Available</option>
+                                    ) : (
+                                        <>
+                                            <option value="">-- Select Subcategory (Optional) --</option>
+                                            {subcategories.map(sub => (
+                                                <option key={sub.id} value={sub.id}>{sub.name}</option>
+                                            ))}
+                                        </>
+                                    )}
+                                </select>
+                            </div>
+
+                            {/* Row 3 Right: Unit * */}
+                            <div className="pm-field-wrap">
+                                <div className="pm-field-label-row">
+                                    <label htmlFor="product-unit-select" className="pm-field-label">
+                                        Unit <span style={{ color: '#ef4444' }}>*</span>
+                                    </label>
+                                </div>
+                                <select
+                                    id="product-unit-select"
+                                    className="pm-field-control"
+                                    value={form.unit}
+                                    onChange={e => {
+                                        set('unit', e.target.value);
+                                        if (errors.unit) setErrors(prev => ({ ...prev, unit: undefined }));
+                                    }}
+                                    style={{ borderColor: errors.unit ? '#dc2626' : '#e5e7eb' }}
+                                >
+                                    <option value="">Select Unit</option>
+                                    {UNITS.map(u => (
+                                        <option key={u} value={u}>{u}</option>
+                                    ))}
+                                </select>
+                                {errors.unit && (
+                                    <div className="pm-field-error">{errors.unit}</div>
+                                )}
+                            </div>
+
+                            {/* Row 4 Left: Barcode Number * */}
+                            <div className="pm-field-wrap">
+                                <div className="pm-field-label-row">
+                                    <label htmlFor="product-barcode-input" className="pm-field-label">
+                                        Barcode Number <span style={{ color: '#ef4444' }}>*</span>
                                     </label>
                                     <button
                                         type="button"
@@ -1868,14 +2081,16 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                             fontWeight: 600,
                                             cursor: generatingBarcode ? 'wait' : 'pointer',
                                             padding: 0,
-                                            opacity: generatingBarcode ? 0.7 : 1
+                                            opacity: generatingBarcode ? 0.7 : 1,
+                                            whiteSpace: 'nowrap'
                                         }}
                                     >
                                         {generatingBarcode ? 'Generating...' : 'Auto Generate'}
                                     </button>
                                 </div>
                                 <input
-                                    className="adm-search"
+                                    id="product-barcode-input"
+                                    className="pm-field-control"
                                     name="product_barcode"
                                     autoComplete="off"
                                     value={form.barcode}
@@ -1883,62 +2098,23 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                     placeholder="EAN/UPC Barcode"
                                     inputMode="numeric"
                                     maxLength={13}
-                                    style={{
-                                        width: '100%',
-                                        marginTop: 4,
-                                        padding: '10px',
-                                        borderRadius: 6,
-                                        border: '1px solid #e5e7eb',
-                                        boxSizing: 'border-box'
-                                    }}
+                                    style={{ borderColor: errors.barcode ? '#dc2626' : '#e5e7eb' }}
                                 />
                                 {errors.barcode && (
-                                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
-                                        {errors.barcode}
-                                    </div>
+                                    <div className="pm-field-error">{errors.barcode}</div>
                                 )}
                             </div>
 
-                            <div>
-                                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                    Unit <span style={{ color: 'red' }}>*</span>
-                                </label>
-                                <select
-                                    value={form.unit}
-                                    onChange={e => {
-                                        set('unit', e.target.value);
-                                        if (errors.unit) setErrors(prev => ({ ...prev, unit: undefined }));
-                                    }}
-                                    style={{
-                                        width: '100%',
-                                        marginTop: 4,
-                                        padding: '8px 10px',
-                                        borderRadius: 6,
-                                        border: errors.unit ? '1px solid #dc2626' : '1px solid #e5e7eb',
-                                        boxSizing: 'border-box'
-                                    }}
-                                >
-                                    <option value="">Select Unit</option>
-                                    {UNITS.map(u => (
-                                        <option key={u} value={u}>{u}</option>
-                                    ))}
-                                </select>
-                                {errors.unit && (
-                                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
-                                        {errors.unit}
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* HSN + MRP */}
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                            <div>
-                                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                    HSN Code <span style={{ color: 'red' }}>*</span>
-                                </label>
+                            {/* Row 4 Right: HSN Code * */}
+                            <div className="pm-field-wrap">
+                                <div className="pm-field-label-row">
+                                    <label htmlFor="product-hsn-input" className="pm-field-label">
+                                        HSN Code <span style={{ color: '#ef4444' }}>*</span>
+                                    </label>
+                                </div>
                                 <input
-                                    className="adm-search"
+                                    id="product-hsn-input"
+                                    className="pm-field-control"
                                     name="product_hsn"
                                     autoComplete="off"
                                     value={form.hsnCode}
@@ -1946,28 +2122,24 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                     placeholder="HSN/SAC Code"
                                     inputMode="numeric"
                                     maxLength={8}
-                                    style={{
-                                        width: '100%',
-                                        marginTop: 4,
-                                        padding: '10px',
-                                        borderRadius: 6,
-                                        border: '1px solid #e5e7eb',
-                                        boxSizing: 'border-box'
-                                    }}
+                                    style={{ borderColor: errors.hsnCode ? '#dc2626' : '#e5e7eb' }}
                                 />
                                 {errors.hsnCode && (
-                                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
-                                        {errors.hsnCode}
-                                    </div>
+                                    <div className="pm-field-error">{errors.hsnCode}</div>
                                 )}
                             </div>
 
-                            <div>
-                                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                    MRP (₹) <span style={{ color: 'red' }}>*</span>{' '}
-                                    <span style={{ fontSize: 11, fontWeight: 500, color: '#6b7280' }}>(GST Inclusive)</span>
-                                </label>
+                            {/* Row 5 Left: MRP (GST Inclusive) * */}
+                            <div className="pm-field-wrap">
+                                <div className="pm-field-label-row">
+                                    <label htmlFor="product-mrp-input" className="pm-field-label">
+                                        MRP (₹) <span style={{ color: '#ef4444' }}>*</span>{' '}
+                                        <span style={{ fontSize: 11, fontWeight: 500, color: '#6b7280' }}>(GST Inclusive)</span>
+                                    </label>
+                                </div>
                                 <input
+                                    id="product-mrp-input"
+                                    className="pm-field-control"
                                     type="number"
                                     name="product_mrp"
                                     autoComplete="off"
@@ -1979,32 +2151,24 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                         if (errors.mrp) setErrors(prev => ({ ...prev, mrp: undefined }));
                                     }}
                                     placeholder="0.00"
-                                    style={{
-                                        width: '100%',
-                                        marginTop: 4,
-                                        padding: '8px 10px',
-                                        borderRadius: 6,
-                                        border: '1px solid #e5e7eb',
-                                        boxSizing: 'border-box'
-                                    }}
+                                    style={{ borderColor: errors.mrp ? '#dc2626' : '#e5e7eb' }}
                                 />
                                 {errors.mrp && (
-                                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
-                                        {errors.mrp}
-                                    </div>
+                                    <div className="pm-field-error">{errors.mrp}</div>
                                 )}
                             </div>
-                        </div>
 
-                        {/* Selling Price + GST Rate */}
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                            <div>
-                                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                    Selling Price (₹) <span style={{ color: 'red' }}>*</span>{' '}
-                                    <span style={{ fontSize: 11, fontWeight: 500, color: '#6b7280' }}>(GST Exclusive)</span>
-                                </label>
+                            {/* Row 5 Right: Selling Price (GST Exclusive) * */}
+                            <div className="pm-field-wrap">
+                                <div className="pm-field-label-row">
+                                    <label htmlFor="product-selling-price-input" className="pm-field-label">
+                                        Selling Price (₹) <span style={{ color: '#ef4444' }}>*</span>{' '}
+                                        <span style={{ fontSize: 11, fontWeight: 500, color: '#6b7280' }}>(GST Exclusive)</span>
+                                    </label>
+                                </div>
                                 <input
-                                    className="ec-input"
+                                    id="product-selling-price-input"
+                                    className="pm-field-control"
                                     name="product_selling_price"
                                     autoComplete="off"
                                     type="number"
@@ -2015,37 +2179,26 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                         if (errors.sellingPrice) setErrors(prev => ({ ...prev, sellingPrice: undefined }));
                                     }}
                                     placeholder="0.00"
-                                    style={{
-                                        width: '100%',
-                                        marginTop: 4,
-                                        padding: '10px',
-                                        borderRadius: 6,
-                                        border: '1px solid #e5e7eb',
-                                        boxSizing: 'border-box'
-                                    }}
+                                    style={{ borderColor: errors.sellingPrice ? '#dc2626' : '#e5e7eb' }}
                                 />
                                 {errors.sellingPrice && (
-                                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
-                                        {errors.sellingPrice}
-                                    </div>
+                                    <div className="pm-field-error">{errors.sellingPrice}</div>
                                 )}
                             </div>
 
-                            <div>
-                                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                    GST Rate <span style={{ color: 'red' }}>*</span>
-                                </label>
+                            {/* Row 6 Left: GST Rate * */}
+                            <div className="pm-field-wrap">
+                                <div className="pm-field-label-row">
+                                    <label htmlFor="product-gst-select" className="pm-field-label">
+                                        GST Rate <span style={{ color: '#ef4444' }}>*</span>
+                                    </label>
+                                </div>
                                 <select
+                                    id="product-gst-select"
+                                    className="pm-field-control"
                                     value={form.gst}
                                     onChange={e => set('gst', e.target.value)}
-                                    style={{
-                                        width: '100%',
-                                        marginTop: 4,
-                                        padding: '8px 10px',
-                                        borderRadius: 6,
-                                        border: '1px solid #e5e7eb',
-                                        boxSizing: 'border-box'
-                                    }}
+                                    style={{ borderColor: errors.gst ? '#dc2626' : '#e5e7eb' }}
                                 >
                                     <option value="">Select GST Rate</option>
                                     {GST_RATES.map(g => (
@@ -2053,154 +2206,130 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                     ))}
                                 </select>
                                 {errors.gst && (
-                                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
-                                        {errors.gst}
-                                    </div>
+                                    <div className="pm-field-error">{errors.gst}</div>
                                 )}
                             </div>
-                        </div>
 
-
-                        {/* Manufacturing Date + Expiry Date */}
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                            <div>
-                                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                    Manufacturing Date
-                                </label>
+                            {/* Row 6 Right: Manufacturing Date */}
+                            <div className="pm-field-wrap">
+                                <div className="pm-field-label-row">
+                                    <label htmlFor="product-mfg-date-input" className="pm-field-label">
+                                        Manufacturing Date
+                                    </label>
+                                </div>
                                 <input
+                                    id="product-mfg-date-input"
+                                    className="pm-field-control"
                                     type="date"
                                     value={form.manufacturingDate}
                                     onChange={e => set('manufacturingDate', e.target.value)}
-                                    style={{
-                                        width: '100%',
-                                        marginTop: 4,
-                                        padding: '8px 10px',
-                                        borderRadius: 6,
-                                        border: errors.manufacturingDate ? '1px solid #dc2626' : '1px solid #e5e7eb',
-                                        boxSizing: 'border-box',
-                                        fontSize: 13,
-                                        color: '#111827'
-                                    }}
+                                    style={{ borderColor: errors.manufacturingDate ? '#dc2626' : '#e5e7eb' }}
                                 />
                                 {errors.manufacturingDate && (
-                                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
-                                        {errors.manufacturingDate}
-                                    </div>
+                                    <div className="pm-field-error">{errors.manufacturingDate}</div>
                                 )}
                             </div>
 
-                            <div>
-                                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                    Expiry Date
-                                    {form.category === 'Groceries' && (
-                                        <span style={{ color: 'red' }}> *</span>
-                                    )}
-                                </label>
+                            {/* Row 7 Left: Expiry Date */}
+                            <div className="pm-field-wrap">
+                                <div className="pm-field-label-row">
+                                    <label htmlFor="product-expiry-date-input" className="pm-field-label">
+                                        Expiry Date
+                                        {form.category === 'Groceries' && (
+                                            <span style={{ color: '#ef4444' }}> *</span>
+                                        )}
+                                    </label>
+                                </div>
                                 <input
+                                    id="product-expiry-date-input"
+                                    className="pm-field-control"
                                     type="date"
                                     value={form.expiryDate}
                                     onChange={e => set('expiryDate', e.target.value)}
-                                    style={{
-                                        width: '100%',
-                                        marginTop: 4,
-                                        padding: '8px 10px',
-                                        borderRadius: 6,
-                                        border: errors.expiryDate ? '1px solid #dc2626' : '1px solid #e5e7eb',
-                                        boxSizing: 'border-box',
-                                        fontSize: 13,
-                                        color: '#111827'
-                                    }}
+                                    style={{ borderColor: errors.expiryDate ? '#dc2626' : '#e5e7eb' }}
                                 />
                                 {form.category === 'Groceries' && (
-                                    <div style={{ fontSize: 11, color: '#6b7280', marginTop: 3 }}>
+                                    <div style={{ fontSize: 11, color: '#6b7280', marginTop: 4 }}>
                                         Expiry date is mandatory for food/grocery products.
                                     </div>
                                 )}
                                 {errors.expiryDate && (
-                                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 3 }}>
-                                        {errors.expiryDate}
+                                    <div className="pm-field-error">{errors.expiryDate}</div>
+                                )}
+                            </div>
+
+                            {/* Row 7 Right: Product Images */}
+                            <div className="pm-field-wrap">
+                                <div className="pm-field-label-row">
+                                    <label htmlFor="product-image-url-input" className="pm-field-label">
+                                        Product Images
+                                    </label>
+                                    {(existingImages.length > 0 || selectedNewFiles.length > 0) && (
+                                        <span style={{ fontSize: 11, color: '#6366f1', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                                            {existingImages.length + selectedNewFiles.length} image{existingImages.length + selectedNewFiles.length === 1 ? '' : 's'}
+                                        </span>
+                                    )}
+                                </div>
+                                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                    <input
+                                        id="product-image-url-input"
+                                        className="pm-field-control"
+                                        name="product_image_url"
+                                        autoComplete="off"
+                                        value={form.imageUrl || ''}
+                                        onChange={e => {
+                                            const val = e.target.value;
+                                            setForm(f => ({
+                                                ...f,
+                                                imageUrl: val,
+                                                imagePreview: val,
+                                                imageRemoved: false
+                                            }));
+                                        }}
+                                        placeholder="Paste image URL (https://...)"
+                                        style={{ flex: 1, minWidth: 0 }}
+                                    />
+                                    <label
+                                        style={{
+                                            height: 40,
+                                            padding: '0 12px',
+                                            background: '#f9fafb',
+                                            border: '1px solid #d1d5db',
+                                            borderRadius: 8,
+                                            cursor: 'pointer',
+                                            fontSize: 12,
+                                            fontWeight: 600,
+                                            color: '#374151',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 6,
+                                            whiteSpace: 'nowrap',
+                                            userSelect: 'none',
+                                            boxSizing: 'border-box',
+                                            flexShrink: 0
+                                        }}
+                                        title="Upload multiple images from computer (JPG/PNG/WEBP up to 10MB)"
+                                    >
+                                        📁 Choose Images
+                                        <input
+                                            type="file"
+                                            multiple
+                                            accept="image/*"
+                                            style={{ display: 'none' }}
+                                            onChange={handleFileSelect}
+                                        />
+                                    </label>
+                                </div>
+                                {imageValidationMsg && (
+                                    <div className="pm-field-error" style={{ fontWeight: 500 }}>
+                                        ⚠️ {imageValidationMsg}
                                     </div>
                                 )}
                             </div>
-                        </div>
 
-                        {/* Product Image URL or Multiple File Upload */}
-                        <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                    Product Images <span style={{ color: '#9ca3af', fontWeight: 400 }}>(Supports multiple photos, JPG/PNG/WEBP up to 10MB)</span>
-                                </label>
-                                {(existingImages.length > 0 || selectedNewFiles.length > 0) && (
-                                    <span style={{ fontSize: 11, color: '#6366f1', fontWeight: 600 }}>
-                                        {existingImages.length + selectedNewFiles.length} image{existingImages.length + selectedNewFiles.length === 1 ? '' : 's'}
-                                    </span>
-                                )}
-                            </div>
-
-                            <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                                <input
-                                    className="adm-search"
-                                    name="product_image_url"
-                                    autoComplete="off"
-                                    value={form.imageUrl || ''}
-                                    onChange={e => {
-                                        const val = e.target.value;
-                                        setForm(f => ({
-                                            ...f,
-                                            imageUrl: val,
-                                            imagePreview: val,
-                                            imageRemoved: false
-                                        }));
-                                    }}
-                                    placeholder="Paste image URL (https://...)"
-                                    style={{
-                                        flex: 1,
-                                        padding: '9px 10px',
-                                        borderRadius: 6,
-                                        border: '1px solid #e5e7eb',
-                                        boxSizing: 'border-box',
-                                        fontSize: 13
-                                    }}
-                                />
-                                <label
-                                    style={{
-                                        padding: '9px 14px',
-                                        background: '#f9fafb',
-                                        border: '1px solid #d1d5db',
-                                        borderRadius: 6,
-                                        cursor: 'pointer',
-                                        fontSize: 12,
-                                        fontWeight: 600,
-                                        color: '#374151',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                        whiteSpace: 'nowrap',
-                                        userSelect: 'none'
-                                    }}
-                                    title="Upload multiple images from computer"
-                                >
-                                    📁 Choose Images
-                                    <input
-                                        type="file"
-                                        multiple
-                                        accept="image/*"
-                                        style={{ display: 'none' }}
-                                        onChange={handleFileSelect}
-                                    />
-                                </label>
-                            </div>
-
-                            {imageValidationMsg && (
-                                <div style={{ color: '#dc2626', fontSize: 11, marginTop: 4, fontWeight: 500 }}>
-                                    ⚠️ {imageValidationMsg}
-                                </div>
-                            )}
-
-                            {/* Image Gallery Thumbnails Grid (Existing + Newly Selected) */}
+                            {/* Full-Width Image Gallery Thumbnails Grid (Existing + Newly Selected) */}
                             {(existingImages.length > 0 || selectedNewFiles.length > 0 || Boolean(form.imageUrl && getValidRemoteImageUrl(form.imageUrl))) && (
-                                <div style={{
-                                    marginTop: 10,
+                                <div className="pm-form-col-full" style={{
                                     padding: 10,
                                     background: '#f9fafb',
                                     borderRadius: 8,
@@ -2209,7 +2338,6 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                     flexWrap: 'wrap',
                                     gap: 10
                                 }}>
-                                    {/* Existing Server Images */}
                                     {existingImages.map((img, idx) => (
                                         <div
                                             key={img.id || `exist_${idx}`}
@@ -2269,7 +2397,6 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                         </div>
                                     ))}
 
-                                    {/* Newly Selected Files */}
                                     {selectedNewFiles.map((item, idx) => (
                                         <div
                                             key={item.id}
@@ -2328,7 +2455,6 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                         </div>
                                     ))}
 
-                                    {/* Single URL preview if pasted and no files */}
                                     {existingImages.length === 0 && selectedNewFiles.length === 0 && Boolean(form.imageUrl && getValidRemoteImageUrl(form.imageUrl)) && (
                                         <div style={{
                                             position: 'relative',
@@ -2373,111 +2499,116 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
                                     )}
                                 </div>
                             )}
-                        </div>
 
-
-                        {/* Description */}
-                        <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
-                                    Description
-                                </label>
-                                <span style={{ fontSize: 11, fontWeight: 600, color: '#2563eb' }}>
-                                    {(form.description || '').length}/200
-                                </span>
-                            </div>
-                            <textarea
-                                name="product_description"
-                                autoComplete="off"
-                                maxLength={200}
-                                value={form.description}
-                                onChange={e => set('description', e.target.value.slice(0, 200))}
-                                rows={3}
-                                style={{
-                                    width: '100%',
-                                    marginTop: 4,
-                                    padding: '8px 10px',
-                                    borderRadius: 6,
-                                    border: '1px solid #e5e7eb',
-                                    boxSizing: 'border-box',
-                                    resize: 'vertical'
-                                }}
-                            />
-                        </div>
-
-                        {/* Active + Featured */}
-                        <div style={{ display: 'flex', gap: 20, alignItems: 'center' }}>
-                            {(() => {
-                                const isExpired = isProductExpired(form.expiryDate);
-                                return (
-                                    <label style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 8,
-                                        fontSize: 13,
-                                        color: isExpired ? '#9ca3af' : '#374151',
-                                        cursor: isExpired ? 'not-allowed' : 'pointer'
-                                    }}
-                                        title={isExpired ? "Expired products cannot be set to Active" : ""}
-                                    >
-                                        <input
-                                            type="checkbox"
-                                            checked={isExpired ? false : Boolean(form.status)}
-                                            disabled={isExpired}
-                                            onChange={e => set('status', e.target.checked)}
-                                        />
-                                        <span>Active</span>
-                                        {isExpired && (
-                                            <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 600 }}>
-                                                (Expired — Inactive)
-                                            </span>
-                                        )}
+                            {/* Full-Width Description */}
+                            <div className="pm-form-col-full pm-field-wrap">
+                                <div className="pm-field-label-row" style={{ justifyContent: 'flex-start' }}>
+                                    <label htmlFor="product-description-input" className="pm-field-label">
+                                        Description
                                     </label>
-                                );
-                            })()}
-
-                            <label style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 8,
-                                fontSize: 13,
-                                color: '#374151',
-                                cursor: 'pointer'
-                            }}>
-                                <input
-                                    type="checkbox"
-                                    checked={form.featured}
-                                    onChange={e => set('featured', e.target.checked)}
+                                    <span style={{ fontSize: 11, fontWeight: 600, color: '#2563eb' }}>
+                                        {(form.description || '').length}/200
+                                    </span>
+                                </div>
+                                <textarea
+                                    id="product-description-input"
+                                    name="product_description"
+                                    autoComplete="off"
+                                    maxLength={200}
+                                    value={form.description}
+                                    onChange={e => set('description', e.target.value.slice(0, 200))}
+                                    rows={3}
+                                    style={{
+                                        width: '100%',
+                                        padding: '9px 12px',
+                                        borderRadius: 8,
+                                        border: '1px solid #e5e7eb',
+                                        boxSizing: 'border-box',
+                                        fontSize: 13,
+                                        fontFamily: 'inherit',
+                                        color: '#111827',
+                                        resize: 'vertical',
+                                        outline: 'none'
+                                    }}
                                 />
-                                Featured
-                            </label>
-                        </div>
+                            </div>
 
-                        {/* Footer */}
-                        <div style={{
-                            display: 'flex',
-                            justifyContent: 'flex-end',
-                            gap: 10,
-                            marginTop: 10
-                        }}>
-                            <button
-                                type="button"
-                                className="adm-btn-secondary"
-                                onClick={handleClose}
-                                style={{ padding: '8px 16px' }}
-                            >
-                                Cancel
-                            </button>
+                            {/* Full-Width Active + Featured */}
+                            <div className="pm-form-col-full" style={{ display: 'flex', gap: 24, alignItems: 'center', paddingTop: 2 }}>
+                                {(() => {
+                                    const isExpired = isProductExpired(form.expiryDate);
+                                    return (
+                                        <label style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 8,
+                                            fontSize: 13,
+                                            color: isExpired ? '#9ca3af' : '#374151',
+                                            cursor: isExpired ? 'not-allowed' : 'pointer'
+                                        }}
+                                            title={isExpired ? "Expired products cannot be set to Active" : ""}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={isExpired ? false : Boolean(form.status)}
+                                                disabled={isExpired}
+                                                onChange={e => set('status', e.target.checked)}
+                                            />
+                                            <span>Active</span>
+                                            {isExpired && (
+                                                <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 600 }}>
+                                                    (Expired — Inactive)
+                                                </span>
+                                            )}
+                                        </label>
+                                    );
+                                })()}
 
-                            <button
-                                type="submit"
-                                className="adm-btn-primary"
-                                disabled={saving}
-                                onClick={handleSubmit}
-                                style={{ padding: '8px 16px' }}
-                            >
-                                {saving ? 'Saving…' : (isNew ? 'Create Product' : 'Update Product')}
-                            </button>
+                                <label style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 8,
+                                    fontSize: 13,
+                                    color: '#374151',
+                                    cursor: 'pointer'
+                                }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={form.featured}
+                                        onChange={e => set('featured', e.target.checked)}
+                                    />
+                                    Featured
+                                </label>
+                            </div>
+
+                            {/* Footer */}
+                            <div className="pm-form-col-full" style={{
+                                display: 'flex',
+                                justifyContent: 'flex-end',
+                                gap: 10,
+                                marginTop: 6,
+                                paddingTop: 14,
+                                borderTop: '1px solid #f3f4f6'
+                            }}>
+                                <button
+                                    type="button"
+                                    className="adm-btn-secondary"
+                                    onClick={handleClose}
+                                    style={{ padding: '8px 18px' }}
+                                >
+                                    Cancel
+                                </button>
+
+                                <button
+                                    type="submit"
+                                    className="adm-btn-primary"
+                                    disabled={saving}
+                                    onClick={handleSubmit}
+                                    style={{ padding: '8px 18px' }}
+                                >
+                                    {saving ? 'Saving…' : (isNew ? 'Create Product' : 'Update Product')}
+                                </button>
+                            </div>
                         </div>
                     </form>
                 </div>
@@ -3193,8 +3324,6 @@ const Products = () => {
         }, 300);
         return () => clearTimeout(timer);
     }, [search]);
-
-    const isInitialMount = useRef(true);
 
     useEffect(() => {
         const fetchBackendExpiring = async () => {

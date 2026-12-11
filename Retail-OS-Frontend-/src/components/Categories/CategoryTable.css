@@ -391,14 +391,15 @@
 
 
 /* =========================================================
-   TABLE ACTIONS
+   TABLE ACTIONS (Standardized to Product Master)
 ========================================================= */
 
 .category-table .table-actions {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
 
-  gap: 7px;
+  gap: 6px;
 
   white-space: nowrap;
 }
@@ -410,11 +411,12 @@
 
 .category-table .view-btn,
 .category-table .edit-btn,
-.category-table .delete-btn {
-  width: 31px;
-  height: 31px;
+.category-table .delete-btn,
+.category-table .status-toggle-btn {
+  width: 28px;
+  height: 28px;
 
-  flex: 0 0 31px;
+  flex: 0 0 28px;
 
   display: inline-flex;
   align-items: center;
@@ -424,7 +426,8 @@
 
   background: #ffffff;
 
-  border-radius: 7px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
 
   font-family: inherit;
 
@@ -433,89 +436,22 @@
   box-sizing: border-box;
 
   transition:
-    color 0.18s ease,
-    background-color 0.18s ease,
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.15s ease;
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .category-table .view-btn svg,
 .category-table .edit-btn svg,
 .category-table .delete-btn svg {
-  width: 13px;
-  height: 13px;
-
   pointer-events: none;
 }
 
-
-/* =========================================================
-   VIEW BUTTON
-========================================================= */
-
-.category-table .view-btn {
-  color: #0284c7;
-
-  border: 1px solid #bae6fd;
-}
-
-.category-table .view-btn:hover {
-  color: #0369a1;
-  background: #f0f9ff;
-
-  border-color: #7dd3fc;
-
-  box-shadow:
-    0 2px 6px rgba(2, 132, 199, 0.1);
-
-  transform: translateY(-1px);
-}
-
-
-/* =========================================================
-   EDIT BUTTON
-========================================================= */
-
-.category-table .edit-btn {
-  color: #4f46e5;
-
-  border: 1px solid #c7d2fe;
-}
-
-.category-table .edit-btn:hover {
-  color: #3730a3;
-  background: #eef2ff;
-
-  border-color: #a5b4fc;
-
-  box-shadow:
-    0 2px 6px rgba(79, 70, 229, 0.1);
-
-  transform: translateY(-1px);
-}
-
-
-/* =========================================================
-   DELETE BUTTON
-========================================================= */
-
-.category-table .delete-btn {
-  color: #dc2626;
-
-  border: 1px solid #fecaca;
-}
-
-.category-table .delete-btn:hover {
-  color: #b91c1c;
-  background: #fef2f2;
-
-  border-color: #fca5a5;
-
-  box-shadow:
-    0 2px 6px rgba(220, 38, 38, 0.1);
-
-  transform: translateY(-1px);
+.category-table .view-btn:hover,
+.category-table .edit-btn:hover,
+.category-table .delete-btn:hover,
+.category-table .status-toggle-btn:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
 }
 
 
@@ -792,176 +728,39 @@
   }
 }
 /* =========================================================
-   CATEGORY STATUS TOGGLE BUTTON
-   ACTIVE <-> INACTIVE
-========================================================= */
-
-.category-table .status-toggle-btn {
-  width: 31px;
-  height: 31px;
-
-  flex: 0 0 31px;
-
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-
-  padding: 0;
-
-  background: #ffffff;
-
-  border: 1px solid #d1d5db;
-  border-radius: 7px;
-
-  font-family: inherit;
-
-  cursor: pointer;
-
-  box-sizing: border-box;
-
-  transition:
-    color 0.18s ease,
-    background-color 0.18s ease,
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.15s ease;
-}
-
-/* =========================================================
-   TOGGLE ICON
-========================================================= */
-
-.category-table .status-toggle-btn svg {
-  width: 18px;
-  height: 18px;
-
-  pointer-events: none;
-}
-
-/* =========================================================
-   CURRENTLY ACTIVE
-   Clicking will make category inactive
-========================================================= */
-
-.category-table .status-toggle-btn.deactivate {
-  color: #16a34a;
-  border-color: #bbf7d0;
-  background: #f0fdf4;
-}
-
-.category-table .status-toggle-btn.deactivate:hover {
-  color: #15803d;
-  background: #dcfce7;
-  border-color: #86efac;
-
-  transform: translateY(-1px);
-
-  box-shadow:
-    0 2px 6px rgba(22, 163, 74, 0.12);
-}
-
-/* =========================================================
-   CURRENTLY INACTIVE
-   Clicking will make category active
-========================================================= */
-
-.category-table .status-toggle-btn.activate {
-  color: #dc2626;
-  border-color: #fecaca;
-  background: #fef2f2;
-}
-
-.category-table .status-toggle-btn.activate:hover {
-  color: #b91c1c;
-  background: #fee2e2;
-  border-color: #fca5a5;
-
-  transform: translateY(-1px);
-
-  box-shadow:
-    0 2px 6px rgba(220, 38, 38, 0.12);
-}
-
-/* =========================================================
-   ACTIVE / FOCUS
-========================================================= */
-
-.category-table .status-toggle-btn:active {
-  transform: translateY(0);
-}
-
-.category-table .status-toggle-btn:focus-visible {
-  outline: none;
-
-  box-shadow:
-    0 0 0 3px rgba(99, 102, 241, 0.12);
-}
-
-/* =========================================================
-   ACTION COLUMN
-   Make sure all 3 buttons are visible
+   ACTION COLUMN (Centered matching Product Master)
 ========================================================= */
 
 .category-table th:nth-child(5),
 .category-table td:nth-child(5) {
   width: 18%;
-  min-width: 135px;
+  min-width: 140px;
+  text-align: center;
 }
 
 .category-table .table-actions {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
 
-  gap: 7px;
+  gap: 6px;
 
-  min-width: 107px;
+  min-width: 120px;
 
   white-space: nowrap;
 }
 
-/* =========================================================
-   TABLET
-========================================================= */
-
 @media (max-width: 768px) {
-  .category-table .status-toggle-btn {
-    width: 30px;
-    height: 30px;
-
-    flex: 0 0 30px;
-  }
-
-  .category-table .status-toggle-btn svg {
-    width: 17px;
-    height: 17px;
-  }
-
   .category-table th:nth-child(5),
   .category-table td:nth-child(5) {
-    min-width: 130px;
+    min-width: 132px;
   }
 }
 
-/* =========================================================
-   MOBILE
-========================================================= */
-
 @media (max-width: 480px) {
-  .category-table .status-toggle-btn {
-    width: 29px;
-    height: 29px;
-
-    flex: 0 0 29px;
-  }
-
-  .category-table .status-toggle-btn svg {
-    width: 16px;
-    height: 16px;
-  }
-
   .category-table th:nth-child(5),
   .category-table td:nth-child(5) {
-    min-width: 125px;
+    min-width: 126px;
   }
 }
 

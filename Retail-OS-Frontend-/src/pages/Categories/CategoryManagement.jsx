@@ -10,8 +10,8 @@ import {
   BsChevronRight,
   BsChevronDown,
   BsEye,
-  BsPencil,
-  BsTrash,
+  BsPencilFill,
+  BsTrashFill,
   BsArrowClockwise,
 } from "react-icons/bs";
 
@@ -102,63 +102,63 @@ const CategoryTreeNode = ({ node, onView, onEdit, onDelete }) => {
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
           <button
             type="button"
-            className="view-btn"
+            className="adm-btn-secondary view-btn"
             onClick={() => onView && onView(node)}
-            title="View"
+            title="View Details"
             style={{
               width: 28,
               height: 28,
-              border: "1px solid #d1d5db",
+              padding: 0,
+              border: "1px solid #e5e7eb",
               borderRadius: 6,
               background: "#fff",
               cursor: "pointer",
               display: "inline-flex",
               alignItems: "center",
               justifyContent: "center",
-              color: "#4b5563",
             }}
           >
-            <BsEye size={12} />
+            <BsEye size={14} color="#4f46e5" />
           </button>
           <button
             type="button"
-            className="edit-btn"
+            className="adm-btn-secondary edit-btn"
             onClick={() => onEdit && onEdit(node)}
             title="Edit"
             style={{
               width: 28,
               height: 28,
-              border: "1px solid #d1d5db",
+              padding: 0,
+              border: "1px solid #e5e7eb",
               borderRadius: 6,
               background: "#fff",
               cursor: "pointer",
               display: "inline-flex",
               alignItems: "center",
               justifyContent: "center",
-              color: "#4b5563",
             }}
           >
-            <BsPencil size={12} />
+            <BsPencilFill size={13} color="#6366f1" />
           </button>
           <button
             type="button"
-            className="delete-btn"
+            className="adm-btn-secondary delete-btn"
             onClick={() => onDelete && onDelete(node)}
             title="Delete"
             style={{
               width: 28,
               height: 28,
-              border: "1px solid #fecaca",
+              padding: 0,
+              border: "1px solid #e5e7eb",
               borderRadius: 6,
               background: "#fff",
-              color: "#dc2626",
               cursor: "pointer",
               display: "inline-flex",
               alignItems: "center",
               justifyContent: "center",
             }}
           >
-            <BsTrash size={12} />
+            <BsTrashFill size={13} color="#ef4444" />
           </button>
         </div>
       </div>

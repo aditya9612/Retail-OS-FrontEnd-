@@ -1,8 +1,8 @@
 import React, { useState } from "react";
 import {
   BsEye,
-  BsPencil,
-  BsTrash,
+  BsPencilFill,
+  BsTrashFill,
   BsFolder,
   BsInbox,
   BsSearch,
@@ -475,143 +475,79 @@ const CategoryTable = ({
 
                     <td>
                       <div className="table-actions">
-
-                        {/* =================
-                          VIEW
-                      ================= */}
-
                         <button
                           type="button"
-                          className="view-btn"
+                          className="adm-btn-secondary view-btn"
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (
-                              typeof onView ===
-                              "function"
-                            ) {
+                            if (typeof onView === "function") {
                               onView(item, "details");
                             }
                           }}
-                          aria-label={`View ${formatCategoryName(item.name) ||
-                            "category"
-                            }`}
+                          aria-label={`View ${formatCategoryName(item.name) || "category"}`}
                           title="View Details"
-                          style={{
-                            width: 28,
-                            height: 28,
-                            padding: 0,
-                            display: "inline-flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            borderRadius: 6,
-                            border: "1px solid #e5e7eb",
-                            background: "#fff",
-                            color: "#4f46e5",
-                          }}
                         >
-                          <BsEye size={14} />
+                          <BsEye size={14} color="#4f46e5" />
                         </button>
-
-                        {/* =================
-                          EDIT
-                      ================= */}
-
-                        <button
-                          type="button"
-                          className="edit-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (
-                              typeof onEdit ===
-                              "function"
-                            ) {
-                              onEdit(item);
-                            }
-                          }}
-                          aria-label={`Edit ${formatCategoryName(item.name) ||
-                            "category"
-                            }`}
-                          title="Edit"
-                        >
-                          <BsPencil />
-                        </button>
-
-                        {/* =================
-                          ACTIVE /
-                          INACTIVE
-                      ================= */}
 
                         {status !== "-" && (
                           <button
                             type="button"
-                            className={
-                              isActive
-                                ? "status-toggle-btn deactivate"
-                                : "status-toggle-btn activate"
-                            }
+                            className={`adm-btn-secondary ${isActive ? "status-toggle-btn deactivate" : "status-toggle-btn activate"}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              if (
-                                typeof onStatusChange ===
-                                "function"
-                              ) {
-                                onStatusChange(
-                                  item,
-                                  !isActive
-                                );
+                              if (typeof onStatusChange === "function") {
+                                onStatusChange(item, !isActive);
                               }
                             }}
                             aria-label={
                               isActive
-                                ? `Deactivate ${formatCategoryName(item.name) ||
-                                "category"
-                                }`
-                                : `Activate ${formatCategoryName(item.name) ||
-                                "category"
-                                }`
+                                ? `Deactivate ${formatCategoryName(item.name) || "category"}`
+                                : `Activate ${formatCategoryName(item.name) || "category"}`
                             }
                             title={
                               isActive
-                                ? "Active (click to deactivate)"
-                                : "Inactive (click to activate)"
+                                ? "Active (Click to deactivate)"
+                                : "Inactive (Click to activate)"
                             }
                           >
                             {isActive ? (
-                              <BsToggleOn
-                                size={20}
-                              />
+                              <BsToggleOn size={16} color="#10b981" />
                             ) : (
-                              <BsToggleOff
-                                size={20}
-                              />
+                              <BsToggleOff size={16} color="#9ca3af" />
                             )}
                           </button>
                         )}
 
-                        {/* =================
-                          DELETE
-                      ================= */}
+                        <button
+                          type="button"
+                          className="adm-btn-secondary edit-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (typeof onEdit === "function") {
+                              onEdit(item);
+                            }
+                          }}
+                          aria-label={`Edit ${formatCategoryName(item.name) || "category"}`}
+                          title="Edit"
+                        >
+                          <BsPencilFill size={13} color="#6366f1" />
+                        </button>
 
                         <button
                           type="button"
-                          className="delete-btn"
+                          className="adm-btn-secondary delete-btn"
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (
-                              typeof onDelete ===
-                              "function"
-                            ) {
+                            if (typeof onDelete === "function") {
                               onDelete(item);
                             }
                           }}
-                          aria-label={`Delete ${formatCategoryName(item.name) ||
-                            "category"
-                            }`}
+                          aria-label={`Delete ${formatCategoryName(item.name) || "category"}`}
                           title="Delete"
                         >
-                          <BsTrash />
+                          <BsTrashFill size={13} color="#ef4444" />
                         </button>
-
                       </div>
                     </td>
                   </tr>
@@ -666,36 +602,36 @@ const CategoryTable = ({
                               <div className="table-actions">
                                 <button
                                   type="button"
-                                  className="view-btn"
+                                  className="adm-btn-secondary view-btn"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     if (typeof onView === "function") onView(sub);
                                   }}
-                                  title="View"
+                                  title="View Details"
                                 >
-                                  <BsEye />
+                                  <BsEye size={14} color="#4f46e5" />
                                 </button>
                                 <button
                                   type="button"
-                                  className="edit-btn"
+                                  className="adm-btn-secondary edit-btn"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     if (typeof onEdit === "function") onEdit(sub);
                                   }}
                                   title="Edit"
                                 >
-                                  <BsPencil />
+                                  <BsPencilFill size={13} color="#6366f1" />
                                 </button>
                                 <button
                                   type="button"
-                                  className="delete-btn"
+                                  className="adm-btn-secondary delete-btn"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     if (typeof onDelete === "function") onDelete(sub);
                                   }}
                                   title="Delete"
                                 >
-                                  <BsTrash />
+                                  <BsTrashFill size={13} color="#ef4444" />
                                 </button>
                               </div>
                             </td>
