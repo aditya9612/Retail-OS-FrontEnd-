@@ -221,7 +221,6 @@ const BillingManagement = () => {
         date_from: '',
         date_to: '',
     });
-    const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
     const perPage = pageSize;
@@ -551,9 +550,12 @@ const BillingManagement = () => {
     }, [searchTerm]);
 
     // ── Fetch Invoices List from Backend API (+ Payments & Orders enrichment) ─
+    const invoicesFetchInFlightRef = useRef(null);
     const fetchInvoicesList = useCallback(async () => {
         setLoadingInvoices(true);
         setFetchError(null);
+        let fetchKey = null;
+        let skippedAsDuplicate = false;
         try {
             const queryParams = {};
             const activeStoreId = Number(searchFilters.store_id) || Number(globalStoreId) || null;
@@ -580,10 +582,37 @@ const BillingManagement = () => {
                 searchFilters.date_from || searchFilters.date_to || searchFilters.gstin || debouncedSearch
             );
 
+            // Backend caps page_size (100); a single page_size=500 request is
+            // rejected with 422. Page through in valid chunks instead.
+            const fetchAllPaged = async (fetcher, params) => {
+                const pageSize = 100;
+                const all = [];
+                let page = 1;
+                while (page <= 20) {
+                    const res = await fetcher({ ...params, page, page_size: pageSize });
+                    const items = Array.isArray(res) ? res : (res?.items || res?.data || []);
+                    all.push(...items);
+                    const total = Number(res?.total ?? res?.total_items ?? res?.count ?? NaN);
+                    if (items.length === 0) break;
+                    if (Number.isFinite(total) ? all.length >= total : items.length < pageSize) break;
+                    page += 1;
+                }
+                return all;
+            };
+
+            // Skip an identical fetch that is already in flight (e.g. effect
+            // re-runs on mount); sequential refreshes after completion still run.
+            fetchKey = JSON.stringify({ queryParams, storeScopeParams, hasExtraFilters });
+            if (invoicesFetchInFlightRef.current === fetchKey) {
+                skippedAsDuplicate = true;
+                return;
+            }
+            invoicesFetchInFlightRef.current = fetchKey;
+
             const [apiResResult, paymentsResult, ordersResult, kpiBaselineResult] = await Promise.allSettled([
                 searchInvoices(queryParams),
-                getPayments({ page_size: 500, ...storeScopeParams }),
-                getOrders({ page_size: 500, ...(activeStoreId ? { store_id: activeStoreId } : {}) }),
+                fetchAllPaged(getPayments, storeScopeParams),
+                fetchAllPaged(getOrders, activeStoreId ? { store_id: activeStoreId } : {}),
                 hasExtraFilters ? searchInvoices(storeScopeParams) : Promise.resolve(null),
             ]);
 
@@ -641,7 +670,12 @@ const BillingManagement = () => {
             setInvoices([]);
             setServerInvoiceCounts(null);
         } finally {
-            setLoadingInvoices(false);
+            if (!skippedAsDuplicate) {
+                if (fetchKey && invoicesFetchInFlightRef.current === fetchKey) {
+                    invoicesFetchInFlightRef.current = null;
+                }
+                setLoadingInvoices(false);
+            }
         }
     }, [searchFilters.store_id, searchFilters.date_from, searchFilters.date_to, searchFilters.gstin, debouncedSearch, globalStoreId]);
 
@@ -2046,21 +2080,6 @@ const BillingManagement = () => {
                                 <option value="failed">Failed</option>
                             </select>
 
-                            {/* Expandable Advanced Filters Toggle */}
-                            <button
-                                id="toggle-advanced-filters-btn"
-                                onClick={() => setShowAdvancedFilters((prev) => !prev)}
-                                className="bgst-btn-secondary"
-                                style={{
-                                    height: 40,
-                                    borderColor: showAdvancedFilters ? '#4f46e5' : undefined,
-                                    color: showAdvancedFilters ? '#4f46e5' : undefined,
-                                }}
-                            >
-                                <BsSliders size={13} />
-                                {showAdvancedFilters ? 'Hide Filters' : 'More Filters'}
-                            </button>
-
                             {/* Clear Filters Button */}
                             {(searchTerm ||
                                 searchFilters.invoice_number ||
@@ -2109,77 +2128,6 @@ const BillingManagement = () => {
                         </div>
                     )}
 
-                    {/* Expandable Advanced Filters (Customer Mobile, GSTIN, Date From, Date To) */}
-                    {showAdvancedFilters && (
-                        <div
-                            style={{
-                                display: 'grid',
-                                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                                gap: 12,
-                                background: '#f8fafc',
-                                border: '1px solid #e2e8f0',
-                                borderRadius: 10,
-                                padding: '14px 16px',
-                                animation: 'slideDown 0.2s ease',
-                            }}
-                        >
-                            <div>
-                                <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
-                                    Customer Mobile (10 Digits)
-                                </label>
-                                <input
-                                    id="filter-mobile-input"
-                                    type="text"
-                                    placeholder="e.g. 9876543210"
-                                    value={searchFilters.mobile}
-                                    maxLength={10}
-                                    onChange={(e) => setSearchFilters((prev) => ({ ...prev, mobile: e.target.value.replace(/\D/g, '') }))}
-                                    style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                />
-                            </div>
-
-                            <div>
-                                <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
-                                    Customer GSTIN (15 Chars)
-                                </label>
-                                <input
-                                    id="filter-gstin-input"
-                                    type="text"
-                                    placeholder="e.g. 27ABCDE1234F1Z5"
-                                    value={searchFilters.gstin}
-                                    maxLength={15}
-                                    onChange={(e) => setSearchFilters((prev) => ({ ...prev, gstin: e.target.value.toUpperCase() }))}
-                                    style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                />
-                            </div>
-
-                            <div>
-                                <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
-                                    Date From
-                                </label>
-                                <input
-                                    id="filter-date-from-input"
-                                    type="date"
-                                    value={searchFilters.date_from}
-                                    onChange={(e) => setSearchFilters((prev) => ({ ...prev, date_from: e.target.value }))}
-                                    style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                />
-                            </div>
-
-                            <div>
-                                <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
-                                    Date To
-                                </label>
-                                <input
-                                    id="filter-date-to-input"
-                                    type="date"
-                                    value={searchFilters.date_to}
-                                    onChange={(e) => setSearchFilters((prev) => ({ ...prev, date_to: e.target.value }))}
-                                    style={{ width: '100%', padding: '7px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1' }}
-                                />
-                            </div>
-                        </div>
-                    )}
                     </div>
                 </div>
 

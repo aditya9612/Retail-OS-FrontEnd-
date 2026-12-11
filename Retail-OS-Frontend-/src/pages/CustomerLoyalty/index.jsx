@@ -813,7 +813,7 @@ export const CustomerLoyaltyPage = () => {
                         Customer Loyalty & Rewards
                     </h1>
                     <p className="adm-page-sub">
-                        Manage customer reward points, VIP membership tiers (Silver, Gold, Platinum), and live redemptions.
+                        Manage reward points, membership tiers, and customer redemptions to build lasting loyalty.
                     </p>
                 </div>
 
@@ -1351,7 +1351,6 @@ export const CustomerLoyaltyPage = () => {
                                 <option value="New">New</option>
                                 <option value="Regular">Regular</option>
                                 <option value="VIP">VIP</option>
-                                <option value="Wholesale">Wholesale</option>
                             </select>
                         </div>
 
