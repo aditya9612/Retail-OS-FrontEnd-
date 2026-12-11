@@ -157,13 +157,16 @@ export const addCartItem = async ({ product_id, quantity, unit_price, discount =
  * Update an existing item in the billing cart.
  * PUT /api/v1/billing/cart/update-item
  */
-export const updateCartItem = async ({ product_id, quantity, unit_price, discount = 0 }) => {
+export const updateCartItem = async ({ product_id, quantity, unit_price, discount = 0, store_id = null }) => {
+    const activeStoreId = requireActiveStoreId(store_id);
     try {
         const response = await apiClient.put('/billing/cart/update-item', {
             product_id: Number(product_id),
             quantity: Number(quantity),
             unit_price: unit_price != null ? Number(unit_price) : null,
             discount: Number(discount || 0)
+        }, {
+            params: { store_id: Number(activeStoreId) }
         });
         return response.data;
     } catch (e) { handleApiError(e); }
@@ -173,10 +176,14 @@ export const updateCartItem = async ({ product_id, quantity, unit_price, discoun
  * Remove an item from the billing cart.
  * DELETE /api/v1/billing/cart/remove-item?product_id=<id>
  */
-export const removeCartItem = async (product_id) => {
+export const removeCartItem = async (product_id, store_id = null) => {
+    const activeStoreId = requireActiveStoreId(store_id);
     try {
         const response = await apiClient.delete('/billing/cart/remove-item', {
-            params: { product_id: Number(product_id) }
+            params: { 
+                product_id: Number(product_id),
+                store_id: Number(activeStoreId)
+            }
         });
         return response.data;
     } catch (e) { handleApiError(e); }
@@ -205,12 +212,15 @@ export const getCart = async (store_id = null) => {
  * Apply a discount or coupon code to the cart.
  * POST /api/v1/billing/cart/apply-discount
  */
-export const applyDiscount = async ({ discount_type, value, coupon_code = null }) => {
+export const applyDiscount = async ({ discount_type, value, coupon_code = null, store_id = null }) => {
+    const activeStoreId = requireActiveStoreId(store_id);
     try {
         const response = await apiClient.post('/billing/cart/apply-discount', {
             discount_type,
             value: Number(value),
             coupon_code: coupon_code ? String(coupon_code).trim().toUpperCase() : null
+        }, {
+            params: { store_id: Number(activeStoreId) }
         });
         return response.data;
     } catch (e) { handleApiError(e); }
@@ -536,11 +546,11 @@ export const getInvoices = async (params = {}) => {
  * Clear all items from active cart.
  * DELETE /api/v1/billing/cart/clear
  */
-export const clearCart = async (store_id = null) => {
+export const clearCart = async (store_id = null, { force = false } = {}) => {
     const activeStoreId = requireActiveStoreId(store_id);
     try {
         const response = await apiClient.delete('/billing/cart/clear', {
-            params: { store_id: Number(activeStoreId) }
+            params: { store_id: Number(activeStoreId), ...(force ? { force: true } : {}) }
         });
         return response.data;
     } catch (e) { handleApiError(e); }
@@ -587,11 +597,11 @@ export const setCartCustomer = async ({ customer_id, store_id = null }) => {
  * Remove customer from the active server cart.
  * DELETE /api/v1/billing/cart/customer
  */
-export const removeCartCustomer = async (store_id = null) => {
+export const removeCartCustomer = async (store_id = null, { force = false } = {}) => {
     const activeStoreId = requireActiveStoreId(store_id);
     try {
         const response = await apiClient.delete('/billing/cart/customer', {
-            params: { store_id: Number(activeStoreId) }
+            params: { store_id: Number(activeStoreId), ...(force ? { force: true } : {}) }
         });
         return response.data;
     } catch (e) { handleApiError(e); }
@@ -691,6 +701,10 @@ export const processVoiceAudio = async (audioBlob, store_id = null) => {
  * Preview billing summary, discounts, and GST breakdown before checkout.
  * POST /api/v1/billing/preview
  */
+/**
+ * Preview billing summary, discounts, and GST breakdown before checkout.
+ * POST /api/v1/billing/preview
+ */
 export const previewBilling = async ({
     store_id = null,
     customer_id = null,
@@ -720,6 +734,122 @@ export const previewBilling = async ({
             payload.coupon_code = String(coupon_code).trim().toUpperCase();
         }
         const response = await apiClient.post('/billing/preview', payload);
+        return response.data;
+    } catch (e) { handleApiError(e); }
+};
+
+/**
+ * Create a pending POS order + pending payment from the active cart/items.
+ * Returns store-specific UPI QR data.
+ * POST /api/v1/billing/cart/pending-order
+ */
+export const createPendingOrder = async ({
+    store_id = null,
+    customer_id = null,
+    same_state = true,
+    payment_method = 'upi',
+    discount_amount = 0,
+    coupon_code = null,
+    notes = null,
+    upi_id = null,
+    items = [],
+    idempotency_key = null,
+} = {}) => {
+    const activeStoreId = requireActiveStoreId(store_id);
+    try {
+        const payload = {
+            store_id: Number(activeStoreId),
+            same_state: Boolean(same_state),
+            payment_method: String(payment_method || 'upi').toLowerCase(),
+            discount_amount: Number(discount_amount || 0),
+            items: (items || []).map(it => ({
+                product_id: Number(it.product_id ?? it.id),
+                ...(it.variant_id ? { variant_id: Number(it.variant_id) } : {}),
+                quantity: Number(it.quantity ?? it.qty ?? 1),
+                unit_price: Number(it.unit_price ?? it.price ?? 0),
+                discount: Number(it.discount || 0),
+            })),
+        };
+        if (customer_id != null && Number(customer_id) > 0) {
+            payload.customer_id = Number(customer_id);
+        }
+        if (coupon_code && String(coupon_code).trim()) {
+            payload.coupon_code = String(coupon_code).trim().toUpperCase();
+        }
+        if (notes && String(notes).trim()) {
+            payload.notes = String(notes).trim();
+        }
+        if (upi_id && String(upi_id).trim()) {
+            payload.upi_id = String(upi_id).trim();
+        }
+        if (idempotency_key && String(idempotency_key).trim()) {
+            payload.idempotency_key = String(idempotency_key).trim();
+        }
+        const response = await apiClient.post('/billing/cart/pending-order', payload);
+        return response.data;
+    } catch (e) { handleApiError(e); }
+};
+
+/**
+ * Verify payment & complete a pending order into an invoice.
+ * POST /api/v1/billing/pending-orders/{order_id}/complete
+ */
+export const completePendingOrder = async (order_id, {
+    payment_id = null,
+    payment_method = 'upi',
+    transaction_reference = null,
+    gateway_response = 'POS UPI payment verified',
+    same_state = true,
+    shift_id = null,
+    amount_tendered = null,
+} = {}) => {
+    const cleanOrderId = parseInt(order_id, 10);
+    if (!cleanOrderId || cleanOrderId <= 0) {
+        throw new Error('Order ID must be a positive integer.');
+    }
+    try {
+        const payload = {
+            payment_method: String(payment_method || 'upi').toLowerCase(),
+            gateway_response: String(gateway_response || 'POS UPI payment verified'),
+            same_state: Boolean(same_state),
+        };
+        if (payment_id != null && Number(payment_id) > 0) {
+            payload.payment_id = Number(payment_id);
+        }
+        if (transaction_reference && String(transaction_reference).trim()) {
+            payload.transaction_reference = String(transaction_reference).trim();
+        }
+        if (shift_id != null && Number(shift_id) > 0) {
+            payload.shift_id = Number(shift_id);
+        }
+        if (amount_tendered != null && Number(amount_tendered) >= 0) {
+            payload.amount_tendered = Number(amount_tendered);
+        }
+        const response = await apiClient.post(`/billing/pending-orders/${cleanOrderId}/complete`, payload);
+        return response.data;
+    } catch (e) { handleApiError(e); }
+};
+
+/**
+ * Mark a pending payment as failed / cancel pending order.
+ * POST /api/v1/billing/pending-orders/{order_id}/fail
+ */
+export const failPendingOrder = async (order_id, {
+    payment_id = null,
+    reason = 'Payment cancelled or failed',
+} = {}) => {
+    const cleanOrderId = parseInt(order_id, 10);
+    if (!cleanOrderId || cleanOrderId <= 0) {
+        throw new Error('Order ID must be a positive integer.');
+    }
+    try {
+        const payload = {
+            reason: String(reason || 'Payment cancelled or failed'),
+        };
+        if (payment_id != null && Number(payment_id) > 0) {
+            payload.payment_id = Number(payment_id);
+        }
+        const response = await apiClient.post(`/billing/pending-orders/${cleanOrderId}/fail`, payload);
         return response.data;
     } catch (e) { handleApiError(e); }
 };

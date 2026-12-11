@@ -51,12 +51,12 @@ export const storeService = {
 
     /**
      * Update Store Details
-     * PATCH /api/v1/stores/{store_id}
+     * PUT /api/v1/stores/{store_id}
      * @param {number|string} storeId
      * @param {Object} data - StoreUpdate schema
      */
     updateStore: async (storeId, data) => {
-        const response = await apiClient.patch(resolveUrl(`/api/v1/stores/${storeId}`), data);
+        const response = await apiClient.put(resolveUrl(`/api/v1/stores/${storeId}`), data);
         return response.data;
     },
 

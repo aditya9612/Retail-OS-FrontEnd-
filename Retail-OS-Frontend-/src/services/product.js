@@ -71,12 +71,21 @@ export const normalizeProductListResponse = (res, fallbackPage = 1, fallbackPage
 };
 
 const productService = {
-    getAll: (page = 1, pageSize = 100, includeInactive = false, search = "", config = {}) => {
+    getAll: (page = 1, pageSize = 100, includeInactive = false, search = "", config = {}, storeId = null, stockStatus = null, inStoreOnly = null) => {
         const safePage = Math.max(1, Number(page) || 1);
         const safePageSize = Math.min(Math.max(1, Number(pageSize) || 100), 100);
         const trimmed = (search || "").trim();
         const searchParam = trimmed ? `&search=${encodeURIComponent(trimmed)}` : "";
-        const url = `/api/v1/products?page=${safePage}&page_size=${safePageSize}&include_inactive=${Boolean(includeInactive)}${searchParam}`;
+        let url = `/api/v1/products?page=${safePage}&page_size=${safePageSize}&include_inactive=${Boolean(includeInactive)}${searchParam}`;
+        if (storeId != null && Number(storeId) > 0) {
+            url += `&store_id=${Number(storeId)}`;
+        }
+        if (stockStatus) {
+            url += `&stock_status=${encodeURIComponent(stockStatus)}`;
+        }
+        if (inStoreOnly != null) {
+            url += `&in_store_only=${Boolean(inStoreOnly)}`;
+        }
         if (config && Object.keys(config).length > 0) {
             return apiClient.get(url, config);
         }
@@ -279,8 +288,19 @@ const productService = {
         });
     },
 
-    getCategories: () => {
-        return apiClient.get("/api/v1/categories").catch(() => {
+    getCategories: (storeId = null, isActive = null) => {
+        let url = "/api/v1/categories";
+        const params = [];
+        if (storeId != null && Number(storeId) > 0) {
+            params.push(`store_id=${Number(storeId)}`);
+        }
+        if (isActive != null) {
+            params.push(`is_active=${Boolean(isActive)}`);
+        }
+        if (params.length > 0) {
+            url += "?" + params.join("&");
+        }
+        return apiClient.get(url).catch(() => {
             return apiClient.get("/api/v1/products/categories/list");
         });
     },

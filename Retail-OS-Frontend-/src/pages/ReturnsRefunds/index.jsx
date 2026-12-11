@@ -2106,7 +2106,7 @@ export const ReturnsRefundsPage = () => {
                                             >
                                                 <option value="cash">Cash (Counter Payout)</option>
                                                 <option value="upi">UPI / Online Refund</option>
-                                                <option value="credit_note">Store Credit / Credit Note Voucher</option>
+                                                <option value="store_credit">Store Credit / Credit Note Voucher</option>
                                             </select>
                                         </div>
                                     </div>
