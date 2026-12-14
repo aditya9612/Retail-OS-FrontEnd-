@@ -714,11 +714,12 @@ export const previewBilling = async ({
     items = [],
 } = {}) => {
     const activeStoreId = store_id || getActiveStoreId();
+    const cleanDiscount = Math.max(0, Number(discount_amount || 0));
     try {
         const payload = {
             store_id: Number(activeStoreId),
             same_state: Boolean(same_state),
-            discount_amount: Number(discount_amount || 0),
+            discount_amount: cleanDiscount > 100 ? cleanDiscount.toFixed(2) : cleanDiscount,
             items: (items || []).map(it => ({
                 product_id: Number(it.product_id ?? it.id),
                 ...(it.variant_id ? { variant_id: Number(it.variant_id) } : {}),
@@ -756,12 +757,13 @@ export const createPendingOrder = async ({
     idempotency_key = null,
 } = {}) => {
     const activeStoreId = requireActiveStoreId(store_id);
+    const cleanDiscount = Math.max(0, Number(discount_amount || 0));
     try {
         const payload = {
             store_id: Number(activeStoreId),
             same_state: Boolean(same_state),
             payment_method: String(payment_method || 'upi').toLowerCase(),
-            discount_amount: Number(discount_amount || 0),
+            discount_amount: cleanDiscount > 100 ? cleanDiscount.toFixed(2) : cleanDiscount,
             items: (items || []).map(it => ({
                 product_id: Number(it.product_id ?? it.id),
                 ...(it.variant_id ? { variant_id: Number(it.variant_id) } : {}),

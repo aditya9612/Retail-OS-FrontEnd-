@@ -77,6 +77,9 @@ import {
     COMPACT_AMOUNT_CELL_STYLE,
 } from '../../utils/currencyFormat';
 import { useStore } from '../../context/StoreContext';
+import { getOrders } from '../../services/orderService';
+import { searchInvoices } from '../../services/invoiceService';
+import { fetchStoreOrdersAndInvoices } from '../../components/customers/customerHelpers';
 
 /* ── Standard Indian Currency Formatter ── */
 const fmt = (n) => formatExactCurrency(n);
@@ -210,6 +213,25 @@ const Payments = () => {
         payload: '',
     });
 
+    // Helper: resolve store order_ids, gateway_ids & transaction_ids for strict store-wise filtering
+    const resolveStoreRefs = useCallback(async (storeId) => {
+        if (!Number.isInteger(storeId) || storeId <= 0) {
+            return { storeOrderIds: new Set() };
+        }
+        const { storeOrders, storeInvoices } = await fetchStoreOrdersAndInvoices(storeId, {
+            getOrdersFn: getOrders,
+            searchInvoicesFn: searchInvoices,
+        });
+        const storeOrderIds = new Set();
+        storeOrders.forEach((o) => {
+            if (o?.id != null) storeOrderIds.add(String(o.id));
+        });
+        storeInvoices.forEach((inv) => {
+            if (inv?.order_id != null) storeOrderIds.add(String(inv.order_id));
+        });
+        return { storeOrderIds };
+    }, []);
+
     // ── 1. Fetch Ledger Payments (GET /api/v1/payments OR GET /api/v1/payments/history) ──
     const fetchPayments = useCallback(async () => {
         setLoading(true);
@@ -219,22 +241,35 @@ const Payments = () => {
             if (ledgerMethodFilter !== 'all') params.payment_method = ledgerMethodFilter;
             if (ledgerStatusFilter !== 'all') params.status = ledgerStatusFilter;
             const storeId = Number(globalStoreId);
-            if (Number.isInteger(storeId) && storeId > 0) params.store_id = storeId;
+            if (!Number.isInteger(storeId) || storeId <= 0) {
+                setPaymentsData({ items: [], counts: { total: 0, completed: 0, pending: 0, failed: 0, refunded: 0 }, total: 0 });
+                setLoading(false);
+                return;
+            }
+            params.store_id = storeId;
 
-            const res = ledgerMode === 'history'
-                ? await getPaymentHistory(params)
-                : await getPayments(params);
+            const [resSettled, refsSettled] = await Promise.allSettled([
+                ledgerMode === 'history' ? getPaymentHistory(params) : getPayments(params),
+                resolveStoreRefs(storeId),
+            ]);
+
+            if (resSettled.status === 'rejected') {
+                throw resSettled.reason;
+            }
+            const res = resSettled.value;
+            const storeOrderIds = refsSettled.status === 'fulfilled' ? refsSettled.value.storeOrderIds : new Set();
 
             if (res && typeof res === 'object') {
-                let items = Array.isArray(res) ? res : (res.items || []);
-                // Extra client guard if API returns mixed stores
-                if (Number.isInteger(storeId) && storeId > 0) {
-                    items = items.filter((p) => {
-                        const sid = p?.store_id ?? p?.storeId;
-                        return sid == null || Number(sid) === storeId;
-                    });
-                }
-                const counts = res.counts || {
+                const rawItems = Array.isArray(res) ? res : (res.items || []);
+                // Strict client-side store-wise filter: must match explicit store_id or belong to an order in this store
+                const items = rawItems.filter((p) => {
+                    const sid = p?.store_id ?? p?.storeId ?? p?.store?.id;
+                    if (sid != null) return Number(sid) === storeId;
+                    return p?.order_id != null && storeOrderIds.has(String(p.order_id));
+                });
+
+                const wasPruned = items.length !== rawItems.length || (res.counts && Number(res.counts.total) !== items.length);
+                const counts = (!wasPruned && res.counts) ? res.counts : {
                     total: items.length,
                     completed: items.filter(p => p.status === 'completed' || p.status === 'success').length,
                     pending: items.filter(p => p.status === 'pending').length,
@@ -251,53 +286,102 @@ const Payments = () => {
         } finally {
             setLoading(false);
         }
-    }, [ledgerMethodFilter, ledgerStatusFilter, ledgerMode, globalStoreId]);
+    }, [ledgerMethodFilter, ledgerStatusFilter, ledgerMode, globalStoreId, resolveStoreRefs]);
 
     // ── 2. Fetch Payment Splits (GET /api/v1/payments/payment-splits) ──
     const fetchSplits = useCallback(async () => {
+        const storeId = Number(globalStoreId);
+        if (!Number.isInteger(storeId) || storeId <= 0) {
+            setSplits([]);
+            return;
+        }
         try {
             const txnId = splitTxnFilter.trim() ? Number(splitTxnFilter) : null;
-            const res = await getPaymentSplits(txnId);
-            setSplits(Array.isArray(res) ? res : []);
+            const [res, storePaymentsRes, refs] = await Promise.all([
+                getPaymentSplits(txnId, { store_id: storeId }),
+                getPayments({ store_id: storeId }).catch(() => ({ items: [] })),
+                resolveStoreRefs(storeId),
+            ]);
+            const rawSplits = Array.isArray(res) ? res : [];
+            const rawPay = Array.isArray(storePaymentsRes) ? storePaymentsRes : (storePaymentsRes?.items || []);
+            const storePayIds = new Set();
+            rawPay.forEach((p) => {
+                const sid = p?.store_id ?? p?.storeId;
+                const belongs = sid != null ? Number(sid) === storeId : (p?.order_id != null && refs.storeOrderIds.has(String(p.order_id)));
+                if (belongs && p?.id != null) storePayIds.add(String(p.id));
+            });
+            const filteredSplits = rawSplits.filter((s) => {
+                const sid = s?.store_id ?? s?.storeId;
+                if (sid != null) return Number(sid) === storeId;
+                return s?.transaction_id != null && storePayIds.has(String(s.transaction_id));
+            });
+            setSplits(filteredSplits);
         } catch (err) {
             setErrorMsg(err.message || 'Failed to fetch payment splits.');
         }
-    }, [splitTxnFilter]);
+    }, [splitTxnFilter, globalStoreId, resolveStoreRefs]);
 
     // ── 3. Fetch Gateways (GET /api/v1/payments/payment-gateways) ──
     const fetchGateways = useCallback(async () => {
+        const storeId = Number(globalStoreId);
+        if (!Number.isInteger(storeId) || storeId <= 0) {
+            setGateways([]);
+            return;
+        }
         try {
-            const res = await getPaymentGateways();
-            setGateways(Array.isArray(res) ? res : []);
+            const res = await getPaymentGateways({ store_id: storeId });
+            const list = Array.isArray(res) ? res : [];
+            setGateways(list.filter((g) => {
+                const sid = g?.store_id ?? g?.storeId;
+                return sid == null || Number(sid) === storeId;
+            }));
         } catch (err) {
             setErrorMsg(err.message || 'Failed to fetch payment gateways.');
         }
-    }, []);
+    }, [globalStoreId]);
 
     // ── 4. Fetch Settlements (GET /api/v1/payments/settlements) ──
     const fetchSettlements = useCallback(async () => {
+        const storeId = Number(globalStoreId);
+        if (!Number.isInteger(storeId) || storeId <= 0) {
+            setSettlements([]);
+            return;
+        }
         try {
-            const params = {};
+            const params = { store_id: storeId };
             if (settleStatusFilter !== 'all') params.status = settleStatusFilter;
             if (settleGatewayFilter) params.gateway_id = Number(settleGatewayFilter);
             const res = await getSettlements(params);
-            setSettlements(Array.isArray(res) ? res : []);
+            const list = Array.isArray(res) ? res : [];
+            setSettlements(list.filter((s) => {
+                const sid = s?.store_id ?? s?.storeId;
+                return sid == null || Number(sid) === storeId;
+            }));
         } catch (err) {
             setErrorMsg(err.message || 'Failed to fetch settlements.');
         }
-    }, [settleStatusFilter, settleGatewayFilter]);
+    }, [settleStatusFilter, settleGatewayFilter, globalStoreId]);
 
     // ── 5. Fetch Webhook Logs (GET /api/v1/payments/webhooks) ──
     const fetchWebhooks = useCallback(async () => {
+        const storeId = Number(globalStoreId);
+        if (!Number.isInteger(storeId) || storeId <= 0) {
+            setWebhookLogs([]);
+            return;
+        }
         try {
-            const params = {};
+            const params = { store_id: storeId };
             if (webhookStatusFilter !== 'all') params.status = webhookStatusFilter;
             const res = await getWebhookLogs(params);
-            setWebhookLogs(Array.isArray(res) ? res : []);
+            const list = Array.isArray(res) ? res : [];
+            setWebhookLogs(list.filter((w) => {
+                const sid = w?.store_id ?? w?.storeId;
+                return sid == null || Number(sid) === storeId;
+            }));
         } catch (err) {
             setErrorMsg(err.message || 'Failed to fetch webhook logs.');
         }
-    }, [webhookStatusFilter]);
+    }, [webhookStatusFilter, globalStoreId]);
 
     // Fetch tab-specific data on change
     useEffect(() => {

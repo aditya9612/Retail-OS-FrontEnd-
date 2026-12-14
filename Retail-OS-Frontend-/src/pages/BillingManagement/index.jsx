@@ -52,6 +52,7 @@ import {
     formatExactCurrency,
     COMPACT_AMOUNT_CELL_STYLE,
 } from '../../utils/currencyFormat';
+import { filterCustomersByStore, fetchStoreOrdersAndInvoices } from '../../components/customers/customerHelpers';
 import { useStore } from '../../context/StoreContext';
 import { fetchStoreScopedProducts } from '../../utils/storeScopedProducts';
 import storeService from '../../services/storeService';
@@ -437,17 +438,24 @@ const BillingManagement = () => {
         const loadMetadata = async () => {
             try {
                 const storeId = Number(globalStoreId) || null;
-                const [stores, customers, productsResult] = await Promise.allSettled([
+                const [stores, customers, productsResult, storeRefs] = await Promise.allSettled([
                     getStores(),
                     getCustomers(),
                     storeId ? fetchStoreScopedProducts(storeId) : Promise.resolve({ products: [] }),
+                    storeId ? fetchStoreOrdersAndInvoices(storeId, { getOrdersFn: getOrders, searchInvoicesFn: searchInvoices }) : Promise.resolve({ storeOrders: [], storeInvoices: [] }),
                 ]);
                 if (isMounted) {
                     if (stores.status === 'fulfilled' && Array.isArray(stores.value) && stores.value.length > 0) {
                         setAvailableStores(stores.value);
                     }
                     if (customers.status === 'fulfilled' && Array.isArray(customers.value)) {
-                        setAvailableCustomers(customers.value);
+                        if (storeId) {
+                            const refs = storeRefs.status === 'fulfilled' ? storeRefs.value : { storeOrders: [], storeInvoices: [] };
+                            const { customers: storeScopedCust } = filterCustomersByStore(customers.value, storeId, refs);
+                            setAvailableCustomers(storeScopedCust);
+                        } else {
+                            setAvailableCustomers([]);
+                        }
                     }
                     if (productsResult.status === 'fulfilled') {
                         setAvailableProducts(filterInStockProducts(productsResult.value?.products || []));
@@ -621,24 +629,9 @@ const BillingManagement = () => {
             }
 
             const apiRes = apiResResult.value;
-            const list = Array.isArray(apiRes) ? apiRes : (apiRes?.items || apiRes?.data || []);
+            const rawList = Array.isArray(apiRes) ? apiRes : (apiRes?.items || apiRes?.data || []);
 
-            // Index real backend payments by order_id
-            const nextPayMap = {};
-            if (paymentsResult.status === 'fulfilled' && paymentsResult.value) {
-                const payItems = Array.isArray(paymentsResult.value)
-                    ? paymentsResult.value
-                    : (paymentsResult.value?.items || paymentsResult.value?.data || []);
-                payItems.forEach((p) => {
-                    if (p?.order_id == null) return;
-                    const key = String(p.order_id);
-                    if (!nextPayMap[key]) nextPayMap[key] = [];
-                    nextPayMap[key].push(p);
-                });
-            }
-            setPaymentsByOrder(nextPayMap);
-
-            // Index real backend orders by id
+            // Index real backend orders by id first so invoices can also resolve order store_id strictly
             const nextOrderMap = {};
             if (ordersResult.status === 'fulfilled' && ordersResult.value) {
                 const orderItems = Array.isArray(ordersResult.value)
@@ -652,17 +645,47 @@ const BillingManagement = () => {
             }
             setOrdersById(nextOrderMap);
 
+            // Strict store-wise filter on invoices
+            const filterInvByStore = (arr) => {
+                if (!activeStoreId) return [];
+                return arr.filter((inv) => {
+                    const ord = inv?.order_id != null ? nextOrderMap[String(inv.order_id)] : null;
+                    const sid = inv?.store_id ?? inv?.storeId ?? ord?.store_id;
+                    return sid != null && Number(sid) === Number(activeStoreId);
+                });
+            };
+            const list = filterInvByStore(rawList);
+            const listPruned = list.length !== rawList.length;
+
+            // Index real backend payments by order_id (only payments belonging to active store orders)
+            const nextPayMap = {};
+            if (paymentsResult.status === 'fulfilled' && paymentsResult.value) {
+                const payItems = Array.isArray(paymentsResult.value)
+                    ? paymentsResult.value
+                    : (paymentsResult.value?.items || paymentsResult.value?.data || []);
+                payItems.forEach((p) => {
+                    if (p?.order_id == null) return;
+                    const psid = p?.store_id ?? p?.storeId;
+                    if (activeStoreId && psid != null && Number(psid) !== Number(activeStoreId)) return;
+                    const key = String(p.order_id);
+                    if (!nextPayMap[key]) nextPayMap[key] = [];
+                    nextPayMap[key].push(p);
+                });
+            }
+            setPaymentsByOrder(nextPayMap);
+
             setInvoices(list);
-            setServerInvoiceCounts(apiRes?.counts || null);
+            setServerInvoiceCounts(listPruned ? null : (apiRes?.counts || null));
 
             if (!hasExtraFilters) {
                 setKpiInvoices(list);
-                setKpiServerCounts(apiRes?.counts || null);
+                setKpiServerCounts(listPruned ? null : (apiRes?.counts || null));
             } else if (kpiBaselineResult.status === 'fulfilled' && kpiBaselineResult.value) {
                 const kpiRes = kpiBaselineResult.value;
-                const kpiList = Array.isArray(kpiRes) ? kpiRes : (kpiRes?.items || kpiRes?.data || []);
+                const rawKpiList = Array.isArray(kpiRes) ? kpiRes : (kpiRes?.items || kpiRes?.data || []);
+                const kpiList = filterInvByStore(rawKpiList);
                 setKpiInvoices(kpiList);
-                setKpiServerCounts(kpiRes?.counts || null);
+                setKpiServerCounts(kpiList.length !== rawKpiList.length ? null : (kpiRes?.counts || null));
             }
         } catch (err) {
             console.warn('[Invoices] API error:', err.message);

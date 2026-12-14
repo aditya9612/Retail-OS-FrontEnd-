@@ -288,22 +288,30 @@ export const CreditNotesPage = () => {
             };
 
             const data = filteredRes.value;
-            const notes = filterByStore(unwrapNotes(data));
+            const rawNotes = unwrapNotes(data);
+            const notes = filterByStore(rawNotes);
             setCreditNotes(notes);
 
             if (!hasInvoiceScope) {
                 setKpiCreditNotes(notes);
+                const trustedTotal = notes.length === rawNotes.length && data?.counts?.total != null
+                    ? Number(data.counts.total)
+                    : notes.length;
                 setKpiServerMeta({
-                    total: Number(data?.counts?.total ?? notes.length),
-                    counts: data?.counts || null,
+                    total: trustedTotal,
+                    counts: notes.length === rawNotes.length ? (data?.counts || null) : null,
                 });
             } else if (overviewRes.status === 'fulfilled' && overviewRes.value) {
                 const ov = overviewRes.value;
-                const ovNotes = filterByStore(unwrapNotes(ov));
+                const rawOvNotes = unwrapNotes(ov);
+                const ovNotes = filterByStore(rawOvNotes);
                 setKpiCreditNotes(ovNotes);
+                const trustedTotal = ovNotes.length === rawOvNotes.length && ov?.counts?.total != null
+                    ? Number(ov.counts.total)
+                    : ovNotes.length;
                 setKpiServerMeta({
-                    total: Number(ov?.counts?.total ?? ovNotes.length),
-                    counts: ov?.counts || null,
+                    total: trustedTotal,
+                    counts: ovNotes.length === rawOvNotes.length ? (ov?.counts || null) : null,
                 });
             }
 

@@ -28,6 +28,9 @@ import {
     sendCampaign,
     sendCustomerWhatsapp,
 } from '../../services/customer';
+import { getOrders } from '../../services/orderService';
+import { searchInvoices } from '../../services/invoiceService';
+import { useStore } from '../../context/StoreContext';
 import CustomerDetailPanel from '../../components/customers/CustomerDetailPanel';
 import ExportDirectoryModal from '../../components/customers/ExportDirectoryModal';
 import { BillingKpiGrid, BillingKpiCard } from '../../components/BillingGst/BillingGstCommon';
@@ -40,6 +43,9 @@ import {
     getApiErrorMessage,
     formatAnalyticsVal,
     setStoredCustomerStatus,
+    fetchStoreOrdersAndInvoices,
+    filterCustomersByStore,
+    rememberStoreCustomerId,
 } from '../../components/customers/customerHelpers';
 
 const PAGE_SIZE = 10;
@@ -151,7 +157,7 @@ const validateCustomerForm = ({ name, email, birthday }) => {
 };
 
 // Add Customer Modal
-const AddCustomerModal = ({ onClose, onCreated }) => {
+const AddCustomerModal = ({ onClose, onCreated, storeId }) => {
     const [form, setForm] = useState({
         name: '',
         email: '',
@@ -200,7 +206,7 @@ const AddCustomerModal = ({ onClose, onCreated }) => {
 
         setSubmitting(true);
         try {
-            await createCustomer({
+            const created = await createCustomer({
                 name: form.name.trim(),
                 email: form.email.trim().toLowerCase(),
                 phone: form.phone.trim(),
@@ -210,7 +216,12 @@ const AddCustomerModal = ({ onClose, onCreated }) => {
                 sms_opt_in: true,
                 status: 'active',
                 segment: form.type,
+                ...(storeId ? { store_id: Number(storeId) } : {}),
             });
+            const createdId = created?.id ?? created?.data?.id ?? created?.customer_id;
+            if (storeId && createdId) {
+                rememberStoreCustomerId(storeId, createdId);
+            }
 
             if (onCreated) await onCreated();
             onClose();
@@ -734,6 +745,7 @@ const SendCampaignModal = ({ customers = [], preSelectedIds = [], onClose, onCam
 
 // Main Customer Directory Component
 const Customers = () => {
+    const { selectedStoreId: globalStoreId } = useStore();
     // Initial Page Load States
     const [customers, setCustomers] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -799,26 +811,50 @@ const Customers = () => {
         }
     };
 
-    // Initial Load: Loads directory APIs, stats, and customer analytics
+    // Initial Load: Loads directory APIs, stats, and customer analytics (strictly scoped to selected store)
     const loadCrmDashboard = async (showLoader = true) => {
         if (showLoader) setLoading(true);
         setError('');
 
+        const activeStoreId = Number(globalStoreId);
+        const hasStore = Number.isInteger(activeStoreId) && activeStoreId > 0;
+        const storeParams = hasStore ? { store_id: activeStoreId } : {};
+
         try {
-            const [customersRes, statsRes, insightsRes] = await Promise.allSettled([
-                getCustomers(),
-                getCustomerStats(),
+            const [customersRes, statsRes, insightsRes, storeRefs] = await Promise.all([
+                Promise.resolve(getCustomers(storeParams)).then(
+                    value => ({ status: 'fulfilled', value }),
+                    reason => ({ status: 'rejected', reason })
+                ),
+                Promise.resolve(getCustomerStats(storeParams)).then(
+                    value => ({ status: 'fulfilled', value }),
+                    reason => ({ status: 'rejected', reason })
+                ),
                 Promise.allSettled([
-                    getTopCustomers(),
-                    getLifetimeValue(),
-                    getRetentionReport(),
-                    getBirthdayCustomers(),
-                ])
+                    getTopCustomers(storeParams),
+                    getLifetimeValue(storeParams),
+                    getRetentionReport(storeParams),
+                    getBirthdayCustomers(storeParams),
+                ]).then(value => ({ status: 'fulfilled', value })),
+                hasStore
+                    ? fetchStoreOrdersAndInvoices(activeStoreId, { getOrdersFn: getOrders, searchInvoicesFn: searchInvoices })
+                    : Promise.resolve({ storeOrders: [], storeInvoices: [] }),
             ]);
 
+            let allowedCustomerIds = null;
+            let didStoreFilter = false;
+
             if (customersRes.status === 'fulfilled') {
-                const list = normalizeApiList(customersRes.value);
-                setCustomers(list.map(c => {
+                const rawList = normalizeApiList(customersRes.value);
+                const { customers: scopedList, didFilter } = filterCustomersByStore(rawList, activeStoreId, storeRefs);
+                didStoreFilter = didFilter;
+                allowedCustomerIds = new Set(
+                    scopedList
+                        .map(c => Number(c?.id ?? c?.customer_id ?? c?.backendId))
+                        .filter(id => Number.isFinite(id) && id > 0)
+                );
+
+                setCustomers(scopedList.map(c => {
                     try {
                         return formatCustomerRecord(c);
                     } catch (err) {
@@ -841,23 +877,39 @@ const Customers = () => {
                     }
                 }));
             } else {
+                setCustomers([]);
                 setError('Unable to load customer directory.');
             }
 
-            if (statsRes.status === 'fulfilled') {
+            if (statsRes.status === 'fulfilled' && !didStoreFilter) {
                 setCustomerStats(statsRes.value);
+            } else {
+                setCustomerStats(null);
             }
 
             if (insightsRes.status === 'fulfilled') {
                 const [topRes, ltvRes, retRes, bdayRes] = insightsRes.value;
+                const filterAnalyticsByStore = (rawVal) => {
+                    if (!didStoreFilter || !allowedCustomerIds) return rawVal;
+                    const arr = normalizeApiList(rawVal);
+                    return arr.filter(item => allowedCustomerIds.has(Number(item?.customer_id ?? item?.id ?? item?.backendId)));
+                };
+
                 setCustomerInsights({
-                    topCustomers: topRes.status === 'fulfilled' ? topRes.value : null,
-                    lifetimeValue: ltvRes.status === 'fulfilled' ? ltvRes.value : null,
-                    retention: retRes.status === 'fulfilled' ? retRes.value : null,
-                    birthdays: bdayRes.status === 'fulfilled' ? bdayRes.value : null,
+                    topCustomers: topRes.status === 'fulfilled' ? filterAnalyticsByStore(topRes.value) : null,
+                    lifetimeValue: ltvRes.status === 'fulfilled' ? filterAnalyticsByStore(ltvRes.value) : null,
+                    retention: !didStoreFilter && retRes.status === 'fulfilled' ? retRes.value : null,
+                    birthdays: bdayRes.status === 'fulfilled' ? filterAnalyticsByStore(bdayRes.value) : null,
                 });
                 if (bdayRes.status === 'fulfilled') {
-                    setBirthdayCustomers(normalizeApiList(bdayRes.value));
+                    const bdays = normalizeApiList(bdayRes.value);
+                    setBirthdayCustomers(
+                        didStoreFilter && allowedCustomerIds
+                            ? bdays.filter(b => allowedCustomerIds.has(Number(b?.id ?? b?.customer_id ?? b?.backendId)))
+                            : bdays
+                    );
+                } else {
+                    setBirthdayCustomers([]);
                 }
             }
         } catch (err) {
@@ -870,8 +922,15 @@ const Customers = () => {
 
     useEffect(() => {
         document.title = 'Customers | RetailOS';
+        setCustomers([]);
+        setCustomerStats(null);
+        setBirthdayCustomers([]);
+        setCustomerInsights({});
+        setSelectedCustomer(null);
+        setSelectedIds([]);
+        setPage(1);
         loadCrmDashboard();
-    }, []);
+    }, [globalStoreId]);
 
     // ON-DEMAND: Loaded ONLY when clicking Eye icon (Calls ONLY GET /api/v1/customers/{customer_id})
     const handleViewCustomerProfile = async (backendId) => {
@@ -1859,6 +1918,7 @@ const Customers = () => {
             {/* Modals & Slide-over Detail Panel */}
             {showAddModal && (
                 <AddCustomerModal
+                    storeId={globalStoreId}
                     onClose={() => setShowAddModal(false)}
                     onCreated={async () => {
                         setShowAddModal(false);
