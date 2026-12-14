@@ -56,7 +56,7 @@ const formatReviewItem = (item) => {
     };
 };
 
-const DEFAULT_PAGE_SIZE = 20;
+const DEFAULT_PAGE_SIZE = 10;
 
 const statusCfg = {
     Approved: { color: '#10b981', bg: '#ecfdf5', icon: <BsCheckCircleFill size={10} /> },
@@ -705,7 +705,16 @@ const ReviewManagement = () => {
     const productsRef = useRef(products);
     productsRef.current = products;
 
-    // Helper to extract list from API response
+    // Helper to unwrap nested { data: { ... } } API envelopes
+    const unwrapApiPayload = (data) => {
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return data;
+        if (data.data && typeof data.data === 'object' && !Array.isArray(data.data)) {
+            return data.data;
+        }
+        return data;
+    };
+
+    // Helper to extract list from API response (supports nested { data: { items/reviews/... } } envelopes)
     const extractReviewList = (data) => {
         if (!data) return [];
         if (Array.isArray(data)) return data;
@@ -713,8 +722,16 @@ const ReviewManagement = () => {
         if (Array.isArray(data.data)) return data.data;
         if (Array.isArray(data.results)) return data.results;
         if (Array.isArray(data.reviews)) return data.reviews;
-        if (typeof data === 'object' && (data.id || data.product_id || data.rating)) {
+        if (data.data && typeof data.data === 'object') {
+            const inner = extractReviewList(data.data);
+            if (inner.length > 0) return inner;
+        }
+        if (typeof data === 'object' && (data.id !== undefined || data.product_id !== undefined || data.rating !== undefined)) {
             return [data];
+        }
+        if (typeof data === 'object') {
+            const firstArray = Object.values(data).find(Array.isArray);
+            if (firstArray) return firstArray;
         }
         return [];
     };
@@ -831,7 +848,10 @@ const ReviewManagement = () => {
             if (!unsupported) {
                 try {
                     const res = await apiClient.get('/reviews', { params });
-                    if (res?.data && !(res.data.success === false && res.data.message)) {
+                    if (res?.data?.success === false && res?.data?.message) {
+                        throw new Error(res.data.message);
+                    }
+                    if (res?.data) {
                         responseData = res.data;
                     }
                 } catch (err) {
@@ -852,19 +872,28 @@ const ReviewManagement = () => {
                 } else {
                     let prodCandidates = productsRef.current;
                     if (!prodCandidates || prodCandidates.length === 0) {
-                        const pRes = await apiClient.get('/products', { params: { page_size: 20 } }).catch(() => null);
-                        const pRaw = pRes?.data;
-                        prodCandidates = Array.isArray(pRaw) ? pRaw : (pRaw?.items || pRaw?.data || pRaw?.products || pRaw?.results || []);
+                        const pRes = await apiClient.get('/products', { params: { page_size: 50 } }).catch(() => null);
+                        const pRaw = unwrapApiPayload(pRes?.data);
+                        prodCandidates = Array.isArray(pRaw)
+                            ? pRaw
+                            : (pRaw?.items || pRaw?.data || pRaw?.products || pRaw?.results || []);
                     }
-                    const slice = (prodCandidates || []).filter(p => p?.id != null).slice(0, 10);
+                    const slice = (Array.isArray(prodCandidates) ? prodCandidates : []).filter(p => p?.id != null).slice(0, 25);
                     if (slice.length > 0) {
                         const settled = await Promise.allSettled(
                             slice.map(p => apiClient.get(`/reviews/product/${p.id}`))
                         );
                         const merged = [];
+                        const seenIds = new Set();
                         settled.forEach(s => {
                             if (s.status === 'fulfilled' && s.value?.data) {
-                                merged.push(...extractReviewList(s.value.data));
+                                extractReviewList(s.value.data).forEach((rev, idx) => {
+                                    const dedupeKey = rev?.id != null ? `id:${rev.id}` : `idx:${merged.length}:${idx}`;
+                                    if (!seenIds.has(dedupeKey)) {
+                                        seenIds.add(dedupeKey);
+                                        merged.push(rev);
+                                    }
+                                });
                             }
                         });
                         responseData = merged;
@@ -890,6 +919,7 @@ const ReviewManagement = () => {
             const { responseData, usedFallback } = await reqPromise;
 
             if (responseData) {
+                const payload = unwrapApiPayload(responseData);
                 const list = extractReviewList(responseData);
                 let mapped = list.map(formatReviewItem);
 
@@ -907,23 +937,26 @@ const ReviewManagement = () => {
 
                 setReviews(mapped);
 
-                if (!Array.isArray(responseData) && responseData.counts && typeof responseData.counts === 'object') {
+                const countsObj = (!Array.isArray(payload) && payload?.counts && typeof payload.counts === 'object')
+                    ? payload.counts
+                    : (!Array.isArray(responseData) && responseData?.counts && typeof responseData.counts === 'object' ? responseData.counts : null);
+                if (countsObj) {
                     setApiCounts({
-                        total: Number(responseData.counts.total ?? mapped.length),
-                        approved: Number(responseData.counts.approved ?? 0),
-                        pending: Number(responseData.counts.pending ?? 0),
-                        rejected: Number(responseData.counts.rejected ?? 0),
-                        hidden: Number(responseData.counts.hidden ?? 0),
+                        total: Number(countsObj.total ?? mapped.length),
+                        approved: Number(countsObj.approved ?? 0),
+                        pending: Number(countsObj.pending ?? 0),
+                        rejected: Number(countsObj.rejected ?? 0),
+                        hidden: Number(countsObj.hidden ?? 0),
                     });
                 } else {
                     setApiCounts(null);
                 }
 
                 setPaginationMeta({
-                    total: Number((!Array.isArray(responseData) && responseData.total) ?? mapped.length),
-                    page: Number((!Array.isArray(responseData) && responseData.page) ?? activePage),
-                    page_size: Number((!Array.isArray(responseData) && responseData.page_size) ?? activePageSize),
-                    total_pages: Number((!Array.isArray(responseData) && responseData.total_pages) ?? 1),
+                    total: Number((!Array.isArray(payload) && payload?.total) ?? (!Array.isArray(responseData) && responseData?.total) ?? mapped.length),
+                    page: Number((!Array.isArray(payload) && payload?.page) ?? (!Array.isArray(responseData) && responseData?.page) ?? activePage),
+                    page_size: Number((!Array.isArray(payload) && payload?.page_size) ?? (!Array.isArray(responseData) && responseData?.page_size) ?? activePageSize),
+                    total_pages: Number((!Array.isArray(payload) && payload?.total_pages) ?? (!Array.isArray(responseData) && responseData?.total_pages) ?? 1),
                 });
             }
         } catch (err) {
@@ -942,18 +975,18 @@ const ReviewManagement = () => {
         ]);
 
         if (prodRes.status === 'fulfilled' && prodRes.value?.data) {
-            const d = prodRes.value.data;
+            const d = unwrapApiPayload(prodRes.value.data);
             const pList = Array.isArray(d) ? d : d?.items || d?.data || d?.products || d?.results || [];
             if (Array.isArray(pList) && pList.length > 0) setProducts(pList);
         }
         if (storeRes.status === 'fulfilled' && storeRes.value?.data) {
-            const d = storeRes.value.data;
+            const d = unwrapApiPayload(storeRes.value.data);
             const sList = Array.isArray(d) ? d : d?.items || d?.data || d?.stores || [];
             if (Array.isArray(sList) && sList.length > 0) setStores(sList);
         }
         if (custRes.status === 'fulfilled' && custRes.value?.data) {
-            const d = custRes.value.data;
-            const cList = Array.isArray(d) ? d : d?.data || d?.items || [];
+            const d = unwrapApiPayload(custRes.value.data);
+            const cList = Array.isArray(d) ? d : d?.data || d?.items || d?.customers || [];
             if (Array.isArray(cList) && cList.length > 0) setCustomers(cList);
         }
     }, []);
@@ -1315,14 +1348,6 @@ const ReviewManagement = () => {
                 </div>
                 <div className="adm-header-actions">
                     <button
-                        className="adm-btn-secondary"
-                        onClick={() => fetchReviews()}
-                        disabled={isLoading}
-                        title="Refresh reviews"
-                    >
-                        <BsArrowClockwise className={isLoading ? 'spin' : ''} size={14} /> Refresh
-                    </button>
-                    <button
                         className="adm-btn-primary"
                         onClick={() => setShowCreateModal(true)}
                         title="Add review"
@@ -1352,6 +1377,27 @@ const ReviewManagement = () => {
                         <span>{apiSuccess}</span>
                     </div>
                     <button onClick={() => setApiSuccess('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#065f46', fontSize: 14 }}>✕</button>
+                </div>
+            )}
+            {apiError && (
+                <div style={{
+                    padding: '12px 16px',
+                    borderRadius: 10,
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    color: '#991b1b',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: 16
+                }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <BsExclamationTriangle size={16} color="#ef4444" />
+                        <span>{apiError}</span>
+                    </div>
+                    <button onClick={() => setApiError('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#991b1b', fontSize: 14 }}>✕</button>
                 </div>
             )}
 
@@ -1505,127 +1551,156 @@ const ReviewManagement = () => {
             </div>
 
             {/* Reviews List */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {isLoading && reviews.length === 0 && (
-                    <div style={{ padding: 40, textAlign: 'center', color: '#6b7280', fontSize: 14, background: '#fff', borderRadius: 14, border: '1px solid #e8eaf0' }}>
-                        <BsArrowClockwise className="spin" size={20} style={{ color: '#6366f1', marginBottom: 8 }} />
-                        <p style={{ fontWeight: 600, color: '#374151' }}>Loading reviews...</p>
-                    </div>
-                )}
-                {!isLoading && paginated.length === 0 && (
-                    <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af', fontSize: 14, background: '#fff', borderRadius: 14, border: '1px solid #e8eaf0' }}>
-                        <p style={{ fontWeight: 600, color: '#374151', marginBottom: 6 }}>No reviews found matching current filter</p>
-                        <p style={{ fontSize: 12, color: '#9ca3af', marginBottom: isFiltered ? 12 : 0 }}>0 of {counts.all} total reviews match your search or filter criteria.</p>
-                        {isFiltered && (
-                            <button className="adm-btn-secondary" onClick={resetFilters} style={{ margin: '0 auto' }}>
-                                Reset All Filters
-                            </button>
-                        )}
-                    </div>
-                )}
-                {paginated.map((r, i) => {
-                    const sc = statusCfg[r.status] || { color: '#6b7280', bg: '#f3f4f6', icon: null };
-                    const ratingColor = r.rating >= 4 ? '#10b981' : r.rating === 3 ? '#f59e0b' : '#ef4444';
-                    return (
-                        <div key={r.id || i} className="chart-card" style={{ padding: '16px 20px' }}>
-                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 16 }}>
-                                {/* Rating badge */}
-                                <div style={{ width: 44, height: 44, borderRadius: 10, background: ratingColor + '15', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                                    <span style={{ fontSize: 16, fontWeight: 800, color: ratingColor }}>{r.rating}</span>
-                                    <BsStarFill size={9} color={ratingColor} />
-                                </div>
-
-                                {/* Content */}
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4, flexWrap: 'wrap' }}>
-                                        <p style={{ fontWeight: 700, fontSize: 14, color: '#111827' }}>{r.title}</p>
-                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 9px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: sc.bg, color: sc.color }}>
-                                            {sc.icon} {r.status}
-                                        </span>
-                                        {r.is_verified_purchase && (
-                                            <span style={{ fontSize: 11, color: '#059669', background: '#ecfdf5', padding: '2px 7px', borderRadius: 20, fontWeight: 600 }}>✓ Verified</span>
-                                        )}
-                                        {r.images > 0 && (
-                                            <span style={{ fontSize: 11, color: '#6b7280', background: '#f3f4f6', padding: '2px 7px', borderRadius: 20 }}>📷 {r.images} photo{r.images > 1 ? 's' : ''}</span>
-                                        )}
-                                    </div>
-                                    <p style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.5, marginBottom: 8, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                                        {r.comment}
-                                    </p>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                                        <span style={{ fontSize: 12, color: '#374151', fontWeight: 600 }}>📦 {r.product}</span>
-                                        {r.store && (
-                                            <span style={{ fontSize: 11, color: '#4f46e5', background: '#eef2ff', padding: '1px 8px', borderRadius: 12, fontWeight: 600 }}>🏬 {r.store}</span>
-                                        )}
-                                        <span style={{ fontSize: 11, color: '#9ca3af' }}>by {r.customer}</span>
-                                        <span style={{ fontSize: 11, color: '#9ca3af' }}>· {r.date}</span>
-                                    </div>
-                                </div>
-
-                                {/* Actions */}
-                                <div className="ec-row-actions" style={{ flexWrap: 'wrap' }}>
-                                    <button className="adm-action-btn"
-                                        style={{ marginRight: 0 }}
-                                        title="View"
-                                        onClick={() => {
-                                            setSelected(r);
-                                            const targetId = r.rawId || r.id;
-                                            if (targetId) handleGetReviewById(targetId);
-                                        }}>
-                                        <BsEye size={13} />
-                                    </button>
-                                    <button className="adm-action-btn"
-                                        style={{ marginRight: 0 }}
-                                        onClick={() => handleOpenUpdateModal(r)}
-                                        title="Edit">
-                                        <BsPencilSquare size={13} />
-                                    </button>
-                                    {r.status === 'Pending' && (
-                                        <>
-                                            <button onClick={() => handleAction(r.id, 'Approved')}
-                                                title="Approve"
-                                                style={{ height: 34, padding: '0 10px', borderRadius: 8, border: '1px solid #bbf7d0', background: '#ecfdf5', color: '#10b981', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}>
-                                                <BsCheckCircleFill size={11} /> Approve
+            <div className="ec-table-card">
+                <div
+                    className="ec-table-scroll custom-scrollbar"
+                    style={{ maxHeight: 'min(420px, calc(100vh - 320px))', minHeight: 240, overflowY: 'auto', overflowX: 'auto', scrollbarGutter: 'stable' }}
+                >
+                    <table className="ec-table" style={{ minWidth: 960 }}>
+                        <thead style={{ position: 'sticky', top: 0, zIndex: 2, background: '#f9fafb' }}>
+                            <tr>
+                                {['Rating', 'Review', 'Product & Store', 'Customer', 'Date', 'Status', 'Actions'].map(h => (
+                                    <th key={h} style={{ textAlign: h === 'Actions' ? 'right' : 'left' }}>
+                                        {h}
+                                    </th>
+                                ))}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {isLoading && reviews.length === 0 && (
+                                <tr>
+                                    <td colSpan={7} style={{ padding: 40, textAlign: 'center', color: '#6b7280', fontSize: 13 }}>
+                                        <BsArrowClockwise className="spin" size={20} style={{ color: '#6366f1', marginBottom: 8, display: 'inline-block' }} />
+                                        <p style={{ fontWeight: 600, color: '#374151', margin: 0 }}>Loading reviews...</p>
+                                    </td>
+                                </tr>
+                            )}
+                            {!isLoading && paginated.length === 0 && (
+                                <tr>
+                                    <td colSpan={7} style={{ padding: 40, textAlign: 'center', color: '#9ca3af', fontSize: 13 }}>
+                                        <p style={{ fontWeight: 600, color: '#374151', marginBottom: 6 }}>No reviews found matching current filter</p>
+                                        <p style={{ fontSize: 12, color: '#9ca3af', marginBottom: isFiltered ? 12 : 0 }}>0 of {counts.all} total reviews match your search or filter criteria.</p>
+                                        {isFiltered && (
+                                            <button className="adm-btn-secondary" onClick={resetFilters} style={{ margin: '0 auto' }}>
+                                                Reset All Filters
                                             </button>
-                                            <button onClick={() => handleAction(r.id, 'Rejected')}
-                                                title="Reject"
-                                                style={{ height: 34, padding: '0 10px', borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', color: '#ef4444', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}>
-                                                <BsXCircleFill size={11} /> Reject
-                                            </button>
-                                        </>
-                                    )}
-                                    {r.status === 'Approved' && (
-                                        <button onClick={() => handleAction(r.id, 'Hidden')}
-                                            title="Hide"
-                                            className="adm-action-btn"
-                                            style={{ marginRight: 0 }}>
-                                            <BsEyeSlash size={13} />
-                                        </button>
-                                    )}
-                                    {(r.status === 'Rejected' || r.status === 'Hidden') && (
-                                        <button onClick={() => handleAction(r.id, 'Approved')}
-                                            title="Approve"
-                                            className="adm-action-btn"
-                                            style={{ marginRight: 0, borderColor: '#bbf7d0', background: '#ecfdf5', color: '#10b981' }}>
-                                            <BsCheckCircleFill size={13} />
-                                        </button>
-                                    )}
-                                    <button onClick={() => handleDelete(r.rawId || r.id)}
-                                        title="Delete"
-                                        className="adm-action-btn"
-                                        style={{ marginRight: 0, borderColor: '#fecaca', background: '#fef2f2', color: '#ef4444' }}>
-                                        <BsTrashFill size={13} />
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    );
-                })}
-            </div>
+                                        )}
+                                    </td>
+                                </tr>
+                            )}
+                            {paginated.map((r, i) => {
+                                const sc = statusCfg[r.status] || { color: '#6b7280', bg: '#f3f4f6', icon: null };
+                                const ratingColor = r.rating >= 4 ? '#10b981' : r.rating === 3 ? '#f59e0b' : '#ef4444';
+                                return (
+                                    <tr key={r.id || i}>
+                                        <td style={{ whiteSpace: 'nowrap', width: 76 }}>
+                                            <div style={{ width: 42, height: 42, borderRadius: 10, background: ratingColor + '15', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+                                                <span style={{ fontSize: 15, fontWeight: 800, color: ratingColor, lineHeight: 1.1 }}>{r.rating}</span>
+                                                <BsStarFill size={9} color={ratingColor} />
+                                            </div>
+                                        </td>
+                                        <td style={{ minWidth: 260, maxWidth: 360 }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 3 }}>
+                                                <span style={{ fontWeight: 700, fontSize: 13, color: '#111827' }}>{r.title}</span>
+                                                {r.is_verified_purchase && (
+                                                    <span style={{ fontSize: 10, color: '#059669', background: '#ecfdf5', padding: '1px 6px', borderRadius: 20, fontWeight: 600 }}>✓ Verified</span>
+                                                )}
+                                                {r.images > 0 && (
+                                                    <span style={{ fontSize: 10, color: '#6b7280', background: '#f3f4f6', padding: '1px 6px', borderRadius: 20 }}>📷 {r.images}</span>
+                                                )}
+                                            </div>
+                                            <p style={{ fontSize: 12, color: '#6b7280', lineHeight: 1.45, margin: 0, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }} title={r.comment}>
+                                                {r.comment || '—'}
+                                            </p>
+                                        </td>
+                                        <td style={{ minWidth: 160, maxWidth: 220 }}>
+                                            <p style={{ fontSize: 12, color: '#111827', fontWeight: 600, margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.product}>
+                                                {r.product}
+                                            </p>
+                                            {r.store && (
+                                                <span style={{ display: 'inline-block', marginTop: 3, fontSize: 11, color: '#4f46e5', background: '#eef2ff', padding: '1px 7px', borderRadius: 12, fontWeight: 600 }}>
+                                                    🏬 {r.store}
+                                                </span>
+                                            )}
+                                        </td>
+                                        <td style={{ minWidth: 120, whiteSpace: 'nowrap' }}>
+                                            <span style={{ fontSize: 13, fontWeight: 600, color: '#111827' }}>{r.customer}</span>
+                                        </td>
+                                        <td style={{ fontSize: 12, color: '#6b7280', whiteSpace: 'nowrap', minWidth: 95 }}>
+                                            {r.date}
+                                        </td>
+                                        <td style={{ whiteSpace: 'nowrap', minWidth: 110 }}>
+                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 9px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: sc.bg, color: sc.color }}>
+                                                {sc.icon} {r.status}
+                                            </span>
+                                        </td>
+                                        <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                            <div className="ec-row-actions">
+                                                <button className="adm-action-btn"
+                                                    style={{ marginRight: 0 }}
+                                                    title="View"
+                                                    onClick={() => {
+                                                        setSelected(r);
+                                                        const targetId = r.rawId || r.id;
+                                                        if (targetId) handleGetReviewById(targetId);
+                                                    }}>
+                                                    <BsEye size={13} />
+                                                </button>
+                                                <button className="adm-action-btn"
+                                                    style={{ marginRight: 0 }}
+                                                    onClick={() => handleOpenUpdateModal(r)}
+                                                    title="Edit">
+                                                    <BsPencilSquare size={13} />
+                                                </button>
+                                                {r.status === 'Pending' && (
+                                                    <>
+                                                        <button onClick={() => handleAction(r.id, 'Approved')}
+                                                            title="Approve"
+                                                            className="adm-action-btn"
+                                                            style={{ marginRight: 0, borderColor: '#bbf7d0', background: '#ecfdf5', color: '#10b981' }}>
+                                                            <BsCheckCircleFill size={13} />
+                                                        </button>
+                                                        <button onClick={() => handleAction(r.id, 'Rejected')}
+                                                            title="Reject"
+                                                            className="adm-action-btn"
+                                                            style={{ marginRight: 0, borderColor: '#fecaca', background: '#fef2f2', color: '#ef4444' }}>
+                                                            <BsXCircleFill size={13} />
+                                                        </button>
+                                                    </>
+                                                )}
+                                                {r.status === 'Approved' && (
+                                                    <button onClick={() => handleAction(r.id, 'Hidden')}
+                                                        title="Hide"
+                                                        className="adm-action-btn"
+                                                        style={{ marginRight: 0 }}>
+                                                        <BsEyeSlash size={13} />
+                                                    </button>
+                                                )}
+                                                {(r.status === 'Rejected' || r.status === 'Hidden') && (
+                                                    <button onClick={() => handleAction(r.id, 'Approved')}
+                                                        title="Approve"
+                                                        className="adm-action-btn"
+                                                        style={{ marginRight: 0, borderColor: '#bbf7d0', background: '#ecfdf5', color: '#10b981' }}>
+                                                        <BsCheckCircleFill size={13} />
+                                                    </button>
+                                                )}
+                                                <button onClick={() => handleDelete(r.rawId || r.id)}
+                                                    title="Delete"
+                                                    className="adm-action-btn"
+                                                    style={{ marginRight: 0, borderColor: '#fecaca', background: '#fef2f2', color: '#ef4444' }}>
+                                                    <BsTrashFill size={13} />
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                </div>
 
-            {/* Counter Bar and Pagination */}
-            {(paginationMeta.total > 0 || filtered.length > 0) && (
-                <div className="ec-pagination ec-pagination--standalone">
+                {/* Counter Bar and Pagination */}
+                <div className="ec-pagination">
                     <span className="ec-pagination-info">
                         {search.trim()
                             ? `Showing ${filtered.length} matching reviews on page ${currentPage} (${paginationMeta.total || reviews.length} total)`
@@ -1647,7 +1722,7 @@ const ReviewManagement = () => {
                         </div>
                     )}
                 </div>
-            )}
+            </div>
 
             {/* Modals */}
             {selected && (

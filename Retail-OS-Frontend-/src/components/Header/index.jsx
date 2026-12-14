@@ -42,14 +42,8 @@ const formatPrice = (val) => {
 const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     const navigate = useNavigate();
     const location = useLocation();
-<<<<<<< HEAD
-    const currentPath = location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
-    const hideHeaderSearch =
-        currentPath === '/ecommerce' ||
-        currentPath.includes('/ecommerce/returns') ||
-        currentPath.endsWith('/returns');
-=======
     const currentPath = location.pathname;
+    const normalizedPath = currentPath.toLowerCase().replace(/\/+$/, '') || '/';
 
     // Global search bar is hidden on:
     // 1. Customer module (/customers) - [from t1]
@@ -60,7 +54,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     // 6. Category Management (/categories) - [from Punam]
     // 7. Store Management & Targets (/stores, /stores/targets, /ecommerce/store) - [from Punam]
     // 8. Warehouses, Purchases, Suppliers, GRN, Purchase Returns, Stock - [from Shital]
-    // 9. Order Returns (/ecommerce/returns, /returns) - [from Priya]
+    // 9. E-Commerce Dashboard (/ecommerce) & Order Returns (/ecommerce/returns, /returns) - [from Priya]
     const isCustomerModule = currentPath.startsWith('/customers');
     const isBillingGstModule = (
         currentPath.startsWith('/billing') ||
@@ -70,6 +64,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     );
     const isProfileModule = currentPath.startsWith('/profile');
     const isDashboard = currentPath === '/dashboard' || currentPath === '/';
+    const isEcommerceDashboard = normalizedPath === '/ecommerce';
     const isStoreTransfers = currentPath === '/inventory/store-transfers' || currentPath.startsWith('/inventory/store-transfers/');
     const isWarehouses = currentPath === '/inventory/warehouses' || currentPath.startsWith('/inventory/warehouses/') || currentPath === '/warehouses' || currentPath.startsWith('/warehouses/');
     const isPurchases = currentPath === '/purchases' || currentPath.startsWith('/purchases/') || currentPath === '/inventory/purchases' || currentPath.startsWith('/inventory/purchases/');
@@ -80,13 +75,14 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     const isProductModule = currentPath.startsWith('/products');
     const isCategoryModule = currentPath.startsWith('/categories');
     const isStoreModule = currentPath.startsWith('/stores') || currentPath.startsWith('/staff') || currentPath === '/ecommerce/store';
-    const isOrderReturns = currentPath.toLowerCase().includes('/ecommerce/returns') || currentPath.toLowerCase().endsWith('/returns');
+    const isOrderReturns = normalizedPath.includes('/ecommerce/returns') || normalizedPath.endsWith('/returns');
 
     const shouldHideSearchBar = (
         isCustomerModule ||
         isBillingGstModule ||
         isProfileModule ||
         isDashboard ||
+        isEcommerceDashboard ||
         isStoreTransfers ||
         isWarehouses ||
         isPurchases ||
@@ -102,7 +98,6 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     const isSearchHidden = shouldHideSearchBar;
     const hideSearch = shouldHideSearchBar;
     const hideHeaderSearch = shouldHideSearchBar;
->>>>>>> c072f72b315dd03a77c14aac9dc4f8390d7e6fe0
     const [showProfileMenu, setShowProfileMenu] = useState(false);
 
     // ── Global Notifications Context ──
@@ -581,12 +576,6 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     }, [searchQuery, searchModules, hideHeaderSearch]);
 
     return (
-<<<<<<< HEAD
-        <header className="pos-header">
-            {/* Search Bar (hidden on E-Commerce Dashboard & Order Returns page) */}
-            {!hideHeaderSearch ? (
-                <div className="header-search-wrap" ref={searchWrapRef} style={{ flex: 1, position: 'relative' }}>
-=======
         <header
             className="pos-header"
             style={{
@@ -622,7 +611,6 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                 </button>
                 {!shouldHideSearchBar && (
                     <div className="header-search-wrap" ref={searchWrapRef} style={{ position: 'relative', flex: 1, maxWidth: '400px' }}>
->>>>>>> c072f72b315dd03a77c14aac9dc4f8390d7e6fe0
                 <BsSearch className="header-search-icon" size={14} />
                 <input
                     ref={searchInputRef}

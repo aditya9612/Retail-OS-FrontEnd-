@@ -11,6 +11,7 @@ import { extractApiError } from '../../services/api';
 import './ECommerce.css';
 import {
     getOrderReturns,
+    getOrderReturnStats,
     getOrderReturnById,
     createOrderReturn,
     updateOrderReturn,
@@ -21,6 +22,32 @@ import {
     createExchangeOrder,
     getOrderReturnSlip,
 } from '../../services/returnRefundService';
+
+const resolveActiveStoreId = () => {
+    try {
+        const storageCandidate =
+            localStorage.getItem('selected_store_id') ||
+            sessionStorage.getItem('selectedStoreId') ||
+            localStorage.getItem('selectedStoreId');
+        if (storageCandidate !== null && String(storageCandidate).trim() !== '') {
+            const parsedStorage = parseInt(storageCandidate, 10);
+            if (!isNaN(parsedStorage) && parsedStorage > 0) {
+                return parsedStorage;
+            }
+        }
+        const savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
+        const userCandidate = savedUser?.store_id ?? savedUser?.storeId ?? savedUser?.store?.id;
+        if (userCandidate !== null && userCandidate !== undefined && String(userCandidate).trim() !== '') {
+            const parsedUserStore = parseInt(userCandidate, 10);
+            if (!isNaN(parsedUserStore) && parsedUserStore > 0) {
+                return parsedUserStore;
+            }
+        }
+    } catch (_) {
+        // ignore storage parse errors
+    }
+    return undefined;
+};
 
 const PAGE_SIZE = 6;
 const fmt = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');
@@ -747,14 +774,36 @@ const ReturnManagement = () => {
     const fetchReturns = React.useCallback(async () => {
         setLoading(true);
         try {
-            const listData = await getOrderReturns();
-            setStats(null);
+            const storeId = resolveActiveStoreId();
+            const storeParams = storeId ? { store_id: storeId } : {};
 
-            const raw = listData;
+            const [listRes, statsRes] = await Promise.allSettled([
+                getOrderReturns(storeParams),
+                getOrderReturnStats(storeParams),
+            ]);
+
+            if (statsRes.status === 'fulfilled' && statsRes.value && typeof statsRes.value === 'object') {
+                const rawStats = (statsRes.value.data && typeof statsRes.value.data === 'object' && !Array.isArray(statsRes.value.data))
+                    ? statsRes.value.data
+                    : statsRes.value;
+                setStats(rawStats);
+            } else {
+                setStats(null);
+            }
+
+            if (listRes.status === 'rejected') {
+                throw listRes.reason;
+            }
+
+            const raw = listRes.value;
             const list = Array.isArray(raw)
                 ? raw
                 : Array.isArray(raw?.data)
                 ? raw.data
+                : Array.isArray(raw?.data?.items)
+                ? raw.data.items
+                : Array.isArray(raw?.data?.returns)
+                ? raw.data.returns
                 : Array.isArray(raw?.items)
                 ? raw.items
                 : Array.isArray(raw?.returns)
@@ -1076,7 +1125,7 @@ const ReturnManagement = () => {
         {
             label: 'Pickup Scheduled',
             statusFilter: 'Pickup Scheduled',
-            value: requests.filter(r => r.status === 'Pickup Scheduled').length,
+            value: stats?.pickup_scheduled_count ?? stats?.in_transit_count ?? requests.filter(r => r.status === 'Pickup Scheduled').length,
             color: '#0ea5e9',
             bg: '#f0f9ff',
             badgeBg: '#f0f9ff',
