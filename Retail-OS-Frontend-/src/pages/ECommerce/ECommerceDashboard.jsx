@@ -681,13 +681,42 @@ const filterOrdersByPeriod = (orderList, selectedPeriod) => {
     return orderList;
 };
 
+/* ── Active Store Resolution ─────────── */
+const resolveActiveStoreId = () => {
+    try {
+        const storageCandidate =
+            localStorage.getItem('selected_store_id') ||
+            sessionStorage.getItem('selectedStoreId') ||
+            localStorage.getItem('selectedStoreId');
+        if (storageCandidate !== null && String(storageCandidate).trim() !== '') {
+            const parsedStorage = parseInt(storageCandidate, 10);
+            if (!isNaN(parsedStorage) && parsedStorage > 0) {
+                return parsedStorage;
+            }
+        }
+        const savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
+        const userCandidate = savedUser?.store_id ?? savedUser?.storeId ?? savedUser?.store?.id;
+        if (userCandidate !== null && userCandidate !== undefined && String(userCandidate).trim() !== '') {
+            const parsedUserStore = parseInt(userCandidate, 10);
+            if (!isNaN(parsedUserStore) && parsedUserStore > 0) {
+                return parsedUserStore;
+            }
+        }
+    } catch (_) {
+        // ignore storage parse errors
+    }
+    return undefined;
+};
+
 /* ── Component ───────────────────────── */
 const ECommerceDashboard = () => {
     const navigate = useNavigate();
+    const [activeStoreId, setActiveStoreId] = useState(() => resolveActiveStoreId());
     const [period, setPeriod] = useState('This Year');
     const chartYear = (period === 'Last Year' || (period === 'Last Month' && new Date().getMonth() === 0)) ? 'Last Year' : 'This Year';
     const [chartYearRevComp, setChartYearRevComp] = useState({});
     const fetchedChartYearsRef = useRef({});
+    const lastFetchedPeriodRef = useRef(`${'This Year'}::${activeStoreId ?? ''}`);
     const [liveData, setLiveData] = useState({
         allOrders: [],
         allInvoices: [],
@@ -725,20 +754,59 @@ const ECommerceDashboard = () => {
 
 
 
+    // Keep activeStoreId synced with Header store selector changes and cross-tab updates
+    useEffect(() => {
+        const syncActiveStore = () => {
+            const nextStoreId = resolveActiveStoreId();
+            setActiveStoreId(prev => (prev === nextStoreId ? prev : nextStoreId));
+        };
+        const handleDocumentChange = (event) => {
+            const target = event?.target;
+            if (
+                target &&
+                typeof target.matches === 'function' &&
+                (target.matches('select.dashboard-header-select') || target.matches('select[aria-label="Select Store"]'))
+            ) {
+                setTimeout(syncActiveStore, 0);
+            }
+        };
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === 'visible') {
+                syncActiveStore();
+            }
+        };
+        window.addEventListener('storage', syncActiveStore);
+        window.addEventListener('focus', syncActiveStore);
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        document.addEventListener('change', handleDocumentChange);
+        return () => {
+            window.removeEventListener('storage', syncActiveStore);
+            window.removeEventListener('focus', syncActiveStore);
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            document.removeEventListener('change', handleDocumentChange);
+        };
+    }, []);
+
     useEffect(() => {
         let active = true;
         const fetchStats = async () => {
             try {
-                let savedUser = {};
-                try {
-                    savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-                } catch (_) {
-                    savedUser = {};
-                }
-                const storeId = savedUser?.store_id || savedUser?.storeId || 1;
-                const parsedStoreId = parseInt(storeId, 10);
-                const storeParam = (!isNaN(parsedStoreId) && parsedStoreId > 0) ? { store_id: parsedStoreId } : {};
+                const resolvedStoreId = activeStoreId ?? resolveActiveStoreId();
+                const storeParam = resolvedStoreId ? { store_id: resolvedStoreId } : {};
                 const apiPeriod = mapPeriodToApi(period);
+                lastFetchedPeriodRef.current = `${period}::${resolvedStoreId ?? ''}`;
+                fetchedChartYearsRef.current = {};
+                setChartYearRevComp({});
+                setLiveData(prev => ({
+                    ...prev,
+                    loading: true,
+                    overviewLoading: true,
+                    kpisLoading: true,
+                    revenueComparisonLoading: true,
+                    orderStatusLoading: true,
+                    recentOrdersLoading: true,
+                    topProductsLoading: true,
+                }));
 
                 // Fetch full E-Commerce Dashboard overview first (contains kpis, revenue_comparison, order_status_breakdown, recent_orders, top_products)
                 let overviewData = null;
@@ -860,43 +928,29 @@ const ECommerceDashboard = () => {
                     ? extractApiError(ordersRes.reason, 'Failed to load orders')
                     : null;
                 let orders = Array.isArray(ordersData) ? ordersData : (ordersData?.items || ordersData?.data || ordersData?.orders || []);
-                if (!orders.length && storeParam.store_id) {
-                    try {
-                        const allOrdersData = await getOrders({ page: 1, page_size: 100 });
-                        const allOrders = Array.isArray(allOrdersData) ? allOrdersData : (allOrdersData?.items || allOrdersData?.data || allOrdersData?.orders || []);
-                        ordersSynced = true;
-                        ordersErr = null;
-                        if (allOrders.length > 0) {
-                            ordersData = allOrdersData;
-                            orders = allOrders;
-                        }
-                    } catch (_) {}
+                if (storeParam.store_id) {
+                    orders = orders.filter(o => o && (o.store_id == null || Number(o.store_id) === storeParam.store_id));
                 }
 
-                // Invoices with fallback only if store filter returned empty
+                // Invoices filtered by active store
                 let invoices = [];
                 if (invoicesRes.status === 'fulfilled') {
                     const invRaw = invoicesRes.value?.data?.data ?? invoicesRes.value?.data;
                     invoices = Array.isArray(invRaw) ? invRaw : (invRaw?.items || invRaw?.invoices || []);
                 }
-                if (!invoices.length && storeParam.store_id) {
-                    try {
-                        const allInvRes = await apiClient.get('/invoices');
-                        const allInvRaw = allInvRes.data?.data ?? allInvRes.data;
-                        const allInvs = Array.isArray(allInvRaw) ? allInvRaw : (allInvRaw?.items || allInvRaw?.invoices || []);
-                        if (allInvs.length > 0) invoices = allInvs;
-                    } catch (_) {}
+                if (storeParam.store_id) {
+                    invoices = invoices.filter(inv => inv && (inv.store_id == null || Number(inv.store_id) === storeParam.store_id));
                 }
 
-                // Merge stored orders from localStorage if any
+                // Merge stored orders from localStorage if any (only matching the active store when one is selected)
                 try {
                     const localOrders = JSON.parse(localStorage.getItem('retailos_created_orders') || '[]');
                     if (Array.isArray(localOrders) && localOrders.length > 0) {
                         const existingIds = new Set(orders.map(o => String(o.id || o.order_number)));
                         localOrders.forEach(lo => {
-                            if (lo && !existingIds.has(String(lo.id || lo.order_number))) {
-                                orders.push(lo);
-                            }
+                            if (!lo || existingIds.has(String(lo.id || lo.order_number))) return;
+                            if (storeParam.store_id && Number(lo.store_id) !== storeParam.store_id) return;
+                            orders.push(lo);
                         });
                     }
                 } catch (_) {}
@@ -1265,25 +1319,19 @@ const ECommerceDashboard = () => {
         };
         fetchStats();
         return () => { active = false; };
-    }, []);
+    }, [activeStoreId]);
 
-    const lastFetchedPeriodRef = useRef('This Year');
-
-    // Sync dashboard metrics only when period actually changes (immune to StrictMode double-mount and chartYear changes)
+    // Sync dashboard metrics only when period actually changes for the active store (immune to StrictMode double-mount and chartYear changes)
     useEffect(() => {
-        if (period === lastFetchedPeriodRef.current) {
+        const resolvedStoreId = activeStoreId ?? resolveActiveStoreId();
+        const periodStoreKey = `${period}::${resolvedStoreId ?? ''}`;
+        if (periodStoreKey === lastFetchedPeriodRef.current) {
             return;
         }
-        lastFetchedPeriodRef.current = period;
+        lastFetchedPeriodRef.current = periodStoreKey;
         let active = true;
         const updateDashboardPeriodData = async () => {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {}
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
-            const parsedStoreId = parseInt(storeId, 10);
-            const storeIdParam = parsedStoreId > 0 ? parsedStoreId : undefined;
+            const storeIdParam = resolvedStoreId;
             const apiPeriod = mapPeriodToApi(period);
 
             setLiveData(prev => ({ ...prev, kpisLoading: true, revenueComparisonLoading: true, orderStatusLoading: true, recentOrdersLoading: true, topProductsLoading: true, overviewLoading: true }));
@@ -1435,7 +1483,7 @@ const ECommerceDashboard = () => {
 
         updateDashboardPeriodData();
         return () => { active = false; };
-    }, [period]);
+    }, [period, activeStoreId]);
 
     // Fetch annual revenue-comparison data when the chart's own year selector diverges from the top period filter
     useEffect(() => {
@@ -1445,18 +1493,13 @@ const ECommerceDashboard = () => {
             (period === 'This Year' && selectedChartYearNum === nowYear) ||
             (period === 'Last Year' && selectedChartYearNum === (nowYear - 1))
         );
-        if (periodMatchesChart || fetchedChartYearsRef.current[selectedChartYearNum]) {
+        const storeIdParam = activeStoreId ?? resolveActiveStoreId();
+        const chartCacheKey = `${selectedChartYearNum}::${storeIdParam ?? ''}`;
+        if (periodMatchesChart || fetchedChartYearsRef.current[chartCacheKey]) {
             return;
         }
-        fetchedChartYearsRef.current[selectedChartYearNum] = true;
+        fetchedChartYearsRef.current[chartCacheKey] = true;
         let active = true;
-        let savedUser = {};
-        try {
-            savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-        } catch (_) {}
-        const storeId = savedUser?.store_id || savedUser?.storeId || 1;
-        const parsedStoreId = parseInt(storeId, 10);
-        const storeIdParam = parsedStoreId > 0 ? parsedStoreId : undefined;
         const chartApiPeriod = mapPeriodToApi(chartYear);
 
         getEcommerceRevenueComparison({ period: chartApiPeriod, store_id: storeIdParam })
@@ -1467,11 +1510,11 @@ const ECommerceDashboard = () => {
                 }
             })
             .catch(() => {
-                fetchedChartYearsRef.current[selectedChartYearNum] = false;
+                fetchedChartYearsRef.current[chartCacheKey] = false;
             });
 
         return () => { active = false; };
-    }, [chartYear, period]);
+    }, [chartYear, period, activeStoreId]);
 
     // Filter online orders by active period (exclude POS / offline channel orders)
     const onlineOrdersOnly = (liveData.allOrders || []).filter(o => !isOfflineChannelOrder(o));

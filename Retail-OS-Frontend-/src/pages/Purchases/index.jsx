@@ -817,6 +817,7 @@ const PurchaseDetailsModal = ({
   purchase,
   onClose,
   onDownloadPdf,
+  onPreviewPdf,
 }) => {
   if (!purchase) return null;
 
@@ -1321,17 +1322,30 @@ const PurchaseDetailsModal = ({
           </span>
         </div>
 
-        {typeof onDownloadPdf === "function" && (
+        {(typeof onPreviewPdf === "function" || typeof onDownloadPdf === "function") && (
           <div style={{ marginTop: 16, display: "flex", justifyContent: "flex-end", gap: 10 }}>
-            <button
-              type="button"
-              className="ec-btn-primary"
-              onClick={() => onDownloadPdf(purchase)}
-              style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-            >
-              <BsDownload size={14} />
-              Download PDF
-            </button>
+            {typeof onPreviewPdf === "function" && (
+              <button
+                type="button"
+                className="adm-btn-secondary"
+                onClick={() => onPreviewPdf(purchase)}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+              >
+                <BsEye size={14} />
+                Preview PDF
+              </button>
+            )}
+            {typeof onDownloadPdf === "function" && (
+              <button
+                type="button"
+                className="ec-btn-primary"
+                onClick={() => onDownloadPdf(purchase)}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+              >
+                <BsDownload size={14} />
+                Download PDF
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -3333,10 +3347,10 @@ const Purchases = () => {
     );
 
   const pendingCount =
-    purchases.filter(
-      (p) =>
-        p.status === "Pending"
-    ).length;
+    purchases.filter((p) => {
+      const st = getPurchaseStatus(p);
+      return st === "pending" || st === "draft" || st === "approved" || st === "partially_received";
+    }).length;
 
   const receivedCount =
     purchases.filter(
@@ -3493,14 +3507,15 @@ const Purchases = () => {
         })}
       </KpiGrid>
 
-      {/* SEARCH AND FILTERS TOOLBAR */}
+      {/* UNIFIED PURCHASE ORDERS & FILTERS */}
       <SectionCard
-        title="Search & Filter Purchases"
-        subtitle="Filter purchase orders by PO number, supplier, invoice or status"
-        icon={<BsFunnel />}
+        title="Purchase Orders"
+        subtitle={`Showing ${filtered.length} ${filtered.length === 1 ? "purchase order" : "purchase orders"}`}
+        icon={<BsCart3 />}
         iconVariant="blue"
+        className="purchase-table-container"
       >
-        <div className="purchase-toolbar-row">
+        <div className="purchase-toolbar-row" style={{ marginBottom: 16 }}>
           {/* 1. Search Box */}
           <div className="purchase-search-input-container">
             <SearchInput
@@ -3595,16 +3610,7 @@ const Purchases = () => {
             </div>
           )}
         </div>
-      </SectionCard>
 
-      {/* TABLE */}
-      <SectionCard
-        title="Purchase Orders"
-        subtitle={`Showing ${filtered.length} ${filtered.length === 1 ? "purchase order" : "purchase orders"}`}
-        icon={<BsCart3 />}
-        iconVariant="blue"
-        className="purchase-table-container"
-      >
         <div className="dashboard-table-wrap purchase-table-wrap">
           <table
             className="dashboard-table purchase-table"
@@ -4107,6 +4113,7 @@ const Purchases = () => {
               setModal(null)
             }
             onDownloadPdf={handleDownloadPdf}
+            onPreviewPdf={handlePreviewPdf}
           />
         )}
 

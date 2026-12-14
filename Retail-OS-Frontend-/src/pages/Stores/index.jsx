@@ -100,6 +100,31 @@ const toDateOnly = (val) => {
     }
 };
 
+export const formatCompactIndianCurrency = (val) => {
+    if (val === null || val === undefined || val === '' || isNaN(Number(val))) return '—';
+    const num = Number(val);
+    if (num === 0) return '₹0';
+    const abs = Math.abs(num);
+    const sign = num < 0 ? '-' : '';
+    const trim = (n) => Number(n.toFixed(2)).toString();
+    if (abs >= 10000000) return `${sign}₹${trim(abs / 10000000)}Cr`;
+    if (abs >= 100000) return `${sign}₹${trim(abs / 100000)}L`;
+    if (abs >= 1000) return `${sign}₹${trim(abs / 1000)}K`;
+    return `${sign}₹${Number(abs.toFixed(2)).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+};
+
+export const formatFullIndianCurrency = (val) => {
+    if (val === null || val === undefined || val === '' || isNaN(Number(val))) return '—';
+    const num = Number(val);
+    const abs = Math.abs(num);
+    const sign = num < 0 ? '-' : '';
+    const isWhole = Math.abs(abs - Math.round(abs)) < 1e-9;
+    return `${sign}₹${abs.toLocaleString('en-IN', {
+        minimumFractionDigits: isWhole ? 0 : 2,
+        maximumFractionDigits: 2,
+    })}`;
+};
+
 const StoreTargetsContent = () => {
     const location = useLocation();
     const navigate = useNavigate();
@@ -2265,8 +2290,8 @@ const StoreTargetsContent = () => {
                             variant="margin"
                             icon={<BsCashStack />}
                             title="Total Target Value"
-                            value={`₹${displayTotalRevenueTarget.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                            tooltip={targetKpiFilter === 'revenue' ? "Click to remove filter" : "Click to view revenue & sales targets"}
+                            value={formatCompactIndianCurrency(displayTotalRevenueTarget)}
+                            tooltip={`Total Target Value: ${formatFullIndianCurrency(displayTotalRevenueTarget)}`}
                             active={targetKpiFilter === 'revenue'}
                             onClick={() => { setTargetKpiFilter(prev => prev === 'revenue' ? 'all' : 'revenue'); setTargetsView('list'); setTargetPage(1); }}
                         />
@@ -2287,12 +2312,14 @@ const StoreTargetsContent = () => {
                         onScroll={onFilterScroll}
                         className="store-targets-filter-row"
                         style={{
+                            width: '100%',
                             background: '#fff',
                             borderRadius: 12,
                             padding: '12px 16px',
                             border: '1px solid #e2e8f0',
                             display: 'flex',
                             alignItems: 'center',
+                            flexWrap: 'wrap',
                             gap: 12,
                             boxSizing: 'border-box'
                         }}
@@ -2487,6 +2514,7 @@ const StoreTargetsContent = () => {
                             height: 38,
                             boxSizing: 'border-box',
                             alignItems: 'center',
+                            marginLeft: 'auto',
                             flexShrink: 0
                         }}>
                             <button
@@ -2530,18 +2558,6 @@ const StoreTargetsContent = () => {
                             >
                                 Leaderboard
                             </button>
-                        </div>
-
-                        {/* 6. Showing 13 targets count */}
-                        <div style={{
-                            fontSize: 13,
-                            color: '#64748b',
-                            fontWeight: 600,
-                            whiteSpace: 'nowrap',
-                            marginLeft: 'auto',
-                            flexShrink: 0
-                        }}>
-                            Showing {filteredTargets.length} target{filteredTargets.length === 1 ? '' : 's'}
                         </div>
                     </div>
 
@@ -2647,18 +2663,23 @@ const StoreTargetsContent = () => {
                                                     </td>
                                                     <td style={{ padding: '14px 18px', fontWeight: 700, color: '#0f172a' }}>
                                                         <div>{item.store_name || `Store #${item.store_id}`}</div>
-                                                        <div style={{ fontSize: 11, color: '#94a3b8' }}>Code: {item.store_code || '—'}</div>
                                                     </td>
                                                     <td style={{ padding: '14px 18px' }}>
                                                         <span style={{ padding: '3px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: '#eef2ff', color: '#4338ca' }}>
                                                             {item.target_type}
                                                         </span>
                                                     </td>
-                                                    <td style={{ padding: '14px 18px', fontWeight: 800 }}>
-                                                        ₹{Number(item.target_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                    <td
+                                                        style={{ padding: '14px 18px', fontWeight: 800 }}
+                                                        title={formatFullIndianCurrency(item.target_value ?? 0)}
+                                                    >
+                                                        {formatCompactIndianCurrency(item.target_value ?? 0)}
                                                     </td>
-                                                    <td style={{ padding: '14px 18px', fontWeight: 800, color: '#059669' }}>
-                                                        ₹{Number(item.current_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                    <td
+                                                        style={{ padding: '14px 18px', fontWeight: 800, color: '#059669' }}
+                                                        title={formatFullIndianCurrency(item.current_value ?? 0)}
+                                                    >
+                                                        {formatCompactIndianCurrency(item.current_value ?? 0)}
                                                     </td>
                                                     <td style={{ padding: '14px 18px', minWidth: 140 }}>
                                                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -2706,9 +2727,8 @@ const StoreTargetsContent = () => {
                                         <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb' }}>
                                             <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Store</th>
                                             <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Target Type</th>
-                                            <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Target Value</th>
+                                            <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Target Goal</th>
                                             <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Period</th>
-                                            <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Date Range</th>
                                             <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Status</th>
                                             <th style={{ padding: '14px 16px', fontWeight: 700, color: '#6b7280', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'center' }}>Actions</th>
                                         </tr>
@@ -2716,7 +2736,7 @@ const StoreTargetsContent = () => {
                                     <tbody>
                                         {paginatedTargets.length === 0 ? (
                                             <tr>
-                                                <td colSpan={7} style={{ padding: 48, textAlign: 'center', color: '#94a3b8' }}>
+                                                <td colSpan={6} style={{ padding: 48, textAlign: 'center', color: '#94a3b8' }}>
                                                     <BsBullseye size={36} style={{ marginBottom: 10, opacity: 0.5 }} />
                                                     <div style={{ fontSize: 14, fontWeight: 600 }}>No Store Targets Found</div>
                                                     <div style={{ fontSize: 12, marginTop: 4 }}>
@@ -2734,9 +2754,6 @@ const StoreTargetsContent = () => {
                                                             <BsShop color="#64748b" size={13} />
                                                             <span>{item.store_name || `Store #${item.store_id}`}</span>
                                                         </div>
-                                                        {item.store_code && (
-                                                            <div style={{ fontSize: 11, color: '#94a3b8' }}>Code: {item.store_code}</div>
-                                                        )}
                                                     </td>
                                                     <td style={{ padding: '12px 16px' }}>
                                                         <span style={{
@@ -2747,16 +2764,14 @@ const StoreTargetsContent = () => {
                                                             <BsGraphUpArrow size={10} /> {item.target_type}
                                                         </span>
                                                     </td>
-                                                    <td style={{ padding: '12px 16px', fontWeight: 800, color: '#0f172a' }}>
-                                                        ₹{Number(item.target_value).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                    <td
+                                                        style={{ padding: '12px 16px', fontWeight: 800, color: '#0f172a' }}
+                                                        title={formatFullIndianCurrency(item.target_value)}
+                                                    >
+                                                        {formatCompactIndianCurrency(item.target_value)}
                                                     </td>
                                                     <td style={{ padding: '12px 16px', textTransform: 'capitalize', color: '#475569', fontWeight: 600 }}>
                                                         {item.period}
-                                                    </td>
-                                                    {/* Requirement 26: Date-only range display */}
-                                                    <td style={{ padding: '12px 16px', fontSize: 12, color: '#64748b' }}>
-                                                        <div>{item.start_date ? item.start_date.slice(0, 10) : '—'}</div>
-                                                        <div style={{ fontSize: 10, color: '#94a3b8' }}>to {item.end_date ? item.end_date.slice(0, 10) : '—'}</div>
                                                     </td>
                                                     {/* Requirement 15: Status Mapping */}
                                                     <td style={{ padding: '12px 16px' }}>
@@ -3980,10 +3995,10 @@ const StoreTargetsContent = () => {
                                 </div>
                                 <div>
                                     <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#0f172a' }}>
-                                        Target Progress #{progressTarget.id}
+                                        Target Progress
                                     </h3>
                                     <span style={{ fontSize: 11, color: '#64748b' }}>
-                                        {progressTarget.target_type} ({progressTarget.period})
+                                        {progressTarget.store_name || `Store`} • {progressTarget.target_type} ({progressTarget.period})
                                     </span>
                                 </div>
                             </div>
@@ -3993,6 +4008,36 @@ const StoreTargetsContent = () => {
                             >
                                 <BsX size={22} />
                             </button>
+                        </div>
+
+                        <div style={{
+                            background: '#f8fafc', padding: 14, borderRadius: 12, border: '1px solid #e2e8f0',
+                            marginBottom: 14, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 16px'
+                        }}>
+                            <div>
+                                <div style={{ fontSize: 11, fontWeight: 600, color: '#64748b' }}>Store Name</div>
+                                <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
+                                    {progressTarget.store_name || '—'}
+                                </div>
+                            </div>
+                            <div>
+                                <div style={{ fontSize: 11, fontWeight: 600, color: '#64748b' }}>Status</div>
+                                <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a', textTransform: 'capitalize' }}>
+                                    {progressTarget.status || 'active'}
+                                </div>
+                            </div>
+                            <div>
+                                <div style={{ fontSize: 11, fontWeight: 600, color: '#64748b' }}>Start Date</div>
+                                <div style={{ fontSize: 13, fontWeight: 600, color: '#334155' }}>
+                                    {toDateOnly(progressTarget.start_date) || '—'}
+                                </div>
+                            </div>
+                            <div>
+                                <div style={{ fontSize: 11, fontWeight: 600, color: '#64748b' }}>End Date</div>
+                                <div style={{ fontSize: 13, fontWeight: 600, color: '#334155' }}>
+                                    {toDateOnly(progressTarget.end_date) || '—'}
+                                </div>
+                            </div>
                         </div>
 
                         {progressLoading ? (

@@ -2571,8 +2571,36 @@ a.category-card {
 
 /* ── Full-Width Recent Transactions Section ── */
 .recent-tx-fullwidth-section {
-    margin-top: 24px;
+    margin-top: 0;
     width: 100%;
+}
+
+.recent-tx-fullwidth-section .dashboard-card-header,
+.top-products-section .dashboard-card-header {
+    margin-bottom: 8px;
+}
+
+.two-line-th {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    line-height: 1.25;
+}
+
+.th-main-line {
+    display: block;
+}
+
+.th-sub-line {
+    display: block;
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: none;
+    margin-top: 2px;
+    color: #64748b;
+    letter-spacing: 0.01em;
 }
 
 .recent-tx-header-actions {
@@ -2618,9 +2646,10 @@ a.category-card {
 
 .recent-tx-table th,
 .recent-tx-table td {
-    padding: 12px 14px;
+    padding: 12px 12px;
     border-bottom: 1px solid #f1f5f9;
     font-size: 13px;
+    vertical-align: middle;
 }
 
 .recent-tx-table thead th {
@@ -2720,7 +2749,7 @@ a.category-card {
 
 /* ── Top Selling Products Section ── */
 .top-products-section {
-    margin-top: 24px;
+    margin-top: 0;
     width: 100%;
 }
 
@@ -2731,8 +2760,9 @@ a.category-card {
 
 .top-products-table th,
 .top-products-table td {
-    padding: 12px 14px;
+    padding: 12px 12px;
     border-bottom: 1px solid #f1f5f9;
+    vertical-align: middle;
 }
 
 .top-products-table tbody tr:hover {

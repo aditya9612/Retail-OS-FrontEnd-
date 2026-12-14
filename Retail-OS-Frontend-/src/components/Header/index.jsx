@@ -43,6 +43,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     const navigate = useNavigate();
     const location = useLocation();
     const currentPath = location.pathname;
+    const normalizedPath = currentPath.toLowerCase().replace(/\/+$/, '') || '/';
 
     // Global search bar is hidden on:
     // 1. Customer module (/customers) - [from t1]
@@ -53,7 +54,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     // 6. Category Management (/categories) - [from Punam]
     // 7. Store Management & Targets (/stores, /stores/targets, /ecommerce/store) - [from Punam]
     // 8. Warehouses, Purchases, Suppliers, GRN, Purchase Returns, Stock - [from Shital]
-    // 9. Order Returns (/ecommerce/returns, /returns) - [from Priya]
+    // 9. E-Commerce Dashboard (/ecommerce) & Order Returns (/ecommerce/returns, /returns) - [from Priya]
     const isCustomerModule = currentPath.startsWith('/customers');
     const isBillingGstModule = (
         currentPath.startsWith('/billing') ||
@@ -63,6 +64,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     );
     const isProfileModule = currentPath.startsWith('/profile');
     const isDashboard = currentPath === '/dashboard' || currentPath === '/';
+    const isEcommerceDashboard = normalizedPath === '/ecommerce';
     const isStoreTransfers = currentPath === '/inventory/store-transfers' || currentPath.startsWith('/inventory/store-transfers/');
     const isWarehouses = currentPath === '/inventory/warehouses' || currentPath.startsWith('/inventory/warehouses/') || currentPath === '/warehouses' || currentPath.startsWith('/warehouses/');
     const isPurchases = currentPath === '/purchases' || currentPath.startsWith('/purchases/') || currentPath === '/inventory/purchases' || currentPath.startsWith('/inventory/purchases/');
@@ -73,13 +75,14 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     const isProductModule = currentPath.startsWith('/products');
     const isCategoryModule = currentPath.startsWith('/categories');
     const isStoreModule = currentPath.startsWith('/stores') || currentPath.startsWith('/staff') || currentPath === '/ecommerce/store';
-    const isOrderReturns = currentPath.toLowerCase().includes('/ecommerce/returns') || currentPath.toLowerCase().endsWith('/returns');
+    const isOrderReturns = normalizedPath.includes('/ecommerce/returns') || normalizedPath.endsWith('/returns');
 
     const shouldHideSearchBar = (
         isCustomerModule ||
         isBillingGstModule ||
         isProfileModule ||
         isDashboard ||
+        isEcommerceDashboard ||
         isStoreTransfers ||
         isWarehouses ||
         isPurchases ||
@@ -261,6 +264,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                         merged.role = typeof freshResolved.role === 'object' ? freshResolved.role : { name: freshResolved.role };
                         localStorage.setItem('user', JSON.stringify(merged));
                         setUser(merged);
+                        window.dispatchEvent(new CustomEvent('userProfileUpdated', { detail: merged }));
                     }
                 }
             } catch {
@@ -523,7 +527,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     // Search query watcher with debounce
     useEffect(() => {
         const trimmed = searchQuery.trim();
-        if (!trimmed || trimmed.length < 2) {
+        if (hideHeaderSearch || !trimmed || trimmed.length < 2) {
             setMatchedModules([]);
             setMatchedProducts([]);
             setMatchedCategories([]);
@@ -531,6 +535,9 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
             setMatchedOrders([]);
             setIsLoading(false);
             setSelectedIndex(-1);
+            if (hideHeaderSearch) {
+                setIsSearchOpen(false);
+            }
             if (searchTimerRef.current) {
                 clearTimeout(searchTimerRef.current);
             }
@@ -566,7 +573,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                 clearTimeout(searchTimerRef.current);
             }
         };
-    }, [searchQuery, searchModules]);
+    }, [searchQuery, searchModules, hideHeaderSearch]);
 
     return (
         <header
