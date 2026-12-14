@@ -4,7 +4,8 @@ import {
     BsXCircleFill, BsDownload, BsSearch, BsEye,
     BsChevronLeft, BsChevronRight, BsArrowRepeat,
     BsPlusLg, BsCheckLg, BsBoxSeam, BsPrinter, BsPencilSquare,
-    BsXCircle, BsArrowLeftRight, BsCheck2Circle, BsExclamationTriangleFill
+    BsXCircle, BsArrowLeftRight, BsCheck2Circle, BsExclamationTriangleFill,
+    BsThreeDotsVertical
 } from 'react-icons/bs';
 import { extractApiError } from '../../services/api';
 import './ECommerce.css';
@@ -706,6 +707,18 @@ const ReturnManagement = () => {
     const [rejectTarget, setRejectTarget] = useState(null);
     const [exchangeTarget, setExchangeTarget] = useState(null);
     const [actionLoading, setActionLoading] = useState(null);
+    const [openActionMenuId, setOpenActionMenuId] = useState(null);
+
+    React.useEffect(() => {
+        document.title = 'Order Returns - Retail-OS';
+    }, []);
+
+    React.useEffect(() => {
+        if (!openActionMenuId) return undefined;
+        const closeMenu = () => setOpenActionMenuId(null);
+        document.addEventListener('click', closeMenu);
+        return () => document.removeEventListener('click', closeMenu);
+    }, [openActionMenuId]);
 
     const showToast = (text, type = 'success') => {
         setToast({ text, type });
@@ -1091,18 +1104,10 @@ const ReturnManagement = () => {
             {/* Header */}
             <div className="adm-page-header">
                 <div>
-                    <h1 className="adm-page-title">↩️ Return Requests</h1>
-                    <p className="adm-page-sub">Process customer return requests and manage refunds</p>
+                    <h1 className="adm-page-title">↩️ Order Returns</h1>
+                    <p className="adm-page-sub">Process customer order returns and manage refunds</p>
                 </div>
                 <div className="adm-header-actions">
-                    <button
-                        className="adm-btn-secondary"
-                        onClick={() => fetchReturns()}
-                        disabled={loading}
-                        title="Refresh return requests"
-                    >
-                        <BsArrowRepeat size={14} className={loading ? 'spin' : ''} /> Refresh
-                    </button>
                     <button
                         className="adm-btn-secondary"
                         onClick={handleExport}
@@ -1258,37 +1263,43 @@ const ReturnManagement = () => {
                         {!loading && paginated.map((r, i) => {
                             const sc = statusCfg[r.status] || defaultStatusCfg;
                             const rc = reasonCfg[r.reason] || defaultReasonCfg;
+                            const canApprove = r.status !== 'Approved' && r.status !== 'Refunded' && r.status !== 'Rejected';
+                            const canComplete = r.status === 'Approved' || r.status === 'Pickup Scheduled';
+                            const canExchange = r.status !== 'Refunded';
+                            const canReject = r.status !== 'Rejected' && r.status !== 'Refunded';
+                            const hasMoreActions = canApprove || canComplete || canExchange || canReject;
+                            const isMenuOpen = openActionMenuId === (r.id || i);
                             return (
-                                <tr key={i} style={{ borderBottom: '1px solid #f3f4f6' }}
+                                <tr key={r.id || i} style={{ borderBottom: '1px solid #f3f4f6' }}
                                     onMouseEnter={e => e.currentTarget.style.background = '#fafafa'}
                                     onMouseLeave={e => e.currentTarget.style.background = ''}>
-                                    <td style={{ padding: '12px 14px', fontFamily: 'monospace', fontSize: 11, color: '#6b7280', fontWeight: 600, minWidth: 95 }}>
-                                        <p style={{ color: '#4f46e5', fontWeight: 700 }}>{r.id}</p>
+                                    <td style={{ padding: '12px 14px', fontFamily: 'monospace', fontSize: 11, color: '#6b7280', fontWeight: 600, minWidth: 95, whiteSpace: 'nowrap' }}>
+                                        <p style={{ color: '#4f46e5', fontWeight: 700, margin: 0 }}>{r.id}</p>
                                         <p style={{ color: '#9ca3af', marginTop: 2, fontSize: 10 }}>{r.orderId}</p>
                                     </td>
-                                    <td style={{ padding: '12px 14px', minWidth: 120 }}>
-                                        <p style={{ fontSize: 13, fontWeight: 600, color: '#111827' }}>{r.customer}</p>
-                                        <p style={{ fontSize: 11, color: '#9ca3af', marginTop: 1 }}>{r.email}</p>
+                                    <td style={{ padding: '12px 14px', minWidth: 140, maxWidth: 190 }}>
+                                        <p style={{ fontSize: 13, fontWeight: 600, color: '#111827', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.customer}>{r.customer}</p>
+                                        <p style={{ fontSize: 11, color: '#9ca3af', marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.email}>{r.email}</p>
                                     </td>
-                                    <td style={{ padding: '12px 14px', fontSize: 12, color: '#374151', minWidth: 170, maxWidth: 240 }}>
-                                        <p style={{ fontWeight: 600, color: '#111827', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', lineHeight: 1.35 }} title={r.product}>
+                                    <td style={{ padding: '12px 14px', fontSize: 12, color: '#374151', minWidth: 170, maxWidth: 220 }}>
+                                        <p style={{ fontWeight: 600, color: '#111827', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.35 }} title={r.product}>
                                             {r.product && r.product.toLowerCase() !== 'product' ? r.product : '—'}
                                         </p>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 3 }}>
-                                            <span style={{ color: '#64748b', fontSize: 11, fontWeight: 500 }}>{r.qty} item(s)</span>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap', overflow: 'hidden', marginTop: 3 }}>
+                                            <span style={{ color: '#64748b', fontSize: 11, fontWeight: 500, whiteSpace: 'nowrap' }}>{r.qty} item(s)</span>
                                             {r.sku && (
-                                                <span style={{ color: '#64748b', fontSize: 10, fontFamily: 'monospace', background: '#f1f5f9', padding: '1px 5px', borderRadius: 4 }}>
+                                                <span style={{ color: '#64748b', fontSize: 10, fontFamily: 'monospace', background: '#f1f5f9', padding: '1px 5px', borderRadius: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                                     {r.sku}
                                                 </span>
                                             )}
                                             {r.condition && (
-                                                <span style={{ color: r.condition === 'sellable' ? '#059669' : '#d97706', fontSize: 10, textTransform: 'capitalize', fontWeight: 500 }}>
+                                                <span style={{ color: r.condition === 'sellable' ? '#059669' : '#d97706', fontSize: 10, textTransform: 'capitalize', fontWeight: 500, whiteSpace: 'nowrap' }}>
                                                     • {r.condition}
                                                 </span>
                                             )}
                                         </div>
                                     </td>
-                                    <td style={{ padding: '12px 14px', minWidth: 150, maxWidth: 220 }}>
+                                    <td style={{ padding: '12px 14px', minWidth: 140, maxWidth: 200 }}>
                                         <span style={{
                                             display: 'inline-flex',
                                             alignItems: 'center',
@@ -1300,16 +1311,17 @@ const ReturnManagement = () => {
                                             background: rc?.bg || '#f3f4f6',
                                             color: rc?.color || '#374151',
                                             lineHeight: 1.3,
-                                            wordBreak: 'break-word',
-                                            maxWidth: '100%'
+                                            maxWidth: '100%',
+                                            whiteSpace: 'nowrap',
+                                            overflow: 'hidden',
                                         }} title={r.description && r.description !== '—' ? r.description : r.reason}>
-                                            {rc?.icon} <span>{r.reason}</span>
+                                            {rc?.icon} <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.reason}</span>
                                         </span>
                                     </td>
                                     <td style={{ padding: '12px 14px', fontSize: 13, fontWeight: 700, color: '#111827', minWidth: 80, whiteSpace: 'nowrap' }}>
                                         {fmt(r.amount)}
                                     </td>
-                                    <td style={{ padding: '12px 14px', minWidth: 120 }}>
+                                    <td style={{ padding: '12px 14px', minWidth: 120, whiteSpace: 'nowrap' }}>
                                         <p style={{ fontSize: 12, color: '#374151', fontWeight: 500 }}>{r.refundMethod}</p>
                                         <p style={{
                                             fontSize: 11,
@@ -1326,8 +1338,8 @@ const ReturnManagement = () => {
                                             {sc?.icon || <BsClockHistory size={10} />} {r.status}
                                         </span>
                                     </td>
-                                    <td style={{ textAlign: 'right' }}>
-                                        <div className="ec-row-actions" style={{ flexWrap: 'wrap' }}>
+                                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap', position: 'relative' }}>
+                                        <div className="ec-row-actions" style={{ flexWrap: 'nowrap' }}>
                                             {/* 1. View */}
                                             <button
                                                 type="button"
@@ -1339,48 +1351,7 @@ const ReturnManagement = () => {
                                                 <BsEye size={13} />
                                             </button>
 
-                                            {/* 2. Approve Return */}
-                                            {r.status !== 'Approved' && r.status !== 'Refunded' && r.status !== 'Rejected' && (
-                                                <button
-                                                    type="button"
-                                                    className="adm-action-btn"
-                                                    style={{ marginRight: 0, color: '#16a34a', borderColor: '#bbf7d0', background: '#f0fdf4' }}
-                                                    onClick={() => handleApprove(r)}
-                                                    disabled={actionLoading === r.id}
-                                                    title="Approve"
-                                                >
-                                                    <BsCheckLg size={12} />
-                                                </button>
-                                            )}
-
-                                            {/* 3. Complete & Restock */}
-                                            {(r.status === 'Approved' || r.status === 'Pickup Scheduled') && (
-                                                <button
-                                                    type="button"
-                                                    className="adm-action-btn"
-                                                    style={{ marginRight: 0, color: '#059669', borderColor: '#a7f3d0', background: '#ecfdf5' }}
-                                                    onClick={() => handleComplete(r)}
-                                                    disabled={actionLoading === r.id}
-                                                    title="Complete Return & Restock"
-                                                >
-                                                    <BsBoxSeam size={12} />
-                                                </button>
-                                            )}
-
-                                            {/* 4. Exchange Order */}
-                                            {r.status !== 'Refunded' && (
-                                                <button
-                                                    type="button"
-                                                    className="adm-action-btn"
-                                                    style={{ marginRight: 0, color: '#8b5cf6', borderColor: '#ddd6fe', background: '#f5f3ff' }}
-                                                    onClick={() => setExchangeTarget(r)}
-                                                    title="Exchange"
-                                                >
-                                                    <BsArrowLeftRight size={12} />
-                                                </button>
-                                            )}
-
-                                            {/* 5. Print / Download Slip */}
+                                            {/* 2. Download / Print Slip */}
                                             <button
                                                 type="button"
                                                 className="adm-action-btn"
@@ -1391,7 +1362,7 @@ const ReturnManagement = () => {
                                                 <BsPrinter size={12} />
                                             </button>
 
-                                            {/* 6. Edit */}
+                                            {/* 3. Edit */}
                                             <button
                                                 type="button"
                                                 className="adm-action-btn"
@@ -1402,18 +1373,92 @@ const ReturnManagement = () => {
                                                 <BsPencilSquare size={12} />
                                             </button>
 
-                                            {/* 7. Reject */}
-                                            {r.status !== 'Rejected' && r.status !== 'Refunded' && (
+                                            {/* 4. Consistent Workflow Actions Slot (Approve / Complete / Exchange / Reject) */}
+                                            <div style={{ position: 'relative', display: 'inline-flex' }}>
                                                 <button
                                                     type="button"
                                                     className="adm-action-btn"
-                                                    style={{ marginRight: 0, color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }}
-                                                    onClick={() => setRejectTarget(r)}
-                                                    title="Reject"
+                                                    style={{ marginRight: 0, opacity: hasMoreActions ? 1 : 0.45, cursor: hasMoreActions ? 'pointer' : 'not-allowed' }}
+                                                    disabled={!hasMoreActions}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        const key = r.id || i;
+                                                        setOpenActionMenuId(prev => (prev === key ? null : key));
+                                                    }}
+                                                    title={hasMoreActions ? 'More actions' : 'No workflow actions remaining'}
                                                 >
-                                                    <BsXCircle size={12} />
+                                                    <BsThreeDotsVertical size={12} />
                                                 </button>
-                                            )}
+                                                {isMenuOpen && hasMoreActions && (
+                                                    <div
+                                                        onClick={(e) => e.stopPropagation()}
+                                                        style={{
+                                                            position: 'absolute',
+                                                            right: '100%',
+                                                            top: '50%',
+                                                            transform: 'translateY(-50%)',
+                                                            marginRight: 6,
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            gap: 4,
+                                                            background: '#ffffff',
+                                                            border: '1px solid #e2e8f0',
+                                                            borderRadius: 10,
+                                                            padding: '4px 6px',
+                                                            boxShadow: '0 6px 18px rgba(15, 23, 42, 0.14)',
+                                                            zIndex: 30,
+                                                            whiteSpace: 'nowrap',
+                                                        }}
+                                                    >
+                                                        {canApprove && (
+                                                            <button
+                                                                type="button"
+                                                                className="adm-action-btn"
+                                                                style={{ marginRight: 0, color: '#16a34a', borderColor: '#bbf7d0', background: '#f0fdf4' }}
+                                                                onClick={() => { setOpenActionMenuId(null); handleApprove(r); }}
+                                                                disabled={actionLoading === r.id}
+                                                                title="Approve"
+                                                            >
+                                                                <BsCheckLg size={12} />
+                                                            </button>
+                                                        )}
+                                                        {canComplete && (
+                                                            <button
+                                                                type="button"
+                                                                className="adm-action-btn"
+                                                                style={{ marginRight: 0, color: '#059669', borderColor: '#a7f3d0', background: '#ecfdf5' }}
+                                                                onClick={() => { setOpenActionMenuId(null); handleComplete(r); }}
+                                                                disabled={actionLoading === r.id}
+                                                                title="Complete Return & Restock"
+                                                            >
+                                                                <BsBoxSeam size={12} />
+                                                            </button>
+                                                        )}
+                                                        {canExchange && (
+                                                            <button
+                                                                type="button"
+                                                                className="adm-action-btn"
+                                                                style={{ marginRight: 0, color: '#8b5cf6', borderColor: '#ddd6fe', background: '#f5f3ff' }}
+                                                                onClick={() => { setOpenActionMenuId(null); setExchangeTarget(r); }}
+                                                                title="Exchange"
+                                                            >
+                                                                <BsArrowLeftRight size={12} />
+                                                            </button>
+                                                        )}
+                                                        {canReject && (
+                                                            <button
+                                                                type="button"
+                                                                className="adm-action-btn"
+                                                                style={{ marginRight: 0, color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }}
+                                                                onClick={() => { setOpenActionMenuId(null); setRejectTarget(r); }}
+                                                                title="Reject"
+                                                            >
+                                                                <BsXCircle size={12} />
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </div>
                                         </div>
                                     </td>
                                 </tr>

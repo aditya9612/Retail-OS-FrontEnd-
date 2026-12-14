@@ -935,47 +935,6 @@ const ProductCatalog = () => {
                 ))}
             </div>
 
-            {/* Status Quick-Tabs */}
-            <div className="ec-tabs-scroll" style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12 }}>
-                {STATUS_ALL.map(s => {
-                    const isActive = filterStatus === s;
-                    const cnt = s === 'All' ? counts.all
-                        : (s === 'In Stock' || s === 'Active') ? counts.inStock
-                        : s === 'Inactive' ? counts.inactive
-                        : counts.outOfStock;
-                    const color = (s === 'Active' || s === 'In Stock') ? '#10b981' : s === 'Inactive' ? '#9ca3af' : s === 'Out of Stock' ? '#f59e0b' : '#6366f1';
-                    return (
-                        <button
-                            key={s}
-                            onClick={() => handleTabClick(s)}
-                            style={{
-                                flex: 1, minWidth: 110, padding: '11px 14px', border: 'none', cursor: 'pointer',
-                                background: isActive ? (s === 'Inactive' ? '#f9fafb' : s === 'Out of Stock' ? '#fffbeb' : s === 'All' ? '#eef2ff' : '#ecfdf5') : 'transparent',
-                                borderBottom: isActive ? `3px solid ${color}` : '3px solid transparent',
-                                fontWeight: isActive ? 700 : 500,
-                                fontSize: 13,
-                                color: isActive ? color : '#6b7280',
-                                transition: 'all 0.15s',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-                                whiteSpace: 'nowrap',
-                            }}
-                        >
-                            {s === 'Inactive' && <BsPauseFill size={12} />}
-                            {s === 'Out of Stock' && <BsExclamationTriangleFill size={12} />}
-                            {(s === 'Active' || s === 'In Stock') && <BsCheckCircleFill size={12} />}
-                            {s}
-                            <span style={{
-                                minWidth: 20, height: 20, borderRadius: 10, background: isActive ? color : '#e5e7eb',
-                                color: isActive ? '#fff' : '#6b7280', fontSize: 10, fontWeight: 700,
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 5px',
-                            }}>
-                                {cnt}
-                            </span>
-                        </button>
-                    );
-                })}
-            </div>
-
             {/* Filters */}
             <div className="ec-toolbar-card">
                 <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
@@ -1008,11 +967,9 @@ const ProductCatalog = () => {
                         value={filterStatus}
                         onChange={e => { setFilterStatus(e.target.value); setPage(1); }}
                     >
-                        <option value="All">All Statuses</option>
-                        <option value="In Stock">In Stock</option>
-                        <option value="Active">Active</option>
-                        <option value="Inactive">Inactive</option>
-                        <option value="Out of Stock">Out of Stock</option>
+                        {STATUS_ALL.map(s => (
+                            <option key={s} value={s}>{s === 'All' ? 'All Statuses' : s}</option>
+                        ))}
                     </select>
                 </div>
                 {(filterStatus !== 'All' || filterCat !== 'All Categories' || search) && (

@@ -31,7 +31,11 @@ const formatPrice = (val) => {
 const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     const navigate = useNavigate();
     const location = useLocation();
-    const hideHeaderSearch = location.pathname.toLowerCase().includes('/ecommerce/returns') || location.pathname.toLowerCase().endsWith('/returns');
+    const currentPath = location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+    const hideHeaderSearch =
+        currentPath === '/ecommerce' ||
+        currentPath.includes('/ecommerce/returns') ||
+        currentPath.endsWith('/returns');
     const [showProfileMenu, setShowProfileMenu] = useState(false);
     const [showLogoutModal, setShowLogoutModal] = useState(false);
     const [logoutLoading, setLogoutLoading] = useState(false);
@@ -282,7 +286,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     // Search query watcher with debounce
     useEffect(() => {
         const trimmed = searchQuery.trim();
-        if (!trimmed || trimmed.length < 2) {
+        if (hideHeaderSearch || !trimmed || trimmed.length < 2) {
             setMatchedModules([]);
             setMatchedProducts([]);
             setMatchedCategories([]);
@@ -290,6 +294,9 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
             setMatchedOrders([]);
             setIsLoading(false);
             setSelectedIndex(-1);
+            if (hideHeaderSearch) {
+                setIsSearchOpen(false);
+            }
             if (searchTimerRef.current) {
                 clearTimeout(searchTimerRef.current);
             }
@@ -325,11 +332,11 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                 clearTimeout(searchTimerRef.current);
             }
         };
-    }, [searchQuery, searchModules]);
+    }, [searchQuery, searchModules, hideHeaderSearch]);
 
     return (
         <header className="pos-header">
-            {/* Search Bar (hidden on Order Returns page) */}
+            {/* Search Bar (hidden on E-Commerce Dashboard & Order Returns page) */}
             {!hideHeaderSearch ? (
                 <div className="header-search-wrap" ref={searchWrapRef} style={{ flex: 1, position: 'relative' }}>
                 <BsSearch className="header-search-icon" size={14} />
