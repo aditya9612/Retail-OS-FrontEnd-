@@ -113,7 +113,7 @@ export const menuGroups = [
         id: 'multi_store',
         label: 'MULTI-STORE',
         items: [
-            { name: 'Staff', icon: <BsPeopleFill />, path: '/stores', aliasPaths: ['/staff'] },
+            { name: 'Staff Management', icon: <BsPeopleFill />, path: '/stores', aliasPaths: ['/staff'] },
             { name: 'Store Targets', icon: <BsBullseye />, path: '/stores/targets' },
         ],
     },

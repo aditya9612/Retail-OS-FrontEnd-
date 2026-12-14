@@ -4192,15 +4192,20 @@ const Dashboard = () => {
                             <table className="dashboard-table recent-tx-table">
                                 <thead>
                                     <tr>
-                                        <th style={{ textAlign: 'left', minWidth: 140 }}>Invoice Number</th>
-                                        <th style={{ textAlign: 'left', minWidth: 110 }}>Date</th>
-                                        <th style={{ textAlign: 'left', minWidth: 95 }}>Time</th>
-                                        <th style={{ textAlign: 'left', minWidth: 160 }}>Customer</th>
-                                        <th style={{ textAlign: 'right', minWidth: 170 }}>Total Amount (Tax Included)</th>
-                                        <th style={{ textAlign: 'center', minWidth: 120 }}>Payment Mode</th>
-                                        <th style={{ textAlign: 'center', minWidth: 125 }}>Order Status</th>
-                                        <th style={{ textAlign: 'center', minWidth: 125 }}>Payment Status</th>
-                                        <th style={{ textAlign: 'center', width: 90 }}>Action</th>
+                                        <th style={{ textAlign: 'left', width: '13%' }}>Invoice Number</th>
+                                        <th style={{ textAlign: 'left', width: '10%' }}>Date</th>
+                                        <th style={{ textAlign: 'left', width: '9%' }}>Time</th>
+                                        <th style={{ textAlign: 'left', width: '16%' }}>Customer</th>
+                                        <th style={{ textAlign: 'center', width: '14%' }}>
+                                            <div className="two-line-th">
+                                                <span className="th-main-line">Total Amount</span>
+                                                <span className="th-sub-line">(Tax Incl.)</span>
+                                            </div>
+                                        </th>
+                                        <th style={{ textAlign: 'center', width: '11%' }}>Payment Mode</th>
+                                        <th style={{ textAlign: 'center', width: '10%' }}>Order Status</th>
+                                        <th style={{ textAlign: 'center', width: '10%' }}>Payment Status</th>
+                                        <th style={{ textAlign: 'center', width: '7%' }}>Action</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -4236,7 +4241,7 @@ const Dashboard = () => {
                                                 <td style={{ verticalAlign: 'middle', fontWeight: 500, color: '#1e293b' }}>
                                                     {customerName}
                                                 </td>
-                                                <td style={{ verticalAlign: 'middle', textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
+                                                <td style={{ verticalAlign: 'middle', textAlign: 'center', fontWeight: 700, color: '#0f172a' }}>
                                                     {renderShortAmountTrigger(amount)}
                                                 </td>
                                                 <td style={{ verticalAlign: 'middle', textAlign: 'center', whiteSpace: 'nowrap' }}>
@@ -4406,9 +4411,14 @@ const Dashboard = () => {
                                 <thead>
                                     <tr>
                                         <th style={{ textAlign: 'left' }}>Product</th>
-                                        <th style={{ textAlign: 'center', width: 150, whiteSpace: 'nowrap' }}>Quantity Sold</th>
-                                        <th style={{ textAlign: 'right', width: 180, whiteSpace: 'nowrap' }}>Selling Price</th>
-                                        <th style={{ textAlign: 'right', width: 200, whiteSpace: 'nowrap' }}>Revenue</th>
+                                        <th style={{ textAlign: 'center', width: 165, whiteSpace: 'nowrap' }}>Quantity Sold</th>
+                                        <th style={{ textAlign: 'center', width: 165, whiteSpace: 'nowrap' }}>
+                                            <div className="two-line-th">
+                                                <span className="th-main-line">SP</span>
+                                                <span className="th-sub-line">(Tax Incl.)</span>
+                                            </div>
+                                        </th>
+                                        <th style={{ textAlign: 'right', width: 165, whiteSpace: 'nowrap' }}>Revenue</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -4437,7 +4447,7 @@ const Dashboard = () => {
                                                 <td style={{ textAlign: 'center', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
                                                     {formatExactNumber(qtySold)}
                                                 </td>
-                                                <td style={{ textAlign: 'right', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
+                                                <td style={{ textAlign: 'center', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
                                                     {formatExactCurrency(displaySellingPrice)}
                                                 </td>
                                                 <td style={{ textAlign: 'right', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
