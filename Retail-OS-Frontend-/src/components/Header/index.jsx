@@ -261,6 +261,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                         merged.role = typeof freshResolved.role === 'object' ? freshResolved.role : { name: freshResolved.role };
                         localStorage.setItem('user', JSON.stringify(merged));
                         setUser(merged);
+                        window.dispatchEvent(new CustomEvent('userProfileUpdated', { detail: merged }));
                     }
                 }
             } catch {
