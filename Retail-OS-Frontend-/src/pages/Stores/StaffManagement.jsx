@@ -120,6 +120,11 @@ export const computeStaffSummary = (staffList = [], totalStaffFromApi = null) =>
     return { total, active, inactive };
 };
 
+export const formatStaffName = (name) => {
+    if (!name || typeof name !== 'string') return '';
+    return name.trim().replace(/\s+/g, ' ');
+};
+
 export const formatRoleLabel = (role) => {
     if (!role || typeof role !== 'string') return '—';
     return role
@@ -677,7 +682,7 @@ const StaffManagement = () => {
                             onClick={() => setStatusFilter((prev) => prev === 'active' ? 'all' : 'active')}
                         />
                         <KpiCard
-                            variant="margin"
+                            variant="cost"
                             icon={<BsShieldX />}
                             title="Inactive Staff"
                             value={loading ? '—' : summary.inactive}
@@ -753,10 +758,6 @@ const StaffManagement = () => {
                                 </button>
                             )}
                         </div>
-
-                        <div className="staff-toolbar-count">
-                            Showing {filteredStaff.length} of {staffList.length} staff member{staffList.length === 1 ? '' : 's'}
-                        </div>
                     </div>
 
                     {/* Staff Details Table */}
@@ -776,7 +777,7 @@ const StaffManagement = () => {
                                         {hasJoiningDateColumn && (
                                             <th style={{ minWidth: 120 }}>Joining Date</th>
                                         )}
-                                        <th style={{ width: 115 }}>Status</th>
+                                        <th style={{ width: 120 }}>All Status</th>
                                         <th className="staff-col-actions">Actions</th>
                                     </tr>
                                 </thead>
@@ -806,7 +807,7 @@ const StaffManagement = () => {
                                                     {start + idx}
                                                 </td>
                                                 <td className="staff-row-name">
-                                                    {member.full_name || '—'}
+                                                    {formatStaffName(member.full_name) || '—'}
                                                 </td>
                                                 {hasEmployeeIdColumn && (
                                                     <td style={{ fontFamily: 'monospace', fontSize: 12, whiteSpace: 'nowrap' }}>
@@ -981,7 +982,7 @@ const StaffManagement = () => {
                                 </div>
                                 <div>
                                     <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#0f172a' }}>
-                                        {viewStaff.full_name || 'Staff Details'}
+                                        {formatStaffName(viewStaff.full_name) || 'Staff Details'}
                                     </h3>
                                     <span style={{ fontSize: 12, color: '#64748b' }}>
                                         {formatRoleLabel(viewStaff.role)}

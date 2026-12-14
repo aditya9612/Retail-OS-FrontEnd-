@@ -280,7 +280,7 @@ const AddCustomerModal = ({ onClose, onCreated }) => {
                             <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Customer Segment *</label>
                             <select className="ec-input" name="type" value={form.type} onChange={handleChange}>
                                 <option value="regular">Regular</option>
-                                <option value="wholesale">Wholesale</option>
+                                <option value="vip">VIP</option>
                                 <option value="new">New</option>
                             </select>
                         </div>
@@ -1469,7 +1469,7 @@ const Customers = () => {
                                 >
                                     <option value="All">All Types</option>
                                     <option value="Regular">Regular</option>
-                                    <option value="Wholesale">Wholesale</option>
+                                    <option value="VIP">VIP</option>
                                     <option value="New">New</option>
                                 </select>
                             </div>

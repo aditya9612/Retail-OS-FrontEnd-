@@ -627,6 +627,28 @@ export const resolveEffectiveCategoryId = (form, categories = []) => {
     return null;
 };
 
+const toVariantsArray = (form) => {
+    if (!Array.isArray(form?.variants)) return [];
+    return form.variants
+        .filter((v) => v && typeof v === 'object')
+        .map((v) => {
+            const item = {
+                variant_name: String(v.variant_name || v.name || '').trim(),
+                sku: String(v.sku || '').trim(),
+            };
+            const barcode = String(v.barcode || '').trim();
+            if (barcode) item.barcode = barcode;
+            if (v.size) item.size = v.size;
+            if (v.color) item.color = v.color;
+            if (v.attributes && typeof v.attributes === 'object') item.attributes = v.attributes;
+            if (v.selling_price != null && v.selling_price !== '') item.selling_price = Number(v.selling_price);
+            if (v.cost_price != null && v.cost_price !== '') item.cost_price = Number(v.cost_price);
+            if (typeof v.is_active === 'boolean') item.is_active = v.is_active;
+            return item;
+        })
+        .filter((item) => item.variant_name && item.sku);
+};
+
 // Payload builder for POST /api/v1/products (ProductCreate schema)
 export const toCreatePayload = (form, categories = []) => {
     const resolvedCategoryId = resolveEffectiveCategoryId(form, categories);
@@ -636,18 +658,6 @@ export const toCreatePayload = (form, categories = []) => {
     const mrpNum = Number(form.mrp) || sellingPriceNum;
     const gstNum = Number(String(form.gst || '0').replace('%', '')) || 0;
     const expDateStr = formatDateForInput(form.expiryDate) || null;
-    const mfgDateStr = formatDateForInput(form.manufacturingDate) || null;
-
-    const metaVariants = {
-        ...((typeof form.variants === 'object' && form.variants !== null) ? form.variants : {}),
-        featured: Boolean(form.featured),
-        brand: form.brand?.trim() || '',
-        unit: form.unit || 'Pcs',
-        mrp: mrpNum,
-        selling_price: sellingPriceNum,
-        manufacturing_date: mfgDateStr,
-        expiry_date: expDateStr,
-    };
 
     return {
         name: form.name?.trim() || '',
@@ -664,7 +674,7 @@ export const toCreatePayload = (form, categories = []) => {
         mrp: mrpNum,
         cost_price: mrpNum,
         unit: form.unit?.trim() || 'Pcs',
-        variants: metaVariants,
+        variants: toVariantsArray(form),
         track_batch: false,
         track_expiry: Boolean(expDateStr),
         expiry_date: expDateStr,
@@ -691,18 +701,6 @@ export const toUpdatePayload = (form, categories = [], existingProduct = null) =
     const mrpNum = Number(form.mrp) || sellingPriceNum;
     const gstNum = Number(String(form.gst || '0').replace('%', '')) || 0;
     const expDateStr = formatDateForInput(form.expiryDate) || null;
-    const mfgDateStr = formatDateForInput(form.manufacturingDate) || null;
-
-    const metaVariants = {
-        ...((typeof form.variants === 'object' && form.variants !== null) ? form.variants : {}),
-        featured: Boolean(form.featured),
-        brand: form.brand?.trim() || '',
-        unit: form.unit || 'Pcs',
-        mrp: mrpNum,
-        selling_price: sellingPriceNum,
-        manufacturing_date: mfgDateStr,
-        expiry_date: expDateStr,
-    };
 
     // If existingProduct is omitted, return full object
     if (!existingProduct) {
@@ -721,7 +719,7 @@ export const toUpdatePayload = (form, categories = [], existingProduct = null) =
             mrp: mrpNum,
             cost_price: mrpNum,
             unit: form.unit?.trim() || 'Pcs',
-            variants: metaVariants,
+            variants: toVariantsArray(form),
             track_batch: false,
             track_expiry: Boolean(expDateStr),
             expiry_date: expDateStr,
@@ -811,11 +809,6 @@ export const toUpdatePayload = (form, categories = [], existingProduct = null) =
     const oldActive = Boolean(existingProduct.is_active ?? existingProduct.status ?? true);
     if (newActive !== oldActive) {
         payload.is_active = newActive;
-    }
-
-    const oldFeatured = Boolean(existingProduct.featured === true || existingProduct.featured === 1 || existingProduct.variants?.featured === true);
-    if (Boolean(form.featured) !== oldFeatured) {
-        payload.variants = metaVariants;
     }
 
     return payload;
