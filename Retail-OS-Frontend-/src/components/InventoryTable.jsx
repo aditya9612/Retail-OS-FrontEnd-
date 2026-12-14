@@ -240,9 +240,12 @@ const InventoryTable = ({
             <th>Product</th>
             <th>Supplier</th>
             <th>Store</th>
+            <th>Batch No</th>
             <th>Available Qty</th>
             <th>Reorder Level</th>
+            <th>Max Stock</th>
             <th>Expiry Date</th>
+            <th style={{ textAlign: "right" }}>Cost Price</th>
             <th style={{ textAlign: "right" }}>MRP Price</th>
             <th style={{ textAlign: "right" }}>Selling Price</th>
             <th style={{ textAlign: "center" }}>Status</th>
@@ -608,6 +611,14 @@ const InventoryTable = ({
                 </td>
 
                 {/* =================================================
+                   BATCH NUMBER
+                ================================================= */}
+
+                <td style={{ fontFamily: "monospace", fontSize: 12, color: "#475569", whiteSpace: "nowrap" }}>
+                  {item?.batch_number ? String(item.batch_number) : "—"}
+                </td>
+
+                {/* =================================================
                    AVAILABLE STOCK
                    
                    IMPORTANT:
@@ -668,6 +679,14 @@ const InventoryTable = ({
                 </td>
 
                 {/* =================================================
+                   MAX STOCK LEVEL
+                ================================================= */}
+
+                <td style={{ textAlign: "center", fontVariantNumeric: "tabular-nums", color: "#475569" }}>
+                  {item?.max_stock_level != null ? `${Number(item.max_stock_level)} ${unit}` : "—"}
+                </td>
+
+                {/* =================================================
                    EXPIRY DATE
                 ================================================= */}
 
@@ -691,6 +710,16 @@ const InventoryTable = ({
                   </span>
                 </td>
 
+
+                {/* =================================================
+                   COST PRICE
+                ================================================= */}
+
+                <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums", color: "#475569" }}>
+                  {item?.cost_price !== undefined && item?.cost_price !== null && item?.cost_price !== ""
+                    ? (typeof fmt === "function" ? fmt(Number(item.cost_price)) : `₹${Number(item.cost_price).toLocaleString("en-IN")}`)
+                    : "—"}
+                </td>
 
                 {/* =================================================
                    MRP PRICE

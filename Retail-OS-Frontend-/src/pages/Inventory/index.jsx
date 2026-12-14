@@ -681,6 +681,21 @@ const StockUpdateModal = ({
             return;
         }
 
+        if (action === "remove") {
+            if (fromStore === 0) {
+                setModalError("Please select a Store");
+                return;
+            }
+            if (selectedSourceStock <= 0) {
+                setModalError("Selected store has 0 stock available for this product.");
+                return;
+            }
+            if (Number(qty) > selectedSourceStock) {
+                setModalError(`Insufficient stock: only ${selectedSourceStock} available.`);
+                return;
+            }
+        }
+
         if (action === "transfer") {
             if (fromStore === 0) {
                 setModalError("Please select From Store");
