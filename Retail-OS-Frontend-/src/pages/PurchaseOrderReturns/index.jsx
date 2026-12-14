@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useCallback } from "react";
+import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import {
   getPurchaseOrderReturns,
   getPurchaseOrderReturnById,
@@ -13,6 +13,8 @@ import {
   deletePurchaseOrderReturn,
   downloadPurchaseOrderReturnPdf,
 } from "../../services/purchaseOrderReturnsService";
+import { getPurchaseReturnsList, getPurchaseReturnStats, createPurchaseReturn } from "../../api/purchaseReturnApi";
+import notificationService from "../../utils/notificationService";
 import {
   getPurchaseOrders,
   getPurchaseOrder,
@@ -20,7 +22,36 @@ import {
 import { getWarehouses } from "../../api/warehouseApi";
 import { listStores } from "../../services/inventoryService";
 import apiClient from "../../api/axios";
+import {
+  BsEye,
+  BsFileEarmarkPdf,
+  BsPencilFill,
+  BsCheckCircle,
+  BsXCircle,
+  BsCheck2All,
+  BsTrash,
+  BsArrowRepeat,
+  BsSearch,
+  BsX,
+  BsPlus,
+  BsBoxSeam,
+  BsClockHistory,
+  BsReceipt,
+  BsShop,
+  BsFilter,
+  BsArrowReturnLeft,
+} from "react-icons/bs";
 
+import {
+  PageContainer,
+  PageHeader,
+  KpiGrid,
+  KpiCard,
+  SectionCard,
+  SearchInput,
+  StatusBadge,
+  Pagination,
+} from "../../components/Common";
 import "./PurchaseOrderReturns.css";
 
 // Helper: Format date string for debit note generation
@@ -104,17 +135,20 @@ const PurchaseOrderReturns = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  const PAGE_SIZE = 20;
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(PAGE_SIZE);
 
   // Search & Filter State
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const listRequestIdRef = useRef(0);
   const [selectedStoreId, setSelectedStoreId] = useState("");
 
   // Dashboard Stats State
   const [stats, setStats] = useState(null);
   const [statsLoading, setStatsLoading] = useState(false);
+  const [statsError, setStatsError] = useState("");
 
   // Return Details View State
   const [selectedReturn, setSelectedReturn] = useState(null);
@@ -125,6 +159,8 @@ const PurchaseOrderReturns = () => {
   // Lookup by Number State
   const [lookupNumber, setLookupNumber] = useState("");
   const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupResult, setLookupResult] = useState(null);
+  const [lookupError, setLookupError] = useState("");
 
   // Row Processing States
   const [approvingId, setApprovingId] = useState(null);
@@ -133,17 +169,28 @@ const PurchaseOrderReturns = () => {
   const [deletingId, setDeletingId] = useState(null);
   const [downloadingPdfId, setDownloadingPdfId] = useState(null);
 
-  // Banner Alerts
-  const [actionError, setActionError] = useState("");
-  const [actionSuccess, setActionSuccess] = useState("");
-
   // Edit Return State
   const [editingReturn, setEditingReturn] = useState(null);
   const [updating, setUpdating] = useState(false);
   const [editForm, setEditForm] = useState({
     reason: "",
-    remarks: "",
+    debit_note_number: "",
   });
+
+  // Global processing lock
+  const isAnyProcessing = Boolean(
+    approvingId ||
+    rejectingId ||
+    completingId ||
+    deletingId ||
+    downloadingPdfId ||
+    updating
+  );
+  const isProcessing = isAnyProcessing;
+
+  // Banner Alerts
+  const [actionError, setActionError] = useState("");
+  const [actionSuccess, setActionSuccess] = useState("");
 
   // Metadata dropdown state
   const [purchaseOrders, setPurchaseOrders] = useState([]);
@@ -151,6 +198,19 @@ const PurchaseOrderReturns = () => {
   const [warehouses, setWarehouses] = useState([]);
   const [metadataLoading, setMetadataLoading] = useState(false);
   const [metadataError, setMetadataError] = useState("");
+
+  // Lifecycle hook for page-level vertical scrolling
+  useEffect(() => {
+    const mainEl = document.querySelector("main");
+    if (mainEl) {
+      mainEl.classList.add("por-main-scroll");
+    }
+    return () => {
+      if (mainEl) {
+        mainEl.classList.remove("por-main-scroll");
+      }
+    };
+  }, []);
 
   // Create Return Form State
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -179,13 +239,15 @@ const PurchaseOrderReturns = () => {
   // Handles direct array body and headers: x-page, x-page-size, x-total-count, x-total-pages
   // =====================================================
   const fetchPurchaseOrderReturns = useCallback(async () => {
+    const requestId = ++listRequestIdRef.current;
     try {
       setLoading(true);
       setError("");
 
+      const activePageSize = Math.max(1, parseInt(pageSize, 10) || PAGE_SIZE);
       const queryParams = {
         page: Math.max(1, parseInt(page, 10) || 1),
-        page_size: Math.max(1, parseInt(pageSize, 10) || 10),
+        page_size: activePageSize,
       };
 
       if (searchTerm && searchTerm.trim() !== "") {
@@ -193,7 +255,7 @@ const PurchaseOrderReturns = () => {
       }
 
       if (statusFilter && statusFilter !== "all" && statusFilter.trim() !== "") {
-        queryParams.status = statusFilter.trim();
+        queryParams.status = statusFilter.trim().toLowerCase();
       }
 
       if (
@@ -205,7 +267,7 @@ const PurchaseOrderReturns = () => {
         queryParams.store_id = selectedStoreId;
       }
 
-      const res = await getPurchaseOrderReturns(queryParams);
+      const res = await getPurchaseReturnsList(queryParams);
       console.log("Purchase Order Returns List API Response:", res);
 
       const root = res?.data ?? res;
@@ -272,23 +334,88 @@ const PurchaseOrderReturns = () => {
         pages = Math.max(1, Math.ceil(total / queryParams.page_size));
       }
 
-      setReturns(list);
-      setTotalRecords(total);
-      setTotalPages(Math.max(1, pages));
+      if (requestId === listRequestIdRef.current) {
+        setReturns(list);
+        setTotalRecords(total);
+        setTotalPages(Math.max(1, pages));
+      }
     } catch (err) {
-      console.error("Failed to fetch purchase order returns:", err);
-      const message = extractErrorMessage(err, "Failed to load purchase order returns.");
-      setError(message);
-      setReturns([]);
-      setTotalRecords(0);
-      setTotalPages(1);
+      if (requestId === listRequestIdRef.current) {
+        console.error("Failed to fetch purchase order returns:", err);
+        const message = extractErrorMessage(err, "Failed to load purchase order returns.");
+        setError(message);
+        setReturns([]);
+        setTotalRecords(0);
+        setTotalPages(1);
+      }
     } finally {
-      setLoading(false);
+      if (requestId === listRequestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [page, pageSize, searchTerm, statusFilter, selectedStoreId]);
 
   // Alias for fetchPurchaseOrderReturns
   const fetchReturns = fetchPurchaseOrderReturns;
+
+  // Handle client-side slicing if backend returns full array (> pageSize)
+  const isClientPaginated = returns.length > pageSize;
+  const effectiveTotal =
+    totalRecords > 0
+      ? totalRecords
+      : isClientPaginated
+      ? returns.length
+      : totalPages > 1
+      ? totalPages * pageSize
+      : returns.length;
+
+  const effectiveTotalPages = Math.max(
+    1,
+    isClientPaginated
+      ? Math.ceil(returns.length / pageSize)
+      : Math.max(totalPages, Math.ceil(effectiveTotal / pageSize))
+  );
+
+  const displayedReturns = useMemo(() => {
+    if (!Array.isArray(returns)) return [];
+    const normalizedFilter =
+      statusFilter && statusFilter !== "all"
+        ? statusFilter.trim().toLowerCase()
+        : "";
+    const filtered = normalizedFilter
+      ? returns.filter(
+          (item) => String(item?.status || "").trim().toLowerCase() === normalizedFilter
+        )
+      : returns;
+    if (filtered.length > pageSize) {
+      const startIndex = (page - 1) * pageSize;
+      return filtered.slice(startIndex, startIndex + pageSize);
+    }
+    return filtered;
+  }, [returns, statusFilter, page, pageSize]);
+
+  useEffect(() => {
+    if (page > effectiveTotalPages && effectiveTotalPages > 0) {
+      setPage(effectiveTotalPages);
+    }
+  }, [page, effectiveTotalPages]);
+
+  const rangeStart = effectiveTotal === 0 ? 0 : (page - 1) * pageSize + 1;
+  const rangeEnd = effectiveTotal === 0 ? 0 : Math.min(effectiveTotal, page * pageSize);
+
+  const getPageNumbers = () => {
+    const total = effectiveTotalPages;
+    if (total <= 7) {
+      return Array.from({ length: total }, (_, i) => i + 1);
+    }
+    if (page <= 4) {
+      return [1, 2, 3, 4, 5, "...", total];
+    }
+    if (page >= total - 3) {
+      return [1, "...", total - 4, total - 3, total - 2, total - 1, total];
+    }
+    return [1, "...", page - 1, page, page + 1, "...", total];
+  };
 
   // =====================================================
   // API #3: Fetch Purchase Order Returns Stats
@@ -299,22 +426,32 @@ const PurchaseOrderReturns = () => {
     async (overrideStoreId) => {
       try {
         setStatsLoading(true);
+        setStatsError("");
         const targetStoreId =
           overrideStoreId !== undefined ? overrideStoreId : selectedStoreId;
         const paramStore =
-          targetStoreId && targetStoreId !== "all" ? targetStoreId : undefined;
-        const data = await getPurchaseOrderReturnsStats(paramStore);
+          targetStoreId && targetStoreId !== "all" ? targetStoreId : 1;
+        const data = await getPurchaseReturnStats(paramStore);
         console.log("Purchase Order Returns Stats API Response:", data);
         const statsObj = data?.data ?? data ?? null;
         setStats(statsObj);
       } catch (err) {
         console.warn("Could not fetch return stats from /stats endpoint:", err);
+        setStatsError(
+          extractErrorMessage(err, "Failed to load purchase return statistics.")
+        );
       } finally {
         setStatsLoading(false);
       }
     },
     [selectedStoreId]
   );
+
+  // Clear stale action/delete error & success banners whenever filters or search change
+  const clearActionFeedback = () => {
+    setActionError("");
+    setActionSuccess("");
+  };
 
   // Fetch returns list when page, pageSize, searchTerm, statusFilter, or selectedStoreId changes
   useEffect(() => {
@@ -573,54 +710,85 @@ const PurchaseOrderReturns = () => {
   // GET /api/v1/purchase-order-returns/by-number/{return_number}
   // =====================================================
   const handleLookupByNumber = async (e) => {
-    if (e && e.preventDefault) e.preventDefault();
+    if (e) {
+      if (typeof e.preventDefault === "function") e.preventDefault();
+      if (typeof e.stopPropagation === "function") e.stopPropagation();
+    }
 
     if (lookupLoading) return;
 
-    const trimmed = lookupNumber.trim();
-    if (!trimmed) {
-      setActionError("Please enter a return number.");
-      return;
-    }
+    const trimmed = String(lookupNumber || "").trim();
 
     try {
       setLookupLoading(true);
+      setLookupError("");
       setActionError("");
       setActionSuccess("");
       setDetailsError("");
 
-      const res = await getPurchaseOrderReturnByNumber(trimmed);
-      console.log("Lookup By Number API Response:", res);
+      if (!trimmed) {
+        setLookupError("Please enter a Return Number (e.g. POR-20261027064857-50D2), Debit Note #, or Return ID to lookup.");
+        setLookupLoading(false);
+        return;
+      }
 
-      const returnData = res?.data ?? res;
+      let returnData = null;
+
+      try {
+        const res = await getPurchaseOrderReturnByNumber(trimmed);
+        console.log("Lookup By Number API Response:", res);
+        returnData = res?.data ?? res;
+      } catch (byNumErr) {
+        // If 404 and input is numeric (e.g. "12" or "#12"), attempt fallback to lookup by ID
+        const cleanDigits = trimmed.replace(/^#/, "").trim();
+        if (/^\d+$/.test(cleanDigits)) {
+          try {
+            const idRes = await getPurchaseOrderReturnById(Number(cleanDigits));
+            returnData = idRes?.data ?? idRes;
+          } catch (_) {
+            throw byNumErr;
+          }
+        } else {
+          throw byNumErr;
+        }
+      }
+
       if (
         returnData &&
         (returnData.id || returnData.return_number || returnData.debit_note_number)
       ) {
+        setLookupResult(returnData);
         setSelectedReturn(returnData);
+        setLookupError("");
         setActionSuccess(
           `Found Return #${returnData.id ?? ""} (${
             returnData.return_number || returnData.debit_note_number || trimmed
           })`
         );
       } else {
-        setActionError("No purchase order return found for this return number.");
+        setLookupResult(null);
+        setLookupError(`No purchase order return record found for '${trimmed}'.`);
       }
     } catch (err) {
-      console.error("Failed to lookup return by number:", err);
+      console.error("Failed to lookup return:", err);
+      setLookupResult(null);
       if (err?.response?.status === 404) {
-        setActionError("No purchase order return found for this return number.");
-      } else if (err?.response?.status === 422) {
-        const message = extractErrorMessage(err, "Invalid return number format.");
-        setActionError(message);
+        setLookupError(`No purchase order return found matching '${trimmed}'. Please verify the Return Number.`);
       } else if (err?.response?.status === 401) {
-        setActionError("Unauthorized. Please check your credentials or log in again.");
+        setLookupError("Unauthorized (401). Please check your credentials or log in again.");
+      } else if (err?.response?.status === 403) {
+        setLookupError("Access denied (403). You do not have permission to view purchase returns.");
+      } else if (err?.response?.status === 422) {
+        const message = extractErrorMessage(err, "Invalid return number format (422).");
+        setLookupError(message);
+      } else if (err?.response?.status >= 500) {
+        setLookupError("Backend server error (500). Please try again later.");
       } else {
         const message = extractErrorMessage(
           err,
-          `Failed to lookup return with number '${trimmed}'.`
+          `Failed to lookup return '${trimmed}'.`
         );
-        setActionError(message);
+        setLookupError(message);
       }
     } finally {
       setLookupLoading(false);
@@ -780,7 +948,7 @@ const PurchaseOrderReturns = () => {
 
     setEditForm({
       reason: item?.reason || "",
-      remarks: item?.remarks || "",
+      debit_note_number: item?.debit_note_number || "",
     });
 
     setActionError("");
@@ -799,12 +967,14 @@ const PurchaseOrderReturns = () => {
     setEditingReturn(null);
     setEditForm({
       reason: "",
-      remarks: "",
+      debit_note_number: "",
     });
   };
 
   // =====================================================
   // Update Purchase Order Return
+  // PATCH /api/v1/purchase-order-returns/{return_id}
+  // Accepts: reason (3-100 chars), debit_note_number
   // =====================================================
   const handleUpdateReturn = async (event) => {
     event.preventDefault();
@@ -819,8 +989,9 @@ const PurchaseOrderReturns = () => {
       return;
     }
 
-    if (!editForm.reason.trim() || !editForm.remarks.trim()) {
-      setActionError("Reason and remarks are required.");
+    const trimmedReason = (editForm.reason || "").trim();
+    if (!trimmedReason || trimmedReason.length < 3) {
+      setActionError("Return reason is required (minimum 3 characters, max 100).");
       return;
     }
 
@@ -830,9 +1001,12 @@ const PurchaseOrderReturns = () => {
       setActionSuccess("");
 
       const payload = {
-        reason: editForm.reason.trim(),
-        remarks: editForm.remarks.trim(),
+        reason: trimmedReason.slice(0, 100),
       };
+
+      if (editForm.debit_note_number && editForm.debit_note_number.trim()) {
+        payload.debit_note_number = editForm.debit_note_number.trim().slice(0, 100);
+      }
 
       const data = await updatePurchaseOrderReturn(editingReturn.id, payload);
       console.log("Purchase Order Return Updated:", data);
@@ -843,7 +1017,7 @@ const PurchaseOrderReturns = () => {
 
       setEditForm({
         reason: "",
-        remarks: "",
+        debit_note_number: "",
       });
 
       await fetchPurchaseOrderReturns();
@@ -867,8 +1041,8 @@ const PurchaseOrderReturns = () => {
 
   // =====================================================
   // Approve Purchase Order Return
-  // PATCH /api/v1/purchase-order-returns/{return_id}/status
-  // Request payload: { "status": "approved" }
+  // POST /api/v1/purchase-order-returns/{return_id}/approve
+  // (with fallback to PATCH /api/v1/purchase-order-returns/{return_id}/status)
   // =====================================================
   const handleApprove = async (returnId) => {
     if (!returnId) return;
@@ -878,7 +1052,7 @@ const PurchaseOrderReturns = () => {
       return;
     }
 
-    if (approvingId === id) return; // Prevent duplicate clicks or concurrent updates
+    if (approvingId === id || isProcessing) return; // Prevent duplicate clicks or concurrent updates
 
     const confirmed = window.confirm(
       `Are you sure you want to approve Purchase Order Return #${id}?`
@@ -891,7 +1065,6 @@ const PurchaseOrderReturns = () => {
       setActionError("");
       setActionSuccess("");
 
-      // Verified PATCH /purchase-order-returns/{return_id}/status endpoint
       const data = await updatePurchaseOrderReturnStatus(id, "approved");
       console.log("Purchase Order Return Status Updated to approved:", data);
 
@@ -932,6 +1105,10 @@ const PurchaseOrderReturns = () => {
           "Cannot approve this return due to status transition rules."
         );
         setActionError(message);
+      } else if (err?.response?.status === 401) {
+        setActionError("Session expired or unauthorized. Please sign in again.");
+      } else if (err?.response?.status === 403) {
+        setActionError("Permission denied: You do not have access to approve returns.");
       } else if (err?.response?.status === 404) {
         setActionError("Purchase order return not found.");
       } else if (err?.response?.status === 422) {
@@ -950,7 +1127,7 @@ const PurchaseOrderReturns = () => {
 
   // =====================================================
   // Reject Purchase Order Return
-  // POST /api/v1/purchase-order-returns/{return_id}/reject
+  // PATCH /api/v1/purchase-order-returns/{return_id}/status
   // Requires valid rejection reason (min 3 chars)
   // =====================================================
   const handleReject = async (returnId, currentStatus = null) => {
@@ -967,6 +1144,11 @@ const PurchaseOrderReturns = () => {
       returns.find((r) => r.id === id)?.status ||
       ""
     ).toLowerCase();
+
+    if (knownStatus === "completed") {
+      setActionError("Cannot change return status from 'completed' to 'rejected'.");
+      return;
+    }
 
     if (knownStatus && knownStatus !== "requested") {
       setActionError(
@@ -994,7 +1176,7 @@ const PurchaseOrderReturns = () => {
       setActionError("");
       setActionSuccess("");
 
-      const data = await rejectPurchaseOrderReturn(id, trimmedReason);
+      const data = await updatePurchaseOrderReturnStatus(id, "rejected", trimmedReason);
       console.log("Purchase Order Return Rejected:", data);
 
       setActionSuccess(`Purchase Order Return #${id} rejected successfully.`);
@@ -1010,7 +1192,32 @@ const PurchaseOrderReturns = () => {
       }
     } catch (err) {
       console.error("Failed to reject purchase order return:", err);
-      setActionError(extractErrorMessage(err, "Failed to reject purchase order return."));
+      if (err?.response?.status === 409) {
+        const conflictMsg = extractErrorMessage(
+          err,
+          "Cannot change return status due to status transition rules."
+        );
+        setActionError(conflictMsg);
+        try {
+          await Promise.all([fetchPurchaseOrderReturns(), fetchReturnsStats()]);
+          if (selectedReturn?.id === id) {
+            const freshDetails = await getPurchaseOrderReturnById(id);
+            setSelectedReturn(freshDetails?.data ?? freshDetails);
+          }
+        } catch (syncErr) {
+          console.error("Failed to re-sync return state after 409 conflict:", syncErr);
+        }
+      } else if (err?.response?.status === 401) {
+        setActionError("Session expired or unauthorized. Please sign in again.");
+      } else if (err?.response?.status === 403) {
+        setActionError("Permission denied: You do not have access to reject returns.");
+      } else if (err?.response?.status === 404) {
+        setActionError("Purchase order return not found.");
+      } else if (err?.response?.status === 422) {
+        setActionError(extractErrorMessage(err, "Validation error: Invalid rejection payload."));
+      } else {
+        setActionError(extractErrorMessage(err, "Failed to reject purchase order return."));
+      }
     } finally {
       setRejectingId(null);
     }
@@ -1062,7 +1269,7 @@ const PurchaseOrderReturns = () => {
       setActionError("");
       setActionSuccess("");
 
-      const data = await completePurchaseOrderReturn(id);
+      const data = await updatePurchaseOrderReturnStatus(id, "completed");
       console.log("Purchase Order Return Completed:", data);
 
       const actualData = data?.data ?? data;
@@ -1118,6 +1325,10 @@ const PurchaseOrderReturns = () => {
         }
       } else if (err?.response?.status === 400) {
         setActionError(extractErrorMessage(err, "Invalid completion request."));
+      } else if (err?.response?.status === 401) {
+        setActionError("Session expired or unauthorized. Please sign in again.");
+      } else if (err?.response?.status === 403) {
+        setActionError("Permission denied: You do not have access to complete returns.");
       } else if (err?.response?.status === 404) {
         setActionError("Purchase order return not found.");
       } else if (err?.response?.status === 422) {
@@ -1149,17 +1360,30 @@ const PurchaseOrderReturns = () => {
       setActionError("");
       setActionSuccess("");
 
-      await deletePurchaseOrderReturn(returnId);
+      const response = await deletePurchaseOrderReturn(returnId);
 
-      setActionSuccess(`Purchase Order Return #${returnId} deleted successfully.`);
+      const successMessage =
+        response?.message ||
+        `Purchase Order Return #${returnId} deleted successfully.`;
+      setActionSuccess(successMessage);
       if (selectedReturn?.id === returnId) {
         setSelectedReturn(null);
       }
-      await fetchPurchaseOrderReturns();
+      if (page > 1 && (displayedReturns.length === 1 || returns.length === 1)) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        await fetchPurchaseOrderReturns();
+      }
       await fetchReturnsStats();
     } catch (err) {
       console.error("Failed to delete purchase order return:", err);
-      setActionError(extractErrorMessage(err, "Failed to delete purchase order return."));
+      if (err?.response?.status === 404) {
+        setActionError("Purchase order return not found.");
+      } else {
+        setActionError(
+          extractErrorMessage(err, "Failed to delete purchase order return.")
+        );
+      }
     } finally {
       setDeletingId(null);
     }
@@ -1292,13 +1516,16 @@ const PurchaseOrderReturns = () => {
       setActionSuccess("");
 
       console.log("Submitting POST /api/v1/purchase-order-returns payload:", payload);
-      const data = await createPurchaseOrderReturn(payload);
+      const data = await createPurchaseReturn(payload);
       console.log("Purchase Order Return Created:", data);
 
       const createdObj = data?.data ?? data;
       const createdId = createdObj?.id ?? data?.id ?? "";
+      const createdNumber = createdObj?.return_number || (createdId ? `#${createdId}` : "");
+      const successMessage = `Purchase Order Return ${createdNumber} created successfully.`;
 
-      setActionSuccess(`Purchase Order Return #${createdId} created successfully.`);
+      setActionSuccess(successMessage);
+      notificationService.success(successMessage);
       setShowCreateForm(false);
 
       setCreateForm({
@@ -1315,9 +1542,15 @@ const PurchaseOrderReturns = () => {
       setSelectedPoDetails(null);
       setPoItems([]);
 
+      if (statusFilter !== "all") {
+        setStatusFilter("all");
+      }
+      if (searchTerm !== "") {
+        setSearchTerm("");
+      }
       if (page !== 1) {
         setPage(1);
-      } else {
+      } else if (statusFilter === "all" && searchTerm === "") {
         await fetchPurchaseOrderReturns();
       }
       await fetchReturnsStats();
@@ -1329,6 +1562,7 @@ const PurchaseOrderReturns = () => {
       console.error("Failed to create purchase order return:", err);
       const message = extractErrorMessage(err, "Failed to create purchase order return.");
       setActionError(message);
+      notificationService.error(message);
     } finally {
       setCreating(false);
       isSubmittingRef.current = false;
@@ -1381,97 +1615,174 @@ const PurchaseOrderReturns = () => {
     );
 
   return (
-    <div className="purchase-order-returns-page">
+    <PageContainer className="purchase-order-returns-page">
       {/* HEADER */}
-      <div className="purchase-order-returns-header">
-        <div>
-          <h2>Purchase Order Returns</h2>
-          <p>Create, track, and manage purchase order returns and debit notes.</p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            setShowCreateForm((current) => {
-              const nextState = !current;
-              if (nextState) {
-                fetchMetadata();
-                setCreateForm((prev) => ({
-                  ...prev,
-                  debit_note_number: generateDebitNoteNumber(),
-                }));
-              }
-              return nextState;
-            });
-            setActionError("");
-            setActionSuccess("");
-          }}
-        >
-          {showCreateForm ? "Cancel" : "Create Return"}
-        </button>
-      </div>
+      <PageHeader
+        title="Purchase Order Returns"
+        subtitle="Create, track, and manage purchase order returns and debit notes."
+        icon={<BsArrowReturnLeft />}
+        actions={
+          <button
+            type="button"
+            className={showCreateForm ? "adm-btn-secondary" : "adm-btn-primary"}
+            onClick={() => {
+              setShowCreateForm((current) => {
+                const nextState = !current;
+                if (nextState) {
+                  fetchMetadata();
+                  setCreateForm((prev) => ({
+                    ...prev,
+                    debit_note_number: generateDebitNoteNumber(),
+                  }));
+                }
+                return nextState;
+              });
+              setActionError("");
+              setActionSuccess("");
+            }}
+            title={showCreateForm ? "Cancel creating return" : "Create a new purchase order return"}
+          >
+            {showCreateForm ? (
+              <>
+                <BsX size={18} />
+                <span>Cancel</span>
+              </>
+            ) : (
+              <>
+                <BsPlus size={18} />
+                <span>Create Return</span>
+              </>
+            )}
+          </button>
+        }
+      />
 
       {/* DASHBOARD STATS SUMMARY CARDS */}
-      <div className="purchase-order-returns-stats-grid">
-        <div className="returns-stat-card card-total">
-          <span className="returns-stat-card-title">Total Returns</span>
-          <p className="returns-stat-card-value">
-            {statsLoading ? "..." : String(totalCount ?? 0)}
-          </p>
-          <span className="returns-stat-card-sub">Recorded Returns</span>
-        </div>
+      <KpiGrid columns={3} ariaLabel="Purchase Order Returns Summary Indicators">
+        <KpiCard
+          title="Total Returns"
+          value={statsLoading ? "..." : String(totalCount ?? 0)}
+          subtitle="Recorded Returns"
+          subtitleColor="#64748b"
+          icon={<BsBoxSeam />}
+          accentColor="#6366f1"
+          valueColor="#4338ca"
+          loading={statsLoading}
+          active={statusFilter === "all"}
+          tooltip="Show all returns"
+          onClick={() => {
+            clearActionFeedback();
+            setStatusFilter("all");
+            setPage(1);
+          }}
+        />
 
-        <div className="returns-stat-card card-requested">
-          <span className="returns-stat-card-title">Requested Returns</span>
-          <p className="returns-stat-card-value">
-            {statsLoading ? "..." : String(requestedCount ?? 0)}
-          </p>
-          <span className="returns-stat-card-sub">Awaiting Approval</span>
-        </div>
+        <KpiCard
+          title="Requested Returns"
+          value={statsLoading ? "..." : String(requestedCount ?? 0)}
+          subtitle="Awaiting Approval"
+          subtitleColor="#d97706"
+          icon={<BsClockHistory />}
+          accentColor="#f59e0b"
+          valueColor="#d97706"
+          loading={statsLoading}
+          active={statusFilter === "requested"}
+          tooltip="Click to filter requested returns"
+          onClick={() => {
+            clearActionFeedback();
+            setStatusFilter("requested");
+            setPage(1);
+          }}
+        />
 
-        <div className="returns-stat-card card-approved">
-          <span className="returns-stat-card-title">Approved Returns</span>
-          <p className="returns-stat-card-value">
-            {statsLoading ? "..." : String(approvedCount ?? 0)}
-          </p>
-          <span className="returns-stat-card-sub">Ready to Complete</span>
-        </div>
+        <KpiCard
+          title="Approved Returns"
+          value={statsLoading ? "..." : String(approvedCount ?? 0)}
+          subtitle="Ready to Complete"
+          subtitleColor="#2563eb"
+          icon={<BsCheckCircle />}
+          accentColor="#2563eb"
+          valueColor="#1d4ed8"
+          loading={statsLoading}
+          active={statusFilter === "approved"}
+          tooltip="Click to filter approved returns"
+          onClick={() => {
+            clearActionFeedback();
+            setStatusFilter("approved");
+            setPage(1);
+          }}
+        />
 
-        <div className="returns-stat-card card-completed">
-          <span className="returns-stat-card-title">Completed Returns</span>
-          <p className="returns-stat-card-value">
-            {statsLoading ? "..." : String(completedCount ?? 0)}
-          </p>
-          <span className="returns-stat-card-sub">Debit Notes Issued</span>
-        </div>
+        <KpiCard
+          title="Completed Returns"
+          value={statsLoading ? "..." : String(completedCount ?? 0)}
+          subtitle="Debit Notes Issued"
+          subtitleColor="#059669"
+          icon={<BsCheck2All />}
+          accentColor="#10b981"
+          valueColor="#059669"
+          loading={statsLoading}
+          active={statusFilter === "completed"}
+          tooltip="Click to filter completed returns"
+          onClick={() => {
+            clearActionFeedback();
+            setStatusFilter("completed");
+            setPage(1);
+          }}
+        />
 
-        <div className="returns-stat-card card-rejected">
-          <span className="returns-stat-card-title">Rejected Returns</span>
-          <p className="returns-stat-card-value">
-            {statsLoading ? "..." : String(rejectedCount ?? 0)}
-          </p>
-          <span className="returns-stat-card-sub">Declined Returns</span>
-        </div>
+        <KpiCard
+          title="Rejected Returns"
+          value={statsLoading ? "..." : String(rejectedCount ?? 0)}
+          subtitle="Declined Returns"
+          subtitleColor="#dc2626"
+          icon={<BsXCircle />}
+          accentColor="#ef4444"
+          valueColor="#dc2626"
+          loading={statsLoading}
+          active={statusFilter === "rejected"}
+          tooltip="Click to filter rejected returns"
+          onClick={() => {
+            clearActionFeedback();
+            setStatusFilter("rejected");
+            setPage(1);
+          }}
+        />
 
-        <div className="returns-stat-card card-amount">
-          <span className="returns-stat-card-title">Total Debit Amount</span>
-          <p className="returns-stat-card-value" style={{ fontSize: 18 }}>
-            {statsLoading ? "..." : formatCurrency(totalAmountVal)}
-          </p>
-          <span className="returns-stat-card-sub">Cumulative Debit (INR)</span>
+        <KpiCard
+          title="Total Debit Amount"
+          value={statsLoading ? "..." : formatCurrency(totalAmountVal)}
+          subtitle="Cumulative Debit (INR)"
+          subtitleColor="#64748b"
+          icon={<BsReceipt />}
+          accentColor="#7c3aed"
+          valueColor="#6d28d9"
+          loading={statsLoading}
+          tooltip="Total cumulative debit amount"
+        />
+      </KpiGrid>
+
+      {statsError && (
+        <div className="purchase-order-returns-error" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+          <span>{String(statsError)}</span>
+          <button
+            type="button"
+            className="adm-btn-secondary"
+            onClick={() => fetchReturnsStats()}
+          >
+            Retry
+          </button>
         </div>
-      </div>
+      )}
 
       {/* TOP RETURN REASONS SECTION */}
       {Array.isArray(stats?.top_reasons) && stats.top_reasons.length > 0 && (
-        <div className="purchase-order-returns-top-reasons">
-          <div className="top-reasons-header">
-            <h4>Top Return Reasons</h4>
-            <span className="top-reasons-count-tag">
-              {stats.top_reasons.length} {stats.top_reasons.length === 1 ? "Reason Reported" : "Reasons Reported"}
-            </span>
-          </div>
-
+        <SectionCard
+          title="Top Return Reasons"
+          subtitle={`${stats.top_reasons.length} ${stats.top_reasons.length === 1 ? "Reason Reported" : "Reasons Reported"}`}
+          icon={<BsReceipt />}
+          iconVariant="yellow"
+        >
           <div className="top-reasons-list">
             {stats.top_reasons.map((item, idx) => (
               <div key={idx} className="top-reason-item">
@@ -1493,44 +1804,8 @@ const PurchaseOrderReturns = () => {
               </div>
             ))}
           </div>
-        </div>
+        </SectionCard>
       )}
-
-      {/* QUICK LOOKUP BY RETURN NUMBER BAR (GET /by-number/{return_number}) */}
-      <form className="purchase-order-returns-lookup-bar" onSubmit={handleLookupByNumber}>
-        <input
-          type="text"
-          className="purchase-order-returns-lookup-input"
-          placeholder="Lookup by Return Number (e.g. POR-20261027064857-50D2)..."
-          value={lookupNumber}
-          onChange={(e) => {
-            setLookupNumber(e.target.value);
-            if (actionError) setActionError("");
-          }}
-          disabled={lookupLoading}
-        />
-        {lookupNumber && (
-          <button
-            type="button"
-            className="purchase-order-returns-lookup-clear"
-            onClick={() => {
-              setLookupNumber("");
-              setActionError("");
-            }}
-            disabled={lookupLoading}
-            title="Clear lookup input"
-          >
-            ✕
-          </button>
-        )}
-        <button
-          type="submit"
-          className="purchase-order-returns-lookup-btn"
-          disabled={lookupLoading || !lookupNumber.trim()}
-        >
-          {lookupLoading ? "Looking up..." : "Lookup Return"}
-        </button>
-      </form>
 
       {/* CREATE RETURN MODAL / FORM */}
       {showCreateForm && (
@@ -1848,223 +2123,274 @@ const PurchaseOrderReturns = () => {
         </form>
       )}
 
-      {/* SEARCH AND FILTERS */}
-      <div className="purchase-order-returns-filters">
-        <div className="purchase-order-returns-search">
-          <input
-            type="text"
-            placeholder="Search by Return Number, Debit Note, PO Number, Reason, Supplier..."
-            value={searchTerm}
-            onChange={(event) => {
-              setSearchTerm(event.target.value);
-              setPage(1);
-            }}
-          />
-        </div>
+      {/* ── UNIFIED PROFESSIONAL SEARCH & FILTER SECTION ── */}
+      <SectionCard
+        title="Search & Filter Returns"
+        subtitle="Search by return number, debit note, PO number, reason or supplier"
+        icon={<BsFilter />}
+        iconVariant="blue"
+      >
+        <div className="por-filter-row purchase-order-returns-filters">
+          <div className="por-search-input-container">
+            <SearchInput
+              className="por-search-input-wrap"
+              placeholder="Search by Return Number, Debit Note, PO Number, Reason, Supplier..."
+              value={searchTerm}
+              onChange={(event) => {
+                clearActionFeedback();
+                setSearchTerm(event.target.value);
+                setPage(1);
+              }}
+              icon={<BsSearch size={14} />}
+              aria-label="Search returns"
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                className="por-search-clear"
+                onClick={() => {
+                  clearActionFeedback();
+                  setSearchTerm("");
+                  setPage(1);
+                }}
+                title="Clear search input"
+                aria-label="Clear search input"
+              >
+                <BsX size={16} />
+              </button>
+            )}
+          </div>
 
-        <div className="purchase-order-returns-store-filter">
-          <select
-            value={selectedStoreId}
-            onChange={(event) => {
-              setSelectedStoreId(event.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">All Stores (Overall Stats)</option>
-            {stores.map((st) => (
-              <option key={st.id} value={st.id}>
-                {st.name || st.store_name || `Store #${st.id}`}
-              </option>
-            ))}
-          </select>
-        </div>
+          <div className="por-filter-controls-group por-filters-right">
+            <div className="purchase-order-returns-status-filter">
+              <div className="por-filter-label-wrap">
+                <BsFilter size={15} style={{ color: "#6366f1", flexShrink: 0 }} />
+                <span className="por-filter-text-label">Status:</span>
+              </div>
+              <select
+                value={statusFilter}
+                onChange={(event) => {
+                  clearActionFeedback();
+                  setStatusFilter(event.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter by status"
+              >
+                <option value="all">All Status</option>
+                <option value="requested">Requested</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+                <option value="completed">Completed</option>
+              </select>
+            </div>
 
-        <div className="purchase-order-returns-status-filter">
-          <select
-            value={statusFilter}
-            onChange={(event) => {
-              setStatusFilter(event.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="all">All Status</option>
-            <option value="requested">Requested</option>
-            <option value="approved">Approved</option>
-            <option value="rejected">Rejected</option>
-            <option value="completed">Completed</option>
-          </select>
+            {(searchTerm || selectedStoreId || statusFilter !== "all") && (
+              <button
+                type="button"
+                className="adm-btn-secondary por-btn-reset-common"
+                onClick={() => {
+                  clearActionFeedback();
+                  setSearchTerm("");
+                  setSelectedStoreId("");
+                  setStatusFilter("all");
+                  setPage(1);
+                }}
+                title="Reset search and filters"
+              >
+                <BsArrowRepeat size={13} />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      </SectionCard>
+
+      {/* LOOKUP ERROR BANNER WITH RETRY */}
+      {lookupError && (
+        <div
+          className="purchase-order-returns-error"
+          style={{
+            margin: "0 0 12px 0",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 8,
+          }}
+        >
+          <span>{lookupError}</span>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                handleLookupByNumber(e);
+              }}
+              style={{
+                padding: "3px 10px",
+                fontSize: 11,
+                cursor: "pointer",
+                borderRadius: 4,
+                border: "1px solid #f87171",
+                background: "#ffffff",
+                color: "#dc2626",
+                fontWeight: 600,
+              }}
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => setLookupError("")}
+              style={{
+                padding: "3px 8px",
+                fontSize: 11,
+                cursor: "pointer",
+                borderRadius: 4,
+                border: "1px solid #cbd5e1",
+                background: "#ffffff",
+                color: "#64748b",
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* LOOKUP RESULT PREVIEW CARD */}
+      {lookupResult && (
+        <div
+          className="purchase-order-return-details"
+          style={{
+            margin: "0 0 16px 0",
+            borderColor: "#6366f1",
+            boxShadow: "0 4px 12px rgba(99, 102, 241, 0.08)",
+          }}
+        >
+          <div className="purchase-order-return-details-header">
+            <div>
+              <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span>Lookup Return Result</span>
+                <span
+                  className={
+                    "purchase-order-return-status status-" +
+                    String(lookupResult.status || "").toLowerCase()
+                  }
+                  style={{ fontSize: 11, padding: "2px 8px" }}
+                >
+                  {lookupResult.status || "N/A"}
+                </span>
+              </h3>
+              <p style={{ margin: "2px 0 0", fontSize: 12, color: "#64748b" }}>
+                Found via <code>/by-number/</code> API endpoint
+              </p>
+            </div>
+            <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+              {lookupResult.id && (
+                <button
+                  type="button"
+                  onClick={() => handleDownloadPdf(lookupResult.id, lookupResult)}
+                  disabled={downloadingPdfId === lookupResult.id}
+                  title="Download Debit Note PDF"
+                >
+                  {downloadingPdfId === lookupResult.id ? "Downloading..." : "Download PDF"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setLookupResult(null)}
+                title="Close lookup result preview"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+
+          <div className="purchase-order-return-details-grid">
+            <p>
+              <strong>Return Number:</strong>{" "}
+              <span style={{ fontFamily: "monospace", fontWeight: 700, color: "#4f46e5" }}>
+                {lookupResult.return_number || lookupResult.return_no || "N/A"}
+              </span>
+            </p>
+            <p>
+              <strong>Debit Note #:</strong> {lookupResult.debit_note_number ?? "N/A"}
+            </p>
+            <p>
+              <strong>PO Number:</strong>{" "}
+              {lookupResult.purchase_order_number ||
+                (lookupResult.purchase_order_id
+                  ? `PO #${lookupResult.purchase_order_id}`
+                  : "N/A")}
+            </p>
+            <p>
+              <strong>Supplier:</strong>{" "}
+              {lookupResult.supplier_name ||
+                lookupResult.supplier?.name ||
+                (lookupResult.supplier_id ? `Supplier #${lookupResult.supplier_id}` : "N/A")}
+            </p>
+            <p>
+              <strong>Total Debit:</strong>{" "}
+              <strong style={{ color: "#059669" }}>
+                {formatCurrency(lookupResult.total_amount ?? lookupResult.amount)}
+              </strong>
+            </p>
+            <p>
+              <strong>Store / Warehouse:</strong>{" "}
+              {lookupResult.store_name || lookupResult.warehouse_name || "N/A"}
+            </p>
+            <p>
+              <strong>Reason:</strong> {lookupResult.reason || "N/A"}
+            </p>
+          </div>
+
+          {Array.isArray(lookupResult.items) && lookupResult.items.length > 0 && (
+            <div style={{ marginTop: 12 }}>
+              <h5 style={{ margin: "0 0 6px", fontSize: 12, color: "#334155" }}>
+                Returned Items ({lookupResult.items.length})
+              </h5>
+              <div className="purchase-order-returns-table-wrapper">
+                <table className="purchase-order-returns-table dashboard-table">
+                  <thead>
+                    <tr>
+                      <th>Product</th>
+                      <th>SKU</th>
+                      <th>Quantity</th>
+                      <th>Unit Price</th>
+                      <th>Total Cost</th>
+                      <th>Item Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lookupResult.items.map((it, idx) => (
+                      <tr key={it.id || idx}>
+                        <td>{it.product_name || `Product #${it.product_id || "-"}`}</td>
+                        <td>{it.product_sku || it.sku || "-"}</td>
+                        <td>{it.quantity ?? 0}</td>
+                        <td>{formatCurrency(it.unit_price ?? it.cost_price ?? 0)}</td>
+                        <td>{formatCurrency(it.total_cost ?? it.total_amount ?? 0)}</td>
+                        <td>{it.reason || it.item_reason || "-"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {error && <div className="purchase-order-returns-error">{String(error)}</div>}
       {actionError && <div className="purchase-order-returns-error">{String(actionError)}</div>}
       {actionSuccess && <div className="purchase-order-returns-success">{actionSuccess}</div>}
 
-      {/* RETURNS TABLE */}
-      <div className="purchase-order-returns-table-wrapper">
-        {loading ? (
-          <div className="purchase-order-returns-message">Loading purchase order returns...</div>
-        ) : returns.length === 0 ? (
-          <div className="purchase-order-returns-message">No purchase order returns found.</div>
-        ) : (
-          <table className="purchase-order-returns-table">
-            <thead>
-              <tr>
-                <th>Return Number</th>
-                <th>Debit Note Number</th>
-                <th>Purchase Order Number</th>
-                <th>Supplier</th>
-                <th>Store</th>
-                <th>Warehouse</th>
-                <th>Reason</th>
-                <th>Status</th>
-                <th>Total Amount</th>
-                <th>Created Date</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {returns.map((item) => {
-                const itemStatus = String(item.status || "").toLowerCase();
-                const isProcessing =
-                  approvingId === item.id ||
-                  rejectingId === item.id ||
-                  completingId === item.id ||
-                  deletingId === item.id ||
-                  downloadingPdfId === item.id ||
-                  (updating && editingReturn?.id === item.id);
-
-                const returnNum =
-                  item.return_number || item.return_no || (item.id ? `POR-${item.id}` : "-");
-                const debitNoteNum = item.debit_note_number || item.debit_note_no || "-";
-                const poNum =
-                  item.purchase_order_number ||
-                  item.po_number ||
-                  (item.purchase_order_id ? `PO #${item.purchase_order_id}` : "-");
-                const supplierName =
-                  item.supplier_name ||
-                  item.supplier?.name ||
-                  (item.supplier_id ? `Supplier #${item.supplier_id}` : "-");
-                const storeName =
-                  item.store_name ||
-                  item.store?.name ||
-                  (item.store_id ? `Store #${item.store_id}` : "-");
-                const warehouseName =
-                  item.warehouse_name ||
-                  item.warehouse?.name ||
-                  (item.warehouse_id ? `Warehouse #${item.warehouse_id}` : "-");
-                const totalAmountNum = item.total_amount ?? item.amount;
-
-                return (
-                  <tr key={item.id}>
-                    <td>
-                      <strong style={{ color: "#4f46e5" }}>{returnNum}</strong>
-                      <div style={{ fontSize: 10, color: "#94a3b8" }}>ID: #{item.id ?? "-"}</div>
-                    </td>
-
-                    <td style={{ fontWeight: 500 }}>{debitNoteNum}</td>
-                    <td>{poNum}</td>
-                    <td>{supplierName}</td>
-                    <td>{storeName}</td>
-                    <td>{warehouseName}</td>
-                    <td>{item.reason || "-"}</td>
-
-                    <td>
-                      <span className={"purchase-order-return-status status-" + itemStatus}>
-                        {item.status || "-"}
-                      </span>
-                    </td>
-
-                    <td style={{ fontWeight: 700, color: "#0f172a" }}>
-                      {formatCurrency(totalAmountNum)}
-                    </td>
-                    <td>{formatDate(item.created_at)}</td>
-
-                    <td>
-                      <div className="purchase-order-return-actions">
-                        <button
-                          type="button"
-                          onClick={() => handleViewDetails(item.id)}
-                          disabled={(detailsLoading && detailsReturnId === item.id) || isProcessing}
-                          title="View return details via GET /api/v1/purchase-order-returns/{id}"
-                        >
-                          {detailsLoading && detailsReturnId === item.id ? "Loading..." : "👁 View"}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadPdf(item.id, item)}
-                          disabled={downloadingPdfId === item.id || isProcessing}
-                          title="Download Debit Note PDF via GET /api/v1/purchase-order-returns/{id}/pdf"
-                        >
-                          {downloadingPdfId === item.id ? "Downloading..." : "Download PDF"}
-                        </button>
-
-                        {itemStatus === "requested" && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleEditReturn(item)}
-                              disabled={isProcessing}
-                            >
-                              Edit
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => handleApprove(item.id)}
-                              disabled={isProcessing}
-                            >
-                              {approvingId === item.id ? "Approving..." : "Approve"}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => handleReject(item.id, item.status)}
-                              disabled={rejectingId === item.id || isProcessing}
-                            >
-                              {rejectingId === item.id ? "Rejecting..." : "Reject"}
-                            </button>
-                          </>
-                        )}
-
-                        {itemStatus === "approved" && (
-                          <button
-                            type="button"
-                            onClick={() => handleComplete(item.id, item.status)}
-                            disabled={completingId === item.id || isProcessing}
-                            title="Complete Return via POST /api/v1/purchase-order-returns/{id}/complete"
-                          >
-                            {completingId === item.id ? "Completing..." : "Complete"}
-                          </button>
-                        )}
-
-                        {(itemStatus === "requested" || itemStatus === "rejected") && (
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(item.id)}
-                            disabled={isProcessing}
-                            style={{ color: "#dc2626" }}
-                          >
-                            {deletingId === item.id ? "Deleting..." : "Delete"}
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </div>
-
       {/* UPDATE RETURN FORM */}
       {editingReturn && (
         <form className="purchase-order-return-details" onSubmit={handleUpdateReturn}>
           <div className="purchase-order-return-details-header">
-            <h3>Update Purchase Order Return #{editingReturn.id}</h3>
+            <h3>Update Purchase Order Return {editingReturn.return_number || editingReturn.return_no || `#${editingReturn.id}`}</h3>
             <button type="button" onClick={handleCancelEdit} disabled={updating}>
               Cancel
             </button>
@@ -2072,25 +2398,28 @@ const PurchaseOrderReturns = () => {
 
           <div className="purchase-order-return-details-text">
             <label>
-              Reason
+              Reason * (3-100 characters)
               <input
                 type="text"
                 name="reason"
                 value={editForm.reason}
                 onChange={handleEditInputChange}
-                placeholder="Enter return reason"
+                placeholder="Enter return reason (3-100 characters)"
+                minLength={3}
+                maxLength={100}
                 required
               />
             </label>
 
             <label>
-              Remarks
-              <textarea
-                name="remarks"
-                value={editForm.remarks}
+              Debit Note Number (Optional)
+              <input
+                type="text"
+                name="debit_note_number"
+                value={editForm.debit_note_number || ""}
                 onChange={handleEditInputChange}
-                placeholder="Enter return remarks"
-                required
+                placeholder="e.g. DN-20261105-001"
+                maxLength={100}
               />
             </label>
           </div>
@@ -2101,29 +2430,294 @@ const PurchaseOrderReturns = () => {
         </form>
       )}
 
-      {/* PAGINATION */}
-      <div className="purchase-order-returns-pagination">
-        <button
-          type="button"
-          disabled={page <= 1 || loading}
-          onClick={() => setPage((currentPage) => Math.max(1, currentPage - 1))}
-        >
-          Previous
-        </button>
+      {/* RETURNS TABLE CARD WITH INTEGRATED PAGINATION */}
+      <SectionCard
+        title="Purchase Return Directory"
+        subtitle={`Showing ${effectiveTotal} ${effectiveTotal === 1 ? "return record" : "return records"}`}
+        icon={<BsArrowReturnLeft />}
+        iconVariant="blue"
+        className="por-table-card"
+      >
+        <div className="purchase-order-returns-table-wrapper dashboard-table-wrap custom-scrollbar">
+          {loading ? (
+            <div className="purchase-order-returns-message">
+              <BsArrowRepeat className="animate-spin" size={24} style={{ marginBottom: 8, color: "#6366f1" }} />
+              <div>Loading purchase order returns...</div>
+            </div>
+          ) : displayedReturns.length === 0 ? (
+            <div className="purchase-order-returns-empty">
+              <div className="por-empty-icon">
+                <BsBoxSeam size={34} />
+              </div>
+              <h4>No purchase order returns found</h4>
+              <p>Try adjusting your search criteria, filter options, or create a new return.</p>
+              {(searchTerm || selectedStoreId || statusFilter !== "all") && (
+                <button
+                  type="button"
+                  className="por-btn-clear-empty"
+                  onClick={() => {
+                    clearActionFeedback();
+                    setSearchTerm("");
+                    setSelectedStoreId("");
+                    setStatusFilter("all");
+                    setPage(1);
+                  }}
+                >
+                  Clear Filters
+                </button>
+              )}
+            </div>
+          ) : (
+            <table className="purchase-order-returns-table dashboard-table">
+              <thead>
+                <tr>
+                  <th style={{ minWidth: 195 }}>Return Number</th>
+                  <th style={{ minWidth: 165 }}>Debit Note</th>
+                  <th style={{ minWidth: 135 }}>PO Number</th>
+                  <th style={{ minWidth: 200 }}>Supplier</th>
+                  <th style={{ minWidth: 185 }}>Warehouse</th>
+                  <th style={{ minWidth: 180 }}>Reason</th>
+                  <th style={{ width: 120, textAlign: "center" }}>Status</th>
+                  <th style={{ width: 130, textAlign: "right" }}>Total Amount</th>
+                  <th style={{ minWidth: 155 }}>Created Date</th>
+                  <th style={{ minWidth: 220, textAlign: "center" }}>Actions</th>
+                </tr>
+              </thead>
 
-        <span>
-          Page {page} {totalPages > 0 ? `of ${totalPages}` : ""}
-          {totalRecords > 0 ? ` (${totalRecords} ${totalRecords === 1 ? "record" : "records"})` : ""}
-        </span>
+              <tbody>
+                {displayedReturns.map((item) => {
+                  const itemStatus = String(item.status || "").toLowerCase();
+                  const itemIsProcessing =
+                    approvingId === item.id ||
+                    rejectingId === item.id ||
+                    completingId === item.id ||
+                    deletingId === item.id ||
+                    downloadingPdfId === item.id ||
+                    (updating && editingReturn?.id === item.id);
+                  const isRowProcessing = itemIsProcessing || isProcessing;
 
-        <button
-          type="button"
-          disabled={loading || (totalPages > 0 ? page >= totalPages : returns.length < pageSize)}
-          onClick={() => setPage((currentPage) => currentPage + 1)}
-        >
-          Next
-        </button>
-      </div>
+                  const returnNum =
+                    item.return_number || item.return_no || (item.id ? `POR-${item.id}` : "-");
+                  const debitNoteNum = item.debit_note_number || item.debit_note_no || "-";
+                  const poNum =
+                    item.purchase_order_number ||
+                    item.po_number ||
+                    (item.purchase_order_id ? `PO #${item.purchase_order_id}` : "-");
+                  const supplierName =
+                    item.supplier_name ||
+                    item.supplier?.name ||
+                    (item.supplier_id ? `Supplier #${item.supplier_id}` : "-");
+                  const storeName =
+                    item.store_name ||
+                    item.store?.name ||
+                    (item.store_id ? `Store #${item.store_id}` : "-");
+                  const warehouseName =
+                    item.warehouse_name ||
+                    item.warehouse?.name ||
+                    (item.warehouse_id ? `Warehouse #${item.warehouse_id}` : "-");
+                  const totalAmountNum = item.total_amount ?? item.amount;
+
+                  return (
+                    <tr key={item.id}>
+                      <td>
+                        <div className="por-cell-return-num">
+                          <span className="por-code-badge">{returnNum}</span>
+                        </div>
+                      </td>
+
+                      <td>
+                        <span className="por-debit-badge">{debitNoteNum}</span>
+                      </td>
+                      <td>
+                        <span className="por-po-badge">{poNum}</span>
+                      </td>
+                      <td>
+                        <span className="por-supplier-text">{supplierName}</span>
+                      </td>
+                      <td>
+                        <span className="por-location-text">{warehouseName}</span>
+                      </td>
+                      <td>
+                        <span className="por-reason-text" title={item.reason || "-"}>
+                          {item.reason || "-"}
+                        </span>
+                      </td>
+
+                      <td style={{ textAlign: "center" }}>
+                        <StatusBadge
+                          variant={
+                            itemStatus === "completed"
+                              ? "success"
+                              : itemStatus === "approved"
+                              ? "info"
+                              : itemStatus === "requested"
+                              ? "warning"
+                              : itemStatus === "rejected"
+                              ? "danger"
+                              : "neutral"
+                          }
+                          label={
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                              <span className="por-status-dot" />
+                              <span>{item.status || "-"}</span>
+                            </span>
+                          }
+                        />
+                      </td>
+
+                      <td style={{ textAlign: "right" }}>
+                        <strong className="por-amount-text">
+                          {formatCurrency(totalAmountNum)}
+                        </strong>
+                      </td>
+                      <td>
+                        <span className="por-date-text">{formatDate(item.created_at)}</span>
+                      </td>
+
+                      <td style={{ textAlign: "center" }}>
+                        <div className="purchase-order-return-actions">
+                          {/* 1. View Details */}
+                          <button
+                            type="button"
+                            className="por-action-btn por-btn-view"
+                            onClick={() => handleViewDetails(item.id)}
+                            disabled={(detailsLoading && detailsReturnId === item.id) || isRowProcessing}
+                            title={detailsLoading && detailsReturnId === item.id ? "Loading..." : "View Details"}
+                            aria-label={detailsLoading && detailsReturnId === item.id ? "Loading..." : "View Details"}
+                          >
+                            {detailsLoading && detailsReturnId === item.id ? (
+                              <BsArrowRepeat className="animate-spin" size={14} />
+                            ) : (
+                              <BsEye size={14} />
+                            )}
+                          </button>
+
+                          {/* 2. Download PDF */}
+                          <button
+                            type="button"
+                            className="por-action-btn por-btn-pdf"
+                            onClick={() => handleDownloadPdf(item.id, item)}
+                            disabled={downloadingPdfId === item.id || isRowProcessing}
+                            title={downloadingPdfId === item.id ? "Downloading..." : "Download PDF"}
+                            aria-label={downloadingPdfId === item.id ? "Downloading..." : "Download PDF"}
+                          >
+                            {downloadingPdfId === item.id ? (
+                              <BsArrowRepeat className="animate-spin" size={14} />
+                            ) : (
+                              <BsFileEarmarkPdf size={14} />
+                            )}
+                          </button>
+
+                          {/* 3, 4, 5. Edit, Approve, Reject (when requested) */}
+                          {itemStatus === "requested" && (
+                            <>
+                              <button
+                                type="button"
+                                className="por-action-btn por-btn-edit"
+                                onClick={() => handleEditReturn(item)}
+                                disabled={isRowProcessing}
+                                title="Edit Return"
+                                aria-label="Edit Return"
+                              >
+                                <BsPencilFill size={13} />
+                              </button>
+
+                              <button
+                                type="button"
+                                className="por-action-btn por-btn-approve"
+                                onClick={() => handleApprove(item.id)}
+                                disabled={isRowProcessing}
+                                title={approvingId === item.id ? "Approving..." : "Approve Return"}
+                                aria-label={approvingId === item.id ? "Approving..." : "Approve Return"}
+                              >
+                                {approvingId === item.id ? (
+                                  <BsArrowRepeat className="animate-spin" size={14} />
+                                ) : (
+                                  <BsCheckCircle size={14} />
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                className="por-action-btn por-btn-reject"
+                                onClick={() => handleReject(item.id, item.status)}
+                                disabled={rejectingId === item.id || isRowProcessing}
+                                title={rejectingId === item.id ? "Rejecting..." : "Reject Return"}
+                                aria-label={rejectingId === item.id ? "Rejecting..." : "Reject Return"}
+                              >
+                                {rejectingId === item.id ? (
+                                  <BsArrowRepeat className="animate-spin" size={14} />
+                                ) : (
+                                  <BsXCircle size={14} />
+                                )}
+                              </button>
+                            </>
+                          )}
+
+                          {/* 6. Complete (when approved) */}
+                          {itemStatus === "approved" && (
+                            <button
+                              type="button"
+                              className="por-action-btn por-btn-complete"
+                              onClick={() => handleComplete(item.id, item.status)}
+                              disabled={completingId === item.id || isRowProcessing}
+                              title={completingId === item.id ? "Completing..." : "Complete Return"}
+                              aria-label={completingId === item.id ? "Completing..." : "Complete Return"}
+                            >
+                              {completingId === item.id ? (
+                                <BsArrowRepeat className="animate-spin" size={14} />
+                              ) : (
+                                <BsCheck2All size={15} />
+                              )}
+                            </button>
+                          )}
+
+                          {/* 7. Delete */}
+                          <button
+                            type="button"
+                            className="por-action-btn por-btn-delete"
+                            onClick={() => handleDelete(item.id)}
+                            disabled={isRowProcessing || itemStatus === "completed"}
+                            title={
+                              itemStatus === "completed"
+                                ? "Completed returns cannot be deleted"
+                                : deletingId === item.id
+                                  ? "Deleting..."
+                                  : "Delete"
+                            }
+                            aria-label={deletingId === item.id ? "Deleting..." : "Delete"}
+                          >
+                            {deletingId === item.id ? (
+                              <BsArrowRepeat className="animate-spin" size={14} />
+                            ) : (
+                              <BsTrash size={14} />
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        {/* PAGINATION INTEGRATED IN TABLE CARD FOOTER */}
+        <Pagination
+          page={page}
+          totalPages={effectiveTotalPages}
+          totalItems={effectiveTotal}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(newSize) => {
+            setPageSize(newSize);
+            setPage(1);
+          }}
+          pageSizeOptions={[10, 20, 50, 100]}
+          itemLabel={effectiveTotal === 1 ? "record" : "records"}
+        />
+      </SectionCard>
 
       {/* PURCHASE ORDER RETURN DETAILS MODAL / CARD */}
       {(detailsLoading || detailsError || selectedReturn) && (
@@ -2206,10 +2800,6 @@ const PurchaseOrderReturns = () => {
                 Return Information
               </h4>
               <div className="purchase-order-return-details-grid">
-                <p>
-                  <strong>Return ID:</strong> {selectedReturn.id ?? "N/A"}
-                </p>
-
                 <p>
                   <strong>Return Number:</strong>{" "}
                   {selectedReturn.return_number ||
@@ -2348,7 +2938,7 @@ const PurchaseOrderReturns = () => {
 
               {Array.isArray(selectedReturn.items) && selectedReturn.items.length > 0 ? (
                 <div className="purchase-order-returns-table-wrapper">
-                  <table className="purchase-order-returns-table">
+                  <table className="purchase-order-returns-table dashboard-table">
                     <thead>
                       <tr>
                         <th>Item ID</th>
@@ -2422,7 +3012,7 @@ const PurchaseOrderReturns = () => {
           )}
         </div>
       )}
-    </div>
+    </PageContainer>
   );
 };
 

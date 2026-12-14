@@ -1,9 +1,9 @@
 import apiClient from './api';
 import { getAccessToken } from '../utils/tokenStorage';
-import { getCart, returnOrder, returnInvoiceItem } from './billingService';
+import { getCart, returnOrder, returnInvoiceItem, getActiveStoreId } from './billingService';
 
 // Re-export utility billing functions needed in invoice management
-export { getCart, returnOrder, returnInvoiceItem };
+export { getCart, returnOrder, returnInvoiceItem, getActiveStoreId };
 
 /**
  * Handle API error and extract meaningful message, handling JSON and Blob response errors
@@ -52,7 +52,7 @@ const ALLOWED_PAYMENT_MODES = ['cash', 'upi', 'card', 'credit_card', 'debit_card
  * @param {number} payload.store_id
  * @param {number|null} [payload.customer_id]
  * @param {boolean} [payload.same_state=true]
- * @param {Array} [payload.items] [{ product_id, quantity, unit_price, discount }]
+ * @param {Array} [payload.items] [{ product_id, variant_id, quantity, unit_price, discount }]
  * @param {Array} [payload.payments] [{ payment_mode, amount, transaction_reference, amount_tendered, change_due }]
  * @param {number|null} [payload.shift_id]
  * @param {string|null} [payload.idempotency_key]
@@ -73,25 +73,57 @@ export const createInvoice = async (payload) => {
         });
 
         const sanitizedItems = payload.items?.map(it => ({
-            product_id: Number(it.product_id) || 1,
+            product_id: Number(it.product_id),
+            variant_id: it.variant_id !== null && it.variant_id !== undefined && it.variant_id !== ''
+                ? Number(it.variant_id)
+                : null,
             quantity: Number(it.quantity) || 1,
             unit_price: it.unit_price !== null && it.unit_price !== undefined ? Number(it.unit_price) : null,
             discount: Number(it.discount || 0),
         }));
 
+        const resolvedStoreId = Number(payload.store_id);
+        if (!Number.isInteger(resolvedStoreId) || resolvedStoreId <= 0) {
+            throw new Error('A valid store_id is required to create an invoice.');
+        }
+
         const sanitizedPayload = {
-            store_id: Number(payload.store_id) || 1,
+            store_id: resolvedStoreId,
             customer_id: payload.customer_id !== null && payload.customer_id !== undefined && payload.customer_id !== '' 
                 ? Number(payload.customer_id) 
                 : null,
             same_state: payload.same_state !== undefined ? Boolean(payload.same_state) : true,
             ...(sanitizedItems && sanitizedItems.length > 0 ? { items: sanitizedItems } : {}),
             ...(sanitizedPayments && sanitizedPayments.length > 0 ? { payments: sanitizedPayments } : {}),
-            ...(payload.shift_id ? { shift_id: Number(payload.shift_id) } : {}),
-            ...(payload.idempotency_key ? { idempotency_key: String(payload.idempotency_key) } : {}),
         };
 
         const response = await apiClient.post('/invoices', sanitizedPayload);
+        return response.data;
+    } catch (e) {
+        await handleApiError(e);
+    }
+};
+
+/**
+ * 1b. PATCH /api/v1/invoices/{invoice_id}/customer - Complete or Update Invoice Customer Details
+ */
+export const updateInvoiceCustomer = async (invoiceId, payload = {}) => {
+    try {
+        const cleanOptional = (v) => (v !== undefined && v !== null && String(v).trim() ? String(v).trim() : null);
+        const body = {};
+        if (payload.customer_id !== undefined && payload.customer_id !== null && payload.customer_id !== '') {
+            body.customer_id = Number(payload.customer_id);
+        }
+        const cname = cleanOptional(payload.customer_name ?? payload.name);
+        const cphone = cleanOptional(payload.customer_phone ?? payload.mobile ?? payload.phone);
+        const caddr = cleanOptional(payload.billing_address ?? payload.customer_address ?? payload.address);
+        const cgstin = cleanOptional(payload.customer_gstin ?? payload.gstin);
+        if (cname) body.customer_name = cname;
+        if (cphone) body.customer_phone = cphone;
+        if (caddr) body.billing_address = caddr;
+        if (cgstin) body.customer_gstin = cgstin.toUpperCase();
+
+        const response = await apiClient.patch(`/invoices/${encodeURIComponent(invoiceId)}/customer`, body);
         return response.data;
     } catch (e) {
         await handleApiError(e);
@@ -147,11 +179,51 @@ export const searchInvoices = async (params = {}) => {
 
         // Backend requires at least one parameter to prevent unbounded queries
         if (Object.keys(cleanParams).length === 0) {
-            cleanParams.store_id = 1;
+            const activeStoreId = getActiveStoreId();
+            if (activeStoreId) cleanParams.store_id = activeStoreId;
         }
 
-        const response = await apiClient.get('/invoices', { params: cleanParams });
-        return response.data;
+        const requestedPageSize = Math.min(500, Math.max(1, Number(params.page_size) || 500));
+        cleanParams.page_size = requestedPageSize;
+
+        // If caller explicitly requests a single page, fetch only that page; otherwise fetch all pages
+        if (params.page && Number(params.page) >= 1) {
+            cleanParams.page = Number(params.page);
+            const response = await apiClient.get('/invoices', { params: cleanParams });
+            return response.data;
+        }
+
+        cleanParams.page = 1;
+        const firstRes = await apiClient.get('/invoices', { params: cleanParams });
+        const firstData = firstRes.data;
+        if (Array.isArray(firstData)) {
+            return firstData;
+        }
+
+        const firstItems = Array.isArray(firstData?.items)
+            ? firstData.items
+            : (Array.isArray(firstData?.data) ? firstData.data : []);
+        const totalPages = Math.max(1, Number(firstData?.total_pages) || 1);
+        const allItems = [...firstItems];
+
+        if (totalPages > 1) {
+            for (let p = 2; p <= totalPages; p++) {
+                const nextRes = await apiClient.get('/invoices', { params: { ...cleanParams, page: p } });
+                const nextData = nextRes.data;
+                const nextItems = Array.isArray(nextData)
+                    ? nextData
+                    : (Array.isArray(nextData?.items) ? nextData.items : (Array.isArray(nextData?.data) ? nextData.data : []));
+                allItems.push(...nextItems);
+                if (nextItems.length < requestedPageSize) break;
+            }
+        }
+
+        return {
+            ...(firstData || {}),
+            items: allItems,
+            total: firstData?.total ?? allItems.length,
+            counts: firstData?.counts || null,
+        };
     } catch (e) {
         await handleApiError(e);
     }
@@ -376,12 +448,43 @@ export const voidInvoice = async (invoiceId, reason = 'Customer cancelled at cou
 };
 
 /**
+ * 11. POST /api/v1/invoices/{invoice_id}/whatsapp — Send Invoice via WhatsApp
+ * @param {number|string} invoiceId
+ * @param {string|null} [phone]
+ */
+export const sendInvoiceWhatsApp = async (invoiceId, phone = null) => {
+    try {
+        if (!invoiceId) throw new Error('Invoice ID is required for WhatsApp dispatch.');
+        const response = await apiClient.post(`/invoices/${encodeURIComponent(invoiceId)}/whatsapp`, {
+            phone: phone ? String(phone).trim() : null,
+        });
+        return response.data;
+    } catch (e) {
+        await handleApiError(e);
+    }
+};
+
+export const sendInvoiceWhatsapp = sendInvoiceWhatsApp;
+
+/**
  * Metadata Helpers for Form Selectors (Stores, Customers, Products)
  */
 export const getStores = async () => {
+    const unwrapStores = (data) => {
+        if (Array.isArray(data)) return data;
+        if (Array.isArray(data?.items)) return data.items;
+        if (Array.isArray(data?.stores)) return data.stores;
+        if (Array.isArray(data?.data)) return data.data;
+        return [];
+    };
     try {
-        const res = await apiClient.get('/stores/');
-        return Array.isArray(res.data) ? res.data : (res.data?.data || []);
+        const res = await apiClient.get('/stores/', { params: { include_inactive: true } });
+        const list = unwrapStores(res.data);
+        if (list.length > 0) return list;
+    } catch (_) {}
+    try {
+        const res = await apiClient.get('/stores');
+        return unwrapStores(res.data);
     } catch (_) {
         return [];
     }
@@ -398,8 +501,31 @@ export const getCustomers = async () => {
 
 export const getProducts = async () => {
     try {
-        const res = await apiClient.get('/products?page=1&page_size=100');
-        return Array.isArray(res.data) ? res.data : (res.data?.data || res.data?.items || []);
+        const pageSize = 100;
+        const all = [];
+        const seen = new Set();
+        for (let page = 1; page <= 50; page++) {
+            const res = await apiClient.get(`/products?page=${page}&page_size=${pageSize}&include_inactive=true`);
+            const list = Array.isArray(res.data) ? res.data : (res.data?.data || res.data?.items || []);
+            let added = 0;
+            for (const item of list) {
+                if (item?.id != null) {
+                    if (!seen.has(item.id)) {
+                        seen.add(item.id);
+                        all.push(item);
+                        added++;
+                    }
+                } else {
+                    all.push(item);
+                    added++;
+                }
+            }
+            const total = res.data?.total;
+            if (list.length < pageSize || added === 0 || (total != null && all.length >= Number(total))) {
+                break;
+            }
+        }
+        return all;
     } catch (_) {
         return [];
     }
@@ -407,6 +533,7 @@ export const getProducts = async () => {
 
 export default {
     createInvoice,
+    updateInvoiceCustomer,
     searchInvoices,
     getInvoices,
     getInvoiceById,
@@ -422,6 +549,8 @@ export default {
     getInvoiceByNumber,
     getInvoicePdfStatus,
     voidInvoice,
+    sendInvoiceWhatsApp,
+    sendInvoiceWhatsapp,
     getStores,
     getCustomers,
     getProducts,

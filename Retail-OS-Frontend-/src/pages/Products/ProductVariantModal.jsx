@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { validateSKUFormat } from '../../utils/skuValidator';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
     BsGrid3X3Gap,
     BsPlus,
@@ -13,12 +14,122 @@ import {
     BsLayers,
     BsCheck2,
     BsToggleOn,
-    BsToggleOff
+    BsToggleOff,
+    BsEye
 } from 'react-icons/bs';
 import productService from '../../services/product';
+import categoryService from '../../services/categoryService';
+
+// Category-Based Size Charts
+export const CATEGORY_SIZE_CHARTS = {
+    clothing: {
+        key: 'clothing',
+        label: 'Clothing / Apparel',
+        sizes: ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '28', '30', '32', '34', '36', '38', '40'],
+        quickPicks: ['S', 'M', 'L', 'XL'],
+        matrixPresets: [
+            { name: 'Standard (XS-XXL)', sizes: ['XS', 'S', 'M', 'L', 'XL', 'XXL'] },
+            { name: 'Waist Sizes (28-40)', sizes: ['28', '30', '32', '34', '36', '38', '40'] }
+        ]
+    },
+    footwear: {
+        key: 'footwear',
+        label: 'Footwear / Shoes',
+        sizes: ['5', '6', '7', '8', '9', '10', '11', '12', 'UK 6', 'UK 7', 'UK 8', 'UK 9', 'UK 10', 'UK 11'],
+        quickPicks: ['7', '8', '9', '10'],
+        matrixPresets: [
+            { name: 'Standard (6-11)', sizes: ['6', '7', '8', '9', '10', '11'] },
+            { name: 'UK Sizes (UK 6-10)', sizes: ['UK 6', 'UK 7', 'UK 8', 'UK 9', 'UK 10'] }
+        ]
+    },
+    accessories: {
+        key: 'accessories',
+        label: 'Accessories / Belts / Watches',
+        sizes: ['Free Size', 'One Size', 'Small', 'Medium', 'Large'],
+        quickPicks: ['Free Size', 'One Size'],
+        matrixPresets: [
+            { name: 'Standard', sizes: ['Free Size', 'One Size'] }
+        ]
+    },
+    kids: {
+        key: 'kids',
+        label: 'Kids / Infant Wear',
+        sizes: ['0-3M', '3-6M', '6-12M', '1-2Y', '2-3Y', '3-4Y', '4-5Y', '5-6Y'],
+        quickPicks: ['0-3M', '6-12M', '1-2Y'],
+        matrixPresets: [
+            { name: 'Infant', sizes: ['0-3M', '3-6M', '6-12M'] },
+            { name: 'Toddler', sizes: ['1-2Y', '2-3Y', '3-4Y', '4-5Y'] }
+        ]
+    }
+};
+
+export const getCategorySizeChart = (categoryName) => {
+    if (!categoryName || typeof categoryName !== 'string') return null;
+    const cat = categoryName.trim().toLowerCase();
+
+    // Check non-size categories first
+    const noSizeCategories = [
+        'electronic', 'mobile', 'grocery', 'groceries', 'food', 'beverage',
+        'beauty', 'cosmetic', 'face', 'home', 'kitchen', 'pet', 'furniture',
+        'hardware', 'book', 'stationery', 'pharmacy', 'medicine'
+    ];
+    if (noSizeCategories.some(k => cat.includes(k))) {
+        return null;
+    }
+
+    // Footwear matching
+    if (['footwear', 'shoe', 'shoes', 'sandal', 'sandals', 'boot', 'boots', 'sneaker', 'sneakers', 'slipper', 'slippers', 'crocs', 'spark'].some(k => cat.includes(k))) {
+        return CATEGORY_SIZE_CHARTS.footwear;
+    }
+
+    // Kids / baby matching
+    if (['kid', 'kids', 'baby', 'infant', 'toddler', 'children'].some(k => cat.includes(k))) {
+        return CATEGORY_SIZE_CHARTS.kids;
+    }
+
+    // Accessories
+    if (['accessory', 'accessories', 'belt', 'watch', 'watches', 'hat', 'cap', 'caps', 'bag', 'bags', 'wallet', 'wallets', 'jewel', 'eyewear'].some(k => cat.includes(k))) {
+        return CATEGORY_SIZE_CHARTS.accessories;
+    }
+
+    // Clothing / Apparel matching
+    if (['cloth', 'cloths', 'clothing', 'apparel', 'garment', 'garments', 'fashion', 'wear', 'shirt', 't-shirt', 'pant', 'pants', 'jean', 'jeans', 'trouser', 'dress', 'kurti', 'saree', 'suit', 'jacket', 'hoodie'].some(k => cat.includes(k))) {
+        return CATEGORY_SIZE_CHARTS.clothing;
+    }
+
+    return null;
+};
+
+// Helper: Extract actual server error message from FastAPI responses
+export const extractErrorMessage = (err, fallback = 'Operation failed') => {
+    if (!err) return fallback;
+    const res = err.response?.data;
+    if (!res) {
+        return err.message || fallback;
+    }
+    if (typeof res.message === 'string' && res.message.trim()) {
+        return res.message.trim();
+    }
+    if (res.detail && typeof res.detail === 'object' && !Array.isArray(res.detail)) {
+        if (typeof res.detail.message === 'string' && res.detail.message.trim()) {
+            return res.detail.message.trim();
+        }
+    }
+    if (typeof res.detail === 'string' && res.detail.trim()) {
+        return res.detail.trim();
+    }
+    if (Array.isArray(res.detail) && res.detail.length > 0) {
+        return res.detail
+            .map(d => {
+                const field = Array.isArray(d.loc) ? d.loc.filter(x => x !== 'body').join('.') : '';
+                return field ? `${field}: ${d.msg}` : d.msg;
+            })
+            .join(', ');
+    }
+    return err.message || fallback;
+};
 
 const PRESET_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '28', '30', '32', '34', '36', '38', '40'];
-const PRESET_COLORS = ['Black', 'White', 'Navy', 'Grey', 'Red', 'Blue', 'Green', 'Yellow', 'Beige', 'Brown'];
 
 const SKU_REGEX = /^[A-Z0-9][A-Z0-9._/-]{1,99}$/;
 const BARCODE_REGEX = /^[0-9]{8,50}$/;
@@ -31,7 +142,29 @@ export const ProductVariantModal = ({
     products = [],
     onRefresh
 }) => {
-    if (!isOpen) return null;
+    const [showColumnMenu, setShowColumnMenu] = useState(false);
+    const [viewingVariant, setViewingVariant] = useState(null);
+    const [visibleColumns, setVisibleColumns] = useState({
+        sku: false,
+        sizeColor: false,
+        attributes: false,
+    });
+    const responsiveFilterStyles = `
+        @media (max-width: 992px) {
+            .variant-horizontal-filter-bar {
+                flex-wrap: wrap !important;
+            }
+            .variant-horizontal-filter-bar > div {
+                flex: 1 1 calc(50% - 10px) !important;
+                min-width: 140px !important;
+            }
+        }
+        @media (max-width: 576px) {
+            .variant-horizontal-filter-bar > div {
+                flex: 1 1 100% !important;
+            }
+        }
+    `;
 
     // Tabs: 'list' | 'create' | 'edit' | 'matrix'
     const [activeTab, setActiveTab] = useState('list');
@@ -46,18 +179,27 @@ export const ProductVariantModal = ({
         }, 5000);
     };
 
+    // Dynamic products and variant counts from backend
+    const [backendProducts, setBackendProducts] = useState(Array.isArray(products) && products.length > 0 ? products : []);
+    const [backendVariantCounts, setBackendVariantCounts] = useState({});
+
+    const actualProducts = useMemo(() => {
+        if (backendProducts.length > 0) return backendProducts;
+        return Array.isArray(products) ? products : [];
+    }, [backendProducts, products]);
+
     // Products lookup map
     const productMap = useMemo(() => {
         const map = new Map();
-        if (Array.isArray(products)) {
-            products.forEach(p => {
+        if (Array.isArray(actualProducts)) {
+            actualProducts.forEach(p => {
                 if (p && p.id) {
                     map.set(Number(p.id), p);
                 }
             });
         }
         return map;
-    }, [products]);
+    }, [actualProducts]);
 
     // ----------------------------------------------------
     // 1. LIST STATE & ACTIONS
@@ -67,7 +209,7 @@ export const ProductVariantModal = ({
     const [listLoading, setListLoading] = useState(false);
     const [togglingVariantId, setTogglingVariantId] = useState(null);
     const [page, setPage] = useState(1);
-    const pageSize = 10;
+    const [pageSize, setPageSize] = useState(10);
 
     // Filters
     const [filterProduct, setFilterProduct] = useState('');
@@ -76,9 +218,48 @@ export const ProductVariantModal = ({
     const [filterColor, setFilterColor] = useState('');
     const [filterStatus, setFilterStatus] = useState('all'); // 'all' | 'active' | 'inactive'
 
+    // Barcode operation loading states
+    const [autoAssigningBarcodes, setAutoAssigningBarcodes] = useState(false);
+    const [generatingVariantBarcodeId, setGeneratingVariantBarcodeId] = useState(null);
+    const [generatingFormBarcode, setGeneratingFormBarcode] = useState(false);
+
     const fetchVariantsList = useCallback(async (targetPage = page) => {
         setListLoading(true);
         try {
+            const trimmedSearch = filterSearch.trim();
+
+            // 1. Direct barcode scan / lookup via GET /api/v1/variants/by-barcode/{barcode}
+            if (trimmedSearch && /^\d{8,50}$/.test(trimmedSearch)) {
+                try {
+                    const bcRes = await productService.getVariantByBarcode(trimmedSearch);
+                    const item = bcRes?.data || bcRes;
+                    if (item && item.id) {
+                        setVariants([item]);
+                        setTotalVariants(1);
+                        setListLoading(false);
+                        return;
+                    }
+                } catch (bcErr) {
+                    // Not found by exact barcode (404), fall through to standard search
+                }
+            }
+
+            // 2. Direct SKU lookup via GET /api/v1/variants/by-sku/{sku}
+            if (trimmedSearch && trimmedSearch.length >= 3 && !trimmedSearch.includes(' ')) {
+                try {
+                    const skuRes = await productService.getVariantBySku(trimmedSearch);
+                    const item = skuRes?.data || skuRes;
+                    if (item && item.id) {
+                        setVariants([item]);
+                        setTotalVariants(1);
+                        setListLoading(false);
+                        return;
+                    }
+                } catch (skuErr) {
+                    // Not found by exact SKU (404), fall through to standard search
+                }
+            }
+
             const params = {
                 page: targetPage,
                 page_size: pageSize
@@ -86,8 +267,8 @@ export const ProductVariantModal = ({
             if (filterProduct) {
                 params.product_id = Number(filterProduct);
             }
-            if (filterSearch.trim()) {
-                params.search = filterSearch.trim();
+            if (trimmedSearch) {
+                params.search = trimmedSearch;
             }
             if (filterSize.trim()) {
                 params.size = filterSize.trim();
@@ -115,7 +296,8 @@ export const ProductVariantModal = ({
             }
         } catch (err) {
             console.error('Failed to load variants:', err);
-            showNotify('error', err?.response?.data?.detail || 'Failed to fetch variants from server');
+            const msg = extractErrorMessage(err, 'Failed to fetch variants from server');
+            showNotify('error', msg);
         } finally {
             setListLoading(false);
         }
@@ -135,20 +317,26 @@ export const ProductVariantModal = ({
 
     // Quick active/inactive status toggle in table
     const handleToggleVariantStatus = async (variant) => {
-        if (!variant || !variant.id) return;
+        if (!variant || !variant.id || togglingVariantId === variant.id) return;
         setTogglingVariantId(variant.id);
-        const newStatus = !variant.is_active;
+        const targetStatus = !variant.is_active;
         try {
-            // Use patchVariant to update active status
-            await productService.patchVariant(variant.id, { is_active: newStatus });
-            setVariants(prev => prev.map(v => v.id === variant.id ? { ...v, is_active: newStatus } : v));
-            showNotify('success', `Variant "${variant.variant_name}" marked as ${newStatus ? 'Active' : 'Inactive'}.`);
+            const res = targetStatus
+                ? await productService.activateVariant(variant.id)
+                : await productService.deactivateVariant(variant.id);
+            const updatedData = res?.data ?? res;
+            const finalStatus = (updatedData && typeof updatedData.is_active === 'boolean')
+                ? updatedData.is_active
+                : targetStatus;
+            setVariants(prev => prev.map(v => v.id === variant.id ? { ...v, is_active: finalStatus } : v));
+            showNotify('success', `Variant "${variant.variant_name}" ${finalStatus ? 'activated' : 'deactivated'} successfully.`);
             if (typeof onRefresh === 'function') {
                 onRefresh();
             }
         } catch (err) {
             console.error('Failed to toggle status:', err);
-            showNotify('error', err?.response?.data?.detail || 'Failed to update variant status');
+            const msg = extractErrorMessage(err, `Failed to ${targetStatus ? 'activate' : 'deactivate'} variant`);
+            showNotify('error', msg);
         } finally {
             setTogglingVariantId(null);
         }
@@ -170,12 +358,75 @@ export const ProductVariantModal = ({
     const [formAttributes, setFormAttributes] = useState([{ key: '', value: '' }]); // array of {key, value}
     const [formErrors, setFormErrors] = useState({});
     const [formSubmitting, setFormSubmitting] = useState(false);
+    const isSubmittingRef = useRef(false);
 
     // Editing specific variant state
     const [editingVariantId, setEditingVariantId] = useState(null);
 
+    // Derive selected product and its active size chart for Create/Edit
+    const selectedProduct = useMemo(() => {
+        return productMap.get(Number(formParentId)) || null;
+    }, [productMap, formParentId]);
+
+    const activeCategoryName = useMemo(() => {
+        if (!selectedProduct) return '';
+        return selectedProduct.category_name ||
+            (typeof selectedProduct.category === 'object' ? selectedProduct.category?.name : selectedProduct.category) ||
+            '';
+    }, [selectedProduct]);
+
+    const activeSizeChart = useMemo(() => {
+        return getCategorySizeChart(activeCategoryName);
+    }, [activeCategoryName]);
+
+    // Available sizes and colors for dynamic filter and creation
+    const availableSizesList = useMemo(() => {
+        const set = new Set();
+        if (Array.isArray(variants)) {
+            variants.forEach(v => {
+                if (v?.size && typeof v.size === 'string' && v.size.trim()) {
+                    set.add(v.size.trim());
+                }
+            });
+        }
+        if (activeSizeChart?.sizes) {
+            activeSizeChart.sizes.forEach(s => set.add(s));
+        }
+        PRESET_SIZES.forEach(s => set.add(s));
+        return Array.from(set);
+    }, [variants, activeSizeChart]);
+
+    const availableColorsList = useMemo(() => {
+        const set = new Set();
+        if (Array.isArray(variants)) {
+            variants.forEach(v => {
+                if (v?.color && typeof v.color === 'string' && v.color.trim()) {
+                    set.add(v.color.trim());
+                }
+            });
+        }
+        return Array.from(set);
+    }, [variants]);
+
+    // Track previous category to clear/validate incompatible sizes when category changes in create mode
+    const prevCatRef = useRef(activeCategoryName);
+    useEffect(() => {
+        if (activeTab === 'create' && prevCatRef.current && prevCatRef.current !== activeCategoryName) {
+            if (activeSizeChart) {
+                if (formSize && !activeSizeChart.sizes.includes(formSize)) {
+                    setFormSize('');
+                }
+            } else {
+                if (formSize) {
+                    setFormSize('');
+                }
+            }
+        }
+        prevCatRef.current = activeCategoryName;
+    }, [activeTab, activeCategoryName, activeSizeChart, formSize]);
+
     const resetVariantForm = (parentId = '') => {
-        setFormParentId(parentId ? String(parentId) : (products[0]?.id ? String(products[0].id) : ''));
+        setFormParentId(parentId ? String(parentId) : '');
         setFormVariantName('');
         setFormSku('');
         setFormBarcode('');
@@ -190,8 +441,64 @@ export const ProductVariantModal = ({
         setEditingVariantId(null);
     };
 
+    useEffect(() => {
+        let isMounted = true;
+        const loadBackendData = async () => {
+            try {
+                const [prodRes, catRes] = await Promise.allSettled([
+                    productService.getAll(1, 100, true),
+                    categoryService.getAll().catch(() => null)
+                ]);
+
+                let catMap = {};
+                if (catRes.status === 'fulfilled' && catRes.value) {
+                    const cData = catRes.value?.data ?? catRes.value;
+                    const cList = Array.isArray(cData) ? cData : (Array.isArray(cData?.items) ? cData.items : (Array.isArray(cData?.data) ? cData.data : []));
+                    cList.forEach(c => {
+                        if (c && c.id) catMap[c.id] = c.name;
+                    });
+                }
+
+                if (prodRes.status === 'fulfilled' && prodRes.value) {
+                    const pData = prodRes.value?.data ?? prodRes.value;
+                    const pList = Array.isArray(pData) ? pData : (Array.isArray(pData?.items) ? pData.items : (Array.isArray(pData?.data) ? pData.data : []));
+                    if (pList.length > 0 && isMounted) {
+                        const enriched = pList.map(p => ({
+                            ...p,
+                            category_name: p.category_name || catMap[p.category_id] || (typeof p.category === 'object' ? p.category?.name : p.category) || ''
+                        }));
+                        setBackendProducts(enriched);
+                    }
+                }
+
+                // Fetch total variants count per product
+                const varRes = await productService.getVariants({ page: 1, page_size: 100 });
+                const vData = varRes?.data ?? varRes;
+                const vItems = Array.isArray(vData?.items) ? vData.items : (Array.isArray(vData) ? vData : (Array.isArray(vData?.data) ? vData.data : []));
+                if (isMounted && vItems.length > 0) {
+                    const counts = {};
+                    vItems.forEach(v => {
+                        const pid = v.product_id;
+                        if (pid) {
+                            counts[pid] = (counts[pid] || 0) + 1;
+                        }
+                    });
+                    setBackendVariantCounts(counts);
+                }
+            } catch (err) {
+                console.warn('Failed to load backend product records for variant modal:', err);
+            }
+        };
+
+        if (isOpen) {
+            resetVariantForm();
+            loadBackendData();
+        }
+        return () => { isMounted = false; };
+    }, [isOpen]);
+
     const handleOpenCreate = (preselectedProductId = null) => {
-        resetVariantForm(preselectedProductId || filterProduct || '');
+        resetVariantForm(preselectedProductId || '');
         setActiveTab('create');
     };
 
@@ -287,12 +594,31 @@ export const ProductVariantModal = ({
         }
 
         const skuTrimmed = formSku.trim().toUpperCase();
-        if (!skuTrimmed) {
-            errors.sku = 'SKU is required';
-        } else if (skuTrimmed.length < 2 || skuTrimmed.length > 100) {
-            errors.sku = 'SKU must be between 2 and 100 characters';
-        } else if (!SKU_REGEX.test(skuTrimmed)) {
-            errors.sku = 'SKU must start with alphanumeric and contain only uppercase letters, numbers, dot, underscore, slash, or hyphen';
+        const skuError = validateSKUFormat(skuTrimmed);
+        if (skuError) {
+            errors.sku = skuError;
+        } else {
+            const parent = productMap.get(Number(formParentId));
+            const parentSku = (parent?.sku || '').trim().toUpperCase();
+            if (parentSku && skuTrimmed === parentSku) {
+                errors.sku = 'Variant SKU cannot be identical to parent product SKU. Every variant must have its own unique SKU.';
+            } else if (Array.isArray(variants)) {
+                const isDuplicateVariant = variants.some(v =>
+                    String(v.id) !== String(editingVariantId) &&
+                    (v.sku || '').trim().toUpperCase() === skuTrimmed
+                );
+                if (isDuplicateVariant) {
+                    errors.sku = `SKU '${skuTrimmed}' is already used by another variant.`;
+                }
+            }
+            if (!errors.sku && Array.isArray(products)) {
+                const isDuplicateProduct = products.some(p =>
+                    (p.sku || '').trim().toUpperCase() === skuTrimmed
+                );
+                if (isDuplicateProduct) {
+                    errors.sku = `SKU '${skuTrimmed}' already exists as a product SKU. Please use a unique SKU.`;
+                }
+            }
         }
 
         const barcodeTrimmed = formBarcode.trim();
@@ -358,8 +684,53 @@ export const ProductVariantModal = ({
 
     const handleSaveVariant = async (e) => {
         e.preventDefault();
+        if (isSubmittingRef.current) return;
         if (!validateVariantForm()) return;
 
+        // Client-side pre-validation against existing variants
+        const trimmedSku = formSku.trim().toUpperCase();
+        const trimmedName = formVariantName.trim();
+        const trimmedSize = formSize.trim();
+        const trimmedColor = formColor.trim();
+        const parentIdNum = Number(formParentId);
+
+        if (!editingVariantId && Array.isArray(variants)) {
+            // Check for duplicate SKU
+            const duplicateSku = variants.some(v => (v.sku || '').trim().toUpperCase() === trimmedSku);
+            if (duplicateSku) {
+                setFormErrors(prev => ({ ...prev, sku: `SKU '${trimmedSku}' is already used by an existing variant.` }));
+                showNotify('error', `SKU '${trimmedSku}' already exists.`);
+                return;
+            }
+
+            // Check for duplicate variant name under same product
+            const duplicateName = variants.some(v =>
+                Number(v.product_id) === parentIdNum &&
+                (v.variant_name || '').trim().toLowerCase() === trimmedName.toLowerCase()
+            );
+            if (duplicateName) {
+                setFormErrors(prev => ({ ...prev, variant_name: `Variant with name '${trimmedName}' already exists for this product.` }));
+                showNotify('error', `Variant with name '${trimmedName}' already exists for this product.`);
+                return;
+            }
+
+            // Check for duplicate size and color under same product
+            if (trimmedSize && trimmedColor) {
+                const duplicateCombo = variants.some(v =>
+                    Number(v.product_id) === parentIdNum &&
+                    (v.size || '').trim().toLowerCase() === trimmedSize.toLowerCase() &&
+                    (v.color || '').trim().toLowerCase() === trimmedColor.toLowerCase()
+                );
+                if (duplicateCombo) {
+                    const comboMsg = `Product variant with size '${trimmedSize}' and color '${trimmedColor}' already exists for this product.`;
+                    setFormErrors(prev => ({ ...prev, size: comboMsg, color: comboMsg }));
+                    showNotify('error', comboMsg);
+                    return;
+                }
+            }
+        }
+
+        isSubmittingRef.current = true;
         setFormSubmitting(true);
         try {
             // Clean attributes
@@ -374,14 +745,19 @@ export const ProductVariantModal = ({
 
             if (editingVariantId) {
                 // Update variant: PUT /api/v1/variants/{variant_id}
+                // Omit size, color, attributes if empty to avoid 422 reject_none validator!
                 const updatePayload = {
-                    variant_name: formVariantName.trim(),
-                    sku: formSku.trim().toUpperCase(),
-                    size: formSize.trim() || null,
-                    color: formColor.trim() || null,
+                    variant_name: trimmedName,
+                    sku: trimmedSku,
                     is_active: formIsActive
                 };
 
+                if (trimmedSize) {
+                    updatePayload.size = trimmedSize;
+                }
+                if (trimmedColor) {
+                    updatePayload.color = trimmedColor;
+                }
                 if (formBarcode.trim()) {
                     updatePayload.barcode = formBarcode.trim();
                 } else {
@@ -396,28 +772,29 @@ export const ProductVariantModal = ({
                 }
                 if (Object.keys(cleanedAttrs).length > 0) {
                     updatePayload.attributes = cleanedAttrs;
-                } else {
-                    updatePayload.attributes = null;
                 }
 
-                await productService.updateVariant(editingVariantId, updatePayload);
-                showNotify('success', `Variant "${formVariantName}" updated successfully!`);
+                await productService.updateVariant(editingVariantId, updatePayload, parentIdNum);
+                showNotify('success', `Variant "${trimmedName}" updated successfully!`);
             } else {
                 // Create variant: POST /api/v1/variants
                 const createPayload = {
-                    product_id: Number(formParentId),
-                    variant_name: formVariantName.trim(),
-                    sku: formSku.trim().toUpperCase(),
-                    size: formSize.trim() || null,
-                    color: formColor.trim() || null,
+                    product_id: parentIdNum,
+                    variant_name: trimmedName,
+                    sku: trimmedSku,
                     is_active: formIsActive,
                     auto_generate_barcode: formAutoBarcode
                 };
 
+                if (trimmedSize) {
+                    createPayload.size = trimmedSize;
+                }
+                if (trimmedColor) {
+                    createPayload.color = trimmedColor;
+                }
                 if (formBarcode.trim()) {
                     createPayload.barcode = formBarcode.trim();
                 }
-
                 if (formSellingPrice !== '') {
                     createPayload.selling_price = Number(formSellingPrice);
                 }
@@ -428,10 +805,11 @@ export const ProductVariantModal = ({
                     createPayload.attributes = cleanedAttrs;
                 }
 
-                await productService.createVariant(createPayload);
-                showNotify('success', `Variant "${formVariantName}" created successfully!`);
+                await productService.createVariant(createPayload, parentIdNum);
+                showNotify('success', `Variant "${trimmedName}" created successfully!`);
             }
 
+            resetVariantForm();
             // Refresh lists & switch back to list
             fetchVariantsList(1);
             if (typeof onRefresh === 'function') {
@@ -440,14 +818,24 @@ export const ProductVariantModal = ({
             setActiveTab('list');
         } catch (err) {
             console.error('Error saving variant:', err);
-            const errDetail = err?.response?.data?.detail;
-            const message = typeof errDetail === 'string'
-                ? errDetail
-                : Array.isArray(errDetail)
-                    ? errDetail.map(d => `${d.loc ? d.loc.join('.') + ': ' : ''}${d.msg}`).join(', ')
-                    : 'Failed to save variant';
-            showNotify('error', message);
+            const errorMsg = extractErrorMessage(err, 'Failed to save variant');
+            showNotify('error', errorMsg);
+
+            // Highlight conflicting form field
+            const lower = errorMsg.toLowerCase();
+            if (lower.includes('sku')) {
+                setFormErrors(prev => ({ ...prev, sku: errorMsg }));
+            } else if (lower.includes('name')) {
+                setFormErrors(prev => ({ ...prev, variant_name: errorMsg }));
+            } else if (lower.includes('size') && lower.includes('color')) {
+                setFormErrors(prev => ({ ...prev, size: errorMsg, color: errorMsg }));
+            } else if (lower.includes('size')) {
+                setFormErrors(prev => ({ ...prev, size: errorMsg }));
+            } else if (lower.includes('barcode')) {
+                setFormErrors(prev => ({ ...prev, barcode: errorMsg }));
+            }
         } finally {
+            isSubmittingRef.current = false;
             setFormSubmitting(false);
         }
     };
@@ -459,11 +847,12 @@ export const ProductVariantModal = ({
     const [deleting, setDeleting] = useState(false);
 
     const handleConfirmDelete = async () => {
-        if (!variantToDelete || !variantToDelete.id) return;
+        if (!variantToDelete || !variantToDelete.id || deleting) return;
         setDeleting(true);
         try {
+            // Issue 12: Trigger HTTP DELETE /api/v1/variants/{id} on deletion endpoint
             await productService.deleteVariant(variantToDelete.id);
-            showNotify('success', `Variant "${variantToDelete.variant_name}" deleted/deactivated successfully.`);
+            showNotify('success', `Variant "${variantToDelete.variant_name}" deleted successfully.`);
             setVariantToDelete(null);
             fetchVariantsList(page);
             if (typeof onRefresh === 'function') {
@@ -471,7 +860,8 @@ export const ProductVariantModal = ({
             }
         } catch (err) {
             console.error('Failed to delete variant:', err);
-            showNotify('error', err?.response?.data?.detail || 'Failed to delete variant');
+            const msg = extractErrorMessage(err, 'Failed to delete variant');
+            showNotify('error', msg);
         } finally {
             setDeleting(false);
         }
@@ -482,7 +872,7 @@ export const ProductVariantModal = ({
     // ----------------------------------------------------
     const [matrixProductId, setMatrixProductId] = useState('');
     const [matrixSizes, setMatrixSizes] = useState(['S', 'M', 'L']);
-    const [matrixColors, setMatrixColors] = useState(['Black', 'Navy']);
+    const [matrixColors, setMatrixColors] = useState([]);
     const [matrixCustomSizeInput, setMatrixCustomSizeInput] = useState('');
     const [matrixCustomColorInput, setMatrixCustomColorInput] = useState('');
     const [matrixSkuPrefix, setMatrixSkuPrefix] = useState('');
@@ -492,8 +882,44 @@ export const ProductVariantModal = ({
     const [matrixGenerating, setMatrixGenerating] = useState(false);
     const [matrixErrors, setMatrixErrors] = useState({});
 
+    const matrixProduct = useMemo(() => {
+        return productMap.get(Number(matrixProductId)) || null;
+    }, [productMap, matrixProductId]);
+
+    const matrixCategoryName = useMemo(() => {
+        if (!matrixProduct) return '';
+        return matrixProduct.category_name ||
+            (typeof matrixProduct.category === 'object' ? matrixProduct.category?.name : matrixProduct.category) ||
+            '';
+    }, [matrixProduct]);
+
+    const matrixSizeChart = useMemo(() => {
+        return getCategorySizeChart(matrixCategoryName);
+    }, [matrixCategoryName]);
+
+    const handleMatrixProductChange = (productId) => {
+        setMatrixProductId(productId);
+        if (matrixErrors.product_id) {
+            setMatrixErrors(prev => ({ ...prev, product_id: null }));
+        }
+        const parent = productMap.get(Number(productId));
+        if (parent?.sku) {
+            setMatrixSkuPrefix(parent.sku);
+        } else {
+            setMatrixSkuPrefix('');
+        }
+        const catName = parent?.category_name || (typeof parent?.category === 'object' ? parent?.category?.name : parent?.category) || '';
+        const chart = getCategorySizeChart(catName);
+        if (chart) {
+            setMatrixSizes(chart.quickPicks.slice(0, 4));
+        } else {
+            // Category has no size chart: clear sizes so user can generate by color only
+            setMatrixSizes([]);
+        }
+    };
+
     const handleOpenMatrix = (preselectedProductId = null) => {
-        const targetId = preselectedProductId || filterProduct || (products[0]?.id ? String(products[0].id) : '');
+        const targetId = preselectedProductId || filterProduct || '';
         setMatrixProductId(targetId);
         const parent = productMap.get(Number(targetId));
         if (parent?.sku) {
@@ -501,8 +927,14 @@ export const ProductVariantModal = ({
         } else {
             setMatrixSkuPrefix('');
         }
-        setMatrixSizes(['S', 'M', 'L']);
-        setMatrixColors(['Black', 'Navy']);
+        const catName = parent?.category_name || (typeof parent?.category === 'object' ? parent?.category?.name : parent?.category) || '';
+        const chart = getCategorySizeChart(catName);
+        if (chart) {
+            setMatrixSizes(chart.quickPicks.slice(0, 4));
+        } else {
+            setMatrixSizes([]);
+        }
+        setMatrixColors([]);
         setMatrixErrors({});
         setActiveTab('matrix');
     };
@@ -555,8 +987,17 @@ export const ProductVariantModal = ({
             errors.sizes_colors = 'Please select or add at least one Size or Color to generate variants.';
         }
 
-        if (matrixSkuPrefix.trim() && matrixSkuPrefix.trim().length > 50) {
-            errors.sku_prefix = 'SKU prefix cannot exceed 50 characters';
+        if (matrixSkuPrefix.trim()) {
+            const prefix = matrixSkuPrefix.trim().toUpperCase();
+            if (prefix.length > 40) {
+                errors.sku_prefix = 'SKU prefix cannot exceed 40 characters';
+            } else if (/\s/.test(prefix)) {
+                errors.sku_prefix = 'SKU prefix cannot contain spaces';
+            } else if (!/^[A-Z0-9-]+$/.test(prefix)) {
+                errors.sku_prefix = 'SKU prefix can only contain uppercase letters (A-Z), numbers (0-9), and hyphens (-)';
+            } else if (prefix.startsWith('-') || prefix.endsWith('-') || /--/.test(prefix)) {
+                errors.sku_prefix = 'SKU prefix cannot start/end with or contain consecutive hyphens (-)';
+            }
         }
 
         if (matrixSellingPrice !== '') {
@@ -621,12 +1062,7 @@ export const ProductVariantModal = ({
             setActiveTab('list');
         } catch (err) {
             console.error('Matrix generation failed:', err);
-            const errDetail = err?.response?.data?.detail;
-            const message = typeof errDetail === 'string'
-                ? errDetail
-                : Array.isArray(errDetail)
-                    ? errDetail.map(d => `${d.loc ? d.loc.join('.') + ': ' : ''}${d.msg}`).join(', ')
-                    : 'Failed to generate variant matrix';
+            const message = extractErrorMessage(err, 'Failed to generate variant matrix');
             setMatrixErrors(prev => ({ ...prev, submit: message }));
             showNotify('error', message);
         } finally {
@@ -635,6 +1071,8 @@ export const ProductVariantModal = ({
     };
 
     const totalPages = Math.max(1, Math.ceil(totalVariants / pageSize));
+
+    if (!isOpen) return null;
 
     return (
         <div className="ec-modal-overlay" onClick={onClose} style={{ zIndex: 2500, overflowY: 'auto', padding: '20px 10px' }}>
@@ -656,17 +1094,7 @@ export const ProductVariantModal = ({
                 {/* 1. MODAL HEADER */}
                 <div className="ec-modal-header" style={{ padding: '16px 24px', borderBottom: '1px solid #e5e7eb', background: '#f9fafb' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <div style={{
-                            width: 38,
-                            height: 38,
-                            borderRadius: 10,
-                            background: '#e0e7ff',
-                            color: '#4f46e5',
-                            display: 'grid',
-                            placeItems: 'center'
-                        }}>
-                            <BsGrid3X3Gap size={18} />
-                        </div>
+                        <span style={{ fontSize: 22, display: 'inline-flex', alignItems: 'center' }}>🛒</span>
                         <div>
                             <h3 style={{ margin: 0, fontWeight: 700, fontSize: 17, color: '#111827', display: 'flex', alignItems: 'center', gap: 8 }}>
                                 Product Variant Master
@@ -811,22 +1239,44 @@ export const ProductVariantModal = ({
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         {activeTab === 'list' && (
-                            <button
-                                type="button"
-                                onClick={() => fetchVariantsList(page)}
-                                className="adm-btn-secondary"
-                                title="Refresh Variants"
-                                style={{
-                                    padding: '6px 10px',
-                                    fontSize: 12,
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 4
-                                }}
-                            >
-                                <BsArrowClockwise size={12} className={listLoading ? 'spin' : ''} />
-                                Refresh
-                            </button>
+                            <>
+                                <button
+                                    type="button"
+                                    disabled={autoAssigningBarcodes}
+                                    onClick={async () => {
+                                        if (autoAssigningBarcodes) return;
+                                        setAutoAssigningBarcodes(true);
+                                        try {
+                                            const res = await productService.generateMissingVariantBarcodes();
+                                            const count = res?.data?.updated_count ?? res?.data?.generated_count ?? res?.updated_count ?? res?.generated_count ?? res?.data?.variants?.length ?? 0;
+                                            showNotify('success', `Successfully auto-generated ${count} missing variant barcodes.`);
+                                            fetchVariantsList(page);
+                                            if (typeof onRefresh === 'function') onRefresh();
+                                        } catch (err) {
+                                            console.error('Failed to generate missing barcodes:', err);
+                                            const msg = err?.response?.data?.message ||
+                                                (typeof err?.response?.data?.detail === 'string' ? err?.response?.data?.detail : err?.response?.data?.detail?.message) ||
+                                                'Failed to auto-generate missing barcodes';
+                                            showNotify('error', msg);
+                                        } finally {
+                                            setAutoAssigningBarcodes(false);
+                                        }
+                                    }}
+                                    className="adm-btn-secondary"
+                                    title="Auto-generate barcodes for all variants without a barcode"
+                                    style={{
+                                        padding: '6px 10px',
+                                        fontSize: 12,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 4,
+                                        cursor: autoAssigningBarcodes ? 'wait' : 'pointer',
+                                        opacity: autoAssigningBarcodes ? 0.7 : 1
+                                    }}
+                                >
+                                    {autoAssigningBarcodes ? 'Assigning...' : 'Auto-assign Missing Barcodes'}
+                                </button>
+                            </>
                         )}
                     </div>
                 </div>
@@ -866,18 +1316,24 @@ export const ProductVariantModal = ({
                     {/* ======================================================== */}
                     {activeTab === 'list' && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                            {/* Filter Bar */}
-                            <div style={{
-                                display: 'grid',
-                                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                                gap: 10,
-                                background: '#f9fafb',
-                                padding: 14,
-                                borderRadius: 10,
-                                border: '1px solid #f3f4f6'
-                            }}>
-                                {/* Product Filter */}
-                                <div>
+                            {/* Filter Bar - Single Horizontal Row on Desktop */}
+                            <div
+                                className="variant-horizontal-filter-bar"
+                                style={{
+                                    display: 'flex',
+                                    flexDirection: 'row',
+                                    alignItems: 'flex-end',
+                                    gap: 10,
+                                    background: '#f9fafb',
+                                    padding: '12px 14px',
+                                    borderRadius: 10,
+                                    border: '1px solid #e5e7eb',
+                                    width: '100%',
+                                    boxSizing: 'border-box'
+                                }}
+                            >
+                                {/* 1. Filter by Parent Product */}
+                                <div style={{ flex: '1.2 1 180px', minWidth: 150 }}>
                                     <label style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', display: 'block', marginBottom: 4 }}>
                                         Filter by Parent Product
                                     </label>
@@ -889,15 +1345,17 @@ export const ProductVariantModal = ({
                                         }}
                                         style={{
                                             width: '100%',
-                                            padding: '8px 10px',
+                                            height: 38,
+                                            padding: '0 10px',
                                             borderRadius: 6,
                                             border: '1px solid #d1d5db',
                                             fontSize: 12,
-                                            background: '#ffffff'
+                                            background: '#ffffff',
+                                            boxSizing: 'border-box'
                                         }}
                                     >
-                                        <option value="">All Products ({products.length})</option>
-                                        {products.map(p => (
+                                        <option value="">All Products ({actualProducts.length})</option>
+                                        {actualProducts.map(p => (
                                             <option key={p.id} value={p.id}>
                                                 {p.name} {p.sku ? `(${p.sku})` : ''}
                                             </option>
@@ -905,24 +1363,26 @@ export const ProductVariantModal = ({
                                     </select>
                                 </div>
 
-                                {/* Search Filter */}
-                                <div>
+                                {/* 2. Search Variant / SKU / Barcode (wider than dropdowns) */}
+                                <div style={{ flex: '2 1 240px', minWidth: 200 }}>
                                     <label style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', display: 'block', marginBottom: 4 }}>
                                         Search Variant / SKU / Barcode
                                     </label>
-                                    <form onSubmit={handleSearchSubmit} style={{ position: 'relative' }}>
+                                    <form onSubmit={handleSearchSubmit} style={{ position: 'relative', width: '100%', margin: 0 }}>
                                         <input
                                             type="text"
                                             value={filterSearch}
                                             onChange={e => setFilterSearch(e.target.value)}
-                                            placeholder="Press Enter to search..."
+                                            placeholder="Search variant name, SKU, or barcode..."
                                             style={{
                                                 width: '100%',
-                                                padding: '8px 28px 8px 10px',
+                                                height: 38,
+                                                padding: '0 32px 0 10px',
                                                 borderRadius: 6,
                                                 border: '1px solid #d1d5db',
                                                 fontSize: 12,
-                                                boxSizing: 'border-box'
+                                                boxSizing: 'border-box',
+                                                background: '#ffffff'
                                             }}
                                         />
                                         <button
@@ -935,64 +1395,20 @@ export const ProductVariantModal = ({
                                                 background: 'none',
                                                 border: 'none',
                                                 cursor: 'pointer',
-                                                color: '#6b7280'
+                                                color: '#6b7280',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                padding: 0
                                             }}
+                                            title="Search"
                                         >
-                                            <BsSearch size={12} />
+                                            <BsSearch size={13} />
                                         </button>
                                     </form>
                                 </div>
-
-                                {/* Size Filter */}
-                                <div>
-                                    <label style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', display: 'block', marginBottom: 4 }}>
-                                        Size
-                                    </label>
-                                    <input
-                                        type="text"
-                                        value={filterSize}
-                                        onChange={e => {
-                                            setFilterSize(e.target.value);
-                                            setPage(1);
-                                        }}
-                                        placeholder="e.g. M, L, 32"
-                                        style={{
-                                            width: '100%',
-                                            padding: '8px 10px',
-                                            borderRadius: 6,
-                                            border: '1px solid #d1d5db',
-                                            fontSize: 12,
-                                            boxSizing: 'border-box'
-                                        }}
-                                    />
-                                </div>
-
-                                {/* Color Filter */}
-                                <div>
-                                    <label style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', display: 'block', marginBottom: 4 }}>
-                                        Color
-                                    </label>
-                                    <input
-                                        type="text"
-                                        value={filterColor}
-                                        onChange={e => {
-                                            setFilterColor(e.target.value);
-                                            setPage(1);
-                                        }}
-                                        placeholder="e.g. Black, Red"
-                                        style={{
-                                            width: '100%',
-                                            padding: '8px 10px',
-                                            borderRadius: 6,
-                                            border: '1px solid #d1d5db',
-                                            fontSize: 12,
-                                            boxSizing: 'border-box'
-                                        }}
-                                    />
-                                </div>
-
-                                {/* Status Filter */}
-                                <div>
+                                {/* 5. Status */}
+                                <div style={{ flex: '1 1 120px', minWidth: 110 }}>
                                     <label style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', display: 'block', marginBottom: 4 }}>
                                         Status
                                     </label>
@@ -1004,11 +1420,13 @@ export const ProductVariantModal = ({
                                         }}
                                         style={{
                                             width: '100%',
-                                            padding: '8px 10px',
+                                            height: 38,
+                                            padding: '0 10px',
                                             borderRadius: 6,
                                             border: '1px solid #d1d5db',
                                             fontSize: 12,
-                                            background: '#ffffff'
+                                            background: '#ffffff',
+                                            boxSizing: 'border-box'
                                         }}
                                     >
                                         <option value="all">All Statuses</option>
@@ -1026,43 +1444,91 @@ export const ProductVariantModal = ({
                                         <span> for <em>{productMap.get(Number(filterProduct)).name}</em></span>
                                     )}
                                 </div>
-
-                                <div style={{ display: 'flex', gap: 8 }}>
+                                <div style={{ position: 'relative' }}>
                                     <button
                                         type="button"
-                                        onClick={() => handleOpenMatrix(filterProduct)}
-                                        className="adm-btn-secondary"
-                                        style={{ padding: '6px 12px', fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}
+                                        onClick={() => setShowColumnMenu(prev => !prev)}
+                                        title="Column Visibility"
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 6,
+                                            padding: '6px 10px',
+                                            borderRadius: 6,
+                                            border: '1px solid #d1d5db',
+                                            background: '#ffffff',
+                                            color: '#374151',
+                                            fontSize: 12,
+                                            fontWeight: 600,
+                                            cursor: 'pointer'
+                                        }}
                                     >
-                                        <BsGrid3X3Gap size={12} />
-                                        Matrix Generator
+                                        <BsEye size={14} />
+                                        <span>Columns</span>
                                     </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => handleOpenCreate(filterProduct)}
-                                        className="adm-btn-primary"
-                                        style={{ padding: '6px 14px', fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}
-                                    >
-                                        <BsPlus size={16} />
-                                        New Variant
-                                    </button>
+                                    {showColumnMenu && (
+                                        <div
+                                            style={{
+                                                position: 'absolute',
+                                                right: 0,
+                                                top: '100%',
+                                                marginTop: 4,
+                                                background: '#ffffff',
+                                                border: '1px solid #e5e7eb',
+                                                borderRadius: 8,
+                                                boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)',
+                                                padding: '8px 12px',
+                                                zIndex: 50,
+                                                minWidth: 160,
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: 6
+                                            }}
+                                        >
+                                            {[
+                                                { key: 'sku', label: 'SKU' },
+                                                { key: 'sizeColor', label: 'Size & Color' },
+                                                { key: 'attributes', label: 'Attributes' },
+                                            ].map(col => (
+                                                <label
+                                                    key={col.key}
+                                                    style={{
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        gap: 8,
+                                                        fontSize: 12,
+                                                        color: '#374151',
+                                                        cursor: 'pointer'
+                                                    }}
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={visibleColumns[col.key]}
+                                                        onChange={() => setVisibleColumns(prev => ({ ...prev, [col.key]: !prev[col.key] }))}
+                                                    />
+                                                    {col.label}
+                                                </label>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
                             </div>
 
                             {/* Variants Table */}
-                            <div style={{ border: '1px solid #e5e7eb', borderRadius: 8, overflow: 'hidden' }}>
-                                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 12 }}>
+                            <div style={{ border: '1px solid #e5e7eb', borderRadius: 8, overflowX: 'auto', WebkitOverflowScrolling: 'touch', width: '100%' }}>
+                                <table style={{ width: '100%', minWidth: 980, borderCollapse: 'collapse', textAlign: 'left', fontSize: 12 }}>
                                     <thead>
                                         <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontWeight: 600 }}>
-                                            <th style={{ padding: '10px 14px' }}>Variant Name</th>
-                                            <th style={{ padding: '10px 14px' }}>Parent Product</th>
-                                            <th style={{ padding: '10px 14px' }}>SKU</th>
-                                            <th style={{ padding: '10px 14px' }}>Barcode</th>
-                                            <th style={{ padding: '10px 14px' }}>Size & Color</th>
-                                            <th style={{ padding: '10px 14px' }}>Attributes</th>
-                                            <th style={{ padding: '10px 14px' }}>Price (Sell / Cost)</th>
-                                            <th style={{ padding: '10px 14px' }}>Status</th>
-                                            <th style={{ padding: '10px 14px', textAlign: 'right' }}>Actions</th>
+                                            <th style={{ padding: '10px 12px', width: 64, whiteSpace: 'nowrap' }}>Sr. No.</th>
+                                            <th style={{ padding: '10px 12px', minWidth: 160 }}>Variant Name</th>
+                                            <th style={{ padding: '10px 12px', minWidth: 140 }}>Parent Product</th>
+                                            {visibleColumns.sku && <th style={{ padding: '10px 12px', whiteSpace: 'nowrap', minWidth: 120 }}>SKU</th>}
+                                            <th style={{ padding: '10px 12px', minWidth: 130 }}>Barcode</th>
+                                            {visibleColumns.sizeColor && <th style={{ padding: '10px 12px', minWidth: 110 }}>Size & Color</th>}
+                                            {visibleColumns.attributes && <th style={{ padding: '10px 12px', minWidth: 130 }}>Attributes</th>}
+                                            <th style={{ padding: '10px 12px', textAlign: 'right', whiteSpace: 'nowrap', width: 110 }}>Selling Price</th>
+                                            <th style={{ padding: '10px 12px', textAlign: 'right', whiteSpace: 'nowrap', width: 110 }}>Cost Price</th>
+                                            <th style={{ padding: '10px 12px', textAlign: 'right', whiteSpace: 'nowrap', width: 130 }}>Actions</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -1108,11 +1574,12 @@ export const ProductVariantModal = ({
                                                 </td>
                                             </tr>
                                         ) : (
-                                            variants.map((v) => {
+                                            variants.map((v, idx) => {
                                                 const parent = productMap.get(Number(v.product_id));
                                                 const parentName = v.product_name || parent?.name || `Product #${v.product_id}`;
                                                 const attrEntries = v.attributes && typeof v.attributes === 'object' ? Object.entries(v.attributes) : [];
                                                 const isTogglingThis = togglingVariantId === v.id;
+                                                const srNo = (page - 1) * pageSize + idx + 1;
 
                                                 return (
                                                     <tr
@@ -1122,6 +1589,9 @@ export const ProductVariantModal = ({
                                                             background: v.is_active ? '#ffffff' : '#fafafa'
                                                         }}
                                                     >
+                                                        <td style={{ padding: '10px 12px', color: '#6b7280', fontWeight: 500, verticalAlign: 'middle' }}>
+                                                            {srNo}
+                                                        </td>
                                                         <td style={{ padding: '10px 14px', fontWeight: 600, color: '#111827' }}>
                                                             {v.variant_name}
                                                         </td>
@@ -1131,28 +1601,66 @@ export const ProductVariantModal = ({
                                                                 <span style={{ fontSize: 10, color: '#9ca3af' }}>{parent.category_name}</span>
                                                             )}
                                                         </td>
-                                                        <td style={{ padding: '10px 14px' }}>
+                                                        {visibleColumns.sku && (
+                                                        <td style={{ padding: '10px 12px', whiteSpace: 'nowrap', verticalAlign: 'middle' }}>
                                                             <span style={{
                                                                 background: '#f3f4f6',
                                                                 padding: '2px 6px',
                                                                 borderRadius: 4,
                                                                 fontFamily: 'monospace',
                                                                 fontSize: 11,
-                                                                color: '#374151'
+                                                                color: '#374151',
+                                                                whiteSpace: 'nowrap',
+                                                                display: 'inline-block'
                                                             }}>
                                                                 {v.sku}
                                                             </span>
                                                         </td>
+                                                        )}
                                                         <td style={{ padding: '10px 14px' }}>
                                                             {v.barcode ? (
                                                                 <span style={{ fontFamily: 'monospace', fontSize: 11, color: '#059669', fontWeight: 600 }}>
                                                                     {v.barcode}
                                                                 </span>
                                                             ) : (
-                                                                <span style={{ color: '#d1d5db' }}>—</span>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={generatingVariantBarcodeId === v.id}
+                                                                    onClick={async () => {
+                                                                        if (generatingVariantBarcodeId === v.id) return;
+                                                                        setGeneratingVariantBarcodeId(v.id);
+                                                                        try {
+                                                                            const res = await productService.generateVariantBarcode(v.id, false);
+                                                                            const generated = res?.data?.barcode || res?.barcode;
+                                                                            showNotify('success', `Barcode generated for ${v.sku}: ${generated}`);
+                                                                            fetchVariantsList(page);
+                                                                            if (typeof onRefresh === 'function') onRefresh();
+                                                                        } catch (err) {
+                                                                            const msg = err?.response?.data?.message ||
+                                                                                (typeof err?.response?.data?.detail === 'string' ? err?.response?.data?.detail : err?.response?.data?.detail?.message) ||
+                                                                                'Failed to generate barcode';
+                                                                            showNotify('error', msg);
+                                                                        } finally {
+                                                                            setGeneratingVariantBarcodeId(null);
+                                                                        }
+                                                                    }}
+                                                                    style={{
+                                                                        background: 'none',
+                                                                        border: 'none',
+                                                                        color: '#6366f1',
+                                                                        fontSize: 11,
+                                                                        cursor: generatingVariantBarcodeId === v.id ? 'wait' : 'pointer',
+                                                                        textDecoration: 'underline',
+                                                                        padding: 0
+                                                                    }}
+                                                                    title="Generate Barcode for this variant"
+                                                                >
+                                                                    {generatingVariantBarcodeId === v.id ? 'Generating...' : '+ Generate'}
+                                                                </button>
                                                             )}
                                                         </td>
-                                                        <td style={{ padding: '10px 14px' }}>
+                                                        {visibleColumns.sizeColor && (
+                                                        <td style={{ padding: '10px 12px', verticalAlign: 'middle' }}>
                                                             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                                                                 {v.size && (
                                                                     <span style={{
@@ -1181,7 +1689,9 @@ export const ProductVariantModal = ({
                                                                 {!v.size && !v.color && <span style={{ color: '#d1d5db' }}>—</span>}
                                                             </div>
                                                         </td>
-                                                        <td style={{ padding: '10px 14px' }}>
+                                                        )}
+                                                        {visibleColumns.attributes && (
+                                                        <td style={{ padding: '10px 12px', verticalAlign: 'middle' }}>
                                                             {attrEntries.length > 0 ? (
                                                                 <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', maxWidth: 160 }}>
                                                                     {attrEntries.slice(0, 2).map(([k, val]) => (
@@ -1203,55 +1713,75 @@ export const ProductVariantModal = ({
                                                                 <span style={{ color: '#d1d5db' }}>—</span>
                                                             )}
                                                         </td>
-                                                        <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>
-                                                            <div style={{ fontWeight: 600, color: '#111827' }}>
-                                                                {fmt(v.effective_selling_price ?? v.selling_price)}
-                                                            </div>
-                                                            <div style={{ fontSize: 10, color: '#6b7280' }}>
-                                                                Cost: {fmt(v.effective_cost_price ?? v.cost_price)}
-                                                            </div>
-                                                        </td>
-                                                        <td style={{ padding: '10px 14px' }}>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleToggleVariantStatus(v)}
-                                                                disabled={isTogglingThis}
-                                                                title={v.is_active ? "Click to deactivate" : "Click to activate"}
-                                                                style={{
-                                                                    display: 'inline-flex',
-                                                                    alignItems: 'center',
-                                                                    gap: 4,
-                                                                    padding: '2px 8px',
-                                                                    borderRadius: 12,
-                                                                    fontSize: 11,
-                                                                    fontWeight: 600,
-                                                                    border: 'none',
-                                                                    cursor: isTogglingThis ? 'wait' : 'pointer',
-                                                                    background: v.is_active ? '#dcfce7' : '#f3f4f6',
-                                                                    color: v.is_active ? '#15803d' : '#6b7280'
-                                                                }}
-                                                            >
-                                                                {isTogglingThis ? (
-                                                                    <BsArrowClockwise size={10} className="spin" />
-                                                                ) : (
-                                                                    <span style={{
-                                                                        width: 6,
-                                                                        height: 6,
-                                                                        borderRadius: '50%',
-                                                                        background: v.is_active ? '#22c55e' : '#9ca3af'
-                                                                    }} />
-                                                                )}
-                                                                {v.is_active ? 'Active' : 'Inactive'}
-                                                            </button>
-                                                        </td>
-                                                        <td style={{ padding: '10px 14px', textAlign: 'right' }}>
-                                                            <div style={{ display: 'inline-flex', gap: 6 }}>
+                                                        )}
+                                                        {(() => {
+                                                            const rawSellingPrice = (v.effective_selling_price !== null && v.effective_selling_price !== undefined && Number(v.effective_selling_price) > 0)
+                                                                ? v.effective_selling_price
+                                                                : (v.selling_price !== null && v.selling_price !== undefined && Number(v.selling_price) > 0)
+                                                                    ? v.selling_price
+                                                                    : (v.price !== null && v.price !== undefined && Number(v.price) > 0)
+                                                                        ? v.price
+                                                                        : (parent?.selling_price ?? parent?.price ?? parent?.mrp ?? null);
+
+                                                            const rawCostPrice = (v.effective_cost_price !== null && v.effective_cost_price !== undefined && Number(v.effective_cost_price) > 0)
+                                                                ? v.effective_cost_price
+                                                                : (v.cost_price !== null && v.cost_price !== undefined && Number(v.cost_price) > 0)
+                                                                    ? v.cost_price
+                                                                    : (v.cost !== null && v.cost !== undefined && Number(v.cost) > 0)
+                                                                        ? v.cost
+                                                                        : (parent?.cost_price ?? parent?.cost ?? null);
+
+                                                            return (
+                                                                <>
+                                                                    <td style={{ padding: '10px 12px', whiteSpace: 'nowrap', textAlign: 'right', verticalAlign: 'middle', fontWeight: 400, color: '#111827' }}>
+                                                                        {fmt(rawSellingPrice)}
+                                                                    </td>
+                                                                    <td style={{ padding: '10px 12px', whiteSpace: 'nowrap', textAlign: 'right', verticalAlign: 'middle', color: '#4b5563' }}>
+                                                                        {rawCostPrice !== null && rawCostPrice !== undefined && Number(rawCostPrice) > 0 ? fmt(rawCostPrice) : '—'}
+                                                                    </td>
+                                                                </>
+                                                            );
+                                                        })()}
+                                                        <td style={{ padding: '10px 12px', textAlign: 'right', verticalAlign: 'middle' }}>
+                                                            <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                                                                {/* Status Toggle */}
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() => handleOpenEdit(v)}
-                                                                    title="Edit Variant"
+                                                                    onClick={() => handleToggleVariantStatus(v)}
+                                                                    disabled={isTogglingThis}
+                                                                    title={v.is_active ? "Active (Click to deactivate)" : "Inactive (Click to activate)"}
                                                                     style={{
-                                                                        padding: '5px 8px',
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        justifyContent: 'center',
+                                                                        width: 32,
+                                                                        height: 28,
+                                                                        borderRadius: 6,
+                                                                        border: '1px solid #e5e7eb',
+                                                                        background: '#fff',
+                                                                        cursor: isTogglingThis ? 'wait' : 'pointer'
+                                                                    }}
+                                                                >
+                                                                    {isTogglingThis ? (
+                                                                        <BsArrowClockwise size={12} className="spin" color="#6366f1" />
+                                                                    ) : v.is_active ? (
+                                                                        <BsToggleOn size={18} color="#10b981" />
+                                                                    ) : (
+                                                                        <BsToggleOff size={18} color="#9ca3af" />
+                                                                    )}
+                                                                </button>
+                                                                {/* View Variant */}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setViewingVariant(v)}
+                                                                    title="View Variant Details"
+                                                                    style={{
+                                                                        width: 28,
+                                                                        height: 28,
+                                                                        padding: 0,
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        justifyContent: 'center',
                                                                         borderRadius: 6,
                                                                         border: '1px solid #d1d5db',
                                                                         background: '#ffffff',
@@ -1259,14 +1789,42 @@ export const ProductVariantModal = ({
                                                                         cursor: 'pointer'
                                                                     }}
                                                                 >
-                                                                    <BsPencilFill size={11} />
+                                                                    <BsEye size={13} />
                                                                 </button>
+                                                                {/* Edit Variant */}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleOpenEdit(v)}
+                                                                    title="Edit Variant"
+                                                                    style={{
+                                                                        width: 28,
+                                                                        height: 28,
+                                                                        padding: 0,
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        justifyContent: 'center',
+                                                                        borderRadius: 6,
+                                                                        border: '1px solid #d1d5db',
+                                                                        background: '#ffffff',
+                                                                        color: '#374151',
+                                                                        cursor: 'pointer'
+                                                                    }}
+                                                                >
+                                                                    <BsPencilFill size={12} />
+                                                                </button>
+
+                                                                {/* Delete / Deactivate Variant */}
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => setVariantToDelete(v)}
-                                                                    title="Delete / Deactivate Variant"
+                                                                    title="Delete Variant"
                                                                     style={{
-                                                                        padding: '5px 8px',
+                                                                        width: 28,
+                                                                        height: 28,
+                                                                        padding: 0,
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        justifyContent: 'center',
                                                                         borderRadius: 6,
                                                                         border: '1px solid #fecaca',
                                                                         background: '#fff5f5',
@@ -1274,7 +1832,7 @@ export const ProductVariantModal = ({
                                                                         cursor: 'pointer'
                                                                     }}
                                                                 >
-                                                                    <BsTrashFill size={11} />
+                                                                    <BsTrashFill size={12} />
                                                                 </button>
                                                             </div>
                                                         </td>
@@ -1286,34 +1844,64 @@ export const ProductVariantModal = ({
                                 </table>
                             </div>
 
-                            {/* Pagination Controls */}
-                            {totalPages > 1 && (
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+                            {/* Product Master-Style Pagination */}
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, flexWrap: 'wrap', gap: 10 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
                                     <span style={{ fontSize: 12, color: '#6b7280' }}>
-                                        Page {page} of {totalPages}
+                                        Showing {totalVariants === 0 ? 0 : (page - 1) * pageSize + 1}&ndash;{Math.min(page * pageSize, totalVariants)} of {totalVariants}
+                                        &nbsp;|&nbsp; Page {page} of {totalPages}
                                     </span>
-                                    <div style={{ display: 'flex', gap: 6 }}>
-                                        <button
-                                            type="button"
-                                            disabled={page <= 1}
-                                            onClick={() => setPage(p => Math.max(1, p - 1))}
-                                            className="adm-btn-secondary"
-                                            style={{ padding: '5px 10px', fontSize: 12, opacity: page <= 1 ? 0.5 : 1, cursor: page <= 1 ? 'not-allowed' : 'pointer' }}
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                        <span style={{ fontSize: 12, color: '#6b7280' }}>Entries per page:</span>
+                                        <select
+                                            value={pageSize}
+                                            onChange={(e) => {
+                                                setPageSize(Number(e.target.value));
+                                                setPage(1);
+                                            }}
+                                            style={{
+                                                padding: '3px 8px',
+                                                borderRadius: 6,
+                                                border: '1px solid #d1d5db',
+                                                background: '#fff',
+                                                fontSize: 12,
+                                                color: '#374151',
+                                                cursor: 'pointer',
+                                                outline: 'none',
+                                                fontWeight: 500
+                                            }}
                                         >
-                                            <BsChevronLeft size={10} /> Prev
-                                        </button>
-                                        <button
-                                            type="button"
-                                            disabled={page >= totalPages}
-                                            onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                                            className="adm-btn-secondary"
-                                            style={{ padding: '5px 10px', fontSize: 12, opacity: page >= totalPages ? 0.5 : 1, cursor: page >= totalPages ? 'not-allowed' : 'pointer' }}
-                                        >
-                                            Next <BsChevronRight size={10} />
-                                        </button>
+                                            <option value={10}>10</option>
+                                            <option value={20}>20</option>
+                                            <option value={50}>50</option>
+                                            <option value={100}>100</option>
+                                        </select>
                                     </div>
                                 </div>
-                            )}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    <button
+                                        type="button"
+                                        disabled={page <= 1}
+                                        onClick={() => setPage(p => Math.max(1, p - 1))}
+                                        className="adm-btn-secondary"
+                                        style={{ padding: '5px 10px', fontSize: 12, opacity: page <= 1 ? 0.5 : 1, cursor: page <= 1 ? 'not-allowed' : 'pointer' }}
+                                    >
+                                        <BsChevronLeft size={10} /> Previous
+                                    </button>
+                                    <span style={{ fontSize: 12, fontWeight: 600, color: '#374151', padding: '0 6px' }}>
+                                        {page}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        disabled={page >= totalPages}
+                                        onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                                        className="adm-btn-secondary"
+                                        style={{ padding: '5px 10px', fontSize: 12, opacity: page >= totalPages ? 0.5 : 1, cursor: page >= totalPages ? 'not-allowed' : 'pointer' }}
+                                    >
+                                        Next <BsChevronRight size={10} />
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     )}
 
@@ -1372,29 +1960,69 @@ export const ProductVariantModal = ({
                                         </span>
                                     </div>
                                 ) : (
-                                    <select
-                                        value={formParentId}
-                                        onChange={e => {
-                                            setFormParentId(e.target.value);
-                                            if (formErrors.product_id) {
-                                                setFormErrors(prev => ({ ...prev, product_id: null }));
-                                            }
-                                        }}
-                                        style={{
-                                            padding: '9px 12px',
-                                            borderRadius: 6,
-                                            border: `1px solid ${formErrors.product_id ? '#ef4444' : '#d1d5db'}`,
-                                            fontSize: 13,
-                                            background: '#ffffff'
-                                        }}
-                                    >
-                                        <option value="">-- Select Parent Product --</option>
-                                        {products.map(p => (
-                                            <option key={p.id} value={p.id}>
-                                                {p.name} {p.sku ? `(SKU: ${p.sku})` : ''} {p.category_name ? `• ${p.category_name}` : ''}
-                                            </option>
-                                        ))}
-                                    </select>
+                                    <>
+                                        <select
+                                            value={formParentId}
+                                            onChange={e => {
+                                                setFormParentId(e.target.value);
+                                                if (formErrors.product_id) {
+                                                    setFormErrors(prev => ({ ...prev, product_id: null }));
+                                                }
+                                            }}
+                                            style={{
+                                                width: '100%',
+                                                padding: '9px 12px',
+                                                borderRadius: 6,
+                                                border: `1px solid ${formErrors.product_id ? '#ef4444' : '#d1d5db'}`,
+                                                fontSize: 13,
+                                                background: '#ffffff',
+                                                boxSizing: 'border-box'
+                                            }}
+                                        >
+                                            <option value="">-- Select Parent Product --</option>
+                                            {actualProducts.map(p => (
+                                                <option key={p.id} value={p.id}>
+                                                    {p.name} {p.sku ? `(SKU: ${p.sku})` : ''} {p.category_name ? `• ${p.category_name}` : ''} {backendVariantCounts[p.id] !== undefined ? `[${backendVariantCounts[p.id]} variant${backendVariantCounts[p.id] === 1 ? '' : 's'}]` : ''}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        {selectedProduct && (
+                                            <div style={{
+                                                marginTop: 6,
+                                                padding: '10px 14px',
+                                                background: '#f8fafc',
+                                                borderRadius: 8,
+                                                border: '1px solid #e2e8f0',
+                                                display: 'grid',
+                                                gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                                                gap: 10,
+                                                fontSize: 12
+                                            }}>
+                                                <div>
+                                                    <span style={{ color: '#64748b', display: 'block', fontSize: 11, fontWeight: 500 }}>Selected Product</span>
+                                                    <strong style={{ color: '#0f172a' }}>{selectedProduct.name}</strong>
+                                                </div>
+                                                <div>
+                                                    <span style={{ color: '#64748b', display: 'block', fontSize: 11, fontWeight: 500 }}>Parent SKU</span>
+                                                    <span style={{ color: '#0f172a', fontFamily: 'monospace', fontWeight: 600 }}>{selectedProduct.sku || '—'}</span>
+                                                </div>
+                                                <div>
+                                                    <span style={{ color: '#64748b', display: 'block', fontSize: 11, fontWeight: 500 }}>Category</span>
+                                                    <span style={{ color: '#4f46e5', fontWeight: 600 }}>{activeCategoryName || 'Unassigned'}</span>
+                                                </div>
+                                                <div>
+                                                    <span style={{ color: '#64748b', display: 'block', fontSize: 11, fontWeight: 500 }}>Variant Count</span>
+                                                    <span style={{ color: '#0f172a', fontWeight: 600 }}>{backendVariantCounts[selectedProduct.id] ?? 0}</span>
+                                                </div>
+                                                <div>
+                                                    <span style={{ color: '#64748b', display: 'block', fontSize: 11, fontWeight: 500 }}>Parent Base Price</span>
+                                                    <span style={{ color: '#0f172a', fontWeight: 600 }}>
+                                                        {fmt(selectedProduct.selling_price || selectedProduct.price)}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </>
                                 )}
                                 {formErrors.product_id && (
                                     <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 500 }}>{formErrors.product_id}</span>
@@ -1455,13 +2083,14 @@ export const ProductVariantModal = ({
                                     <input
                                         type="text"
                                         value={formSku}
+                                        maxLength={50}
                                         onChange={e => {
                                             setFormSku(e.target.value.toUpperCase());
                                             if (formErrors.sku) {
                                                 setFormErrors(prev => ({ ...prev, sku: null }));
                                             }
                                         }}
-                                        placeholder="e.g. TSH-BLK-M-01"
+                                        placeholder="e.g. CLO-NIKE-TSHIRT-BLK-M"
                                         style={{
                                             width: '100%',
                                             padding: '9px 12px',
@@ -1481,9 +2110,47 @@ export const ProductVariantModal = ({
                             {/* Barcode & Auto-barcode */}
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                                 <div>
-                                    <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>
-                                        Barcode (Optional, 8-50 digits)
-                                    </label>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                                        <label style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>
+                                            Barcode (Optional, 8-50 digits)
+                                        </label>
+                                        {activeTab === 'create' && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const prefix = "20";
+                                                    let body = "";
+                                                    for (let i = 0; i < 10; i++) {
+                                                        body += Math.floor(Math.random() * 10).toString();
+                                                    }
+                                                    const full12 = prefix + body;
+                                                    let sum = 0;
+                                                    for (let i = 0; i < 12; i++) {
+                                                        const digit = parseInt(full12[i], 10);
+                                                        sum += (i % 2 === 0) ? digit : digit * 3;
+                                                    }
+                                                    const checkDigit = (10 - (sum % 10)) % 10;
+                                                    const ean13 = full12 + checkDigit.toString();
+                                                    setFormBarcode(ean13);
+                                                    if (formErrors.barcode) {
+                                                        setFormErrors(prev => ({ ...prev, barcode: null }));
+                                                    }
+                                                    showNotify('success', `Barcode generated: ${ean13}`);
+                                                }}
+                                                style={{
+                                                    background: 'none',
+                                                    border: 'none',
+                                                    color: '#6366f1',
+                                                    fontSize: 11,
+                                                    fontWeight: 600,
+                                                    cursor: 'pointer',
+                                                    padding: 0
+                                                }}
+                                            >
+                                                Generate Barcode
+                                            </button>
+                                        )}
+                                    </div>
                                     <input
                                         type="text"
                                         value={formBarcode}
@@ -1520,6 +2187,48 @@ export const ProductVariantModal = ({
                                             <span>Auto-generate unique EAN-13 Barcode if blank</span>
                                         </label>
                                     )}
+                                    {activeTab === 'edit' && editingVariantId && (
+                                        <button
+                                            type="button"
+                                            disabled={generatingFormBarcode}
+                                            onClick={async () => {
+                                                if (generatingFormBarcode) return;
+                                                setGeneratingFormBarcode(true);
+                                                try {
+                                                    const res = await productService.generateVariantBarcode(editingVariantId, true);
+                                                    const generated = res?.data?.barcode || res?.barcode;
+                                                    if (generated) {
+                                                        setFormBarcode(generated);
+                                                        if (formErrors.barcode) {
+                                                            setFormErrors(prev => ({ ...prev, barcode: null }));
+                                                        }
+                                                        showNotify('success', `Barcode generated: ${generated}`);
+                                                    }
+                                                } catch (err) {
+                                                    console.error('Failed to generate variant barcode:', err);
+                                                    const msg = err?.response?.data?.message ||
+                                                        (typeof err?.response?.data?.detail === 'string' ? err?.response?.data?.detail : err?.response?.data?.detail?.message) ||
+                                                        'Failed to generate barcode';
+                                                    showNotify('error', msg);
+                                                } finally {
+                                                    setGeneratingFormBarcode(false);
+                                                }
+                                            }}
+                                            style={{
+                                                padding: '7px 12px',
+                                                borderRadius: 6,
+                                                border: '1px solid #c7d2fe',
+                                                background: '#eef2ff',
+                                                color: '#4f46e5',
+                                                fontSize: 12,
+                                                fontWeight: 600,
+                                                cursor: generatingFormBarcode ? 'wait' : 'pointer',
+                                                opacity: generatingFormBarcode ? 0.7 : 1
+                                            }}
+                                        >
+                                            {generatingFormBarcode ? 'Generating...' : 'Auto-generate EAN-13 Barcode'}
+                                        </button>
+                                    )}
                                 </div>
                             </div>
 
@@ -1528,6 +2237,11 @@ export const ProductVariantModal = ({
                                 <div>
                                     <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>
                                         Size (Optional, max 50 chars)
+                                        {activeCategoryName && (
+                                            <span style={{ fontWeight: 500, color: '#6366f1', marginLeft: 6 }}>
+                                                [{activeCategoryName}]
+                                            </span>
+                                        )}
                                     </label>
                                     <input
                                         type="text"
@@ -1536,7 +2250,7 @@ export const ProductVariantModal = ({
                                             setFormSize(e.target.value);
                                             if (formErrors.size) setFormErrors(prev => ({ ...prev, size: null }));
                                         }}
-                                        placeholder="e.g. S, M, L, XL, 32, 40"
+                                        placeholder={activeSizeChart ? `e.g. ${activeSizeChart.quickPicks.join(', ')}` : "e.g. Custom size or leave blank"}
                                         style={{
                                             width: '100%',
                                             padding: '9px 12px',
@@ -1549,29 +2263,50 @@ export const ProductVariantModal = ({
                                     {formErrors.size && (
                                         <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 500 }}>{formErrors.size}</span>
                                     )}
-                                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 6 }}>
-                                        {PRESET_SIZES.slice(0, 7).map(sz => (
-                                            <button
-                                                key={sz}
-                                                type="button"
-                                                onClick={() => {
-                                                    setFormSize(sz);
-                                                    if (formErrors.size) setFormErrors(prev => ({ ...prev, size: null }));
-                                                }}
-                                                style={{
-                                                    fontSize: 10,
-                                                    padding: '2px 6px',
-                                                    borderRadius: 4,
-                                                    border: '1px solid #e5e7eb',
-                                                    background: formSize === sz ? '#ede9fe' : '#ffffff',
-                                                    color: formSize === sz ? '#6d28d9' : '#4b5563',
-                                                    cursor: 'pointer'
-                                                }}
-                                            >
-                                                {sz}
-                                            </button>
-                                        ))}
-                                    </div>
+                                    {activeSizeChart ? (
+                                        <div style={{ marginTop: 6 }}>
+                                            <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                <span>Size Chart ({activeSizeChart.label}):</span>
+                                                {formSize && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setFormSize('')}
+                                                        style={{ background: 'none', border: 'none', color: '#ef4444', fontSize: 10, cursor: 'pointer', padding: 0 }}
+                                                    >
+                                                        Clear Size
+                                                    </button>
+                                                )}
+                                            </div>
+                                            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                                                {activeSizeChart.sizes.map(sz => (
+                                                    <button
+                                                        key={sz}
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setFormSize(sz);
+                                                            if (formErrors.size) setFormErrors(prev => ({ ...prev, size: null }));
+                                                        }}
+                                                        style={{
+                                                            fontSize: 11,
+                                                            padding: '2px 8px',
+                                                            borderRadius: 4,
+                                                            border: '1px solid #e5e7eb',
+                                                            background: formSize === sz ? '#ede9fe' : '#ffffff',
+                                                            color: formSize === sz ? '#6d28d9' : '#4b5563',
+                                                            fontWeight: formSize === sz ? 700 : 400,
+                                                            cursor: 'pointer'
+                                                        }}
+                                                    >
+                                                        {sz}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div style={{ marginTop: 6, fontSize: 11, color: '#6b7280', background: '#f3f4f6', padding: '6px 10px', borderRadius: 4 }}>
+                                            ℹ️ No size chart configured for category &ldquo;{activeCategoryName || 'unassigned'}&rdquo;. Sizes are optional or you can enter a custom size above.
+                                        </div>
+                                    )}
                                 </div>
 
                                 <div>
@@ -1598,8 +2333,9 @@ export const ProductVariantModal = ({
                                     {formErrors.color && (
                                         <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 500 }}>{formErrors.color}</span>
                                     )}
+                                    {availableColorsList.length > 0 && (
                                     <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 6 }}>
-                                        {PRESET_COLORS.slice(0, 6).map(col => (
+                                        {availableColorsList.map(col => (
                                             <button
                                                 key={col}
                                                 type="button"
@@ -1621,6 +2357,7 @@ export const ProductVariantModal = ({
                                             </button>
                                         ))}
                                     </div>
+                                    )}
                                 </div>
                             </div>
 
@@ -1628,7 +2365,7 @@ export const ProductVariantModal = ({
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                                 <div>
                                     <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>
-                                        Selling Price (₹ Override, Optional)
+                                        Selling Price (₹)
                                     </label>
                                     <input
                                         type="number"
@@ -1657,7 +2394,7 @@ export const ProductVariantModal = ({
 
                                 <div>
                                     <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>
-                                        Cost Price (₹ Override, Optional)
+                                        Cost Price (₹)
                                     </label>
                                     <input
                                         type="number"
@@ -1867,14 +2604,7 @@ export const ProductVariantModal = ({
                                 </label>
                                 <select
                                     value={matrixProductId}
-                                    onChange={e => {
-                                        setMatrixProductId(e.target.value);
-                                        if (matrixErrors.product_id) {
-                                            setMatrixErrors(prev => ({ ...prev, product_id: null }));
-                                        }
-                                        const parent = productMap.get(Number(e.target.value));
-                                        if (parent?.sku) setMatrixSkuPrefix(parent.sku);
-                                    }}
+                                    onChange={e => handleMatrixProductChange(e.target.value)}
                                     style={{
                                         width: '100%',
                                         padding: '9px 12px',
@@ -1885,9 +2615,9 @@ export const ProductVariantModal = ({
                                     }}
                                 >
                                     <option value="">-- Select Parent Product --</option>
-                                    {products.map(p => (
+                                    {actualProducts.map(p => (
                                         <option key={p.id} value={p.id}>
-                                            {p.name} {p.sku ? `(SKU: ${p.sku})` : ''} {p.category_name ? `• ${p.category_name}` : ''}
+                                            {p.name} {p.sku ? `(SKU: ${p.sku})` : ''} {p.category_name ? `• ${p.category_name}` : ''} {backendVariantCounts[p.id] !== undefined ? `[${backendVariantCounts[p.id]} variants]` : ''}
                                         </option>
                                     ))}
                                 </select>
@@ -1908,30 +2638,28 @@ export const ProductVariantModal = ({
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                                     <label style={{ fontSize: 12, fontWeight: 700, color: '#374151' }}>
                                         Select Sizes ({matrixSizes.length} selected)
+                                        {matrixCategoryName && (
+                                            <span style={{ fontWeight: 500, color: '#6366f1', marginLeft: 6 }}>
+                                                [{matrixCategoryName}]
+                                            </span>
+                                        )}
                                     </label>
-                                    <div style={{ display: 'flex', gap: 6 }}>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setMatrixSizes(['XS', 'S', 'M', 'L', 'XL', 'XXL']);
-                                                setMatrixErrors(e => ({ ...e, sizes_colors: null }));
-                                            }}
-                                            style={{ fontSize: 11, background: 'none', border: 'none', color: '#6366f1', cursor: 'pointer' }}
-                                        >
-                                            Standard Clothing
-                                        </button>
-                                        <span style={{ color: '#d1d5db' }}>|</span>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setMatrixSizes(['28', '30', '32', '34', '36', '38']);
-                                                setMatrixErrors(e => ({ ...e, sizes_colors: null }));
-                                            }}
-                                            style={{ fontSize: 11, background: 'none', border: 'none', color: '#6366f1', cursor: 'pointer' }}
-                                        >
-                                            Waist Sizes
-                                        </button>
-                                        <span style={{ color: '#d1d5db' }}>|</span>
+                                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                        {matrixSizeChart && matrixSizeChart.matrixPresets && matrixSizeChart.matrixPresets.map((preset, pIdx) => (
+                                            <React.Fragment key={preset.name}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setMatrixSizes(preset.sizes);
+                                                        setMatrixErrors(e => ({ ...e, sizes_colors: null }));
+                                                    }}
+                                                    style={{ fontSize: 11, background: 'none', border: 'none', color: '#6366f1', cursor: 'pointer' }}
+                                                >
+                                                    {preset.name}
+                                                </button>
+                                                <span style={{ color: '#d1d5db' }}>|</span>
+                                            </React.Fragment>
+                                        ))}
                                         <button
                                             type="button"
                                             onClick={() => setMatrixSizes([])}
@@ -1942,34 +2670,40 @@ export const ProductVariantModal = ({
                                     </div>
                                 </div>
 
-                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
-                                    {PRESET_SIZES.map(sz => {
-                                        const selected = matrixSizes.includes(sz);
-                                        return (
-                                            <button
-                                                key={sz}
-                                                type="button"
-                                                onClick={() => toggleMatrixSize(sz)}
-                                                style={{
-                                                    padding: '5px 12px',
-                                                    borderRadius: 6,
-                                                    fontSize: 12,
-                                                    fontWeight: 600,
-                                                    border: selected ? '1px solid #6366f1' : '1px solid #d1d5db',
-                                                    background: selected ? '#ede9fe' : '#ffffff',
-                                                    color: selected ? '#4338ca' : '#374151',
-                                                    cursor: 'pointer',
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    gap: 4
-                                                }}
-                                            >
-                                                {selected && <BsCheck2 size={12} />}
-                                                {sz}
-                                            </button>
-                                        );
-                                    })}
-                                </div>
+                                {matrixSizeChart ? (
+                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+                                        {matrixSizeChart.sizes.map(sz => {
+                                            const selected = matrixSizes.includes(sz);
+                                            return (
+                                                <button
+                                                    key={sz}
+                                                    type="button"
+                                                    onClick={() => toggleMatrixSize(sz)}
+                                                    style={{
+                                                        padding: '5px 12px',
+                                                        borderRadius: 6,
+                                                        fontSize: 12,
+                                                        fontWeight: 600,
+                                                        border: selected ? '1px solid #6366f1' : '1px solid #d1d5db',
+                                                        background: selected ? '#ede9fe' : '#ffffff',
+                                                        color: selected ? '#4338ca' : '#374151',
+                                                        cursor: 'pointer',
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        gap: 4
+                                                    }}
+                                                >
+                                                    {selected && <BsCheck2 size={12} />}
+                                                    {sz}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                ) : (
+                                    <div style={{ padding: '8px 12px', background: '#f3f4f6', borderRadius: 6, fontSize: 12, color: '#4b5563', marginBottom: 10 }}>
+                                        ℹ️ No size chart configured for category &ldquo;{matrixCategoryName || 'unassigned'}&rdquo;. You can generate variants by color only (recommended for non-apparel products), or add custom sizes below.
+                                    </div>
+                                )}
 
                                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                                     <input
@@ -2016,17 +2750,6 @@ export const ProductVariantModal = ({
                                     <div style={{ display: 'flex', gap: 6 }}>
                                         <button
                                             type="button"
-                                            onClick={() => {
-                                                setMatrixColors(['Black', 'White', 'Navy', 'Grey']);
-                                                setMatrixErrors(e => ({ ...e, sizes_colors: null }));
-                                            }}
-                                            style={{ fontSize: 11, background: 'none', border: 'none', color: '#6366f1', cursor: 'pointer' }}
-                                        >
-                                            Basic Colors
-                                        </button>
-                                        <span style={{ color: '#d1d5db' }}>|</span>
-                                        <button
-                                            type="button"
                                             onClick={() => setMatrixColors([])}
                                             style={{ fontSize: 11, background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}
                                         >
@@ -2036,7 +2759,7 @@ export const ProductVariantModal = ({
                                 </div>
 
                                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
-                                    {PRESET_COLORS.map(col => {
+                                    {availableColorsList.map(col => {
                                         const selected = matrixColors.includes(col);
                                         return (
                                             <button
@@ -2105,7 +2828,7 @@ export const ProductVariantModal = ({
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
                                 <div>
                                     <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>
-                                        SKU Prefix (Optional)
+                                        SKU Prefix
                                     </label>
                                     <input
                                         type="text"
@@ -2132,7 +2855,7 @@ export const ProductVariantModal = ({
 
                                 <div>
                                     <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>
-                                        Selling Price (₹ Default)
+                                        Selling Price (₹)
                                     </label>
                                     <input
                                         type="number"
@@ -2159,7 +2882,7 @@ export const ProductVariantModal = ({
 
                                 <div>
                                     <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>
-                                        Cost Price (₹ Default)
+                                        Cost Price (₹)
                                     </label>
                                     <input
                                         type="number"
@@ -2283,7 +3006,7 @@ export const ProductVariantModal = ({
                                 </div>
                                 <div>
                                     <h4 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
-                                        Deactivate Variant?
+                                        Delete Variant?
                                     </h4>
                                     <p style={{ margin: '2px 0 0', fontSize: 12, color: '#6b7280' }}>
                                         SKU: {variantToDelete.sku}
@@ -2292,8 +3015,8 @@ export const ProductVariantModal = ({
                             </div>
 
                             <p style={{ fontSize: 13, color: '#374151', margin: '0 0 20px', lineHeight: 1.5 }}>
-                                Are you sure you want to deactivate/delete variant <strong>"{variantToDelete.variant_name}"</strong>?
-                                It will be marked inactive and hidden from the active POS scanner catalog.
+                                Are you sure you want to delete variant <strong>"{variantToDelete.variant_name}"</strong>?
+                                This will execute the variant deletion endpoint (HTTP DELETE /api/v1/variants/{variantToDelete.id}) and archive it from active catalogs.
                             </p>
 
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
@@ -2325,7 +3048,43 @@ export const ProductVariantModal = ({
                                     }}
                                 >
                                     {deleting && <BsArrowClockwise size={14} className="spin" />}
-                                    {deleting ? 'Deleting...' : 'Confirm Deactivate'}
+                                    {deleting ? 'Deleting...' : 'Delete Variant'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {/* View Variant Details Modal */}
+                {viewingVariant && (
+                    <div
+                        style={{
+                            position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.5)',
+                            zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16
+                        }}
+                    >
+                        <div style={{ background: '#fff', borderRadius: 12, maxWidth: 480, width: '100%', padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.1)', border: '1px solid #e2e8f0' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                                <h4 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                                    Variant Details
+                                </h4>
+                                <button type="button" onClick={() => setViewingVariant(null)} style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: '#64748b' }}>
+                                    ✕
+                                </button>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, fontSize: 13 }}>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>Variant Name</span><div style={{ fontWeight: 600 }}>{viewingVariant.variant_name}</div></div>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>SKU</span><div style={{ fontFamily: 'monospace' }}>{viewingVariant.sku}</div></div>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>Barcode Number</span><div style={{ fontFamily: 'monospace' }}>{viewingVariant.barcode || '—'}</div></div>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>Status</span><div>{viewingVariant.is_active ? 'Active' : 'Inactive'}</div></div>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>Size</span><div>{viewingVariant.size || '—'}</div></div>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>Color</span><div>{viewingVariant.color || '—'}</div></div>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>Selling Price</span><div>{fmt(viewingVariant.effective_selling_price ?? viewingVariant.selling_price ?? viewingVariant.price)}</div></div>
+                                <div><span style={{ color: '#64748b', fontSize: 11 }}>Cost Price</span><div>{fmt(viewingVariant.effective_cost_price ?? viewingVariant.cost_price ?? viewingVariant.cost)}</div></div>
+                            </div>
+                            <div style={{ marginTop: 18, display: 'flex', justifyContent: 'flex-end' }}>
+                                <button type="button" onClick={() => setViewingVariant(null)} className="adm-btn-secondary" style={{ padding: '6px 14px', fontSize: 12 }}>
+                                    Close
                                 </button>
                             </div>
                         </div>

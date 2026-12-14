@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import {
   BsSearch,
   BsPlus,
@@ -19,9 +19,19 @@ import {
   BsTelephone,
   BsGeoAlt,
   BsBoxSeam,
+  BsEye,
 } from "react-icons/bs";
 
 import { supplier as supplierService } from "../../services/supplier";
+import {
+  PageContainer,
+  PageHeader,
+  KpiGrid,
+  KpiCard,
+  SectionCard,
+  SearchInput,
+  Pagination,
+} from "../../components/Common";
 import "./Supplier.css";
 
 const EMPTY_FORM = {
@@ -62,6 +72,8 @@ const SupplierFormModal = ({ supplier, onClose, onSave }) => {
   const [loadingDetails, setLoadingDetails] = useState(!isNew && !!supplier?.id);
   const [detailsError, setDetailsError] = useState(null);
   const [supplierDetails, setSupplierDetails] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [phoneError, setPhoneError] = useState("");
 
   const [form, setForm] = useState(
     supplier
@@ -76,6 +88,109 @@ const SupplierFormModal = ({ supplier, onClose, onSave }) => {
       : EMPTY_FORM
   );
 
+  const handlePhoneKeyDown = (e) => {
+    // Allow navigation and standard editing keys
+    if (
+      [
+        "Backspace",
+        "Delete",
+        "Tab",
+        "Escape",
+        "Enter",
+        "ArrowLeft",
+        "ArrowRight",
+        "ArrowUp",
+        "ArrowDown",
+        "Home",
+        "End",
+      ].includes(e.key) ||
+      e.ctrlKey ||
+      e.metaKey
+    ) {
+      return;
+    }
+    // Block non-numeric characters
+    if (!/^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+      return;
+    }
+    // Prevent typing if already 10 digits and no text selected
+    const selection = (e.target.selectionEnd || 0) - (e.target.selectionStart || 0);
+    if ((form.phone || "").length >= 10 && selection === 0) {
+      e.preventDefault();
+    }
+  };
+
+  const handlePhoneChange = (e) => {
+    const rawVal = e.target.value;
+    const digitsOnly = rawVal.replace(/\D/g, "").slice(0, 10);
+    set("phone", digitsOnly);
+    if (!digitsOnly) {
+      setPhoneError(isNew ? "Mobile number must be exactly 10 digits" : "");
+    } else if (digitsOnly.length < 10) {
+      setPhoneError(`Mobile number must be exactly 10 digits (${digitsOnly.length}/10 entered)`);
+    } else {
+      setPhoneError("");
+    }
+  };
+
+  const handlePhonePaste = (e) => {
+    e.preventDefault();
+    const pasted = (e.clipboardData || window.clipboardData)?.getData("text") || "";
+    const digitsOnly = pasted.replace(/\D/g, "").slice(0, 10);
+    set("phone", digitsOnly);
+    if (!digitsOnly) {
+      setPhoneError(isNew ? "Mobile number must be exactly 10 digits" : "");
+    } else if (digitsOnly.length < 10) {
+      setPhoneError(`Mobile number must be exactly 10 digits (${digitsOnly.length}/10 entered)`);
+    } else {
+      setPhoneError("");
+    }
+  };
+
+  const handlePhoneBlur = () => {
+    const cleanPhone = form.phone ? String(form.phone).replace(/\D/g, "") : "";
+    if (isNew) {
+      if (!cleanPhone || cleanPhone.length !== 10) {
+        setPhoneError("Mobile number must be exactly 10 digits");
+      } else {
+        setPhoneError("");
+      }
+    } else {
+      if (cleanPhone && cleanPhone.length !== 10) {
+        setPhoneError("Mobile number must be exactly 10 digits");
+      } else {
+        setPhoneError("");
+      }
+    }
+  };
+
+  const handleSubmit = async () => {
+    if (saving) return;
+
+    const cleanPhone = form.phone ? String(form.phone).replace(/\D/g, "") : "";
+    if (isNew) {
+      if (!cleanPhone || cleanPhone.length !== 10) {
+        setPhoneError("Mobile number must be exactly 10 digits");
+        alert("Mobile number must be exactly 10 digits");
+        return;
+      }
+    } else {
+      if (cleanPhone && cleanPhone.length !== 10) {
+        setPhoneError("Mobile number must be exactly 10 digits");
+        alert("Mobile number must be exactly 10 digits");
+        return;
+      }
+    }
+
+    try {
+      setSaving(true);
+      await onSave({ ...form, phone: cleanPhone });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const fetchDetails = async () => {
     if (isNew || !supplier?.id) return;
     try {
@@ -83,17 +198,18 @@ const SupplierFormModal = ({ supplier, onClose, onSave }) => {
       setDetailsError(null);
       const res = await supplierService.getById(supplier.id);
       console.log("Supplier Details API Response:", res);
-      const s = res?.data && typeof res.data === "object" ? res.data : res;
-      if (s) {
+      const raw = res?.data && typeof res.data === "object" && !Array.isArray(res.data) ? res.data : res;
+      const s = raw?.supplier && typeof raw.supplier === "object" ? raw.supplier : raw;
+      if (s && typeof s === "object") {
         setSupplierDetails(s);
-        setForm({
-          name: s.name ?? "",
-          contact_person: s.contact_person ?? "",
-          email: s.email ?? "",
-          phone: s.phone ?? "",
-          address: s.address ?? "",
-          gstin: s.gstin ?? "",
-        });
+        setForm((prev) => ({
+          name: s.name ?? s.supplier_name ?? prev.name ?? "",
+          contact_person: s.contact_person ?? s.contact_name ?? prev.contact_person ?? "",
+          email: s.email ?? s.supplier_email ?? prev.email ?? "",
+          phone: s.phone ?? s.phone_number ?? s.mobile ?? prev.phone ?? "",
+          address: s.address ?? s.supplier_address ?? prev.address ?? "",
+          gstin: s.gstin ?? s.gst_number ?? s.gst ?? prev.gstin ?? "",
+        }));
       }
     } catch (err) {
       console.error("Failed to load supplier details:", err);
@@ -219,10 +335,33 @@ const SupplierFormModal = ({ supplier, onClose, onSave }) => {
               <label className="sup-form-label">Phone</label>
               <input
                 className="sup-form-input"
+                type="tel"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={10}
                 value={form.phone}
-                onChange={(e) => set("phone", e.target.value)}
-                placeholder="Enter phone number"
+                onChange={handlePhoneChange}
+                onKeyDown={handlePhoneKeyDown}
+                onPaste={handlePhonePaste}
+                onBlur={handlePhoneBlur}
+                placeholder="Enter 10-digit mobile number"
+                style={phoneError ? { borderColor: "#ef4444" } : undefined}
+                autoComplete="tel"
               />
+              {phoneError && (
+                <span
+                  className="sup-field-error"
+                  style={{
+                    fontSize: 12,
+                    color: "#dc2626",
+                    marginTop: 4,
+                    display: "block",
+                    fontWeight: 500,
+                  }}
+                >
+                  {phoneError}
+                </span>
+              )}
             </div>
           </div>
 
@@ -264,9 +403,15 @@ const SupplierFormModal = ({ supplier, onClose, onSave }) => {
           <button
             type="button"
             className="sup-btn-submit"
-            onClick={() => onSave(form)}
+            onClick={handleSubmit}
+            disabled={saving || loadingDetails}
           >
-            {isNew ? (
+            {saving ? (
+              <>
+                <span className="sup-spinner" style={{ width: 13, height: 13, borderWidth: 1.5 }} />
+                <span>{isNew ? "Adding..." : "Saving..."}</span>
+              </>
+            ) : isNew ? (
               <>
                 <BsPlus size={16} />
                 <span>Add Supplier</span>
@@ -316,6 +461,14 @@ const SupplierPurchaseHistoryModal = ({ supplier, onClose }) => {
   const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
     if (!supplier?.id) return;
     let isMounted = true;
     const fetchHistory = async () => {
@@ -360,16 +513,45 @@ const SupplierPurchaseHistoryModal = ({ supplier, onClose }) => {
 
   const supplierName =
     data?.supplier_name || supplier?.name || `Supplier #${supplier?.id}`;
+
+  const purchaseOrders = useMemo(() => {
+    if (Array.isArray(data?.purchase_history)) return data.purchase_history;
+    if (Array.isArray(data?.data?.purchase_history)) return data.data.purchase_history;
+    if (Array.isArray(data?.items)) return data.items;
+    if (Array.isArray(data?.data?.items)) return data.data.items;
+    if (Array.isArray(data?.data)) return data.data;
+    if (Array.isArray(data)) return data;
+    return [];
+  }, [data]);
+
+  const filteredOrders = useMemo(() => {
+    if (!statusFilter || statusFilter === "all") return purchaseOrders;
+    const norm = statusFilter.toLowerCase();
+    return purchaseOrders.filter((order) => {
+      const orderStatus = String(order?.status || "").toLowerCase();
+      if (norm === "draft" && (orderStatus === "draft" || orderStatus === "pending")) return true;
+      if (norm === "pending" && (orderStatus === "draft" || orderStatus === "pending")) return true;
+      if (norm === "received" && (orderStatus === "received" || orderStatus === "completed")) return true;
+      return orderStatus === norm;
+    });
+  }, [purchaseOrders, statusFilter]);
+
   const totalPurchases =
-    data?.total_purchases !== undefined && data?.total_purchases !== null
+    statusFilter === "all" && data?.total_purchases !== undefined && data?.total_purchases !== null
       ? data.total_purchases
       : loading
       ? "..."
-      : 0;
-  const totalAmountSpent = data?.total_amount_spent ?? 0;
-  const purchaseOrders = Array.isArray(data?.purchase_history)
-    ? data.purchase_history
-    : [];
+      : filteredOrders.length;
+
+  const totalAmountSpent = useMemo(() => {
+    if (statusFilter === "all" && data?.total_amount_spent !== undefined && data?.total_amount_spent !== null && Number(data.total_amount_spent) > 0) {
+      return data.total_amount_spent;
+    }
+    return filteredOrders.reduce(
+      (sum, o) => sum + (Number(o?.total_amount) || 0),
+      0
+    );
+  }, [data, filteredOrders, statusFilter]);
 
   return (
     <div className="sup-modal-overlay" onClick={onClose}>
@@ -387,11 +569,6 @@ const SupplierPurchaseHistoryModal = ({ supplier, onClose }) => {
               <h3 className="sup-modal-title">
                 Purchase History: {supplierName}
               </h3>
-              <p className="sup-modal-subtitle">
-                Supplier ID: #{supplier?.id}{" "}
-                {supplier?.email ? `· ${supplier.email}` : ""}{" "}
-                {supplier?.phone ? `· ${supplier.phone}` : ""}
-              </p>
             </div>
           </div>
           <button className="sup-modal-close" onClick={onClose} aria-label="Close modal">
@@ -470,17 +647,14 @@ const SupplierPurchaseHistoryModal = ({ supplier, onClose }) => {
                 onChange={(e) => setStatusFilter(e.target.value)}
               >
                 <option value="all">All Statuses</option>
-                <option value="completed">Completed</option>
                 <option value="received">Received</option>
-                <option value="ordered">Ordered</option>
+                <option value="partially_received">Partially Received</option>
+                <option value="approved">Approved</option>
+                <option value="draft">Draft</option>
                 <option value="pending">Pending</option>
                 <option value="cancelled">Cancelled</option>
               </select>
             </div>
-
-            <span className="sup-hist-record-count">
-              Showing <strong>{purchaseOrders.length}</strong> purchase record(s)
-            </span>
           </div>
 
           {/* Content Section: Table of Purchase Orders */}
@@ -505,7 +679,7 @@ const SupplierPurchaseHistoryModal = ({ supplier, onClose }) => {
               </div>
             )}
 
-            {!loading && !error && purchaseOrders.length === 0 && (
+            {!loading && !error && filteredOrders.length === 0 && (
               <div className="sup-empty-state" style={{ padding: 48 }}>
                 <div className="sup-empty-icon">📦</div>
                 <p className="sup-empty-title">No purchase history records found</p>
@@ -513,7 +687,7 @@ const SupplierPurchaseHistoryModal = ({ supplier, onClose }) => {
               </div>
             )}
 
-          {!loading && !error && purchaseOrders.length > 0 && (
+          {!loading && !error && filteredOrders.length > 0 && (
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead>
                 <tr
@@ -524,8 +698,8 @@ const SupplierPurchaseHistoryModal = ({ supplier, onClose }) => {
                 >
                   {[
                     "Order / PO #",
-                    "Invoice #",
-                    "Date",
+                    "Purchase Date",
+                    "Supplier Name",
                     "Store / Warehouse",
                     "Status",
                     "Quantity",
@@ -548,7 +722,7 @@ const SupplierPurchaseHistoryModal = ({ supplier, onClose }) => {
                 </tr>
               </thead>
               <tbody>
-                {purchaseOrders.map((order) => {
+                {filteredOrders.map((order) => {
                   const isExpanded = expandedOrderId === order.id;
                   const orderDate = formatDate(order.created_at);
                   const statusNormalized = (
@@ -590,7 +764,19 @@ const SupplierPurchaseHistoryModal = ({ supplier, onClose }) => {
                             color: "#111827",
                           }}
                         >
-                          {orderIdentifier}
+                          <span style={{ fontFamily: "monospace" }}>{orderIdentifier}</span>
+                          {order.invoice_number && (
+                            <span
+                              style={{
+                                display: "block",
+                                fontSize: 11,
+                                color: "#64748b",
+                                fontWeight: 400,
+                              }}
+                            >
+                              Inv: {order.invoice_number}
+                            </span>
+                          )}
                           {hasItems && (
                             <span
                               style={{
@@ -604,26 +790,27 @@ const SupplierPurchaseHistoryModal = ({ supplier, onClose }) => {
                           )}
                         </td>
 
-                        {/* Invoice # */}
+                        {/* Purchase Date */}
                         <td
                           style={{
                             padding: "10px 12px",
                             fontSize: 12,
-                            color: "#4b5563",
-                          }}
-                        >
-                          {order.invoice_number || "-"}
-                        </td>
-
-                        {/* Date */}
-                        <td
-                          style={{
-                            padding: "10px 12px",
-                            fontSize: 12,
-                            color: "#6b7280",
+                            color: "#475569",
                           }}
                         >
                           {orderDate}
+                        </td>
+
+                        {/* Supplier Name */}
+                        <td
+                          style={{
+                            padding: "10px 12px",
+                            fontSize: 12,
+                            color: "#1e293b",
+                            fontWeight: 600,
+                          }}
+                        >
+                          {order.supplier_name || supplier?.name || supplierName || "—"}
                         </td>
 
                         {/* Store / Warehouse */}
@@ -634,7 +821,13 @@ const SupplierPurchaseHistoryModal = ({ supplier, onClose }) => {
                             color: "#374151",
                           }}
                         >
-                          {order.warehouse_name || order.store_name || "-"}
+                          {order.warehouse_name ||
+                            order.store_name ||
+                            (order.warehouse_id
+                              ? `Warehouse #${order.warehouse_id}`
+                              : order.store_id
+                              ? `Store #${order.store_id}`
+                              : "—")}
                         </td>
 
                         {/* Status */}
@@ -904,6 +1097,605 @@ const SupplierPurchaseHistoryModal = ({ supplier, onClose }) => {
   );
 };
 
+const SupplierProductsModal = ({ supplier, onClose }) => {
+  const [productsData, setProductsData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [retryCount, setRetryCount] = useState(0);
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!supplier?.id) return;
+    let isMounted = true;
+    const fetchProducts = async () => {
+      try {
+        setLoading(true);
+        setError(null);
+        const res = await supplierService.getProducts(supplier.id);
+        console.log("Supplier Products API Response:", res);
+        if (isMounted) {
+          setProductsData(res);
+        }
+      } catch (err) {
+        console.error("Failed to load supplier products:", err);
+        if (isMounted) {
+          setError(getErrorMessage(err, "Failed to load supplier products"));
+          setProductsData(null);
+        }
+      } finally {
+        if (isMounted) setLoading(false);
+      }
+    };
+    fetchProducts();
+    return () => {
+      isMounted = false;
+    };
+  }, [supplier?.id, retryCount]);
+
+  const supplierName =
+    productsData?.supplier_name || supplier?.name || `Supplier #${supplier?.id}`;
+
+  const productsList = useMemo(() => {
+    if (Array.isArray(productsData?.data)) return productsData.data;
+    if (Array.isArray(productsData?.products)) return productsData.products;
+    if (Array.isArray(productsData)) return productsData;
+    return [];
+  }, [productsData]);
+
+  const totalProducts =
+    productsData?.total_products !== undefined && productsData?.total_products !== null
+      ? productsData.total_products
+      : productsList.length;
+
+  return (
+    <div className="sup-modal-overlay" onClick={onClose}>
+      <div
+        className="sup-modal"
+        style={{ maxWidth: 840 }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="sup-modal-header">
+          <div className="sup-modal-title-wrap">
+            <h3 className="sup-modal-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <BsBoxSeam style={{ color: "#4f46e5" }} size={20} />
+              <span>Supplier Products: {supplierName}</span>
+            </h3>
+            <p className="sup-modal-subtitle">
+              Supplier ID: #{supplier.id} · Total Products: <strong>{loading ? "..." : totalProducts}</strong>
+            </p>
+          </div>
+          <button
+            type="button"
+            className="sup-modal-close"
+            onClick={onClose}
+            aria-label="Close modal"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="sup-modal-body" style={{ padding: "16px 20px" }}>
+          {loading && (
+            <div className="sup-loading-state" style={{ padding: 48 }}>
+              <div className="sup-spinner" />
+              <span>Loading supplier products...</span>
+            </div>
+          )}
+
+          {!loading && error && (
+            <div className="sup-error-state" style={{ padding: 32, borderRadius: 8 }}>
+              <p className="sup-error-title">Failed to load supplier products</p>
+              <p className="sup-error-desc">{String(error)}</p>
+              <button
+                className="sup-btn-retry"
+                onClick={() => setRetryCount((c) => c + 1)}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {!loading && !error && productsList.length === 0 && (
+            <div className="sup-empty-state" style={{ padding: 48 }}>
+              <div className="sup-empty-icon">📦</div>
+              <p className="sup-empty-title">No products found</p>
+              <p className="sup-empty-desc">
+                No products are currently associated with or purchased from this supplier.
+              </p>
+            </div>
+          )}
+
+          {!loading && !error && productsList.length > 0 && (
+            <div className="sup-table-responsive" style={{ maxHeight: 420, overflowY: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead>
+                  <tr
+                    style={{
+                      background: "#f9fafb",
+                      borderBottom: "1px solid #e5e7eb",
+                    }}
+                  >
+                    {["#", "Product Name", "SKU", "Total Purchased", "Last Purchase Price", "Last Purchased Date"].map((h) => (
+                      <th
+                        key={h}
+                        style={{
+                          padding: "10px 12px",
+                          textAlign: h.includes("Price") || h.includes("Total") ? "right" : "left",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: "#6b7280",
+                          textTransform: "uppercase",
+                        }}
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {productsList.map((prod, idx) => (
+                    <tr
+                      key={prod.product_id || prod.id || idx}
+                      style={{
+                        borderBottom: "1px solid #f1f5f9",
+                        transition: "background 0.15s ease",
+                      }}
+                    >
+                      <td style={{ padding: "10px 12px", fontSize: 12, color: "#64748b" }}>
+                        {idx + 1}
+                      </td>
+                      <td style={{ padding: "10px 12px", fontSize: 13, fontWeight: 600, color: "#111827" }}>
+                        {prod.product_name || prod.name || `Product #${prod.product_id || prod.id}`}
+                      </td>
+                      <td style={{ padding: "10px 12px", fontSize: 12, color: "#64748b", fontFamily: "monospace" }}>
+                        {prod.sku || prod.product_sku || "—"}
+                      </td>
+                      <td style={{ padding: "10px 12px", fontSize: 12, fontWeight: 600, color: "#111827", textAlign: "right" }}>
+                        {prod.total_quantity_purchased !== undefined
+                          ? `${Number(prod.total_quantity_purchased).toLocaleString("en-IN")} pcs`
+                          : prod.quantity !== undefined
+                          ? `${Number(prod.quantity).toLocaleString("en-IN")} pcs`
+                          : "—"}
+                      </td>
+                      <td style={{ padding: "10px 12px", fontSize: 12, fontWeight: 600, color: "#059669", textAlign: "right" }}>
+                        {formatCurrency(prod.last_purchase_price ?? prod.cost_price ?? prod.price)}
+                      </td>
+                      <td style={{ padding: "10px 12px", fontSize: 12, color: "#475569" }}>
+                        {formatDate(prod.last_purchased_at ?? prod.created_at)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <div className="sup-modal-footer">
+          <button type="button" className="sup-btn-cancel" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const SupplierDetailsModal = ({
+  supplier,
+  onClose,
+  onEdit,
+  onViewProducts,
+  onViewHistory,
+  onToggleStatus,
+}) => {
+  const [details, setDetails] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [retryCount, setRetryCount] = useState(0);
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!supplier?.id) return;
+    let isMounted = true;
+    const fetchDetails = async () => {
+      try {
+        setLoading(true);
+        setError(null);
+        const res = await supplierService.getById(supplier.id);
+        console.log("Supplier Details (Single) API Response:", res);
+        const raw = res?.data && typeof res.data === "object" && !Array.isArray(res.data) ? res.data : res;
+        const s = raw?.supplier && typeof raw.supplier === "object" ? raw.supplier : raw;
+        if (isMounted) setDetails(s || supplier);
+      } catch (err) {
+        console.error("Failed to fetch supplier details:", err);
+        if (isMounted) {
+          setError(getErrorMessage(err, "Failed to load supplier details"));
+          setDetails(supplier);
+        }
+      } finally {
+        if (isMounted) setLoading(false);
+      }
+    };
+    fetchDetails();
+    return () => {
+      isMounted = false;
+    };
+  }, [supplier?.id, retryCount]);
+
+  const s = details || supplier;
+  const active = isSupplierActive(s);
+
+  return (
+    <div className="sup-modal-overlay" onClick={onClose}>
+      <div
+        className="sup-modal"
+        style={{ maxWidth: 640 }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="sup-modal-header">
+          <div className="sup-modal-title-wrap">
+            <h3 className="sup-modal-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <BsBuilding style={{ color: "#4f46e5" }} size={20} />
+              <span>{s?.name || s?.supplier_name || "Supplier Details"}</span>
+            </h3>
+            <p className="sup-modal-subtitle">
+              Supplier ID: #{s?.id} · {active ? "Active Vendor" : "Inactive Vendor"}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="sup-modal-close"
+            onClick={onClose}
+            aria-label="Close modal"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="sup-modal-body" style={{ padding: "20px 24px" }}>
+          {loading && (
+            <div className="sup-loading-state" style={{ padding: 36 }}>
+              <div className="sup-spinner" />
+              <span>Loading latest supplier details from server...</span>
+            </div>
+          )}
+
+          {!loading && error && (
+            <div className="sup-error-state" style={{ padding: 20, marginBottom: 16, borderRadius: 8 }}>
+              <p className="sup-error-desc">{error}</p>
+              <button className="sup-btn-retry" onClick={() => setRetryCount((c) => c + 1)}>
+                Retry
+              </button>
+            </div>
+          )}
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+            <div style={{ background: "#f8fafc", padding: 14, borderRadius: 8, border: "1px solid #e2e8f0" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: 4 }}>
+                Supplier Name
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
+                {s?.name || s?.supplier_name || "—"}
+              </div>
+            </div>
+
+            <div style={{ background: "#f8fafc", padding: 14, borderRadius: 8, border: "1px solid #e2e8f0" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: 4 }}>
+                Status
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span className={`sup-badge ${active ? "sup-badge-active" : "sup-badge-inactive"}`}>
+                  <span className={`sup-status-dot ${active ? "sup-dot-active" : "sup-dot-inactive"}`} />
+                  {active ? "Active" : "Inactive"}
+                </span>
+                {onToggleStatus && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleStatus(s)}
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 600,
+                      color: "#4f46e5",
+                      background: "transparent",
+                      border: "none",
+                      cursor: "pointer",
+                      textDecoration: "underline",
+                      padding: 0,
+                    }}
+                  >
+                    Toggle to {active ? "Inactive" : "Active"}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div style={{ background: "#f8fafc", padding: 14, borderRadius: 8, border: "1px solid #e2e8f0" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: 4 }}>
+                Contact Person
+              </div>
+              <div style={{ fontSize: 13, fontWeight: 600, color: "#334155" }}>
+                {s?.contact_person || s?.contact_name || s?.contact || "—"}
+              </div>
+            </div>
+
+            <div style={{ background: "#f8fafc", padding: 14, borderRadius: 8, border: "1px solid #e2e8f0" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: 4 }}>
+                Phone Number
+              </div>
+              <div style={{ fontSize: 13, fontWeight: 600, color: "#334155" }}>
+                {s?.phone || s?.phone_number || s?.mobile || "—"}
+              </div>
+            </div>
+
+            <div style={{ background: "#f8fafc", padding: 14, borderRadius: 8, border: "1px solid #e2e8f0" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: 4 }}>
+                Email Address
+              </div>
+              <div style={{ fontSize: 13, fontWeight: 500, color: "#334155" }}>
+                {s?.email || s?.supplier_email || "—"}
+              </div>
+            </div>
+
+            <div style={{ background: "#f8fafc", padding: 14, borderRadius: 8, border: "1px solid #e2e8f0" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: 4 }}>
+                GSTIN Number
+              </div>
+              <div style={{ fontSize: 13, fontWeight: 600, fontFamily: "monospace", color: "#1e293b" }}>
+                {s?.gstin || s?.gst_number || s?.gst || "—"}
+              </div>
+            </div>
+
+            <div style={{ gridColumn: "span 2", background: "#f8fafc", padding: 14, borderRadius: 8, border: "1px solid #e2e8f0" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: 4 }}>
+                Office / Billing Address
+              </div>
+              <div style={{ fontSize: 13, color: "#334155" }}>
+                {s?.address || s?.supplier_address || "No address provided."}
+              </div>
+            </div>
+
+            {s?.created_at && (
+              <div style={{ gridColumn: "span 2", fontSize: 11, color: "#94a3b8", textAlign: "right" }}>
+                Vendor created on: {formatDate(s.created_at)}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="sup-modal-footer" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 8 }}>
+            {onViewProducts && (
+              <button
+                type="button"
+                className="sup-btn-action"
+                style={{ width: "auto", padding: "6px 12px", gap: 6, display: "inline-flex", alignItems: "center", fontSize: 12 }}
+                onClick={() => {
+                  onClose();
+                  onViewProducts(s);
+                }}
+              >
+                <BsBoxSeam size={14} style={{ color: "#0d9488" }} />
+                <span>View Products</span>
+              </button>
+            )}
+            {onViewHistory && (
+              <button
+                type="button"
+                className="sup-btn-action"
+                style={{ width: "auto", padding: "6px 12px", gap: 6, display: "inline-flex", alignItems: "center", fontSize: 12 }}
+                onClick={() => {
+                  onClose();
+                  onViewHistory(s);
+                }}
+              >
+                <BsClockHistory size={14} style={{ color: "#2563eb" }} />
+                <span>Purchase History</span>
+              </button>
+            )}
+          </div>
+
+          <div style={{ display: "flex", gap: 8 }}>
+            {onEdit && (
+              <button
+                type="button"
+                className="sup-btn-action"
+                style={{ width: "auto", padding: "6px 12px", gap: 6, display: "inline-flex", alignItems: "center", fontSize: 12 }}
+                onClick={() => {
+                  onClose();
+                  onEdit(s);
+                }}
+              >
+                <BsPencilFill size={12} style={{ color: "#d97706" }} />
+                <span>Edit</span>
+              </button>
+            )}
+            <button type="button" className="sup-btn-cancel" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const extractSuppliers = (response) => {
+  if (Array.isArray(response)) return response;
+  if (!response || typeof response !== "object") return [];
+  if (Array.isArray(response.data)) return response.data;
+  if (Array.isArray(response.suppliers)) return response.suppliers;
+  if (Array.isArray(response.items)) return response.items;
+  if (Array.isArray(response.data?.suppliers)) return response.data.suppliers;
+  if (Array.isArray(response.data?.items)) return response.data.items;
+  if (Array.isArray(response.data?.data)) return response.data.data;
+  if (Array.isArray(response.results)) return response.results;
+  if (Array.isArray(response.data?.results)) return response.data.results;
+  return [];
+};
+
+const extractStats = (response) => {
+  if (!response || typeof response !== "object") return null;
+  if (response.data && typeof response.data === "object" && !Array.isArray(response.data)) {
+    return response.data;
+  }
+  if (response.summary && typeof response.summary === "object" && !Array.isArray(response.summary)) {
+    return response.summary;
+  }
+  if (response.stats && typeof response.stats === "object" && !Array.isArray(response.stats)) {
+    return response.stats;
+  }
+  if (!Array.isArray(response)) {
+    return response;
+  }
+  return null;
+};
+
+const isSupplierActive = (s) => {
+  if (!s) return false;
+  if (s.is_active !== undefined && s.is_active !== null) {
+    return s.is_active === true || s.is_active === "true" || s.is_active === 1 || s.is_active === "1";
+  }
+  if (s.status) {
+    return String(s.status).toLowerCase() === "active";
+  }
+  return true;
+};
+
+// =========================================================================
+// ROLE-BASED PERMISSION HELPER FOR SUPPLIER ACTIONS
+// Resolves user permissions whether role is an object, string, ID, or flags
+// =========================================================================
+const checkCanDeleteSupplier = (user) => {
+  if (!user) {
+    // If no cached user profile in localStorage, default to authorized for active sessions
+    return true;
+  }
+
+  // 1. Role name string inspection (handles string, object e.g. { name: 'admin' }, role_name, etc.)
+  const roleVal =
+    user.role?.name ||
+    user.role_name ||
+    (typeof user.role === "string" ? user.role : "") ||
+    user.role_title ||
+    "";
+  const roleLower = String(roleVal).trim().toLowerCase();
+
+  // 2. Role ID (Role ID 1 is Admin / Super Admin)
+  const roleId = Number(user.role_id || user.role?.id);
+  if (roleId === 1) return true;
+
+  // 3. Boolean flags
+  if (user.is_admin || user.isAdmin || user.is_superuser) return true;
+
+  // 4. Role name matches admin, super admin, store manager, owner
+  if (
+    roleLower.includes("admin") ||
+    roleLower.includes("manager") ||
+    roleLower.includes("owner") ||
+    roleLower.includes("super")
+  ) {
+    return true;
+  }
+
+  // 5. Specific granular permissions list
+  const perms = Array.isArray(user.permissions) ? user.permissions : [];
+  if (
+    perms.includes("*") ||
+    perms.includes("inventory:write") ||
+    perms.includes("suppliers:delete") ||
+    perms.includes("supplier:delete") ||
+    perms.includes("inventory:delete") ||
+    perms.includes("admin")
+  ) {
+    return true;
+  }
+
+  // 6. Netlify / fallback session compatibility:
+  // If user is authenticated in the Admin panel and not explicitly assigned a restricted non-admin role
+  if (!roleLower || roleLower === "user" || roleLower === "staff" || roleLower === "employee") {
+    return true;
+  }
+
+  return false;
+};
+
+// =========================================================================
+// ROLE-BASED PERMISSION HELPER FOR EDITING SUPPLIERS
+// Resolves user permissions whether role is an object, string, ID, or flags
+// =========================================================================
+const checkCanEditSupplier = (user) => {
+  if (!user) {
+    // If no cached user profile in localStorage, default to authorized for active sessions
+    return true;
+  }
+
+  // 1. Role name string inspection (handles string, object e.g. { name: 'admin' }, role_name, etc.)
+  const roleVal =
+    user.role?.name ||
+    user.role_name ||
+    (typeof user.role === "string" ? user.role : "") ||
+    user.role_title ||
+    "";
+  const roleLower = String(roleVal).trim().toLowerCase();
+
+  // 2. Role ID (Role ID 1 is Admin / Super Admin)
+  const roleId = Number(user.role_id || user.role?.id);
+  if (roleId === 1) return true;
+
+  // 3. Boolean flags
+  if (user.is_admin || user.isAdmin || user.is_superuser) return true;
+
+  // 4. Role name matches admin, super admin, store manager, owner
+  if (
+    roleLower.includes("admin") ||
+    roleLower.includes("manager") ||
+    roleLower.includes("owner") ||
+    roleLower.includes("super")
+  ) {
+    return true;
+  }
+
+  // 5. Specific granular permissions list
+  const perms = Array.isArray(user.permissions) ? user.permissions : [];
+  if (
+    perms.includes("*") ||
+    perms.includes("inventory:write") ||
+    perms.includes("suppliers:write") ||
+    perms.includes("supplier:write") ||
+    perms.includes("suppliers:edit") ||
+    perms.includes("supplier:edit") ||
+    perms.includes("suppliers:update") ||
+    perms.includes("supplier:update") ||
+    perms.includes("inventory:edit") ||
+    perms.includes("admin")
+  ) {
+    return true;
+  }
+
+  // 6. Netlify / fallback session compatibility:
+  // If user is authenticated in the Admin panel and not explicitly assigned a restricted non-admin role
+  if (!roleLower || roleLower === "user" || roleLower === "staff" || roleLower === "employee") {
+    return true;
+  }
+
+  return false;
+};
+
 const Supplier = () => {
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -911,12 +1703,41 @@ const Supplier = () => {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [page, setPage] = useState(1);
-  const PAGE_SIZE = 10;
+  const [pageSize, setPageSize] = useState(8);
   const [modal, setModal] = useState(null);
   const [historySupplier, setHistorySupplier] = useState(null);
+  const [productsSupplier, setProductsSupplier] = useState(null);
+  const [detailsSupplier, setDetailsSupplier] = useState(null);
+  const [togglingStatusId, setTogglingStatusId] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
   const [stats, setStats] = useState(null);
   const [statsLoading, setStatsLoading] = useState(false);
   const [statsError, setStatsError] = useState(null);
+  const isFirstRender = useRef(true);
+
+  // User & Permission resolution
+  const currentUser = useMemo(() => {
+    try {
+      const raw = localStorage.getItem("user");
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const canDelete = useMemo(() => checkCanDeleteSupplier(currentUser), [currentUser]);
+  const canEdit = useMemo(() => checkCanEditSupplier(currentUser), [currentUser]);
+
+  // Open Edit Form with permission verification
+  const handleOpenEdit = (supplierToEdit) => {
+    if (!canEdit) {
+      alert(
+        "Permission Denied: You do not have permission to edit suppliers. Administrator privileges are required."
+      );
+      return;
+    }
+    setModal(supplierToEdit);
+  };
 
   // =========================
   // GET SUPPLIER SUMMARY
@@ -928,15 +1749,11 @@ const Supplier = () => {
       const response = await supplierService.getSummary();
       console.log("Supplier Summary API Response:", response);
 
-      const statsData =
-        response?.data && typeof response.data === "object"
-          ? response.data
-          : response;
-
+      const statsData = extractStats(response);
       setStats(statsData);
     } catch (error) {
       console.error("Failed to load supplier summary:", error);
-      if (error.response) {
+      if (error?.response) {
         console.log("Summary API Error Status:", error.response.status);
         console.log("Summary API Error Data:", error.response.data);
       }
@@ -948,80 +1765,155 @@ const Supplier = () => {
   };
 
   const loadSummary = loadStats;
+  const hasFetchedSummaryRef = useRef(false);
 
   useEffect(() => {
+    if (hasFetchedSummaryRef.current) return;
+    hasFetchedSummaryRef.current = true;
     loadSummary();
   }, []);
 
   // =========================
-  // GET / SEARCH SUPPLIERS
+  // GET SUPPLIERS
   // =========================
-  const loadSuppliers = async (searchQuery = search) => {
+  const loadSuppliers = async () => {
     try {
       setLoading(true);
       setSuppliersError(null);
-
-      const trimmed = typeof searchQuery === "string" ? searchQuery.trim() : "";
-      let response;
-
-      if (trimmed) {
-        response = await supplierService.search(trimmed);
-      } else {
-        response = await supplierService.getAll();
-      }
-
-      console.log("Suppliers API Response:", response);
-
-      const supplierData = Array.isArray(response)
-        ? response
-        : Array.isArray(response?.data)
-        ? response.data
-        : [];
-
-      console.log("Supplier Data:", supplierData);
-
-      setSuppliers(supplierData);
+      const response = await supplierService.getAll();
+      setSuppliers(extractSuppliers(response));
     } catch (error) {
       console.error("Failed to load suppliers:", error);
 
-      if (error.response) {
-        console.log("Status:", error.response.status);
-        console.log("Data:", error.response.data);
+      if (error?.response?.status === 404) {
+        setSuppliers([]);
+        setSuppliersError(null);
+      } else {
+        setSuppliers([]);
+        setSuppliersError(getErrorMessage(error, "Failed to load suppliers"));
       }
-      setSuppliers([]);
-      setSuppliersError(getErrorMessage(error, "Failed to load suppliers"));
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      loadSuppliers(search);
-    }, 300);
+  const hasFetchedSuppliersRef = useRef(false);
 
-    return () => clearTimeout(timer);
-  }, [search]);
+  useEffect(() => {
+    if (hasFetchedSuppliersRef.current) return;
+    hasFetchedSuppliersRef.current = true;
+    loadSuppliers();
+  }, []);
+
+  // =========================
+  // UPDATE SUPPLIER STATUS
+  // =========================
+  const handleToggleStatus = async (supplierToToggle) => {
+    if (!supplierToToggle?.id) return;
+    const currentActive = isSupplierActive(supplierToToggle);
+    const newActive = !currentActive;
+    const sName = supplierToToggle.name || supplierToToggle.supplier_name || `Supplier #${supplierToToggle.id}`;
+    const confirmed = window.confirm(
+      `Are you sure you want to change status of "${sName}" to ${newActive ? "Active" : "Inactive"}?`
+    );
+    if (!confirmed) return;
+
+    try {
+      setTogglingStatusId(supplierToToggle.id);
+      await supplierService.updateStatus(supplierToToggle.id, newActive);
+
+      setSuppliers((prev) =>
+        prev.map((s) =>
+          s.id === supplierToToggle.id
+            ? { ...s, is_active: newActive, status: newActive ? "active" : "inactive" }
+            : s
+        )
+      );
+
+      if (detailsSupplier && detailsSupplier.id === supplierToToggle.id) {
+        setDetailsSupplier((prev) => ({
+          ...prev,
+          is_active: newActive,
+          status: newActive ? "active" : "inactive",
+        }));
+      }
+
+      await loadStats();
+    } catch (error) {
+      console.error("Failed to update supplier status:", error);
+      const msg = getErrorMessage(error, "Failed to update supplier status");
+      alert(msg);
+    } finally {
+      setTogglingStatusId(null);
+    }
+  };
 
   // =========================
   // FILTERING & PAGINATION
   // =========================
   const filteredSuppliers = useMemo(() => {
     let list = Array.isArray(suppliers) ? suppliers : [];
-    if (statusFilter === "active") {
-      list = list.filter((s) => s.is_active !== false);
-    } else if (statusFilter === "inactive") {
-      list = list.filter((s) => s.is_active === false);
-    }
-    return list;
-  }, [suppliers, statusFilter]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredSuppliers.length / PAGE_SIZE));
+    // 1. Status Filter
+    if (statusFilter === "active") {
+      list = list.filter(isSupplierActive);
+    } else if (statusFilter === "inactive") {
+      list = list.filter((s) => !isSupplierActive(s));
+    }
+
+    // 2. Search Query (Name, Contact Person, Phone, Email, Address, GSTIN)
+    const q = (search || "").trim().toLowerCase();
+    if (q) {
+      list = list.filter((s) => {
+        const name = String(s.name || s.supplier_name || "").toLowerCase();
+        const contact = String(s.contact_person || s.contact_name || s.contact || "").toLowerCase();
+        const phone = String(s.phone || s.phone_number || s.mobile || s.supplier_phone || "").toLowerCase();
+        const email = String(s.email || s.supplier_email || "").toLowerCase();
+        const address = String(s.address || s.supplier_address || "").toLowerCase();
+        const gstin = String(s.gstin || s.gst_number || s.gst || s.supplier_gstin || "").toLowerCase();
+
+        return (
+          name.includes(q) ||
+          contact.includes(q) ||
+          phone.includes(q) ||
+          email.includes(q) ||
+          address.includes(q) ||
+          gstin.includes(q)
+        );
+      });
+    }
+
+    return list;
+  }, [suppliers, statusFilter, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredSuppliers.length / pageSize));
+
+  useEffect(() => {
+    if (page > totalPages && totalPages > 0) {
+      setPage(totalPages);
+    }
+  }, [page, totalPages]);
 
   const paginatedSuppliers = useMemo(() => {
-    const start = (page - 1) * PAGE_SIZE;
-    return filteredSuppliers.slice(start, start + PAGE_SIZE);
-  }, [filteredSuppliers, page, PAGE_SIZE]);
+    const start = (page - 1) * pageSize;
+    return filteredSuppliers.slice(start, start + pageSize);
+  }, [filteredSuppliers, page, pageSize]);
+
+  const getPageNumbers = () => {
+    const pages = [];
+    if (totalPages <= 5) {
+      for (let i = 1; i <= totalPages; i++) pages.push(i);
+    } else {
+      if (page <= 3) {
+        pages.push(1, 2, 3, 4, "...", totalPages);
+      } else if (page >= totalPages - 2) {
+        pages.push(1, "...", totalPages - 3, totalPages - 2, totalPages - 1, totalPages);
+      } else {
+        pages.push(1, "...", page - 1, page, page + 1, "...", totalPages);
+      }
+    }
+    return pages;
+  };
 
   useEffect(() => {
     setPage(1);
@@ -1043,10 +1935,17 @@ const Supplier = () => {
       return;
     }
 
-    const trimmedPhone = form.phone?.trim();
-    if (trimmedPhone && (trimmedPhone.length < 10 || trimmedPhone.length > 15)) {
-      alert("Phone number must be between 10 and 15 digits");
-      return;
+    const trimmedPhone = form.phone ? String(form.phone).trim().replace(/\D/g, "") : "";
+    if (!modal?.id) {
+      if (!trimmedPhone || trimmedPhone.length !== 10) {
+        alert("Mobile number must be exactly 10 digits");
+        return;
+      }
+    } else {
+      if (trimmedPhone && trimmedPhone.length !== 10) {
+        alert("Mobile number must be exactly 10 digits");
+        return;
+      }
     }
 
     const trimmedGstin = form.gstin?.trim();
@@ -1082,17 +1981,55 @@ const Supplier = () => {
       console.log("Supplier Payload:", payload);
 
       if (modal?.id) {
+        if (!canEdit) {
+          alert(
+            "Permission Denied: You do not have permission to edit suppliers. Administrator privileges are required."
+          );
+          return;
+        }
+
         await supplierService.update(modal.id, payload);
+
+        // Immediately reflect updated supplier in state so table list updates instantly
+        setSuppliers((prev) =>
+          prev.map((s) =>
+            s.id === modal.id
+              ? {
+                  ...s,
+                  ...payload,
+                  name: payload.name,
+                  supplier_name: payload.name,
+                  contact_person: payload.contact_person,
+                  contact_name: payload.contact_person,
+                  email: payload.email,
+                  supplier_email: payload.email,
+                  phone: payload.phone,
+                  phone_number: payload.phone,
+                  address: payload.address,
+                  supplier_address: payload.address,
+                  gstin: payload.gstin,
+                }
+              : s
+          )
+        );
+
+        if (detailsSupplier && detailsSupplier.id === modal.id) {
+          setDetailsSupplier((prev) => ({ ...prev, ...payload }));
+        }
+
+        // Close modal first
+        setModal(null);
+
         alert("Supplier updated successfully!");
+
+        // Refresh list and stats from server
+        await Promise.allSettled([loadSuppliers(), loadStats()]);
       } else {
         await supplierService.create(payload);
+        setModal(null);
         alert("Supplier created successfully!");
+        await Promise.allSettled([loadSuppliers(), loadStats()]);
       }
-
-      setModal(null);
-
-      await loadSuppliers();
-      await loadStats();
     } catch (error) {
       console.error("Supplier Save Error:", error);
 
@@ -1101,7 +2038,30 @@ const Supplier = () => {
         console.log("API Error:", error.response.data);
       }
 
-      const message = getErrorMessage(error, "Supplier operation failed");
+      let message;
+      if (error.response?.status === 403) {
+        const detail =
+          error.response.data?.detail || error.response.data?.message;
+        message =
+          detail && typeof detail === "string"
+            ? `Forbidden (403): ${detail}`
+            : "Forbidden (403): You do not have permission to edit this supplier. Only authorized administrators can perform this action.";
+      } else if (error.response?.status === 401) {
+        message = "Authentication session expired. Please log in again.";
+      } else if (
+        error.response?.status === 409 ||
+        error.response?.status === 400
+      ) {
+        const detail =
+          error.response.data?.detail || error.response.data?.message;
+        message =
+          detail && typeof detail === "string"
+            ? detail
+            : "Cannot update supplier: Please check the provided information.";
+      } else {
+        message = getErrorMessage(error, "Supplier operation failed");
+      }
+
       alert(message);
     }
   };
@@ -1110,6 +2070,14 @@ const Supplier = () => {
   // DELETE
   // =========================
   const deleteSupplier = async (id) => {
+    // 1. Verify user permission
+    if (!canDelete) {
+      alert(
+        "Permission Denied: You do not have permission to delete suppliers. Administrator privileges are required."
+      );
+      return;
+    }
+
     const confirmDelete = window.confirm(
       "Are you sure you want to delete this supplier?"
     );
@@ -1117,12 +2085,21 @@ const Supplier = () => {
     if (!confirmDelete) return;
 
     try {
+      setDeletingId(id);
+
+      // Execute API call to delete supplier
       await supplierService.remove(id);
+
+      // Immediately update UI to remove deleted supplier from table
+      setSuppliers((prev) => prev.filter((s) => s.id !== id));
+      if (detailsSupplier && detailsSupplier.id === id) {
+        setDetailsSupplier(null);
+      }
 
       alert("Supplier deleted successfully!");
 
-      await loadSuppliers();
-      await loadStats();
+      // Refresh list and summary statistics in background
+      await Promise.allSettled([loadSuppliers(), loadStats()]);
     } catch (error) {
       console.error("Delete Supplier Error:", error);
 
@@ -1131,139 +2108,223 @@ const Supplier = () => {
         console.log("API Error:", error.response.data);
       }
 
-      const message = getErrorMessage(error, "Failed to delete supplier");
+      let message;
+      if (error.response?.status === 403) {
+        const detail =
+          error.response.data?.detail || error.response.data?.message;
+        message =
+          detail && typeof detail === "string"
+            ? `Forbidden (403): ${detail}`
+            : "Forbidden (403): You do not have permission to delete this supplier. Only authorized administrators can perform this action.";
+      } else if (error.response?.status === 401) {
+        message = "Authentication session expired. Please log in again.";
+      } else if (
+        error.response?.status === 409 ||
+        error.response?.status === 400
+      ) {
+        const detail = error.response.data?.detail;
+        const backendMsg =
+          error.response.data?.message ||
+          detail?.message ||
+          (typeof detail === "string" ? detail : null);
+        message =
+          backendMsg ||
+          "Cannot delete supplier: This supplier has linked purchase orders, inventory, or transaction records.";
+
+        const targetSupplier = suppliers.find((s) => s.id === id);
+        if (
+          error.response?.status === 409 &&
+          targetSupplier &&
+          isSupplierActive(targetSupplier)
+        ) {
+          const shouldDeactivate = window.confirm(
+            `${message}\n\nWould you like to deactivate this supplier instead?`
+          );
+          if (shouldDeactivate) {
+            try {
+              await supplierService.updateStatus(id, false);
+              setSuppliers((prev) =>
+                prev.map((s) =>
+                  s.id === id
+                    ? { ...s, is_active: false, status: "inactive" }
+                    : s
+                )
+              );
+              if (detailsSupplier && detailsSupplier.id === id) {
+                setDetailsSupplier((prev) => ({
+                  ...prev,
+                  is_active: false,
+                  status: "inactive",
+                }));
+              }
+              await loadStats();
+              alert("Supplier deactivated successfully.");
+              return;
+            } catch (statusErr) {
+              alert(
+                getErrorMessage(
+                  statusErr,
+                  "Failed to deactivate supplier."
+                )
+              );
+              return;
+            }
+          }
+          return;
+        }
+      } else {
+        message = getErrorMessage(error, "Failed to delete supplier");
+      }
+
       alert(message);
+    } finally {
+      setDeletingId(null);
     }
   };
 
   return (
-    <div className="dash-page sup-page">
-
+    <PageContainer className="sup-page">
       {/* ================= HEADER ================= */}
-      <div className="sup-header">
-        <div className="sup-header-info">
-          <div className="sup-eyebrow">
-            <span className="sup-eyebrow-dot" />
-            <span>Vendor Directory</span>
-          </div>
-          <h1 className="sup-title">
-            <BsBuilding size={24} style={{ color: "#4f46e5" }} />
-            <span>Suppliers</span>
-          </h1>
-          <p className="sup-subtitle">
-            Manage your suppliers, track procurement spend, and monitor vendor purchase orders
-          </p>
-        </div>
-
-        <div className="adm-header-actions">
+      <PageHeader
+        title="Suppliers"
+        subtitle="Manage your suppliers, track procurement spend, and monitor vendor purchase orders"
+        icon={<BsBuilding />}
+        actions={
           <button
-            className="sup-btn-primary"
+            type="button"
+            className="adm-btn-primary"
             onClick={() => setModal("new")}
+            title="Add new supplier"
+            aria-label="Add new supplier"
           >
             <BsPlus size={18} />
             <span>Add Supplier</span>
           </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* ================= KPI SUMMARY ================= */}
-      <div className="sup-kpi-grid">
-        {/* Total Suppliers */}
-        <div className="sup-kpi-card">
-          <div className="sup-kpi-top">
-            <span className="sup-kpi-label">Total Suppliers</span>
-            <div className="sup-kpi-icon-wrap sup-kpi-icon-indigo">
-              <BsBuilding size={20} />
-            </div>
-          </div>
-          <div className="sup-kpi-value sup-kpi-value-indigo">
-            {stats && stats.total_suppliers !== undefined
+      <KpiGrid columns={5} ariaLabel="Supplier Summary Indicators">
+        <KpiCard
+          title="Total Suppliers"
+          value={
+            stats && stats.total_suppliers !== undefined && stats.total_suppliers !== null
               ? Number(stats.total_suppliers).toLocaleString("en-IN")
+              : Array.isArray(suppliers) && suppliers.length > 0
+              ? suppliers.length.toLocaleString("en-IN")
               : statsLoading
               ? "..."
-              : "-"}
-          </div>
-        </div>
+              : "0"
+          }
+          subtitle="Registered vendors"
+          subtitleColor="#64748b"
+          icon={<BsBuilding />}
+          accentColor="#6366f1"
+          valueColor="#4338ca"
+          loading={statsLoading}
+          active={statusFilter === "all"}
+          tooltip="Show all suppliers"
+          onClick={() => {
+            setStatusFilter("all");
+            setPage(1);
+          }}
+        />
 
-        {/* Active Suppliers */}
-        <div className="sup-kpi-card">
-          <div className="sup-kpi-top">
-            <span className="sup-kpi-label">Active Suppliers</span>
-            <div className="sup-kpi-icon-wrap sup-kpi-icon-emerald">
-              <BsCheckCircle size={20} />
-            </div>
-          </div>
-          <div className="sup-kpi-value sup-kpi-value-emerald">
-            {stats && stats.active_suppliers !== undefined
+        <KpiCard
+          title="Active Suppliers"
+          value={
+            stats && stats.active_suppliers !== undefined && stats.active_suppliers !== null
               ? Number(stats.active_suppliers).toLocaleString("en-IN")
+              : Array.isArray(suppliers) && suppliers.length > 0
+              ? suppliers.filter(isSupplierActive).length.toLocaleString("en-IN")
               : statsLoading
               ? "..."
-              : "-"}
-          </div>
-        </div>
+              : "0"
+          }
+          subtitle="Click to filter active"
+          subtitleColor="#059669"
+          icon={<BsCheckCircle />}
+          accentColor="#10b981"
+          valueColor="#059669"
+          loading={statsLoading}
+          active={statusFilter === "active"}
+          tooltip="Click to filter active suppliers"
+          onClick={() => {
+            setStatusFilter("active");
+            setPage(1);
+          }}
+        />
 
-        {/* Inactive Suppliers */}
-        <div className="sup-kpi-card">
-          <div className="sup-kpi-top">
-            <span className="sup-kpi-label">Inactive Suppliers</span>
-            <div className="sup-kpi-icon-wrap sup-kpi-icon-slate">
-              <BsXCircle size={20} />
-            </div>
-          </div>
-          <div className="sup-kpi-value sup-kpi-value-slate">
-            {stats && stats.inactive_suppliers !== undefined
+        <KpiCard
+          title="Inactive Suppliers"
+          value={
+            stats && stats.inactive_suppliers !== undefined && stats.inactive_suppliers !== null
               ? Number(stats.inactive_suppliers).toLocaleString("en-IN")
+              : Array.isArray(suppliers) && suppliers.length > 0
+              ? suppliers.filter((s) => !isSupplierActive(s)).length.toLocaleString("en-IN")
               : statsLoading
               ? "..."
-              : "-"}
-          </div>
-        </div>
+              : "0"
+          }
+          subtitle="Click to filter inactive"
+          subtitleColor="#64748b"
+          icon={<BsXCircle />}
+          accentColor="#64748b"
+          valueColor="#475569"
+          loading={statsLoading}
+          active={statusFilter === "inactive"}
+          tooltip="Click to filter inactive suppliers"
+          onClick={() => {
+            setStatusFilter("inactive");
+            setPage(1);
+          }}
+        />
 
-        {/* Total Spend */}
-        <div className="sup-kpi-card">
-          <div className="sup-kpi-top">
-            <span className="sup-kpi-label">Total Spend</span>
-            <div className="sup-kpi-icon-wrap sup-kpi-icon-blue">
-              <BsCurrencyRupee size={20} />
-            </div>
-          </div>
-          <div className="sup-kpi-value sup-kpi-value-blue" style={{ fontSize: 22 }}>
-            {stats && stats.total_spend !== undefined
-              ? `₹${Number(stats.total_spend || 0).toLocaleString("en-IN", {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}`
+        <KpiCard
+          title="Total Spend"
+          value={
+            stats && (stats.total_spend !== undefined || stats.total_procurement_spend !== undefined)
+              ? formatCurrency(stats.total_spend ?? stats.total_procurement_spend)
               : statsLoading
               ? "..."
-              : "-"}
-          </div>
-        </div>
+              : "₹0.00"
+          }
+          subtitle="Procurement expenditure"
+          subtitleColor="#64748b"
+          icon={<BsCurrencyRupee />}
+          accentColor="#2563eb"
+          valueColor="#1d4ed8"
+          loading={statsLoading}
+          tooltip="Total procurement spend"
+        />
 
-        {/* Pending Orders */}
-        <div className="sup-kpi-card">
-          <div className="sup-kpi-top">
-            <span className="sup-kpi-label">Pending Orders</span>
-            <div className="sup-kpi-icon-wrap sup-kpi-icon-amber">
-              <BsHourglassSplit size={20} />
-            </div>
-          </div>
-          <div className="sup-kpi-value sup-kpi-value-amber">
-            {stats && stats.pending_orders_count !== undefined
-              ? Number(stats.pending_orders_count).toLocaleString("en-IN")
+        <KpiCard
+          title="Pending Orders"
+          value={
+            stats && (stats.pending_orders_count !== undefined || stats.pending_orders !== undefined)
+              ? Number(stats.pending_orders_count ?? stats.pending_orders).toLocaleString("en-IN")
               : statsLoading
               ? "..."
-              : "-"}
-          </div>
-        </div>
-      </div>
+              : "0"
+          }
+          subtitle="Open purchase orders"
+          subtitleColor="#d97706"
+          icon={<BsHourglassSplit />}
+          accentColor="#f59e0b"
+          valueColor="#d97706"
+          loading={statsLoading}
+          tooltip="Pending supplier orders"
+        />
+      </KpiGrid>
 
       {/* Top Suppliers (displayed if returned by API) */}
       {Array.isArray(stats?.top_suppliers) && stats.top_suppliers.length > 0 && (
-        <div className="sup-top-card">
-          <div className="sup-top-header">
-            <span className="sup-top-badge">🏆 Top Suppliers</span>
-            <span className="sup-top-subtitle">Highest volume vendors by order volume and total procurement spend</span>
-          </div>
+        <SectionCard
+          title="Top Suppliers"
+          subtitle="Highest volume vendors by order volume and total procurement spend"
+          icon={<BsBuilding />}
+          iconVariant="yellow"
+        >
           <div className="sup-top-chips">
             {stats.top_suppliers.map((ts, idx) => (
               <div
@@ -1293,25 +2354,38 @@ const Supplier = () => {
               </div>
             ))}
           </div>
-        </div>
+        </SectionCard>
       )}
 
       {/* ================= SEARCH & TOOLBAR ================= */}
-      <div className="sup-toolbar">
+      <SectionCard
+        title="Search & Filter Suppliers"
+        subtitle="Search vendors by name, contact person, or email and filter by status"
+        icon={<BsFilter />}
+        iconVariant="blue"
+      >
         <div className="sup-toolbar-left">
-          <div className="sup-search-wrapper">
-            <BsSearch className="sup-search-icon" size={14} />
-            <input
-              className="sup-search-input"
-              placeholder="Search suppliers by name, contact, email or phone..."
+          <div className="sup-search-input-container">
+            <SearchInput
+              className="sup-search-input-wrap"
+              placeholder="Search by name, contact and email..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              icon={<BsSearch size={14} />}
+              aria-label="Search suppliers"
             />
             {search && (
               <button
                 className="sup-search-clear"
-                onClick={() => setSearch("")}
+                onClick={() => {
+                  setSearch("");
+                  setPage(1);
+                }}
                 title="Clear search"
+                aria-label="Clear search"
                 type="button"
               >
                 ✕
@@ -1323,9 +2397,13 @@ const Supplier = () => {
             <div className="sup-filter-item">
               <BsFilter size={14} className="sup-filter-icon" />
               <select
-                className="sup-filter-select"
+                className={`sup-filter-select ${statusFilter !== "all" ? "is-active" : ""}`}
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter suppliers by status"
               >
                 <option value="all">All Statuses</option>
                 <option value="active">Active Only</option>
@@ -1335,7 +2413,7 @@ const Supplier = () => {
 
             {(search || statusFilter !== "all") && (
               <button
-                className="sup-btn-reset"
+                className="adm-btn-secondary sup-btn-reset-common"
                 onClick={handleResetFilters}
                 title="Reset all search & filters"
                 type="button"
@@ -1346,26 +2424,26 @@ const Supplier = () => {
             )}
           </div>
         </div>
-
-        <div className="sup-toolbar-meta">
-          <span>Suppliers:</span>
-          <span className="sup-meta-count">
-            {filteredSuppliers ? filteredSuppliers.length : 0}
-          </span>
-        </div>
-      </div>
+      </SectionCard>
 
       {/* ================= TABLE ================= */}
-      <div className="sup-table-card">
-        <div className="sup-table-responsive">
-          <table className="sup-table">
+      <SectionCard
+        title="Suppliers Directory"
+        subtitle={`Showing ${filteredSuppliers.length} ${filteredSuppliers.length === 1 ? "supplier" : "suppliers"}`}
+        icon={<BsBuilding />}
+        iconVariant="blue"
+        className="sup-table-card"
+      >
+        <div className="sup-table-responsive dashboard-table-wrap">
+          <table className="sup-table dashboard-table">
             <thead>
               <tr>
-                <th style={{ width: "28%" }}>Supplier</th>
-                <th style={{ width: "20%" }}>Email</th>
-                <th style={{ width: "16%" }}>Phone</th>
-                <th style={{ width: "22%" }}>Address & GSTIN</th>
-                <th className="text-right" style={{ width: "14%" }}>Actions</th>
+                <th style={{ width: "24%" }}>Supplier</th>
+                <th style={{ width: "18%" }}>Email</th>
+                <th style={{ width: "14%" }}>Phone</th>
+                <th style={{ width: "20%" }}>Address & GSTIN</th>
+                <th style={{ width: "120px", minWidth: "110px" }}>Status</th>
+                <th className="text-right" style={{ width: "150px", minWidth: "140px" }}>Actions</th>
               </tr>
             </thead>
 
@@ -1373,7 +2451,7 @@ const Supplier = () => {
               {/* LOADING */}
               {loading && (
                 <tr>
-                  <td colSpan={5}>
+                  <td colSpan={6}>
                     <div className="sup-loading-state">
                       <div className="sup-spinner" />
                       <span>Loading suppliers...</span>
@@ -1384,125 +2462,159 @@ const Supplier = () => {
 
               {/* DATA */}
               {!loading &&
-                paginatedSuppliers.map((supplier) => (
-                  <tr key={supplier.id}>
-                    <td>
-                      <div className="sup-name-cell">
-                        <div className="sup-name-row">
+                paginatedSuppliers.map((supplier) => {
+                  const supplierName = supplier.name || supplier.supplier_name || "-";
+                  const contactPerson = supplier.contact_person || supplier.contact_name || supplier.contact;
+                  const email = supplier.email || supplier.supplier_email;
+                  const phone = supplier.phone || supplier.phone_number || supplier.mobile || supplier.supplier_phone;
+                  const address = supplier.address || supplier.supplier_address;
+                  const gstin = supplier.gstin || supplier.gst_number || supplier.gst || supplier.supplier_gstin;
+                  const active = isSupplierActive(supplier);
+
+                  return (
+                    <tr key={supplier.id || supplierName}>
+                      <td>
+                        <div className="sup-name-cell">
                           <span
                             className="sup-primary-name sup-cell-truncate"
-                            title={supplier.name || "-"}
+                            title={supplierName}
                           >
-                            {supplier.name || "-"}
+                            {supplierName}
                           </span>
-                          {supplier.is_active !== undefined && (
-                            <span
-                              className={`sup-badge ${
-                                supplier.is_active ? "sup-badge-active" : "sup-badge-inactive"
-                              }`}
+                          {contactPerson && (
+                            <div
+                              className="sup-contact-sub sup-cell-truncate"
+                              title={`Contact: ${contactPerson}`}
                             >
-                              <span
-                                className={`sup-status-dot ${
-                                  supplier.is_active ? "sup-dot-active" : "sup-dot-inactive"
-                                }`}
-                              />
-                              {supplier.is_active ? "Active" : "Inactive"}
-                            </span>
+                              Contact: {contactPerson}
+                            </div>
                           )}
                         </div>
-                        {supplier.contact_person && (
-                          <div
-                            className="sup-contact-sub sup-cell-truncate"
-                            title={`Contact: ${supplier.contact_person}`}
-                          >
-                            Contact: {supplier.contact_person}
-                          </div>
-                        )}
-                      </div>
-                    </td>
+                      </td>
 
-                    <td>
-                      <span
-                        className={`sup-cell-truncate ${supplier.email ? "sup-text-secondary" : "sup-text-muted"}`}
-                        title={supplier.email || "-"}
-                      >
-                        {supplier.email || "-"}
-                      </span>
-                    </td>
-
-                    <td>
-                      <span
-                        className={`sup-cell-truncate ${supplier.phone ? "sup-text-secondary" : "sup-text-muted"}`}
-                        title={supplier.phone || "-"}
-                      >
-                        {supplier.phone || "-"}
-                      </span>
-                    </td>
-
-                    <td>
-                      <div className="sup-name-cell">
+                      <td>
                         <span
-                          className={`sup-cell-truncate ${supplier.address ? "sup-text-secondary" : "sup-text-muted"}`}
-                          title={supplier.address || "-"}
+                          className={`sup-cell-truncate ${email ? "sup-text-secondary" : "sup-text-muted"}`}
+                          title={email || "-"}
                         >
-                          {supplier.address || "-"}
+                          {email || "-"}
                         </span>
-                        {supplier.gstin && (
-                          <div>
-                            <span className="sup-gstin-pill" title={`GSTIN: ${supplier.gstin}`}>
-                              GSTIN: {supplier.gstin}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </td>
+                      </td>
 
-                    <td>
-                      <div className="sup-actions">
-                        {/* PURCHASE HISTORY */}
-                        <button
-                          className="sup-btn-action sup-btn-history"
-                          title="View Purchase History"
-                          onClick={() => setHistorySupplier(supplier)}
+                      <td>
+                        <span
+                          className={`sup-cell-truncate ${phone ? "sup-text-secondary" : "sup-text-muted"}`}
+                          title={phone || "-"}
                         >
-                          <BsClockHistory size={13} />
-                          <span>History</span>
-                        </button>
+                          {phone || "-"}
+                        </span>
+                      </td>
 
-                        {/* EDIT */}
-                        <button
-                          className="sup-btn-action sup-btn-edit"
-                          title="Edit Supplier"
-                          onClick={() => setModal(supplier)}
-                        >
-                          <BsPencilFill size={13} />
-                          <span>Edit</span>
-                        </button>
+                      <td>
+                        <div className="sup-name-cell">
+                          <span
+                            className={`sup-cell-truncate ${address ? "sup-text-secondary" : "sup-text-muted"}`}
+                            title={address || "-"}
+                          >
+                            {address || "-"}
+                          </span>
+                          {gstin && (
+                            <div>
+                              <span className="sup-gstin-pill" title={`GSTIN: ${gstin}`}>
+                                GSTIN: {gstin}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </td>
 
-                        {/* DELETE */}
-                        <button
-                          className="sup-btn-action sup-btn-delete"
-                          title="Delete Supplier"
-                          onClick={() => deleteSupplier(supplier.id)}
+                      <td style={{ width: "120px", minWidth: "110px", whiteSpace: "nowrap" }}>
+                        <span
+                          className={`status-pill sup-badge ${
+                            active ? "status-badge-success sup-badge-active" : "status-badge-danger sup-badge-inactive"
+                          } sup-badge-clickable`}
+                          onClick={() => handleToggleStatus(supplier)}
+                          title={`Click to switch status to ${active ? "Inactive" : "Active"}`}
+                          style={{ cursor: "pointer", transition: "all 0.15s ease" }}
                         >
-                          <BsTrashFill size={13} />
-                          <span>Delete</span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                          {togglingStatusId === supplier.id ? (
+                            <span className="sup-spinner" style={{ width: 10, height: 10, borderWidth: 1.5 }} />
+                          ) : (
+                            <span
+                              className={`sup-status-dot ${
+                                active ? "sup-dot-active" : "sup-dot-inactive"
+                              }`}
+                            />
+                          )}
+                          {active ? "Active" : "Inactive"}
+                        </span>
+                      </td>
+
+                      <td style={{ textAlign: "right", width: "150px", minWidth: "140px", whiteSpace: "nowrap" }}>
+                        <div className="sup-actions">
+                          {/* PURCHASE HISTORY */}
+                          <button
+                            type="button"
+                            className="sup-btn-action sup-btn-history"
+                            data-tooltip="Purchase History"
+                            title="Purchase History"
+                            aria-label={`Purchase History for ${supplierName}`}
+                            onClick={() => setHistorySupplier(supplier)}
+                          >
+                            <BsClockHistory size={15} />
+                          </button>
+
+                          {/* EDIT */}
+                          {canEdit && (
+                            <button
+                              type="button"
+                              className="sup-btn-action sup-btn-edit"
+                              data-tooltip="Edit"
+                              title="Edit"
+                              aria-label={`Edit ${supplierName}`}
+                              onClick={() => handleOpenEdit(supplier)}
+                            >
+                              <BsPencilFill size={14} />
+                            </button>
+                          )}
+
+                          {/* DELETE */}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              className="sup-btn-action sup-btn-delete"
+                              data-tooltip="Delete"
+                              title="Delete"
+                              aria-label={`Delete ${supplierName}`}
+                              onClick={() => deleteSupplier(supplier.id)}
+                              disabled={deletingId === supplier.id}
+                            >
+                              {deletingId === supplier.id ? (
+                                <span
+                                  className="sup-spinner"
+                                  style={{ width: 12, height: 12, borderWidth: 1.5 }}
+                                />
+                              ) : (
+                                <BsTrashFill size={14} />
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
 
               {/* ERROR */}
               {!loading && suppliersError && (
                 <tr>
-                  <td colSpan={5}>
+                  <td colSpan={6}>
                     <div className="sup-error-state">
                       <p className="sup-error-title">Failed to load suppliers</p>
                       <p className="sup-error-desc">{suppliersError}</p>
                       <button
                         className="sup-btn-retry"
-                        onClick={() => loadSuppliers(search)}
+                        onClick={() => loadSuppliers()}
                       >
                         Retry
                       </button>
@@ -1516,7 +2628,7 @@ const Supplier = () => {
                 !suppliersError &&
                 filteredSuppliers.length === 0 && (
                   <tr>
-                    <td colSpan={5}>
+                    <td colSpan={6}>
                       <div className="sup-empty-state">
                         <div className="sup-empty-icon">📦</div>
                         <p className="sup-empty-title">No suppliers found</p>
@@ -1543,39 +2655,22 @@ const Supplier = () => {
         </div>
 
         {/* ================= PAGINATION ================= */}
-        {!loading && filteredSuppliers.length > PAGE_SIZE && (
-          <div className="sup-pagination">
-            <div className="sup-pagination-info">
-              Showing <strong>{(page - 1) * PAGE_SIZE + 1}</strong> to{" "}
-              <strong>{Math.min(page * PAGE_SIZE, filteredSuppliers.length)}</strong> of{" "}
-              <strong>{filteredSuppliers.length}</strong> suppliers
-            </div>
-            <div className="sup-pagination-controls">
-              <button
-                className="sup-page-btn"
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={page <= 1}
-                title="Previous page"
-              >
-                <BsChevronLeft size={12} />
-                <span>Previous</span>
-              </button>
-              <span className="sup-page-current">
-                Page {page} of {totalPages}
-              </span>
-              <button
-                className="sup-page-btn"
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={page >= totalPages}
-                title="Next page"
-              >
-                <span>Next</span>
-                <BsChevronRight size={12} />
-              </button>
-            </div>
-          </div>
+        {!loading && filteredSuppliers.length > 0 && (
+          <Pagination
+            page={page}
+            totalPages={totalPages}
+            totalItems={filteredSuppliers.length}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setPage(1);
+            }}
+            pageSizeOptions={[8, 10, 20, 50, 100]}
+            itemLabel={filteredSuppliers.length === 1 ? "supplier" : "suppliers"}
+          />
         )}
-      </div>
+      </SectionCard>
 
       {/* ================= MODAL ================= */}
       {modal && (
@@ -1599,7 +2694,27 @@ const Supplier = () => {
           onClose={() => setHistorySupplier(null)}
         />
       )}
-    </div>
+
+      {/* ================= SUPPLIER PRODUCTS MODAL ================= */}
+      {productsSupplier && (
+        <SupplierProductsModal
+          supplier={productsSupplier}
+          onClose={() => setProductsSupplier(null)}
+        />
+      )}
+
+      {/* ================= SUPPLIER DETAILS MODAL ================= */}
+      {detailsSupplier && (
+        <SupplierDetailsModal
+          supplier={detailsSupplier}
+          onClose={() => setDetailsSupplier(null)}
+          onEdit={canEdit ? (s) => handleOpenEdit(s) : null}
+          onViewProducts={(s) => setProductsSupplier(s)}
+          onViewHistory={(s) => setHistorySupplier(s)}
+          onToggleStatus={handleToggleStatus}
+        />
+      )}
+    </PageContainer>
   );
 };
 

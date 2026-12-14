@@ -1,12 +1,17 @@
 import React from "react";
 import "./InventoryTable.css";
+import { StatusBadge } from "./Common";
+import { calculateStockStatus } from "../utils/stockStatus";
+
+import {
+  PackagePlus,
+  PackageMinus,
+  ArrowLeftRight,
+  Eye,
+} from "lucide-react";
 
 import {
   BsBoxSeam,
-  BsEye,
-  BsClockHistory,
-  BsSliders,
-  BsPencil,
 } from "react-icons/bs";
 
 const MRP_FIELD_NAMES = [
@@ -95,17 +100,28 @@ const extractMrpFromObject = (obj, depth = 0) => {
 
 const InventoryTable = ({
   paginated = [],
+  stores = [],
   stockStatus,
   fmt,
   setStockModal,
+  suppliers = [],
 
   // Inventory API actions
   onView,
   onHistory,
   onAdjust,
 }) => {
-  console.log("PAGINATED INSIDE TABLE =>", paginated);
-  console.log("PAGINATED LENGTH =>", paginated?.length);
+  const storeNameById = React.useMemo(() => {
+    const map = new Map();
+    (stores || []).forEach((s) => {
+      const sid = s?.id ?? s?.store_id;
+      const sname = s?.name || s?.store_name;
+      if (sid != null && sname) {
+        map.set(String(sid), String(sname).trim());
+      }
+    });
+    return map;
+  }, [stores]);
 
   /* =========================================================
      EXPIRY STATUS
@@ -124,11 +140,12 @@ const InventoryTable = ({
 
     today.setHours(0, 0, 0, 0);
 
-    const parts = String(expiryDate).split("-");
+    const dateOnly = String(expiryDate).trim().split(/[T ]/)[0];
+    const parts = dateOnly.split("-");
 
     let expiry;
 
-    if (parts.length === 3) {
+    if (parts.length === 3 && /^\d{4}$/.test(parts[0])) {
       expiry = new Date(
         Number(parts[0]),
         Number(parts[1]) - 1,
@@ -163,18 +180,19 @@ const InventoryTable = ({
       diffMs / (1000 * 60 * 60 * 24)
     );
 
-    if (diffDays <= 30) {
+    if (diffDays === 0) {
       return {
-        label: "Expiring Soon",
+        label: "Expiring Today",
         color: "#d97706",
         bg: "#fffbeb",
       };
     }
 
+    // If expiry date is greater than today's date, do not display any expiry status
     return {
-      label: "Valid",
-      color: "#059669",
-      bg: "#ecfdf5",
+      label: null,
+      color: "#111827",
+      bg: "transparent",
     };
   };
 
@@ -202,33 +220,41 @@ const InventoryTable = ({
     return date.toLocaleDateString("en-IN");
   };
 
+  if (!paginated || paginated.length === 0) {
+    return (
+      <div className="empty-state-card inv-empty-state">
+        <BsBoxSeam className="empty-state-icon" />
+        <p className="empty-state-title">No inventory items found</p>
+        <p className="empty-state-sub">
+          Try adjusting your search or filter criteria, or add new stock to get started.
+        </p>
+      </div>
+    );
+  }
+
   return (
-    <div className="inventory-table-container">
-      <table className="inventory-table">
+    <div className="inventory-table-container dashboard-table-wrap">
+      <table className="inventory-table dashboard-table">
         <thead>
           <tr>
             <th>Product</th>
-            <th>SKU</th>
-            <th>Category</th>
             <th>Supplier</th>
-            <th>Store Name</th>
-            <th>Store ID</th>
+            <th>Store</th>
+            <th>Batch No</th>
             <th>Available Qty</th>
             <th>Reorder Level</th>
+            <th>Max Stock</th>
             <th>Expiry Date</th>
-            <th>MRP PRICE</th>
-            <th>Selling Price</th>
-            <th>Margin</th>
-            <th>Status</th>
-            <th>Actions</th>
+            <th style={{ textAlign: "right" }}>Cost Price</th>
+            <th style={{ textAlign: "right" }}>MRP Price</th>
+            <th style={{ textAlign: "right" }}>Selling Price</th>
+            <th style={{ textAlign: "center" }}>Status</th>
+            <th style={{ textAlign: "center" }}>Actions</th>
           </tr>
         </thead>
 
         <tbody>
-          {paginated?.map((item, idx) => {
-            console.log("TABLE ITEM =>", item);
-            console.log("Product Name =>", item.name);
-            console.log("SKU =>", item.sku);
+          {paginated.map((item, idx) => {
 
             /* =====================================================
                PRODUCT
@@ -238,8 +264,7 @@ const InventoryTable = ({
               item.name ||
               item.product_name ||
               item.productName ||
-              `Product #${
-                item.product_id || item.id
+              `Product #${item.product_id || item.id
               }`;
 
             /* =====================================================
@@ -251,8 +276,7 @@ const InventoryTable = ({
               item.SKU ||
               item.product_sku ||
               item.productSku ||
-              `SKU-00${
-                item.product_id || item.id
+              `SKU-00${item.product_id || item.id
               }`;
 
             /* =====================================================
@@ -260,8 +284,8 @@ const InventoryTable = ({
             ===================================================== */
 
             const category =
-              (typeof item.category === "string" && item.category.trim() ? item.category : null) ||
-              item.category?.name ||
+              (typeof item.category === "string" && item.category.trim() && item.category.trim() !== "—" && item.category.trim() !== "-" ? item.category.trim() : null) ||
+              (typeof item.category === "object" ? (item.category?.name || item.category?.category_name) : null) ||
               item.category_name ||
               item.categoryName ||
               (item.category_id ? `Category #${item.category_id}` : "—");
@@ -270,12 +294,23 @@ const InventoryTable = ({
                SUPPLIER
             ===================================================== */
 
-            const supplier =
-              (typeof item.supplier_name === "string" && item.supplier_name.trim() ? item.supplier_name : null) ||
-              (typeof item.supplierName === "string" && item.supplierName.trim() ? item.supplierName : null) ||
-              (typeof item.supplier === "string" && item.supplier.trim() ? item.supplier : null) ||
-              item.supplier?.name ||
-              item.supplier?.supplier_name ||
+            const supplierName =
+              (typeof item.supplier_name === "string" && item.supplier_name.trim() && item.supplier_name.trim() !== "—" && item.supplier_name.trim() !== "-" ? item.supplier_name.trim() : null) ||
+              (typeof item.supplierName === "string" && item.supplierName.trim() && item.supplierName.trim() !== "—" && item.supplierName.trim() !== "-" ? item.supplierName.trim() : null) ||
+              (typeof item.supplier === "string" && item.supplier.trim() && item.supplier.trim() !== "—" && item.supplier.trim() !== "-" ? item.supplier.trim() : null) ||
+              (typeof item.supplier === "object" ? (item.supplier?.name || item.supplier?.supplier_name) : null) ||
+              (typeof item.product?.supplier_name === "string" && item.product.supplier_name.trim() ? item.product.supplier_name.trim() : null) ||
+              (typeof item.product?.supplierName === "string" && item.product.supplierName.trim() ? item.product.supplierName.trim() : null) ||
+              (typeof item.product?.supplier === "string" && item.product.supplier.trim() ? item.product.supplier.trim() : null) ||
+              (typeof item.product?.supplier === "object" ? (item.product?.supplier?.name || item.product?.supplier?.supplier_name) : null) ||
+              (typeof item.vendor === "string" && item.vendor.trim() ? item.vendor.trim() : null) ||
+              (typeof item.vendor_name === "string" && item.vendor_name.trim() ? item.vendor_name.trim() : null) ||
+              (typeof item.product?.vendor === "string" && item.product.vendor.trim() ? item.product.vendor.trim() : null) ||
+              (typeof item.product?.vendor_name === "string" && item.product.vendor_name.trim() ? item.product.vendor_name.trim() : null) ||
+              (item.supplier_id && Array.isArray(suppliers) ? (suppliers.find((s) => Number(s?.id) === Number(item.supplier_id))?.name || suppliers.find((s) => Number(s?.id) === Number(item.supplier_id))?.supplier_name) : null) ||
+              (item.product?.supplier_id && Array.isArray(suppliers) ? (suppliers.find((s) => Number(s?.id) === Number(item.product.supplier_id))?.name || suppliers.find((s) => Number(s?.id) === Number(item.product.supplier_id))?.supplier_name) : null) ||
+              (item.supplier_id && Number(item.supplier_id) > 0 ? `Supplier #${item.supplier_id}` : null) ||
+              (item.product?.supplier_id && Number(item.product.supplier_id) > 0 ? `Supplier #${item.product.supplier_id}` : null) ||
               "—";
 
             /* =====================================================
@@ -291,7 +326,7 @@ const InventoryTable = ({
 
             const storeId =
               item.store_id !== undefined &&
-              item.store_id !== null
+                item.store_id !== null
                 ? item.store_id
                 : "—";
 
@@ -301,11 +336,29 @@ const InventoryTable = ({
 
             const qty =
               item.quantity !== undefined &&
-              item.quantity !== null
+              item.quantity !== null &&
+              item.quantity !== ""
                 ? Number(item.quantity)
                 : item.stock !== undefined &&
-                  item.stock !== null
+                  item.stock !== null &&
+                  item.stock !== ""
                 ? Number(item.stock)
+                : item.available_quantity !== undefined &&
+                  item.available_quantity !== null &&
+                  item.available_quantity !== ""
+                ? Number(item.available_quantity)
+                : item.available_stock !== undefined &&
+                  item.available_stock !== null &&
+                  item.available_stock !== ""
+                ? Number(item.available_stock)
+                : item.current_stock !== undefined &&
+                  item.current_stock !== null &&
+                  item.current_stock !== ""
+                ? Number(item.current_stock)
+                : item.qty !== undefined &&
+                  item.qty !== null &&
+                  item.qty !== ""
+                ? Number(item.qty)
                 : 0;
 
             /* =====================================================
@@ -325,6 +378,14 @@ const InventoryTable = ({
                 ? Number(item.reorder_level)
                 : Number(item.reorderLevel) > 0
                 ? Number(item.reorderLevel)
+                : Number(item.product?.low_stock_threshold) > 0
+                ? Number(item.product.low_stock_threshold)
+                : Number(item.product?.minimum_stock) > 0
+                ? Number(item.product.minimum_stock)
+                : Number(item.product?.min_stock) > 0
+                ? Number(item.product.min_stock)
+                : Number(item.product?.reorder_level) > 0
+                ? Number(item.product.reorder_level)
                 : 0;
 
             /* =====================================================
@@ -333,17 +394,17 @@ const InventoryTable = ({
 
             const costPrice =
               item.costPrice !== undefined &&
-              item.costPrice !== null
+                item.costPrice !== null
                 ? Number(item.costPrice)
                 : item.cost_price !==
-                      undefined &&
+                  undefined &&
                   item.cost_price !== null
-                ? Number(item.cost_price)
-                : item.unit_cost !==
-                      undefined &&
-                  item.unit_cost !== null
-                ? Number(item.unit_cost)
-                : 0;
+                  ? Number(item.cost_price)
+                  : item.unit_cost !==
+                    undefined &&
+                    item.unit_cost !== null
+                    ? Number(item.unit_cost)
+                    : 0;
 
             /* =====================================================
                MRP PRICE
@@ -416,32 +477,32 @@ const InventoryTable = ({
               item.expirationDate ||
               null;
 
-const normalizedCategory = String(
-    category || ""
-)
-    .trim()
-    .toLowerCase();
+            const normalizedCategory = String(
+              category || ""
+            )
+              .trim()
+              .toLowerCase();
 
-const FOOD_CATEGORIES = [
-    "food",
-    "grocery",
-    "dairy",
-    "snack",
-    "beverage",
-    "bakery",
-    "fruit",
-    "vegetable",
-    "frozen",
-    "meat",
-];
+            const FOOD_CATEGORIES = [
+              "food",
+              "grocery",
+              "dairy",
+              "snack",
+              "beverage",
+              "bakery",
+              "fruit",
+              "vegetable",
+              "frozen",
+              "meat",
+            ];
 
-const isFoodProduct = FOOD_CATEGORIES.some(
-    (foodCategory) =>
-        normalizedCategory.includes(foodCategory)
-);
+            const isFoodProduct = FOOD_CATEGORIES.some(
+              (foodCategory) =>
+                normalizedCategory.includes(foodCategory)
+            );
 
-const isMissingRequiredExpiry =
-    isFoodProduct && !expiryDate;
+            const isMissingRequiredExpiry =
+              isFoodProduct && !expiryDate;
 
 
             /* =====================================================
@@ -462,46 +523,22 @@ const isMissingRequiredExpiry =
               getExpiryStatus(expiryDate);
 
             /* =====================================================
-               PRICE = 0 LOGIC
-
-               If selling price is 0, product MUST show
-               Out of Stock even if quantity is greater than 0.
-            ===================================================== */
-
-            const isZeroPrice =
-              sellingPrice <= 0;
-
-            /* =====================================================
                STOCK STATUS
-
-               Priority:
-               1. Price = 0      => Out of Stock
-               2. Quantity = 0   => Out of Stock
-               3. Below minimum => Low Stock
-               4. Otherwise     => In Stock
+               Stock status is strictly determined by available quantity
+               and minimum stock threshold, independent of price.
             ===================================================== */
 
             let st;
-            if (typeof stockStatus === "function") {
-              st = stockStatus(item);
-            } else if (item?.is_low_stock || (minStock > 0 && qty <= minStock)) {
+            if (expiryStatus.label === "Expired") {
               st = {
-                label: "Low Stock",
-                color: "#d97706",
-                bg: "#fffbeb",
-              };
-            } else if (isZeroPrice || qty <= 0) {
-              st = {
-                label: "Out of Stock",
+                label: "Expired",
                 color: "#dc2626",
                 bg: "#fef2f2",
               };
+            } else if (typeof stockStatus === "function") {
+              st = stockStatus(item);
             } else {
-              st = {
-                label: "In Stock",
-                color: "#059669",
-                bg: "#ecfdf5",
-              };
+              st = calculateStockStatus(item);
             }
 
             /* =====================================================
@@ -511,9 +548,9 @@ const isMissingRequiredExpiry =
             const margin =
               sellingPrice > 0
                 ? ((sellingPrice -
-                    costPrice) /
-                    sellingPrice) *
-                  100
+                  costPrice) /
+                  sellingPrice) *
+                100
                 : 0;
 
             /* =====================================================
@@ -538,103 +575,48 @@ const isMissingRequiredExpiry =
                 ================================================= */}
 
                 <td>
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 10,
-                    }}
-                  >
+                  <div>
                     <div
                       style={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: 8,
-                        background: "#f3f4f6",
-                        display: "flex",
-                        alignItems:
-                          "center",
-                        justifyContent:
-                          "center",
+                        fontWeight: 600,
                       }}
                     >
-                      <BsBoxSeam
-                        size={14}
-                        color="#9ca3af"
-                      />
-                    </div>
-
-                    <div>
-                      <div
-                        style={{
-                          fontWeight: 600,
-                        }}
-                      >
-                        {name}
-                      </div>
-
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: "#6b7280",
-                        }}
-                      >
-                        {brand} • {storeName}
-                      </div>
+                      {name}
                     </div>
                   </div>
-                </td>
-
-                {/* =================================================
-                   SKU
-                ================================================= */}
-
-                <td>{sku}</td>
-
-                {/* =================================================
-                   CATEGORY
-                ================================================= */}
-
-                <td>
-                  <span
-                    style={{
-                      background: "#eef2ff",
-                      color: "#6366f1",
-                      padding: "4px 8px",
-                      borderRadius: 20,
-                      fontSize: 12,
-                      fontWeight: 600,
-                    }}
-                  >
-                    {category}
-                  </span>
                 </td>
 
                 {/* =================================================
                    SUPPLIER
                 ================================================= */}
 
-                <td>
+                <td className="inv-col-supplier">
                   <span
                     style={{
-                      background: "#f0fdf4",
-                      color: "#16a34a",
-                      padding: "4px 8px",
-                      borderRadius: 20,
-                      fontSize: 12,
-                      fontWeight: 600,
+                      fontWeight: supplierName && supplierName !== "—" ? 600 : 400,
+                      color: supplierName && supplierName !== "—" ? "#1e293b" : "#9ca3af",
+                      fontSize: 13,
                     }}
                   >
-                    {supplier}
+                    {supplierName}
                   </span>
                 </td>
 
+                <td>
+                  {item.store_name ||
+                    item.storeName ||
+                    item.store?.name ||
+                    storeNameById.get(String(storeId)) ||
+                    "-"}
+                </td>
+
                 {/* =================================================
-                   STORE NAME / STORE ID
+                   BATCH NUMBER
                 ================================================= */}
 
-                <td>{storeName}</td>
-                <td>{storeId}</td>
+                <td style={{ fontFamily: "monospace", fontSize: 12, color: "#475569", whiteSpace: "nowrap" }}>
+                  {item?.batch_number ? String(item.batch_number) : "—"}
+                </td>
 
                 {/* =================================================
                    AVAILABLE STOCK
@@ -658,7 +640,8 @@ const isMissingRequiredExpiry =
                     </div>
 
                     {qty > 0 &&
-                      qty <= minStock && (
+                      minStock > 0 &&
+                      qty < minStock && (
                         <div
                           style={{
                             fontSize: 11,
@@ -668,19 +651,18 @@ const isMissingRequiredExpiry =
                           Below Min
                         </div>
                       )}
-
-                    {isZeroPrice && (
-                      <div
-                        style={{
-                          fontSize: 11,
-                          color: "#dc2626",
-                          fontWeight: 600,
-                          marginTop: 2,
-                        }}
-                      >
-                        Price unavailable
-                      </div>
-                    )}
+                    {qty > 0 &&
+                      minStock > 0 &&
+                      qty === minStock && (
+                        <div
+                          style={{
+                            fontSize: 11,
+                            color: "#2563eb",
+                          }}
+                        >
+                          At Reorder
+                        </div>
+                      )}
                   </div>
                 </td>
 
@@ -697,38 +679,77 @@ const isMissingRequiredExpiry =
                 </td>
 
                 {/* =================================================
+                   MAX STOCK LEVEL
+                ================================================= */}
+
+                <td style={{ textAlign: "center", fontVariantNumeric: "tabular-nums", color: "#475569" }}>
+                  {item?.max_stock_level != null ? `${Number(item.max_stock_level)} ${unit}` : "—"}
+                </td>
+
+                {/* =================================================
                    EXPIRY DATE
                 ================================================= */}
 
                 <td>
-  <span
-    style={{
-      fontWeight: 600,
-      color: isMissingRequiredExpiry
-        ? "#dc2626"
-        : expiryDate
-        ? expiryStatus.color
-        : "#6b7280",
-      whiteSpace: "nowrap",
-    }}
-  >
-    {isMissingRequiredExpiry
-      ? "Expiry Required"
-      : expiryDate
-      ? formatExpiryDate(expiryDate)
-      : "No Expiry"}
-  </span>
-</td>
-             
+                  <span
+                    style={{
+                      fontWeight: 600,
+                      color: isMissingRequiredExpiry
+                        ? "#dc2626"
+                        : expiryDate
+                          ? expiryStatus.color
+                          : "#6b7280",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {isMissingRequiredExpiry
+                      ? "Expiry Required"
+                      : expiryDate
+                        ? formatExpiryDate(expiryDate)
+                        : "No Expiry"}
+                  </span>
+                </td>
+
+
+                {/* =================================================
+                   COST PRICE
+                ================================================= */}
+
+                <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums", color: "#475569" }}>
+                  {item?.cost_price !== undefined && item?.cost_price !== null && item?.cost_price !== ""
+                    ? (typeof fmt === "function" ? fmt(Number(item.cost_price)) : `₹${Number(item.cost_price).toLocaleString("en-IN")}`)
+                    : "—"}
+                </td>
 
                 {/* =================================================
                    MRP PRICE
                 ================================================= */}
 
-                <td>
-                  {mrpPrice !== null && mrpPrice !== undefined
-                    ? (typeof fmt === "function" ? fmt(mrpPrice) : `₹${Number(mrpPrice).toLocaleString("en-IN")}`)
-                    : "—"}
+                <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+                  {mrpPrice !== null && mrpPrice !== undefined ? (
+                    <>
+                      <div>
+                        {typeof fmt === "function" ? fmt(mrpPrice) : `₹${Number(mrpPrice).toLocaleString("en-IN")}`}
+                      </div>
+                      {(() => {
+                        const taxInc =
+                          item?.mrp_tax_inclusive ??
+                          item?.is_tax_inclusive ??
+                          item?.tax_inclusive ??
+                          item?.product?.is_tax_inclusive ??
+                          item?.product?.tax_inclusive;
+                        if (taxInc === true || taxInc === "true" || taxInc === 1) {
+                          return <div style={{ fontSize: 10, color: "#64748b", fontWeight: 500, marginTop: 2 }}>Incl. of Tax</div>;
+                        }
+                        if (taxInc === false || taxInc === "false" || taxInc === 0) {
+                          return <div style={{ fontSize: 10, color: "#64748b", fontWeight: 500, marginTop: 2 }}>Excl. of Tax</div>;
+                        }
+                        return null;
+                      })()}
+                    </>
+                  ) : (
+                    "—"
+                  )}
                 </td>
 
                 {/* =================================================
@@ -737,6 +758,8 @@ const isMissingRequiredExpiry =
 
                 <td
                   style={{
+                    textAlign: "right",
+                    fontVariantNumeric: "tabular-nums",
                     fontWeight: 700,
                     color:
                       sellingPrice <= 0
@@ -744,51 +767,41 @@ const isMissingRequiredExpiry =
                         : "#111827",
                   }}
                 >
-                  {fmt(sellingPrice)}
-                </td>
-
-                {/* =================================================
-                   MARGIN
-                ================================================= */}
-
-                <td>
-                  <span
-                    style={{
-                      color:
-                        margin > 40
-                          ? "#10b981"
-                          : margin > 20
-                          ? "#f59e0b"
-                          : "#ef4444",
-                      fontWeight: 700,
-                    }}
-                  >
-                    {formattedMargin}%
-                  </span>
+                  <div>{fmt(sellingPrice)}</div>
+                  {(() => {
+                    const taxInc =
+                      item?.selling_price_tax_inclusive ??
+                      item?.is_tax_inclusive ??
+                      item?.tax_inclusive ??
+                      item?.product?.is_tax_inclusive ??
+                      item?.product?.tax_inclusive;
+                    if (taxInc === true || taxInc === "true" || taxInc === 1) {
+                      return <div style={{ fontSize: 10, color: "#64748b", fontWeight: 500, marginTop: 2 }}>Incl. of Tax</div>;
+                    }
+                    if (taxInc === false || taxInc === "false" || taxInc === 0) {
+                      return <div style={{ fontSize: 10, color: "#64748b", fontWeight: 500, marginTop: 2 }}>Excl. of Tax</div>;
+                    }
+                    return null;
+                  })()}
                 </td>
 
                 {/* =================================================
                    STOCK STATUS
                 ================================================= */}
 
-                <td>
-                  <span
-                    style={{
-                      display:
-                        "inline-flex",
-                      alignItems:
-                        "center",
-                      padding:
-                        "4px 10px",
-                      borderRadius: "20px",
-                      background: st.bg,
-                      color: st.color,
-                      fontSize: 12,
-                      fontWeight: 700,
-                    }}
-                  >
-                    {st.label}
-                  </span>
+                <td style={{ textAlign: "center" }}>
+                  <StatusBadge
+                    label={st.label}
+                    variant={
+                      st.label === "In Stock"
+                        ? "success"
+                        : st.label === "Low Stock"
+                        ? "warning"
+                        : st.label === "At Reorder"
+                        ? "info"
+                        : "danger"
+                    }
+                  />
                 </td>
 
                 {/* =================================================
@@ -796,56 +809,83 @@ const isMissingRequiredExpiry =
                 ================================================= */}
                 <td className="inventory-actions-cell">
                   <div className="inventory-action-buttons">
+                    {/* View - Store-wise stock details */}
                     <button
                       type="button"
-                      className="inventory-action-btn inventory-action-update"
-                      title="Update Stock"
-                      aria-label="Update Stock"
+                      className="inventory-action-btn inventory-action-view"
+                      title="View Store Stock"
+                      aria-label="View Store Stock"
+                      style={{ cursor: "pointer" }}
                       onClick={() => {
-                        if (typeof setStockModal === "function") {
-                          setStockModal(item);
+                        if (typeof onView === "function") {
+                          onView(item);
                         }
                       }}
                     >
-                      <BsPencil size={12} />
-                      <span>Update</span>
+                      <Eye size={15} />
                     </button>
-                    {onView && (
-                      <button
-                        type="button"
-                        className="inventory-action-btn inventory-action-view"
-                        title="View Details"
-                        aria-label="View Details"
-                        onClick={() => onView(item)}
-                      >
-                        <BsEye size={12} />
-                      </button>
-                    )}
-                    {onHistory && (
-                      <button
-                        type="button"
-                        className="inventory-action-btn inventory-action-history"
-                        title="Movement History"
-                        aria-label="Movement History"
-                        onClick={() => onHistory(item)}
-                      >
-                        <BsClockHistory size={12} />
-                      </button>
-                    )}
-                    {onAdjust && (
-                      <button
-                        type="button"
-                        className="inventory-action-btn inventory-action-adjust"
-                        title="Adjust Inventory"
-                        aria-label="Adjust Inventory"
-                        onClick={() => onAdjust(item)}
-                      >
-                        <BsSliders size={12} />
-                      </button>
-                    )}
+
+                    {/* 2. Stock In */}
+                    <button
+                      type="button"
+                      className="inventory-action-btn inventory-action-stock-in"
+                      title="Stock In"
+                      aria-label="Stock In"
+                      style={{ cursor: "pointer" }}
+                      onClick={() => {
+                        if (typeof setStockModal === "function") {
+                          setStockModal({
+                            ...item,
+                            name: "Stock In",
+                            action: "add",
+                          });
+                        }
+                      }}
+                    >
+                      <PackagePlus size={15} />
+                    </button>
+
+                    {/* 3. Stock Out */}
+                    <button
+                      type="button"
+                      className="inventory-action-btn inventory-action-stock-out"
+                      title="Stock Out"
+                      aria-label="Stock Out"
+                      style={{ cursor: "pointer" }}
+                      onClick={() => {
+                        if (typeof setStockModal === "function") {
+                          setStockModal({
+                            ...item,
+                            name: "Stock Out",
+                            action: "remove",
+                          });
+                        }
+                      }}
+                    >
+                      <PackageMinus size={15} />
+                    </button>
+
+                    {/* 4. Transfer */}
+                    <button
+                      type="button"
+                      className="inventory-action-btn inventory-action-transfer"
+                      title="Transfer"
+                      aria-label="Transfer"
+                      style={{ cursor: "pointer" }}
+                      onClick={() => {
+                        if (typeof setStockModal === "function") {
+                          setStockModal({
+                            ...item,
+                            name: "Transfer",
+                            action: "transfer",
+                          });
+                        }
+                      }}
+                    >
+                      <ArrowLeftRight size={15} />
+                    </button>
                   </div>
                 </td>
-               
 
               </tr>
             );

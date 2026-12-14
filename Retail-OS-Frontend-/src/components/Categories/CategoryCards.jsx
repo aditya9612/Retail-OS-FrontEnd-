@@ -1,7 +1,9 @@
 import React from "react";
+import { BsFolderFill, BsCheckCircleFill, BsXCircleFill, BsBoxSeam } from "react-icons/bs";
+import { KpiGrid, KpiCard } from "../Common/PageComponents";
 import "./CategoryCards.css";
 
-const CategoryCards = ({ categories = [] }) => {
+const CategoryCards = ({ categories = [], statusFilter = "All", onCardClick }) => {
   const totalCategories = categories.length;
 
   const hasStatusData = categories.some(
@@ -64,34 +66,55 @@ const CategoryCards = ({ categories = [] }) => {
     {
       title: "Total Categories",
       value: totalCategories,
+      variant: "revenue",
+      icon: <BsFolderFill />,
+      filterKey: "All",
     },
     {
       title: "Active Categories",
       value: activeCategories,
+      variant: "profit",
+      icon: <BsCheckCircleFill />,
+      filterKey: "Active",
     },
     {
       title: "Inactive Categories",
       value: inactiveCategories,
+      variant: "cost",
+      icon: <BsXCircleFill />,
+      filterKey: "Inactive",
     },
     {
       title: "Total Products",
       value: totalProducts,
+      variant: "margin",
+      icon: <BsBoxSeam />,
+      filterKey: "Products",
     },
   ];
 
   return (
-    <div className="category-cards">
-      {cards.map((card, index) => (
-        <div
-          className="category-card"
-          key={index}
-        >
-          <h3>{card.title}</h3>
+    <KpiGrid columns={4}>
+      {cards.map((card, index) => {
+        const isCardActive =
+          (card.filterKey === "All" && statusFilter === "All") ||
+          (card.filterKey === "Active" && String(statusFilter).toLowerCase() === "active") ||
+          (card.filterKey === "Inactive" && String(statusFilter).toLowerCase() === "inactive") ||
+          (card.filterKey === "Products" && (statusFilter === "Products" || statusFilter === "With Products"));
 
-          <h2>{card.value}</h2>
-        </div>
-      ))}
-    </div>
+        return (
+          <KpiCard
+            key={index}
+            variant={card.variant}
+            icon={card.icon}
+            title={card.title}
+            value={card.value}
+            active={isCardActive}
+            onClick={() => onCardClick && onCardClick(card.filterKey, card.title)}
+          />
+        );
+      })}
+    </KpiGrid>
   );
 };
 

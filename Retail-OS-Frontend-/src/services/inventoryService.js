@@ -1,5 +1,6 @@
 import apiClient from "../api/axios";
 import { getAccessToken } from "../utils/tokenStorage";
+import productService, { clearProductCache } from "./product";
 
 const API_BASE =
     "https://api-testing.myretailos.com/api/v1";
@@ -90,6 +91,7 @@ const CACHE_TTL_MS = 3500; // 3.5 seconds TTL to deduplicate back-to-back/re-ren
 export const clearInventoryCache = () => {
     inFlightRequests.clear();
     responseCache.clear();
+    clearProductCache();
 };
 
 const deduplicateGet = (key, fetcher, bypassCache = false) => {
@@ -131,6 +133,50 @@ export const inventoryService = {
             );
 
             return response.data;
+        });
+    },
+
+    getAllByStore: async (storeId) => {
+        const validStoreId = Number(storeId);
+        if (!Number.isInteger(validStoreId) || validStoreId <= 0) {
+            throw new Error("getAllByStore requires a valid positive store_id");
+        }
+        const pageSize = 100;
+        const maxPages = 50;
+        const cacheKey = `/inventory?store_id=${validStoreId}&all_pages=true`;
+
+        return deduplicateGet(cacheKey, async () => {
+            const allItems = [];
+            for (let page = 1; page <= maxPages; page++) {
+                const params = { store_id: validStoreId, page, page_size: pageSize };
+
+                const response = await apiClient.get("/inventory", { params });
+                const body = response?.data;
+                const pageItems = Array.isArray(body)
+                    ? body
+                    : Array.isArray(body?.items)
+                        ? body.items
+                        : Array.isArray(body?.data)
+                            ? body.data
+                            : Array.isArray(body?.results)
+                                ? body.results
+                                : [];
+
+                const storeFiltered = pageItems.filter((row) => {
+                    const rowStoreId = row?.store_id ?? row?.storeId ?? row?.store?.id;
+                    return rowStoreId == null || Number(rowStoreId) === validStoreId;
+                });
+                allItems.push(...storeFiltered);
+
+                const totalPages = Number(body?.total_pages);
+                if (Array.isArray(body)) break;
+                if (Number.isFinite(totalPages) && totalPages > 0) {
+                    if (page >= totalPages) break;
+                } else if (pageItems.length < pageSize) {
+                    break;
+                }
+            }
+            return allItems;
         });
     },
 
@@ -366,8 +412,31 @@ export const deleteSupplier = async (id) => {
 
 export const stockIn = async (body) => {
     try {
-        console.log("STOCK IN API REQUEST =>", body);
-        const response = await apiClient.post("/inventory/stock-in", body);
+        const payload = {
+            store_id: parseInt(body?.store_id, 10),
+            product_id: parseInt(body?.product_id, 10),
+            quantity: parseInt(body?.quantity, 10),
+        };
+        const supplierId = parseInt(body?.supplier_id, 10);
+        if (Number.isInteger(supplierId) && supplierId > 0) {
+            payload.supplier_id = supplierId;
+        }
+        if (typeof body?.batch_number === "string" && body.batch_number.trim()) {
+            payload.batch_number = body.batch_number.trim().slice(0, 100);
+        }
+        if (typeof body?.expiry_date === "string" && body.expiry_date.trim()) {
+            payload.expiry_date = body.expiry_date.trim().split("T")[0];
+        }
+        const unitCost = Number(body?.unit_cost);
+        if (body?.unit_cost !== "" && body?.unit_cost != null && Number.isFinite(unitCost) && unitCost >= 1) {
+            payload.unit_cost = unitCost;
+        }
+        if (typeof body?.notes === "string" && body.notes.trim()) {
+            payload.notes = body.notes.trim().slice(0, 500);
+        }
+
+        console.log("STOCK IN API REQUEST =>", payload);
+        const response = await apiClient.post("/inventory/stock-in", payload);
         console.log("STOCK IN SUCCESS =>", response.data);
         clearInventoryCache();
         return response.data;
@@ -445,17 +514,54 @@ export const getProductMultiStoreStock = async (productId) => {
    8A. INVENTORY ADJUSTMENT
 ========================================================= */
 
+let inFlightAdjustPromise = null;
+
 export const adjustInventory = async (body) => {
-    try {
-        console.log("INVENTORY ADJUSTMENT API REQUEST =>", body);
-        const response = await apiClient.post("/inventory/adjustment", body);
-        console.log("INVENTORY ADJUSTMENT SUCCESS =>", response.data);
-        clearInventoryCache();
-        return response.data;
-    } catch (error) {
-        console.error("Inventory Adjustment API Error =>", error);
-        throw error;
+    if (inFlightAdjustPromise) {
+        return inFlightAdjustPromise;
     }
+    inFlightAdjustPromise = (async () => {
+        try {
+            console.log("INVENTORY ADJUSTMENT API REQUEST =>", body);
+            const response = await apiClient.post("/inventory/adjustment", body);
+            console.log("INVENTORY ADJUSTMENT SUCCESS =>", response.data);
+            clearInventoryCache();
+            return response.data;
+        } catch (error) {
+            console.error("Inventory Adjustment API Error =>", error);
+            throw error;
+        } finally {
+            inFlightAdjustPromise = null;
+        }
+    })();
+    return inFlightAdjustPromise;
+};
+
+/* =========================================================
+   8B. BULK INVENTORY ADJUSTMENT
+========================================================= */
+
+let inFlightBulkAdjustPromise = null;
+
+export const bulkAdjustInventory = async (body) => {
+    if (inFlightBulkAdjustPromise) {
+        return inFlightBulkAdjustPromise;
+    }
+    inFlightBulkAdjustPromise = (async () => {
+        try {
+            console.log("BULK INVENTORY ADJUSTMENT API REQUEST =>", body);
+            const response = await apiClient.post("/inventory/bulk-adjust", body);
+            console.log("BULK INVENTORY ADJUSTMENT SUCCESS =>", response.data);
+            clearInventoryCache();
+            return response.data;
+        } catch (error) {
+            console.error("Bulk Inventory Adjustment API Error =>", error);
+            throw error;
+        } finally {
+            inFlightBulkAdjustPromise = null;
+        }
+    })();
+    return inFlightBulkAdjustPromise;
 };
 
 /* =========================================================
@@ -531,10 +637,46 @@ export const lowStock = async (storeId) => {
    11. LIST INVENTORY
 ========================================================= */
 
-export const listInventory = async (storeId) => {
-    const url = storeId
-        ? `/inventory?store_id=${storeId}`
-        : `/inventory`;
+export const listInventory = async (storeIdOrParams) => {
+    let url = `/inventory`;
+
+    if (storeIdOrParams && typeof storeIdOrParams === "object") {
+        const params = new URLSearchParams();
+        const {
+            store_id,
+            category_id,
+            search,
+            low_stock_only,
+            page,
+            page_size,
+        } = storeIdOrParams;
+
+        if (store_id !== undefined && store_id !== null && String(store_id).trim() !== "") {
+            params.set("store_id", String(store_id));
+        }
+        if (category_id !== undefined && category_id !== null && String(category_id).trim() !== "") {
+            params.set("category_id", String(category_id));
+        }
+        if (search !== undefined && search !== null && String(search).trim() !== "") {
+            params.set("search", String(search).trim());
+        }
+        if (low_stock_only === true || low_stock_only === "true") {
+            params.set("low_stock_only", "true");
+        }
+        if (page !== undefined && page !== null && Number(page) > 0) {
+            params.set("page", String(page));
+        }
+        if (page_size !== undefined && page_size !== null && Number(page_size) > 0) {
+            params.set("page_size", String(page_size));
+        }
+
+        const qs = params.toString();
+        if (qs) {
+            url = `/inventory?${qs}`;
+        }
+    } else if (storeIdOrParams) {
+        url = `/inventory?store_id=${storeIdOrParams}`;
+    }
 
     return deduplicateGet(url, async () => {
         try {
@@ -586,31 +728,22 @@ export const getInventoryByProductId = async (productId) => {
 ========================================================= */
 
 export const listProducts = async (params = {}) => {
-    let url = `/products`;
-    if (params && typeof params === "object") {
-        const query = new URLSearchParams();
-        if (params.page !== undefined) query.append("page", String(params.page));
-        if (params.page_size !== undefined) query.append("page_size", String(params.page_size));
-        if (params.include_inactive !== undefined) {
-            query.append("include_inactive", String(params.include_inactive));
-        } else {
-            query.append("include_inactive", "true");
-        }
-        const qs = query.toString();
-        if (qs) url += `?${qs}`;
-    }
+    const page = params?.page !== undefined ? Number(params.page) : 1;
+    const pageSize = params?.page_size !== undefined ? Number(params.page_size) : 100;
+    const includeInactive =
+        params?.include_inactive !== undefined
+            ? params.include_inactive !== false && params.include_inactive !== "false"
+            : true;
 
-    return deduplicateGet(url, async () => {
-        try {
-            console.log("PRODUCTS API REQUEST", params);
-            const response = await apiClient.get(url);
-            console.log("PRODUCTS API RESPONSE =>", response.data);
-            return response.data;
-        } catch (error) {
-            console.error("Products API Error =>", error);
-            throw error;
-        }
-    });
+    try {
+        console.log("PRODUCTS API REQUEST", params);
+        const response = await productService.getAll(page, pageSize, includeInactive);
+        console.log("PRODUCTS API RESPONSE =>", response.data);
+        return response.data;
+    } catch (error) {
+        console.error("Products API Error =>", error);
+        throw error;
+    }
 };
 
 /* =========================================================
@@ -654,11 +787,16 @@ export const listStores = async () => {
    14. INVENTORY DASHBOARD
 ========================================================= */
 
-export const inventoryDashboard = async () => {
-    return deduplicateGet("/inventory/dashboard", async () => {
+export const inventoryDashboard = async (storeId = null) => {
+    const validId = Number(storeId);
+    const hasStore = Number.isInteger(validId) && validId > 0;
+    const cacheKey = hasStore ? `/inventory/dashboard?store_id=${validId}` : "/inventory/dashboard";
+
+    return deduplicateGet(cacheKey, async () => {
         try {
-            console.log("INVENTORY DASHBOARD API REQUEST");
-            const response = await apiClient.get("/inventory/dashboard");
+            const config = hasStore ? { params: { store_id: validId } } : undefined;
+            console.log("INVENTORY DASHBOARD API REQUEST", hasStore ? { store_id: validId } : {});
+            const response = await apiClient.get("/inventory/dashboard", config);
             console.log("INVENTORY DASHBOARD API RESPONSE =>", response.data);
             return response.data;
         } catch (error) {
@@ -672,11 +810,15 @@ export const inventoryDashboard = async () => {
    15. INVENTORY VALUATION
 ========================================================= */
 
-export const getInventoryValuation = async () => {
-    return deduplicateGet("/inventory/valuation", async () => {
+export const getInventoryValuation = async (storeId = null) => {
+    const numericStoreId = storeId !== null && storeId !== undefined && storeId !== "" ? Number(storeId) : NaN;
+    const hasValidStore = Number.isSafeInteger(numericStoreId) && numericStoreId > 0;
+    const params = hasValidStore ? { store_id: numericStoreId } : {};
+    const cacheKey = hasValidStore ? `/inventory/valuation?store_id=${numericStoreId}` : "/inventory/valuation";
+    return deduplicateGet(cacheKey, async () => {
         try {
-            console.log("INVENTORY VALUATION API REQUEST");
-            const response = await apiClient.get("/inventory/valuation");
+            console.log("INVENTORY VALUATION API REQUEST", params);
+            const response = await apiClient.get("/inventory/valuation", { params });
             console.log("INVENTORY VALUATION API RESPONSE =>", response.data);
             return response.data;
         } catch (error) {
@@ -687,14 +829,40 @@ export const getInventoryValuation = async () => {
 };
 
 /* =========================================================
+   15B. INVENTORY VALUATION BREAKDOWN
+========================================================= */
+
+export const getInventoryValuationBreakdown = async (storeId = null) => {
+    const numericStoreId = storeId !== null && storeId !== undefined && storeId !== "" ? Number(storeId) : NaN;
+    const hasValidStore = Number.isSafeInteger(numericStoreId) && numericStoreId > 0;
+    const params = hasValidStore ? { store_id: numericStoreId } : {};
+    const cacheKey = hasValidStore ? `/inventory/valuation/breakdown?store_id=${numericStoreId}` : "/inventory/valuation/breakdown";
+    return deduplicateGet(cacheKey, async () => {
+        try {
+            console.log("INVENTORY VALUATION BREAKDOWN API REQUEST", params);
+            const response = await apiClient.get("/inventory/valuation/breakdown", { params });
+            console.log("INVENTORY VALUATION BREAKDOWN API RESPONSE =>", response.data);
+            return response.data;
+        } catch (error) {
+            console.error("Inventory Valuation Breakdown API Error =>", error);
+            throw error;
+        }
+    });
+};
+
+/* =========================================================
    15A. INVENTORY EXPIRY
 ========================================================= */
 
-export const getInventoryExpiry = async () => {
-    return deduplicateGet("/inventory/expiry", async () => {
+export const getInventoryExpiry = async (storeId = null) => {
+    const numericStoreId = storeId !== null && storeId !== undefined && storeId !== "" ? Number(storeId) : NaN;
+    const hasValidStore = Number.isSafeInteger(numericStoreId) && numericStoreId > 0;
+    const params = hasValidStore ? { store_id: numericStoreId } : {};
+    const cacheKey = hasValidStore ? `/inventory/expiry?store_id=${numericStoreId}` : "/inventory/expiry";
+    return deduplicateGet(cacheKey, async () => {
         try {
-            console.log("INVENTORY EXPIRY API REQUEST");
-            const response = await apiClient.get("/inventory/expiry");
+            console.log("INVENTORY EXPIRY API REQUEST", params);
+            const response = await apiClient.get("/inventory/expiry", { params });
             console.log("INVENTORY EXPIRY API RESPONSE =>", response.data);
             return response.data;
         } catch (error) {
@@ -702,6 +870,32 @@ export const getInventoryExpiry = async () => {
             throw error;
         }
     });
+};
+
+/* =========================================================
+   15C. NEAR-EXPIRY INVENTORY
+========================================================= */
+
+export const getNearExpiryInventory = async (days = 30, storeId = null, bypassCache = false) => {
+    const numDays = Number(days);
+    const safeDays = Number.isFinite(numDays) && numDays >= 1 && numDays <= 365 ? Math.floor(numDays) : 30;
+    const params = { days: safeDays };
+    const numericStoreId = storeId !== null && storeId !== undefined && storeId !== "" ? Number(storeId) : NaN;
+    if (Number.isSafeInteger(numericStoreId) && numericStoreId > 0) {
+        params.store_id = numericStoreId;
+    }
+    const cacheKey = `/inventory/near-expiry?days=${params.days}&store_id=${params.store_id ?? ""}`;
+    return deduplicateGet(cacheKey, async () => {
+        try {
+            console.log("NEAR-EXPIRY INVENTORY API REQUEST =>", cacheKey, params);
+            const response = await apiClient.get("/inventory/near-expiry", { params });
+            console.log("NEAR-EXPIRY INVENTORY API RESPONSE =>", response.data);
+            return response.data;
+        } catch (error) {
+            console.error("Near-Expiry Inventory API Error =>", error);
+            throw error;
+        }
+    }, bypassCache);
 };
 
 /* =========================================================
@@ -799,4 +993,4 @@ export {
     getStoreTransfers,
     getStoreTransferById,
     getStoreTransfersSummary,
-} from "./storeTransferService";
+} from "./storeTransferService";

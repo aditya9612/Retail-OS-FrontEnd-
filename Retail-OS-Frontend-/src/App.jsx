@@ -1,4 +1,6 @@
 import React from 'react';
+import { ToastContainer } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 import {
     BrowserRouter as Router,
     Routes,
@@ -6,6 +8,8 @@ import {
     Navigate,
 } from 'react-router-dom';
 
+import { NotificationProvider } from './context/NotificationContext';
+import { StoreProvider } from './context/StoreContext';
 import DashboardLayout from './layouts/DashboardLayout';
 
 // Core Pages
@@ -20,7 +24,6 @@ import Inventory from './pages/Inventory';
 import CategoryManagement from './pages/Categories/CategoryManagement';
 import Purchases from './pages/Purchases';
 import Customers from './pages/Customers';
-import Employees from './pages/Employees';
 import Stores from './pages/Stores';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
@@ -67,7 +70,9 @@ function App() {
     return (
         <ErrorBoundary>
             <Router>
-                <Routes>
+                <StoreProvider>
+                <NotificationProvider>
+                    <Routes>
 
                 {/* Login page */}
                 <Route
@@ -101,8 +106,11 @@ function App() {
                         <Route path="/billing" element={<Billing />} />
                         <Route path="/invoices" element={<BillingManagement />} />
                         <Route path="/billing-management" element={<BillingManagement />} />
+                        <Route path="/orders" element={<BillingManagement />} />
+                        <Route path="/orders/:id" element={<BillingManagement />} />
                         <Route path="/billing/returns" element={<ReturnsRefundsPage />} />
                         <Route path="/billing/credit-notes" element={<CreditNotesPage />} />
+                        <Route path="/credit-notes" element={<CreditNotesPage />} />
                         <Route path="/gst-management" element={<GSTManagement />} />
                         <Route path="/billing/payments" element={<BillingPaymentsPage />} />
 
@@ -113,9 +121,12 @@ function App() {
 
                         {/* 4. INVENTORY */}
                         <Route path="/inventory" element={<Inventory />} />
+                        <Route path="/inventory/dashboard" element={<Inventory />} />
+                        <Route path="/inventory/stock" element={<Inventory />} />
                         <Route path="/inventory/warehouses" element={<WarehousesPage />} />
                         <Route path="/purchases" element={<Purchases />} />
                         <Route path="/suppliers" element={<Supplier />} />
+                        <Route path="/inventory/suppliers" element={<Supplier />} />
                         <Route path="/inventory/grn" element={<GRNPage />} />
                         <Route path="/inventory/purchase-returns" element={<PurchaseOrderReturns />} />
                         <Route path="/purchase-order-returns" element={<PurchaseOrderReturns />} />
@@ -137,12 +148,9 @@ function App() {
                         <Route path="/ecommerce/reviews" element={<ReviewManagement />} />
                         <Route path="/ecommerce/returns" element={<ReturnManagement />} />
 
-                        {/* 7. PEOPLE */}
-                        <Route path="/employees" element={<Employees />} />
-                        <Route path="/roles-permissions" element={<RolesPermissionsPage />} />
-
                         {/* 8. MULTI-STORE */}
                         <Route path="/stores" element={<Stores />} />
+                        <Route path="/staff" element={<Stores />} />
                         <Route path="/stores/targets" element={<Stores />} />
 
                         {/* 9. WHATSAPP */}
@@ -195,7 +203,18 @@ function App() {
                     }
                 />
 
-            </Routes>
+                </Routes>
+                <ToastContainer
+                    position="top-right"
+                    autoClose={3000}
+                    hideProgressBar={false}
+                    newestOnTop
+                    closeOnClick
+                    pauseOnHover
+                    theme="colored"
+                />
+            </NotificationProvider>
+            </StoreProvider>
         </Router>
         </ErrorBoundary>
     );

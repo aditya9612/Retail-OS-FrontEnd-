@@ -135,3 +135,46 @@ export const exportReportFile = async ({
         contentType: res.headers?.["content-type"] || "",
     };
 };
+
+export const getTopSellingProducts = async (limit = 10) => {
+    try {
+        const response = await apiClient.get(resolveUrl("/api/v1/reports/products/top-selling"), { params: { limit } });
+        return response.data;
+    } catch (e) {
+        console.warn('[reportService] getTopSellingProducts fallback:', e?.message || e);
+        return [];
+    }
+};
+
+export const exportReport = async ({ report_type = 'gst_sales', format = 'xlsx', start_date = null, end_date = null } = {}) => {
+    try {
+        const params = { report_type, format };
+        if (start_date) params.start_date = start_date;
+        if (end_date) params.end_date = end_date;
+
+        const response = await apiClient.get(resolveUrl("/api/v1/reports/export"), {
+            params,
+            responseType: 'blob'
+        });
+
+        const mimeTypes = {
+            xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            csv: 'text/csv',
+            pdf: 'application/pdf'
+        };
+
+        const blob = new Blob([response.data], { type: mimeTypes[format] || 'application/octet-stream' });
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', `${report_type}_report_${new Date().toISOString().slice(0, 10)}.${format}`);
+        document.body.appendChild(link);
+        link.click();
+        link.parentNode.removeChild(link);
+        window.URL.revokeObjectURL(url);
+        return true;
+    } catch (e) {
+        console.warn('[reportService] exportReport fallback:', e?.message || e);
+        throw e;
+    }
+};

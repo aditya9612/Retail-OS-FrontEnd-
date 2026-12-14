@@ -2,6 +2,32 @@ import apiClient from "../api/axios.js";
 
 const STORE_TRANSFERS_API = "/store-transfers";
 
+const inFlightListRequests = new Map();
+
+const deduplicateListGet = (key, fetcher) => {
+  if (inFlightListRequests.has(key)) {
+    return inFlightListRequests.get(key);
+  }
+  const promise = fetcher().finally(() => {
+    inFlightListRequests.delete(key);
+  });
+  inFlightListRequests.set(key, promise);
+  return promise;
+};
+
+const inFlightSummaryRequests = new Map();
+
+const deduplicateSummaryGet = (key, fetcher) => {
+  if (inFlightSummaryRequests.has(key)) {
+    return inFlightSummaryRequests.get(key);
+  }
+  const promise = fetcher().finally(() => {
+    inFlightSummaryRequests.delete(key);
+  });
+  inFlightSummaryRequests.set(key, promise);
+  return promise;
+};
+
 /**
  * Extract an array of transfers from various backend response formats
  */
@@ -37,12 +63,25 @@ export const getStoreTransfers = async (params = {}) => {
     }
   });
 
-  const response = await apiClient.get(STORE_TRANSFERS_API, {
-    params: cleanParams,
-  });
+  const sortedParams = Object.keys(cleanParams)
+    .sort()
+    .reduce((acc, k) => {
+      acc[k] = cleanParams[k];
+      return acc;
+    }, {});
+  const cacheKey = `${STORE_TRANSFERS_API}?${JSON.stringify(sortedParams)}`;
 
-  // Direct JSON array of store transfers
-  return response.data;
+  return deduplicateListGet(cacheKey, async () => {
+    const response = await apiClient.get(STORE_TRANSFERS_API, {
+      params: cleanParams,
+      headers: {
+        Accept: "application/json",
+      },
+    });
+
+    // Direct JSON array of store transfers
+    return response.data;
+  });
 };
 
 
@@ -53,7 +92,14 @@ export const getStoreTransfers = async (params = {}) => {
 export const getStoreTransferById = async (transferId) => {
   if (!transferId) throw new Error("transferId is required");
   const id = Number(transferId);
-  const response = await apiClient.get(`${STORE_TRANSFERS_API}/${id}`);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new Error("Invalid transfer ID");
+  }
+  const response = await apiClient.get(`${STORE_TRANSFERS_API}/${id}`, {
+    headers: {
+      Accept: "application/json",
+    },
+  });
   return response.data;
 };
 
@@ -141,7 +187,11 @@ export const approveStoreTransfer = async (transferId) => {
   }
 
   console.log(`APPROVE STORE TRANSFER REQUEST => PUT ${STORE_TRANSFERS_API}/${id}/approve`);
-  const response = await apiClient.put(`${STORE_TRANSFERS_API}/${id}/approve`);
+  const response = await apiClient.put(`${STORE_TRANSFERS_API}/${id}/approve`, undefined, {
+    headers: {
+      Accept: "application/json",
+    },
+  });
   console.log(`APPROVE STORE TRANSFER RESPONSE =>`, response.data);
   return response.data;
 };
@@ -175,7 +225,12 @@ export const rejectStoreTransfer = async (transferId, payloadOrReason = null) =>
   }
 
   console.log(`REJECT STORE TRANSFER REQUEST => PUT ${STORE_TRANSFERS_API}/${id}/reject`, body);
-  const response = await apiClient.put(`${STORE_TRANSFERS_API}/${id}/reject`, body || undefined);
+  const response = await apiClient.put(`${STORE_TRANSFERS_API}/${id}/reject`, body || undefined, {
+    headers: {
+      Accept: "application/json",
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+  });
   console.log(`REJECT STORE TRANSFER RESPONSE =>`, response.data);
   return response.data;
 };
@@ -323,11 +378,16 @@ export const getStoreTransfersSummary = async (storeIdOrParams) => {
     }
   }
 
-  const response = await apiClient.get(`${STORE_TRANSFERS_API}/summary`, {
-    params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
+  const cacheKey = `${STORE_TRANSFERS_API}/summary?${JSON.stringify(cleanParams)}`;
+  return deduplicateSummaryGet(cacheKey, async () => {
+    const response = await apiClient.get(`${STORE_TRANSFERS_API}/summary`, {
+      params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
+      headers: {
+        Accept: "application/json",
+      },
+    });
+    return response.data;
   });
-
-  return response.data;
 };
 
 /**
@@ -404,10 +464,97 @@ export const createStoreTransfer = async (payload) => {
   };
 
   console.log("CREATE STORE TRANSFER REQUEST =>", body);
-  const response = await apiClient.post(STORE_TRANSFERS_API, body);
+  const response = await apiClient.post(STORE_TRANSFERS_API, body, {
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+  });
   console.log("CREATE STORE TRANSFER RESPONSE =>", response.data);
 
   return response.data;
+};
+
+/**
+ * Get Available Stores for Store Transfers
+ * Attempts to load from /stores/. If unauthorized (403) or empty,
+ * extracts active stores dynamically from transfer summary, transfers list, and inventory.
+ */
+export const getAvailableStoresForTransfers = async () => {
+  const storeMap = new Map();
+
+  const addStore = (id, name, isActive = true) => {
+    const numId = Number(id);
+    if (Number.isSafeInteger(numId) && numId > 0 && !storeMap.has(numId)) {
+      storeMap.set(numId, {
+        id: numId,
+        name: name || `Store #${numId}`,
+        store_name: name || `Store #${numId}`,
+        is_active: isActive !== false,
+      });
+    }
+  };
+
+  // 1. Try standard /stores/ API
+  try {
+    const res = await apiClient.get("/stores/");
+    const list = Array.isArray(res?.data)
+      ? res.data
+      : Array.isArray(res?.data?.data)
+      ? res.data.data
+      : Array.isArray(res?.data?.stores)
+      ? res.data.stores
+      : Array.isArray(res?.data?.items)
+      ? res.data.items
+      : [];
+
+    if (list.length > 0) {
+      list.forEach((s) => {
+        addStore(s.id, s.name || s.store_name, s.is_active);
+      });
+      return Array.from(storeMap.values());
+    }
+  } catch (err) {
+    console.warn("Direct /stores/ API unavailable or forbidden (e.g. 403), using fallback sources:", err?.message || err);
+  }
+
+  // 2. Fallback: Aggregate stores from summary, transfers list, and inventory
+  try {
+    const [summaryRes, transfersRes, invRes] = await Promise.allSettled([
+      apiClient.get(`${STORE_TRANSFERS_API}/summary`),
+      apiClient.get(STORE_TRANSFERS_API, { params: { skip: 0, limit: 100 } }),
+      apiClient.get("/inventory"),
+    ]);
+
+    if (summaryRes.status === "fulfilled" && summaryRes.value?.data) {
+      const summaryData = summaryRes.value.data;
+      (summaryData.top_source_stores || []).forEach((s) => addStore(s.store_id, s.store_name));
+      (summaryData.top_destination_stores || []).forEach((s) => addStore(s.store_id, s.store_name));
+    }
+
+    if (transfersRes.status === "fulfilled" && transfersRes.value?.data) {
+      const transfers = extractTransfers(transfersRes.value.data);
+      transfers.forEach((t) => {
+        if (t.source_store_id) addStore(t.source_store_id, t.source_store_name);
+        if (t.destination_store_id) addStore(t.destination_store_id, t.destination_store_name);
+      });
+    }
+
+    if (invRes.status === "fulfilled" && invRes.value?.data) {
+      const invItems = Array.isArray(invRes.value.data)
+        ? invRes.value.data
+        : Array.isArray(invRes.value.data?.data)
+        ? invRes.value.data.data
+        : [];
+      invItems.forEach((i) => {
+        if (i.store_id) addStore(i.store_id, i.store_name);
+      });
+    }
+  } catch (fallbackErr) {
+    console.warn("Fallback store aggregation error:", fallbackErr);
+  }
+
+  return Array.from(storeMap.values());
 };
 
 export default {
@@ -420,5 +567,6 @@ export default {
   dispatchStoreTransfer,
   receiveStoreTransfer,
   receiveStoreTransferWithDiscrepancy,
+  getAvailableStoresForTransfers,
   extractTransfers,
 };

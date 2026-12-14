@@ -1,25 +1,39 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useStore } from "../../context/StoreContext";
+import { calculateStockStatus, getItemStock, getItemMinStock } from "../../utils/stockStatus";
 
-import InventoryHeader from "../../components/InventoryHeader";
 import InventoryFilters from "../../components/InventoryFilters";
 import InventoryTable from "../../components/InventoryTable";
+import {
+    PageContainer,
+    PageHeader,
+    KpiGrid,
+    KpiCard,
+    SectionCard,
+    Pagination,
+} from "../../components/Common";
 import "./Inventory.css";
 
 import category from "../../services/categoryService";
+import productService from "../../services/product";
 import { getPurchaseOrders } from "../../api/purchaseOrdersApi";
 import { getWarehouses } from "../../api/warehouseApi";
-import { getSuppliers } from "../../api/supplierApi";
+import { getSuppliers, getSupplierProducts } from "../../api/supplierApi";
 import { supplier as supplierService } from "../../services/supplier";
 
 import {
-    BsChevronLeft,
-    BsChevronRight,
     BsBoxSeam,
     BsBoxes,
     BsExclamationTriangle,
     BsXCircle,
     BsCurrencyRupee,
     BsCalendarX,
+    BsArrowRepeat,
+    BsPlusLg,
+    BsFunnel,
+    BsCheckCircle,
+    BsTrash,
+    BsSliders,
 } from "react-icons/bs";
 
 import {
@@ -34,14 +48,17 @@ import {
     lowStock,
     inventoryDashboard,
     adjustInventory,
+    bulkAdjustInventory,
     getInventoryValuation,
+    getInventoryValuationBreakdown,
     getInventoryExpiry,
+    getNearExpiryInventory,
     listMovements,
     isStoreActive,
     clearInventoryCache,
 } from "../../services/inventoryService";
 
-const PAGE_SIZE = 8;
+const PAGE_SIZE = 10;
 
 /* =========================================================
    FORMAT PRICE
@@ -307,19 +324,25 @@ const normalizeProduct = (product) => {
             "",
 
         category:
-            product?.category ??
-            product?.category_name ??
-            product?.categoryName ??
-            nestedProduct?.category ??
-            nestedProduct?.category_name ??
-            nestedProduct?.categoryName ??
+            (typeof product?.category === "string" && !/^\d+$/.test(product.category.trim()) ? product.category.trim() : null) ||
+            product?.category_name ||
+            product?.categoryName ||
+            (typeof product?.category === "object" ? (product?.category?.name || product?.category?.category_name) : null) ||
+            (typeof nestedProduct?.category === "string" && !/^\d+$/.test(nestedProduct.category.trim()) ? nestedProduct.category.trim() : null) ||
+            nestedProduct?.category_name ||
+            nestedProduct?.categoryName ||
+            (typeof nestedProduct?.category === "object" ? (nestedProduct?.category?.name || nestedProduct?.category?.category_name) : null) ||
             "",
 
         category_id:
-            product?.category_id ??
-            product?.categoryId ??
-            nestedProduct?.category_id ??
-            nestedProduct?.categoryId ??
+            (product?.category_id != null && Number(product.category_id) > 0 ? Number(product.category_id) : null) ??
+            (product?.categoryId != null && Number(product.categoryId) > 0 ? Number(product.categoryId) : null) ??
+            (nestedProduct?.category_id != null && Number(nestedProduct.category_id) > 0 ? Number(nestedProduct.category_id) : null) ??
+            (nestedProduct?.categoryId != null && Number(nestedProduct.categoryId) > 0 ? Number(nestedProduct.categoryId) : null) ??
+            (typeof product?.category === "object" && Number(product?.category?.id) > 0 ? Number(product.category.id) : null) ??
+            (typeof nestedProduct?.category === "object" && Number(nestedProduct?.category?.id) > 0 ? Number(nestedProduct.category.id) : null) ??
+            (typeof product?.category === "number" && product.category > 0 ? product.category : null) ??
+            (typeof product?.category === "string" && /^\d+$/.test(product.category.trim()) ? Number(product.category.trim()) : null) ??
             null,
 
             track_expiry:
@@ -409,59 +432,7 @@ expiry_date:
     };
 };
 
-/* =========================================================
-   STOCK HELPERS
-========================================================= */
-
-const getItemStock = (item) => {
-    if (
-        item?.quantity !== undefined &&
-        item?.quantity !== null
-    ) {
-        return Number(item.quantity);
-    }
-
-    if (
-        item?.stock !== undefined &&
-        item?.stock !== null
-    ) {
-        return Number(item.stock);
-    }
-
-    return 0;
-};
-
-const getItemMinStock = (item) => {
-    const candidates = [
-        item?.low_stock_threshold,
-        item?.minimum_stock,
-        item?.min_stock,
-        item?.minStock,
-        item?.reorder_level,
-        item?.reorderLevel,
-        item?.threshold,
-        item?.alert_threshold,
-        item?.product?.low_stock_threshold,
-        item?.product?.minimum_stock,
-        item?.product?.min_stock,
-        item?.product?.reorder_level,
-    ];
-
-    for (const val of candidates) {
-        if (val !== undefined && val !== null) {
-            const num = Number(val);
-            if (Number.isFinite(num) && num > 0) {
-                return num;
-            }
-        }
-    }
-
-    if (item?.is_low_stock === true || item?.stock_status === "Low Stock" || item?.stock_status === "Critical") {
-        return 10;
-    }
-
-    return 0;
-};
+// Stock helpers imported from ../../utils/stockStatus
 
 /* =========================================================
    GET SELLING PRICE
@@ -482,43 +453,16 @@ const getItemSellingPrice = (item) => {
 };
 
 /* =========================================================
-   STOCK STATUS
+   STOCK STATUS (Standardized via calculateStockStatus)
+   Strictly determined by available quantity and minimum stock /
+   reorder threshold:
+   - Out of Stock: stock <= 0
+   - Low Stock: 0 < stock < minStock
+   - At Reorder: stock === minStock
+   - In Stock: stock > minStock (or minStock is 0)
 ========================================================= */
 
-const stockStatus = (item) => {
-    const stock = getItemStock(item);
-    const minStock = getItemMinStock(item);
-
-    if (stock <= 0) {
-        return {
-            label: "Out of Stock",
-            color: "#dc2626",
-            bg: "#fef2f2",
-        };
-    }
-
-    const isLow =
-        item?.is_low_stock === true ||
-        item?.stock_status === "Low Stock" ||
-        item?.stock_status === "Critical" ||
-        item?.status === "Low Stock" ||
-        item?.status === "Critical" ||
-        (minStock > 0 && stock <= minStock);
-
-    if (isLow) {
-        return {
-            label: "Low Stock",
-            color: "#d97706",
-            bg: "#fffbeb",
-        };
-    }
-
-    return {
-        label: "In Stock",
-        color: "#059669",
-        bg: "#ecfdf5",
-    };
-};
+const stockStatus = (item) => calculateStockStatus(item);
 
 /* =========================================================
    STOCK UPDATE MODAL
@@ -557,6 +501,7 @@ const StockUpdateModal = ({
 
     const [modalLoading, setModalLoading] =
         useState(false);
+    const savingRef = useRef(false);
 
     const [modalError, setModalError] =
         useState("");
@@ -722,7 +667,7 @@ const StockUpdateModal = ({
     );
 
     const handleSave = async () => {
-        if (modalLoading) return;
+        if (savingRef.current || modalLoading) return;
 
         const delta = parseInt(qty, 10) || 0;
 
@@ -734,6 +679,21 @@ const StockUpdateModal = ({
         if (selectedProduct === 0) {
             setModalError("Please select a product");
             return;
+        }
+
+        if (action === "remove") {
+            if (fromStore === 0) {
+                setModalError("Please select a Store");
+                return;
+            }
+            if (selectedSourceStock <= 0) {
+                setModalError("Selected store has 0 stock available for this product.");
+                return;
+            }
+            if (Number(qty) > selectedSourceStock) {
+                setModalError(`Insufficient stock: only ${selectedSourceStock} available.`);
+                return;
+            }
         }
 
         if (action === "transfer") {
@@ -794,6 +754,7 @@ const StockUpdateModal = ({
             return;
         }
 
+        savingRef.current = true;
         setModalLoading(true);
         setModalError("");
 
@@ -856,10 +817,11 @@ const StockUpdateModal = ({
 
             setModalError(
                 extractedMessage ||
-                    err?.message ||
+                    extractBulkAdjustError(err) ||
                     "Failed to update stock"
             );
         } finally {
+            savingRef.current = false;
             setModalLoading(false);
         }
     };
@@ -887,6 +849,31 @@ const StockUpdateModal = ({
                   );
     }
 
+    const getModalTitle = () => {
+        if (action === "transfer") return "Transfer Stock";
+        if (action === "add") {
+            return item?.name === "Add Inventory" ? "Add Inventory" : "Stock In";
+        }
+        if (action === "remove") return "Stock Out";
+        if (action === "adjustment") return "Stock Adjustment";
+        if (action === "purchase") return "Purchase Stock";
+        return item?.name === "Add Inventory" ? "Add Inventory" : "Update Stock";
+    };
+
+    const getSubmitButtonLabel = () => {
+        if (modalLoading) {
+            return action === "transfer" ? "Transferring..." : "Saving...";
+        }
+        if (action === "transfer") return "Transfer Stock";
+        if (action === "add") {
+            return item?.name === "Add Inventory" ? "Add Inventory" : "Stock In";
+        }
+        if (action === "remove") return "Stock Out";
+        if (action === "adjustment") return "Save Adjustment";
+        if (action === "purchase") return "Confirm Purchase";
+        return "Update Stock";
+    };
+
     return (
         <div
             className="ec-modal-overlay"
@@ -897,35 +884,69 @@ const StockUpdateModal = ({
                 onClick={(e) =>
                     e.stopPropagation()
                 }
+                style={{
+                    maxWidth: '540px',
+                    width: '100%',
+                    maxHeight: '88vh',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    overflow: 'hidden',
+                    padding: '24px 24px 20px',
+                    boxSizing: 'border-box',
+                }}
             >
-                <div className="ec-modal-header">
+                <div
+                    className="ec-modal-header"
+                    style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        justifyContent: 'space-between',
+                        paddingBottom: '14px',
+                        marginBottom: 0,
+                        borderBottom: '1px solid #f3f4f6',
+                        flexShrink: 0,
+                    }}
+                >
                     <div>
-                        <h3 className="ec-modal-title">
-                            {item?.name === "Add Inventory"
-                                ? "Add Inventory"
-                                : "Update Stock"}
+                        <h3
+                            className="ec-modal-title"
+                            style={{
+                                fontSize: '18px',
+                                fontWeight: 700,
+                                color: '#111827',
+                                margin: 0,
+                                lineHeight: 1.3,
+                            }}
+                        >
+                            {getModalTitle()}
                         </h3>
 
-                        <p className="ec-modal-subtitle">
-                            {item?.name === "Add Inventory" && !item?.product_id ? (
-                                "Add new stock item to inventory"
+                        <div
+                            className="ec-modal-subtitle"
+                            style={{
+                                fontSize: '13px',
+                                color: '#6b7280',
+                                marginTop: '6px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                flexWrap: 'wrap',
+                                gap: '6px',
+                            }}
+                        >
+                            {item?.name === "Add Inventory" && !item?.product_id && !selectedProduct ? (
+                                <span>Add new stock item to inventory</span>
                             ) : (
                                 <>
-                                    {item?.name ||
-                                        item?.product_name ||
-                                        `Product #${
-                                            item?.product_id ||
-                                            item?.id
-                                        }`}
-                                    {" · "}
-                                    Current:{" "}
-                                    <strong>
-                                        {currentStock}
-                                    </strong>{" "}
-                                    {item?.unit || "Pcs"}
+                                    <span style={{ fontWeight: 500, color: '#374151' }}>
+                                        {selectedProductData?.name ||
+                                            item?.name ||
+                                            item?.product_name ||
+                                            (selectedProduct ? `Product #${selectedProduct}` : `Product #${item?.product_id || item?.id || ''}`)}
+                                        {(selectedProductData?.sku || item?.sku) ? ` (${selectedProductData?.sku || item?.sku})` : ""}
+                                    </span>
                                 </>
                             )}
-                        </p>
+                        </div>
                     </div>
 
                     <button
@@ -938,7 +959,15 @@ const StockUpdateModal = ({
                     </button>
                 </div>
 
-                <div className="ec-modal-body">
+                <div
+                    className="ec-modal-body"
+                    style={{
+                        flex: 1,
+                        overflowY: 'auto',
+                        padding: '16px 0',
+                        minHeight: 0,
+                    }}
+                >
                     {modalError && (
                         <div className="ec-modal-error">
                             {modalError}
@@ -949,44 +978,36 @@ const StockUpdateModal = ({
                        ACTION
                     ================================================= */}
 
-                    <div className="ec-field">
-                        <label>
-                            Stock Action
-                        </label>
+                    {action !== "transfer" && (
+                        <div className="ec-field">
+                            <label>
+                                Stock Action
+                            </label>
 
-                        <select
-                            className="ec-input"
-                            value={action}
-                            onChange={(e) => {
-                                const val = e.target.value;
-                                setAction(val);
-                                if (val === "transfer" && (reason === "Purchase" || !reason)) {
-                                    setReason("Transfer");
-                                }
-                                setModalError("");
-                            }}
-                        >
-                            <option value="add">
-                                Stock In
-                            </option>
-
-                            <option value="remove">
-                                Stock Out
-                            </option>
-
-                            <option value="adjustment">
-                                Adjustment
-                            </option>
-
-                            <option value="transfer">
-                                Transfer
-                            </option>
-
-                            <option value="purchase">
-                                Purchase
-                            </option>
-                        </select>
-                    </div>
+                            <select
+                                className="ec-input"
+                                value={action}
+                                onChange={(e) => {
+                                    const val = e.target.value;
+                                    setAction(val);
+                                    if (val === "transfer" && (reason === "Purchase" || !reason)) {
+                                        setReason("Transfer");
+                                    }
+                                    setModalError("");
+                                }}
+                            >
+                                {action === "remove" ? (
+                                    <option value="remove">
+                                        Stock Out
+                                    </option>
+                                ) : (
+                                    <option value="add">
+                                        Stock In
+                                    </option>
+                                )}
+                            </select>
+                        </div>
+                    )}
 
                     {/* =================================================
                        PRODUCT
@@ -1024,13 +1045,7 @@ const StockUpdateModal = ({
                                             product.id
                                         }
                                     >
-                                        {`${product.id} - ${
-                                            product.name
-                                        }${
-                                            product.sku
-                                                ? ` (${product.sku})`
-                                                : ""
-                                        }`}
+                                        {product.name}
                                     </option>
                                 )
                             )}
@@ -1064,24 +1079,14 @@ const StockUpdateModal = ({
                                 Select Store
                             </option>
 
-                            {stores.map(
-                                (store) => {
-                                    const stock = storeStockMap.get(Number(store.id));
-                                    return (
-                                        <option
-                                            key={store.id}
-                                            value={store.id}
-                                        >
-                                            {store.name} (ID: {store.id})
-                                            {action === "transfer" && selectedProduct > 0
-                                                ? stock !== undefined
-                                                    ? ` - Stock: ${stock}`
-                                                    : " - Stock: 0"
-                                                : ""}
-                                        </option>
-                                    );
-                                }
-                            )}
+                            {stores.map((store) => (
+                                <option
+                                    key={store.id}
+                                    value={store.id}
+                                >
+                                    {store.name}
+                                </option>
+                            ))}
                         </select>
                         {action === "transfer" && selectedProduct > 0 && (
                             <div
@@ -1164,14 +1169,7 @@ const StockUpdateModal = ({
                                                     store.id
                                                 }
                                             >
-                                                {
-                                                    store.name
-                                                }{" "}
-                                                (ID:{" "}
-                                                {
-                                                    store.id
-                                                }
-                                                )
+                                                {store.name}
                                             </option>
                                         )
                                     )}
@@ -1240,42 +1238,44 @@ const StockUpdateModal = ({
                             />
                         </div>
 
-                        <div className="ec-field">
-                            <label>
-                                Reason
-                            </label>
+                        {action !== "transfer" && (
+                            <div className="ec-field">
+                                <label>
+                                    Reason
+                                </label>
 
-                            <select
-                                className="ec-input"
-                                value={reason}
-                                onChange={(e) =>
-                                    setReason(
-                                        e.target
-                                            .value
-                                    )
-                                }
-                            >
-                                {[
-                                    "Purchase",
-                                    "Return",
-                                    "Adjustment",
-                                    "Damaged",
-                                    "Expired",
-                                    "Transfer",
-                                    "Stock Correction",
-                                ].map(
-                                    (r) => (
-                                        <option
-                                            key={
-                                                r
-                                            }
-                                        >
-                                            {r}
-                                        </option>
-                                    )
-                                )}
-                            </select>
-                        </div>
+                                <select
+                                    className="ec-input"
+                                    value={reason}
+                                    onChange={(e) =>
+                                        setReason(
+                                            e.target
+                                                .value
+                                        )
+                                    }
+                                >
+                                    {[
+                                        "Purchase",
+                                        "Return",
+                                        "Adjustment",
+                                        "Damaged",
+                                        "Expired",
+                                        "Transfer",
+                                        "Stock Correction",
+                                    ].map(
+                                        (r) => (
+                                            <option
+                                                key={
+                                                    r
+                                                }
+                                            >
+                                                {r}
+                                            </option>
+                                        )
+                                    )}
+                                </select>
+                            </div>
+                        )}
                     </div>
                     {/* =================================================
    EXPIRY DATE
@@ -1341,53 +1341,1804 @@ const StockUpdateModal = ({
                         />
                     </div>
 
-                    {/* =================================================
-                       NEW STOCK
-                    ================================================= */}
+                </div>
 
-                    <div className="ec-new-stock">
-                        <div className="ec-new-stock-inner">
-                            <span className="ec-new-stock-label">
-                                New Stock Level
-                            </span>
+                {/* =================================================
+                   ACTION BUTTONS (Pinned Footer)
+                ================================================= */}
 
-                            <strong className="ec-new-stock-value">
-                                {newStock}{" "}
-                                {item?.unit ||
-                                    "Pcs"}
+                <div
+                    className="ec-modal-actions"
+                    style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'flex-end',
+                        gap: '12px',
+                        paddingTop: '16px',
+                        borderTop: '1px solid #f3f4f6',
+                        flexShrink: 0,
+                        background: '#fff',
+                    }}
+                >
+                    <button
+                        className="adm-btn-secondary ec-cancel-btn"
+                        onClick={onClose}
+                        disabled={
+                            modalLoading
+                        }
+                        type="button"
+                    >
+                        Cancel
+                    </button>
+
+                    <button
+                        className="adm-btn-primary ec-save-btn"
+                        onClick={handleSave}
+                        disabled={
+                            modalLoading
+                        }
+                        type="button"
+                    >
+                        {getSubmitButtonLabel()}
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+/* =========================================================
+   PRODUCT STORE-WISE STOCK VIEW MODAL
+   GET /api/v1/inventory/product/{product_id}/stores
+========================================================= */
+
+const ProductStoreStockModal = ({ item, onClose }) => {
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState("");
+    const [result, setResult] = useState(null);
+
+    const productId = Number(item?.product_id ?? item?.productId ?? item?.id);
+    const productName =
+        item?.name ||
+        item?.product_name ||
+        item?.productName ||
+        result?.product_name ||
+        `Product #${productId}`;
+    const productSku =
+        item?.sku ||
+        item?.product_sku ||
+        item?.productSku ||
+        result?.product_sku ||
+        "";
+
+    const fetchStoreStock = useCallback(async () => {
+        if (!productId || productId <= 0) {
+            setError("Invalid Product ID for store-wise stock lookup.");
+            setLoading(false);
+            return;
+        }
+
+        try {
+            setLoading(true);
+            setError("");
+            const res = await getProductMultiStoreStock(productId);
+            if (!res) {
+                setError("No response received from server.");
+            } else if (res?.detail || (res?.message && res.success === false)) {
+                setError(
+                    res?.detail ||
+                        res?.message ||
+                        "Failed to retrieve store stock details."
+                );
+            } else {
+                setResult(res);
+            }
+        } catch (err) {
+            console.error("ProductStoreStockModal error =>", err);
+            const msg =
+                err?.response?.data?.detail ||
+                err?.response?.data?.message ||
+                err?.message ||
+                "Failed to load store-wise inventory data.";
+            setError(msg);
+        } finally {
+            setLoading(false);
+        }
+    }, [productId]);
+
+    useEffect(() => {
+        fetchStoreStock();
+    }, [fetchStoreStock]);
+
+    const storeItems = Array.isArray(result?.data)
+        ? result.data
+        : Array.isArray(result?.stores)
+        ? result.stores
+        : Array.isArray(result)
+        ? result
+        : [];
+
+    const totalStock =
+        result?.total_stock ??
+        storeItems.reduce(
+            (acc, s) => acc + (Number(s?.quantity ?? s?.stock ?? 0) || 0),
+            0
+        );
+    const storesCount = result?.stores_count ?? storeItems.length;
+    const storesWithStock = storeItems.filter(
+        (s) => Number(s?.quantity ?? s?.stock ?? 0) > 0
+    ).length;
+
+    return (
+        <div className="ec-modal-overlay" onClick={onClose}>
+            <div
+                className="ec-modal"
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                    maxWidth: "720px",
+                    width: "100%",
+                    maxHeight: "88vh",
+                    display: "flex",
+                    flexDirection: "column",
+                    overflow: "hidden",
+                    padding: "24px 24px 20px",
+                    boxSizing: "border-box",
+                }}
+            >
+                {/* Header */}
+                <div
+                    className="ec-modal-header"
+                    style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        justifyContent: "space-between",
+                        paddingBottom: "14px",
+                        marginBottom: 0,
+                        borderBottom: "1px solid #f3f4f6",
+                        flexShrink: 0,
+                    }}
+                >
+                    <div>
+                        <div
+                            style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "8px",
+                            }}
+                        >
+                            <span style={{ fontSize: "18px" }}>🏬</span>
+                            <h3
+                                className="ec-modal-title"
+                                style={{
+                                    fontSize: "18px",
+                                    fontWeight: 700,
+                                    color: "#111827",
+                                    margin: 0,
+                                    lineHeight: 1.3,
+                                }}
+                            >
+                                Store-wise Stock Availability
+                            </h3>
+                        </div>
+
+                        <div
+                            className="ec-modal-subtitle"
+                            style={{
+                                fontSize: "13px",
+                                color: "#6b7280",
+                                marginTop: "6px",
+                                display: "flex",
+                                alignItems: "center",
+                                flexWrap: "wrap",
+                                gap: "6px",
+                            }}
+                        >
+                            <strong
+                                style={{
+                                    fontWeight: 600,
+                                    color: "#374151",
+                                }}
+                            >
+                                {productName}
                             </strong>
                         </div>
                     </div>
 
-                    {/* =================================================
-                       ACTION BUTTONS
-                    ================================================= */}
+                    <button
+                        className="ec-modal-close"
+                        onClick={onClose}
+                        type="button"
+                        aria-label="Close modal"
+                    >
+                        ✕
+                    </button>
+                </div>
 
-                    <div className="ec-modal-actions">
-                        <button
-                            className="adm-btn-secondary ec-cancel-btn"
-                            onClick={onClose}
-                            disabled={
-                                modalLoading
-                            }
-                            type="button"
+                {/* Body */}
+                <div
+                    className="ec-modal-body"
+                    style={{
+                        flex: 1,
+                        overflowY: "auto",
+                        padding: "16px 0",
+                        minHeight: 0,
+                    }}
+                >
+                    {/* Summary Cards */}
+                    {!loading && !error && storeItems.length > 0 && (
+                        <div
+                            style={{
+                                display: "grid",
+                                gridTemplateColumns: "repeat(3, 1fr)",
+                                gap: "12px",
+                                marginBottom: "16px",
+                            }}
                         >
-                            Cancel
-                        </button>
+                            <div
+                                style={{
+                                    background: "#f8fafc",
+                                    border: "1px solid #e2e8f0",
+                                    borderRadius: "10px",
+                                    padding: "12px 14px",
+                                }}
+                            >
+                                <div
+                                    style={{
+                                        fontSize: "11px",
+                                        fontWeight: 600,
+                                        color: "#64748b",
+                                        textTransform: "uppercase",
+                                        letterSpacing: "0.04em",
+                                    }}
+                                >
+                                    Total Stock
+                                </div>
+                                <div
+                                    style={{
+                                        fontSize: "18px",
+                                        fontWeight: 700,
+                                        color: "#0f172a",
+                                        marginTop: "4px",
+                                    }}
+                                >
+                                    {totalStock}{" "}
+                                    <span
+                                        style={{
+                                            fontSize: "12px",
+                                            fontWeight: 500,
+                                            color: "#64748b",
+                                        }}
+                                    >
+                                        {item?.unit || "Pcs"}
+                                    </span>
+                                </div>
+                            </div>
 
-                        <button
-                            className="adm-btn-primary ec-save-btn"
-                            onClick={handleSave}
-                            disabled={
-                                modalLoading
-                            }
-                            type="button"
+                            <div
+                                style={{
+                                    background: "#f8fafc",
+                                    border: "1px solid #e2e8f0",
+                                    borderRadius: "10px",
+                                    padding: "12px 14px",
+                                }}
+                            >
+                                <div
+                                    style={{
+                                        fontSize: "11px",
+                                        fontWeight: 600,
+                                        color: "#64748b",
+                                        textTransform: "uppercase",
+                                        letterSpacing: "0.04em",
+                                    }}
+                                >
+                                    Total Stores
+                                </div>
+                                <div
+                                    style={{
+                                        fontSize: "18px",
+                                        fontWeight: 700,
+                                        color: "#0f172a",
+                                        marginTop: "4px",
+                                    }}
+                                >
+                                    {storesCount}
+                                </div>
+                            </div>
+
+                            <div
+                                style={{
+                                    background: "#f8fafc",
+                                    border: "1px solid #e2e8f0",
+                                    borderRadius: "10px",
+                                    padding: "12px 14px",
+                                }}
+                            >
+                                <div
+                                    style={{
+                                        fontSize: "11px",
+                                        fontWeight: 600,
+                                        color: "#64748b",
+                                        textTransform: "uppercase",
+                                        letterSpacing: "0.04em",
+                                    }}
+                                >
+                                    Stores With Stock
+                                </div>
+                                <div
+                                    style={{
+                                        fontSize: "18px",
+                                        fontWeight: 700,
+                                        color: "#059669",
+                                        marginTop: "4px",
+                                    }}
+                                >
+                                    {storesWithStock}
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Loading State */}
+                    {loading && (
+                        <div
+                            style={{
+                                textAlign: "center",
+                                padding: "40px 20px",
+                                color: "#6b7280",
+                            }}
                         >
-                            {modalLoading
-                                ? "Saving..."
-                                : "Update Stock"}
-                        </button>
+                            <div
+                                style={{
+                                    display: "inline-block",
+                                    width: "32px",
+                                    height: "32px",
+                                    border: "3px solid #e5e7eb",
+                                    borderTopColor: "#6366f1",
+                                    borderRadius: "50%",
+                                    animation: "spin 0.8s linear infinite",
+                                    marginBottom: "12px",
+                                }}
+                            />
+                            <div
+                                style={{
+                                    fontSize: "14px",
+                                    fontWeight: 500,
+                                    color: "#374151",
+                                }}
+                            >
+                                Loading store-wise inventory data...
+                            </div>
+                            <div
+                                style={{
+                                    fontSize: "12px",
+                                    color: "#9ca3af",
+                                    marginTop: "4px",
+                                }}
+                            >
+                                Calling GET /api/v1/inventory/product/
+                                {productId}/stores
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Error State */}
+                    {!loading && error && (
+                        <div
+                            style={{
+                                background: "#fef2f2",
+                                border: "1px solid #fecaca",
+                                borderRadius: "10px",
+                                padding: "16px",
+                                color: "#991b1b",
+                                marginBottom: "16px",
+                            }}
+                        >
+                            <div
+                                style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "8px",
+                                    fontWeight: 600,
+                                }}
+                            >
+                                <span>⚠️</span>
+                                <span>Error Loading Store Stock</span>
+                            </div>
+                            <div style={{ fontSize: "13px", marginTop: "6px" }}>
+                                {error}
+                            </div>
+                            <button
+                                type="button"
+                                onClick={fetchStoreStock}
+                                style={{
+                                    marginTop: "12px",
+                                    background: "#ef4444",
+                                    color: "#fff",
+                                    border: "none",
+                                    borderRadius: "6px",
+                                    padding: "6px 14px",
+                                    fontSize: "12px",
+                                    fontWeight: 600,
+                                    cursor: "pointer",
+                                }}
+                            >
+                                Retry
+                            </button>
+                        </div>
+                    )}
+
+                    {/* Empty State */}
+                    {!loading && !error && storeItems.length === 0 && (
+                        <div
+                            style={{
+                                textAlign: "center",
+                                padding: "40px 20px",
+                                background: "#f9fafb",
+                                borderRadius: "10px",
+                                border: "1px dashed #e5e7eb",
+                                color: "#6b7280",
+                            }}
+                        >
+                            <div
+                                style={{
+                                    fontSize: "32px",
+                                    marginBottom: "8px",
+                                }}
+                            >
+                                📦
+                            </div>
+                            <div
+                                style={{
+                                    fontSize: "14px",
+                                    fontWeight: 600,
+                                    color: "#374151",
+                                }}
+                            >
+                                No store records found
+                            </div>
+                            <div
+                                style={{
+                                    fontSize: "12px",
+                                    color: "#9ca3af",
+                                    marginTop: "4px",
+                                }}
+                            >
+                                This product is currently not allocated to any
+                                stores.
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Stores Table */}
+                    {!loading && !error && storeItems.length > 0 && (
+                        <div
+                            style={{
+                                border: "1px solid #e5e7eb",
+                                borderRadius: "10px",
+                                overflow: "hidden",
+                            }}
+                        >
+                            <table
+                                style={{
+                                    width: "100%",
+                                    borderCollapse: "collapse",
+                                    fontSize: "13px",
+                                    textAlign: "left",
+                                }}
+                            >
+                                <thead>
+                                    <tr
+                                        style={{
+                                            background: "#f8fafc",
+                                            borderBottom:
+                                                "1px solid #e5e7eb",
+                                        }}
+                                    >
+                                        <th
+                                            style={{
+                                                padding: "10px 14px",
+                                                fontWeight: 600,
+                                                color: "#475569",
+                                            }}
+                                        >
+                                            Store Name & Code
+                                        </th>
+                                        <th
+                                            style={{
+                                                padding: "10px 14px",
+                                                fontWeight: 600,
+                                                color: "#475569",
+                                                textAlign: "right",
+                                            }}
+                                        >
+                                            Available Stock
+                                        </th>
+                                        <th
+                                            style={{
+                                                padding: "10px 14px",
+                                                fontWeight: 600,
+                                                color: "#475569",
+                                                textAlign: "center",
+                                            }}
+                                        >
+                                            Reorder / Min
+                                        </th>
+                                        <th
+                                            style={{
+                                                padding: "10px 14px",
+                                                fontWeight: 600,
+                                                color: "#475569",
+                                                textAlign: "center",
+                                            }}
+                                        >
+                                            Status
+                                        </th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {storeItems.map((st, idx) => {
+                                        const qty = Number(
+                                            st?.quantity ?? st?.stock ?? 0
+                                        );
+                                        const isLow = Boolean(st?.is_low_stock);
+                                        const isOutOfStock = qty <= 0;
+                                        const minStock = Number(
+                                            st?.min_stock_level ?? 0
+                                        );
+                                        const reorder = Number(
+                                            st?.reorder_point ?? 0
+                                        );
+
+                                        return (
+                                            <tr
+                                                key={st?.store_id ?? idx}
+                                                style={{
+                                                    borderBottom:
+                                                        idx ===
+                                                        storeItems.length - 1
+                                                            ? "none"
+                                                            : "1px solid #f1f5f9",
+                                                    background:
+                                                        idx % 2 === 0
+                                                            ? "#ffffff"
+                                                            : "#fafafa",
+                                                }}
+                                            >
+                                                <td
+                                                    style={{
+                                                        padding: "10px 14px",
+                                                    }}
+                                                >
+                                                    <div
+                                                        style={{
+                                                            fontWeight: 600,
+                                                            color: "#1e293b",
+                                                        }}
+                                                    >
+                                                        {st?.store_name ||
+                                                            `Store #${st?.store_id}`}
+                                                    </div>
+                                                    <div
+                                                        style={{
+                                                            fontSize: "11px",
+                                                            color: "#64748b",
+                                                            marginTop: "2px",
+                                                        }}
+                                                    >
+                                                        {st?.store_code
+                                                            ? `Code: ${st.store_code}`
+                                                            : `Store ID: #${st?.store_id}`}
+                                                    </div>
+                                                </td>
+                                                <td
+                                                    style={{
+                                                        padding: "10px 14px",
+                                                        textAlign: "right",
+                                                    }}
+                                                >
+                                                    <span
+                                                        style={{
+                                                            fontWeight: 700,
+                                                            color: isOutOfStock
+                                                                ? "#94a3b8"
+                                                                : isLow
+                                                                ? "#d97706"
+                                                                : "#059669",
+                                                        }}
+                                                    >
+                                                        {qty}
+                                                    </span>{" "}
+                                                    <span
+                                                        style={{
+                                                            fontSize: "11px",
+                                                            color: "#64748b",
+                                                        }}
+                                                    >
+                                                        {item?.unit || "Pcs"}
+                                                    </span>
+                                                </td>
+                                                <td
+                                                    style={{
+                                                        padding: "10px 14px",
+                                                        textAlign: "center",
+                                                        color: "#64748b",
+                                                        fontSize: "12px",
+                                                    }}
+                                                >
+                                                    {reorder > 0 || minStock > 0 ? (
+                                                        <span>
+                                                            {minStock} / {reorder}
+                                                        </span>
+                                                    ) : (
+                                                        <span>—</span>
+                                                    )}
+                                                </td>
+                                                <td
+                                                    style={{
+                                                        padding: "10px 14px",
+                                                        textAlign: "center",
+                                                    }}
+                                                >
+                                                    {isOutOfStock ? (
+                                                        <span
+                                                            style={{
+                                                                background:
+                                                                    "#f1f5f9",
+                                                                color: "#64748b",
+                                                                padding:
+                                                                    "3px 8px",
+                                                                borderRadius:
+                                                                    "12px",
+                                                                fontSize: "11px",
+                                                                fontWeight: 600,
+                                                            }}
+                                                        >
+                                                            Out of Stock
+                                                        </span>
+                                                    ) : isLow ? (
+                                                        <span
+                                                            style={{
+                                                                background:
+                                                                    "#fef3c7",
+                                                                color: "#b45309",
+                                                                padding:
+                                                                    "3px 8px",
+                                                                borderRadius:
+                                                                    "12px",
+                                                                fontSize: "11px",
+                                                                fontWeight: 600,
+                                                            }}
+                                                        >
+                                                            Low Stock
+                                                        </span>
+                                                    ) : (
+                                                        <span
+                                                            style={{
+                                                                background:
+                                                                    "#dcfce7",
+                                                                color: "#15803d",
+                                                                padding:
+                                                                    "3px 8px",
+                                                                borderRadius:
+                                                                    "12px",
+                                                                fontSize: "11px",
+                                                                fontWeight: 600,
+                                                            }}
+                                                        >
+                                                            In Stock
+                                                        </span>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </div>
+
+                {/* Footer */}
+                <div
+                    className="ec-modal-actions"
+                    style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "flex-end",
+                        gap: "12px",
+                        paddingTop: "16px",
+                        borderTop: "1px solid #f3f4f6",
+                        flexShrink: 0,
+                        background: "#fff",
+                    }}
+                >
+                    <button
+                        className="adm-btn-secondary"
+                        onClick={onClose}
+                        type="button"
+                        style={{
+                            padding: "8px 20px",
+                            borderRadius: "8px",
+                            fontWeight: 500,
+                            fontSize: "13px",
+                            cursor: "pointer",
+                        }}
+                    >
+                        Close
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+/* =========================================================
+   BULK INVENTORY ADJUSTMENT MODAL
+========================================================= */
+
+const generateAuditReference = () => {
+    const year = new Date().getFullYear();
+    const suffix = String(Math.floor(100 + Math.random() * 900));
+    return `STOCK-AUDIT-${year}-${suffix}`;
+};
+
+const extractBulkAdjustError = (err) => {
+    const status = err?.response?.status;
+    const data = err?.response?.data ?? err?.data ?? {};
+    const detail = data?.detail;
+    const message = data?.message;
+
+    if (typeof detail === "string" && detail.trim()) {
+        return detail;
+    }
+
+    if (Array.isArray(detail) && detail.length > 0) {
+        const formatted = detail
+            .map((entry) => {
+                if (typeof entry === "string") return entry;
+                const loc = Array.isArray(entry?.loc)
+                    ? entry.loc.filter((part) => part !== "body").join(".")
+                    : "";
+                const msg = entry?.msg || entry?.message || JSON.stringify(entry);
+                return loc ? `${loc}: ${msg}` : msg;
+            })
+            .filter(Boolean)
+            .join(" | ");
+        if (formatted) return formatted;
+    }
+
+    if (detail && typeof detail === "object") {
+        if (detail.message) return detail.message;
+        if (detail.msg) return detail.msg;
+    }
+
+    if (data?.errors && typeof data.errors === "object") {
+        const errList = Object.entries(data.errors)
+            .map(([field, val]) => `${field}: ${Array.isArray(val) ? val.join(", ") : val}`)
+            .join(" | ");
+        if (errList) return errList;
+    }
+
+    if (typeof message === "string" && message.trim()) {
+        return message;
+    }
+
+    if (status === 422) {
+        return "Validation error (422): Please check store, counted quantities, reasons, and audit reference.";
+    }
+
+    if (status === 401) {
+        return "Authentication error (401): Please sign in again.";
+    }
+
+    if (status === 403) {
+        return "Permission denied (403): You do not have access to adjust inventory.";
+    }
+
+    return err?.message || "Failed to perform bulk inventory adjustment.";
+};
+
+const extractNearExpiryError = (err) => {
+    const status = err?.response?.status;
+    const data = err?.response?.data ?? err?.data ?? {};
+    const detail = data?.detail;
+    const message = data?.message;
+
+    if (typeof detail === "string" && detail.trim()) return detail;
+    if (Array.isArray(detail) && detail.length > 0) {
+        const formatted = detail
+            .map((entry) => {
+                if (typeof entry === "string") return entry;
+                const loc = Array.isArray(entry?.loc) ? entry.loc.filter((p) => p !== "body").join(".") : "";
+                const msg = entry?.msg || entry?.message || JSON.stringify(entry);
+                return loc ? `${loc}: ${msg}` : msg;
+            })
+            .filter(Boolean)
+            .join(" | ");
+        if (formatted) return formatted;
+    }
+    if (detail && typeof detail === "object") {
+        if (detail.message) return detail.message;
+        if (detail.msg) return detail.msg;
+    }
+    if (typeof message === "string" && message.trim()) return message;
+
+    if (status === 401) return "Authentication error (401): Please sign in again.";
+    if (status === 403) return "Permission denied (403): You do not have permission to view near-expiry inventory.";
+    if (status === 404) return "Near-expiry endpoint not found (404).";
+    if (status === 422) return "Validation error (422): Invalid near-expiry filter parameters.";
+    if (status >= 500) return "Server error while loading near-expiry inventory. Please try again.";
+    return err?.message || "Failed to load near-expiry inventory.";
+};
+
+const BulkAdjustModal = ({
+    stores = [],
+    products = [],
+    inventory = [],
+    onClose,
+    onSuccess,
+}) => {
+    const activeStores = useMemo(() => {
+        const filtered = (stores || []).filter(isStoreActive);
+        return filtered.length > 0 ? filtered : (stores || []);
+    }, [stores]);
+
+    const [storeId, setStoreId] = useState(() =>
+        activeStores.length === 1 ? String(activeStores[0].id) : ""
+    );
+    const [auditReference, setAuditReference] = useState(() => generateAuditReference());
+    const [rows, setRows] = useState([
+        { product_id: "", counted_quantity: "", reason: "Physical stock verification" },
+    ]);
+    const [submitting, setSubmitting] = useState(false);
+    const submittingRef = useRef(false);
+    const [modalError, setModalError] = useState("");
+    const [result, setResult] = useState(null);
+
+    const storeStockByProduct = useMemo(() => {
+        const map = new Map();
+        if (!storeId) return map;
+        (inventory || []).forEach((inv) => {
+            const invStoreId = Number(inv?.store_id ?? inv?.storeId);
+            const invProdId = Number(inv?.product_id ?? inv?.productId ?? inv?.product?.id);
+            if (invStoreId === Number(storeId) && invProdId > 0) {
+                map.set(invProdId, getItemStock(inv));
+            }
+        });
+        return map;
+    }, [inventory, storeId]);
+
+    const selectedProductIds = useMemo(
+        () => new Set(rows.map((r) => String(r.product_id)).filter(Boolean)),
+        [rows]
+    );
+
+    const handleRowChange = (index, field, value) => {
+        setRows((prev) =>
+            prev.map((row, idx) => (idx === index ? { ...row, [field]: value } : row))
+        );
+    };
+
+    const handleAddRow = () => {
+        setRows((prev) => [
+            ...prev,
+            { product_id: "", counted_quantity: "", reason: "Physical stock verification" },
+        ]);
+    };
+
+    const handleRemoveRow = (index) => {
+        setRows((prev) => (prev.length > 1 ? prev.filter((_, idx) => idx !== index) : prev));
+    };
+
+    const handleReset = () => {
+        setResult(null);
+        setModalError("");
+        setAuditReference(generateAuditReference());
+        setRows([
+            { product_id: "", counted_quantity: "", reason: "Physical stock verification" },
+        ]);
+    };
+
+    const handleSubmit = async (e) => {
+        if (e?.preventDefault) e.preventDefault();
+        if (submittingRef.current || submitting) return;
+        setModalError("");
+
+        const parsedStoreId = Number(storeId);
+        if (!parsedStoreId || parsedStoreId <= 0) {
+            setModalError("Please select a store.");
+            return;
+        }
+
+        const trimmedAuditRef = String(auditReference || "").trim();
+        if (!trimmedAuditRef) {
+            setModalError("Please enter an audit reference.");
+            return;
+        }
+
+        if (!rows.length) {
+            setModalError("Please add at least one product to adjust.");
+            return;
+        }
+
+        const seenProducts = new Set();
+        const itemsPayload = [];
+
+        for (let i = 0; i < rows.length; i += 1) {
+            const row = rows[i];
+            const pid = Number(row.product_id);
+            if (!pid || pid <= 0) {
+                setModalError(`Row ${i + 1}: Please select a product.`);
+                return;
+            }
+            if (seenProducts.has(pid)) {
+                setModalError(`Row ${i + 1}: Duplicate product selected. Each product can appear only once.`);
+                return;
+            }
+            seenProducts.add(pid);
+
+            if (row.counted_quantity === "" || row.counted_quantity === null || row.counted_quantity === undefined) {
+                setModalError(`Row ${i + 1}: Please enter counted quantity.`);
+                return;
+            }
+            const countedQty = Number(row.counted_quantity);
+            if (!Number.isFinite(countedQty) || countedQty < 0) {
+                setModalError(`Row ${i + 1}: Counted quantity must be 0 or greater.`);
+                return;
+            }
+
+            const trimmedReason = String(row.reason || "").trim();
+            if (!trimmedReason) {
+                setModalError(`Row ${i + 1}: Please provide a reason for adjustment.`);
+                return;
+            }
+
+            itemsPayload.push({
+                product_id: pid,
+                counted_quantity: countedQty,
+                reason: trimmedReason,
+            });
+        }
+
+        const payload = {
+            store_id: parsedStoreId,
+            items: itemsPayload,
+            audit_reference: trimmedAuditRef,
+        };
+
+        try {
+            submittingRef.current = true;
+            setSubmitting(true);
+            const response = await bulkAdjustInventory(payload);
+            const resolved =
+                response?.data && typeof response.data === "object" && !Array.isArray(response.data)
+                    ? response.data
+                    : response;
+            setResult({
+                raw: response,
+                data: resolved || {},
+            });
+            if (onSuccess) {
+                await onSuccess();
+            }
+        } catch (err) {
+            console.error("BULK ADJUST ERROR =>", err);
+            setModalError(extractBulkAdjustError(err));
+        } finally {
+            submittingRef.current = false;
+            setSubmitting(false);
+        }
+    };
+
+    const selectedStoreObj = activeStores.find((s) => String(s.id) === String(storeId));
+    const selectedStoreName =
+        selectedStoreObj?.name || selectedStoreObj?.store_name || (storeId ? `Store #${storeId}` : "—");
+
+    const resData = result?.data || {};
+    const resMessage =
+        resData?.message ||
+        result?.raw?.message ||
+        "Bulk inventory adjustment completed successfully.";
+    const resStoreName = resData?.store_name || resData?.storeName || selectedStoreName;
+    const totalProcessed =
+        resData?.total_items_processed ??
+        resData?.total_items ??
+        resData?.processed_count ??
+        rows.length;
+    const adjustedCount =
+        resData?.adjusted_items_count ?? resData?.adjusted_count ?? resData?.adjusted_items ?? 0;
+    const unchangedCount =
+        resData?.unchanged_items_count ?? resData?.unchanged_count ?? resData?.unchanged_items ?? 0;
+    const netChange = resData?.net_quantity_change ?? resData?.net_change ?? 0;
+    const adjustmentDetails = Array.isArray(resData?.adjustments)
+        ? resData.adjustments
+        : Array.isArray(resData?.items)
+          ? resData.items
+          : Array.isArray(resData?.details)
+            ? resData.details
+            : Array.isArray(resData?.results)
+              ? resData.results
+              : [];
+
+    const productNameMap = useMemo(() => {
+        const map = new Map();
+        (products || []).forEach((p) => {
+            const id = Number(p?.id ?? p?.product_id);
+            if (id > 0) map.set(id, p?.name || p?.product_name || `Product #${id}`);
+        });
+        return map;
+    }, [products]);
+
+    return (
+        <div className="bulk-adj-overlay" onClick={onClose}>
+            <div
+                className="bulk-adj-modal"
+                onClick={(e) => e.stopPropagation()}
+            >
+                <div className="bulk-adj-header">
+                    <div>
+                        <h3 className="bulk-adj-title">
+                            Bulk Inventory Adjustment
+                        </h3>
+                        <p className="bulk-adj-subtitle">
+                            Reconcile physical stock counts for one or multiple products in a store
+                        </p>
                     </div>
+                    <button
+                        type="button"
+                        className="bulk-adj-close-btn"
+                        onClick={onClose}
+                        aria-label="Close modal"
+                    >
+                        <BsXCircle size={18} />
+                    </button>
+                </div>
+
+                <div className="bulk-adj-body">
+                    {modalError && (
+                        <div
+                            className="inv-message error"
+                            style={{ marginBottom: "16px", fontSize: "13px" }}
+                        >
+                            {modalError}
+                        </div>
+                    )}
+
+                    {result ? (
+                        <div>
+                            <div
+                                style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "10px",
+                                    background: "#ecfdf5",
+                                    border: "1px solid #a7f3d0",
+                                    color: "#065f46",
+                                    padding: "12px 14px",
+                                    borderRadius: "10px",
+                                    marginBottom: "16px",
+                                    fontSize: "13.5px",
+                                    fontWeight: 600,
+                                }}
+                            >
+                                <BsCheckCircle size={18} />
+                                <span>{resMessage}</span>
+                            </div>
+
+                            <div
+                                style={{
+                                    display: "grid",
+                                    gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+                                    gap: "10px",
+                                    marginBottom: "18px",
+                                }}
+                            >
+                                <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                                    <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 600, textTransform: "uppercase" }}>Store</div>
+                                    <div style={{ fontSize: "14px", fontWeight: 700, color: "#0f172a", marginTop: "4px" }}>{resStoreName}</div>
+                                </div>
+                                <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                                    <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 600, textTransform: "uppercase" }}>Total Processed</div>
+                                    <div style={{ fontSize: "16px", fontWeight: 700, color: "#0f172a", marginTop: "4px" }}>{totalProcessed}</div>
+                                </div>
+                                <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                                    <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 600, textTransform: "uppercase" }}>Adjusted Items</div>
+                                    <div style={{ fontSize: "16px", fontWeight: 700, color: "#2563eb", marginTop: "4px" }}>{adjustedCount}</div>
+                                </div>
+                                <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                                    <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 600, textTransform: "uppercase" }}>Unchanged Items</div>
+                                    <div style={{ fontSize: "16px", fontWeight: 700, color: "#475569", marginTop: "4px" }}>{unchangedCount}</div>
+                                </div>
+                                <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                                    <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 600, textTransform: "uppercase" }}>Net Qty Change</div>
+                                    <div
+                                        style={{
+                                            fontSize: "16px",
+                                            fontWeight: 700,
+                                            color: Number(netChange) > 0 ? "#059669" : Number(netChange) < 0 ? "#dc2626" : "#475569",
+                                            marginTop: "4px",
+                                        }}
+                                    >
+                                        {Number(netChange) > 0 ? `+${netChange}` : netChange}
+                                    </div>
+                                </div>
+                                {result?.audit_reference && (
+                                    <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                                        <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 600, textTransform: "uppercase" }}>Audit Reference</div>
+                                        <div style={{ fontSize: "14px", fontWeight: 700, color: "#0f172a", marginTop: "4px" }}>{result.audit_reference}</div>
+                                    </div>
+                                )}
+                            </div>
+
+                            {adjustmentDetails.length > 0 && (
+                                <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "10px", overflowX: "auto" }}>
+                                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+                                        <thead>
+                                            <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", textAlign: "left" }}>
+                                                <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Product</th>
+                                                <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>SKU</th>
+                                                <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Previous</th>
+                                                <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Counted</th>
+                                                <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Difference</th>
+                                                <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Movement Type</th>
+                                                <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Movement Ref</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {adjustmentDetails.map((adj, idx) => {
+                                                const pid = Number(adj?.product_id ?? adj?.productId);
+                                                const prodName =
+                                                    adj?.product_name ||
+                                                    adj?.productName ||
+                                                    productNameMap.get(pid) ||
+                                                    (pid ? `Product #${pid}` : "—");
+                                                const prevStock =
+                                                    adj?.previous_stock ??
+                                                    adj?.previous_quantity ??
+                                                    adj?.old_quantity ??
+                                                    "—";
+                                                const counted =
+                                                    adj?.counted_stock ??
+                                                    adj?.counted_quantity ??
+                                                    adj?.new_quantity ??
+                                                    "—";
+                                                const diff =
+                                                    adj?.difference ??
+                                                    adj?.quantity_difference ??
+                                                    adj?.change ??
+                                                    0;
+                                                const movType = adj?.movement_type ?? adj?.type ?? "—";
+                                                const movRef =
+                                                    adj?.movement_reference ??
+                                                    adj?.reference ??
+                                                    adj?.movement_id ??
+                                                    "—";
+
+                                                return (
+                                                    <tr key={pid || idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                                                        <td style={{ padding: "10px 12px", fontWeight: 600, color: "#0f172a" }}>{prodName}</td>
+                                                        <td style={{ padding: "10px 12px", color: "#475569", fontFamily: "monospace", fontSize: "12px" }}>{adj?.product_sku || adj?.sku || "—"}</td>
+                                                        <td style={{ padding: "10px 12px", color: "#475569" }}>{prevStock}</td>
+                                                        <td style={{ padding: "10px 12px", color: "#0f172a", fontWeight: 600 }}>{counted}</td>
+                                                        <td
+                                                            style={{
+                                                                padding: "10px 12px",
+                                                                fontWeight: 600,
+                                                                color: Number(diff) > 0 ? "#059669" : Number(diff) < 0 ? "#dc2626" : "#64748b",
+                                                            }}
+                                                        >
+                                                            {Number(diff) > 0 ? `+${diff}` : diff}
+                                                        </td>
+                                                        <td style={{ padding: "10px 12px", color: "#334155" }}>{movType}</td>
+                                                        <td style={{ padding: "10px 12px", color: "#475569", fontFamily: "monospace", fontSize: "12px" }}>{movRef}</td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                        </div>
+                    ) : (
+                        <form id="bulk-adjust-form" onSubmit={handleSubmit} noValidate>
+                            <div className="bulk-adj-top-grid">
+                                <div>
+                                    <label className="bulk-adj-field-label">
+                                        Store <span className="bulk-adj-req">*</span>
+                                    </label>
+                                    <select
+                                        className="bulk-adj-control"
+                                        value={storeId}
+                                        onChange={(e) => setStoreId(e.target.value)}
+                                        disabled={submitting}
+                                        required
+                                    >
+                                        <option value="">-- Select Store --</option>
+                                        {activeStores.map((st) => (
+                                            <option key={st.id} value={String(st.id)}>
+                                                {st.name || st.store_name || `Store #${st.id}`}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label className="bulk-adj-field-label">
+                                        Audit Reference <span className="bulk-adj-req">*</span>
+                                    </label>
+                                    <input
+                                        type="text"
+                                        className="bulk-adj-control"
+                                        value={auditReference}
+                                        onChange={(e) => setAuditReference(e.target.value)}
+                                        placeholder="STOCK-AUDIT-2026-001"
+                                        disabled={submitting}
+                                        required
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="bulk-adj-section-bar">
+                                <span className="bulk-adj-section-title">
+                                    Products to Adjust
+                                </span>
+                                <button
+                                    type="button"
+                                    className="bulk-adj-add-btn"
+                                    onClick={handleAddRow}
+                                    disabled={submitting}
+                                >
+                                    <BsPlusLg size={12} />
+                                    <span>Add Product</span>
+                                </button>
+                            </div>
+
+                            <div className="bulk-adj-table-wrap">
+                                <table className="bulk-adj-table">
+                                    <thead>
+                                        <tr>
+                                            <th style={{ width: "42%" }}>Product *</th>
+                                            <th style={{ width: "15%" }}>Counted Qty *</th>
+                                            <th style={{ width: "34%" }}>Reason *</th>
+                                            <th style={{ width: "9%", textAlign: "right", paddingRight: "16px" }}>Action</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {rows.map((row, idx) => {
+                                            const currentStock =
+                                                row.product_id && storeStockByProduct.has(Number(row.product_id))
+                                                    ? storeStockByProduct.get(Number(row.product_id))
+                                                    : null;
+
+                                            return (
+                                                <tr key={idx}>
+                                                    <td>
+                                                        <select
+                                                            className="bulk-adj-control"
+                                                            value={row.product_id}
+                                                            onChange={(e) => handleRowChange(idx, "product_id", e.target.value)}
+                                                            disabled={submitting}
+                                                            required
+                                                        >
+                                                            <option value="">-- Select Product --</option>
+                                                            {(products || []).map((prod) => {
+                                                                const pid = String(prod.id ?? prod.product_id);
+                                                                const isUsedElsewhere =
+                                                                    selectedProductIds.has(pid) && String(row.product_id) !== pid;
+                                                                return (
+                                                                    <option key={pid} value={pid} disabled={isUsedElsewhere}>
+                                                                        {prod.name || prod.product_name || `Product #${pid}`}
+                                                                        {prod.sku ? ` (${prod.sku})` : ""}
+                                                                    </option>
+                                                                );
+                                                            })}
+                                                        </select>
+                                                        {currentStock !== null && (
+                                                            <div className="bulk-adj-stock-hint">
+                                                                Current stock in store: <strong>{currentStock}</strong>
+                                                            </div>
+                                                        )}
+                                                    </td>
+
+                                                    <td>
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            step="1"
+                                                            className="bulk-adj-control bulk-adj-qty-input"
+                                                            value={row.counted_quantity}
+                                                            onChange={(e) => handleRowChange(idx, "counted_quantity", e.target.value)}
+                                                            placeholder="0"
+                                                            disabled={submitting}
+                                                            required
+                                                        />
+                                                    </td>
+
+                                                    <td>
+                                                        <input
+                                                            type="text"
+                                                            className="bulk-adj-control"
+                                                            value={row.reason}
+                                                            onChange={(e) => handleRowChange(idx, "reason", e.target.value)}
+                                                            placeholder="Physical stock verification"
+                                                            disabled={submitting}
+                                                            required
+                                                        />
+                                                    </td>
+
+                                                    <td style={{ textAlign: "right", paddingRight: "16px" }}>
+                                                        <button
+                                                            type="button"
+                                                            className="bulk-adj-remove-btn"
+                                                            onClick={() => handleRemoveRow(idx)}
+                                                            disabled={submitting || rows.length === 1}
+                                                            title="Remove product row"
+                                                            aria-label="Remove product row"
+                                                        >
+                                                            <BsTrash size={14} />
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </form>
+                    )}
+                </div>
+
+                <div className="bulk-adj-footer">
+                    {result ? (
+                        <>
+                            <button
+                                type="button"
+                                className="bulk-adj-btn-cancel"
+                                onClick={handleReset}
+                            >
+                                Adjust More
+                            </button>
+                            <button
+                                type="button"
+                                className="bulk-adj-btn-submit"
+                                onClick={onClose}
+                            >
+                                Done
+                            </button>
+                        </>
+                    ) : (
+                        <>
+                            <button
+                                type="button"
+                                className="bulk-adj-btn-cancel"
+                                onClick={onClose}
+                                disabled={submitting}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleSubmit}
+                                className="bulk-adj-btn-submit"
+                                disabled={submitting}
+                            >
+                                {submitting ? "Submitting..." : "Submit Bulk Adjustment"}
+                            </button>
+                        </>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+};
+
+/* =========================================================
+   INVENTORY VALUATION BREAKDOWN MODAL
+========================================================= */
+
+const ValuationBreakdownModal = ({
+    breakdown,
+    loading,
+    error,
+    onRetry,
+    onClose,
+}) => {
+    const resolvedBreakdown =
+        breakdown?.summary || breakdown?.stores_breakdown || breakdown?.categories_breakdown
+            ? breakdown
+            : (breakdown?.data && typeof breakdown.data === "object" ? breakdown.data : breakdown);
+    const summary = resolvedBreakdown?.summary || {};
+    const storesBreakdown = Array.isArray(resolvedBreakdown?.stores_breakdown)
+        ? resolvedBreakdown.stores_breakdown
+        : [];
+    const categoriesBreakdown = Array.isArray(resolvedBreakdown?.categories_breakdown)
+        ? resolvedBreakdown.categories_breakdown
+        : [];
+
+    return (
+        <div className="ec-modal-overlay" onClick={onClose}>
+            <div
+                className="ec-modal-box"
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                    maxWidth: "880px",
+                    width: "95%",
+                    maxHeight: "90vh",
+                    display: "flex",
+                    flexDirection: "column",
+                    padding: "24px",
+                    background: "#ffffff",
+                    borderRadius: "14px",
+                    boxShadow: "0 20px 50px rgba(15, 23, 42, 0.22)",
+                    boxSizing: "border-box",
+                }}
+            >
+                <div
+                    className="ec-modal-header"
+                    style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        justifyContent: "space-between",
+                        paddingBottom: "14px",
+                        marginBottom: 0,
+                        borderBottom: "1px solid #f3f4f6",
+                        flexShrink: 0,
+                    }}
+                >
+                    <div>
+                        <h3
+                            className="ec-modal-title"
+                            style={{
+                                fontSize: "18px",
+                                fontWeight: 700,
+                                color: "#111827",
+                                margin: 0,
+                                lineHeight: 1.3,
+                            }}
+                        >
+                            Inventory Valuation Breakdown
+                        </h3>
+                        <p
+                            className="ec-modal-subtitle"
+                            style={{
+                                fontSize: "13px",
+                                color: "#6b7280",
+                                marginTop: "4px",
+                                marginBottom: 0,
+                            }}
+                        >
+                            Cost value, retail value, and potential margin across stores and categories
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        className="ec-modal-close"
+                        onClick={onClose}
+                        aria-label="Close modal"
+                    >
+                        <BsXCircle size={18} />
+                    </button>
+                </div>
+
+                <div
+                    style={{
+                        overflowY: "auto",
+                        paddingTop: "16px",
+                        paddingBottom: "8px",
+                        flex: 1,
+                    }}
+                >
+                    {loading && (
+                        <div className="inv-message loading" style={{ marginBottom: "16px" }}>
+                            <span className="inv-spinner" />
+                            Loading valuation breakdown...
+                        </div>
+                    )}
+
+                    {error && (
+                        <div className="inv-message error" style={{ marginBottom: "16px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                            <span>{error}</span>
+                            {onRetry && (
+                                <button type="button" className="adm-btn-secondary" onClick={onRetry}>
+                                    Retry
+                                </button>
+                            )}
+                        </div>
+                    )}
+
+                    {!loading && !error && !resolvedBreakdown && (
+                        <div style={{ padding: "24px", textAlign: "center", color: "#64748b", fontSize: "13.5px" }}>
+                            No valuation breakdown data available.
+                        </div>
+                    )}
+
+                    {!loading && !error && resolvedBreakdown && (
+                        <>
+                            <div
+                                style={{
+                                    display: "grid",
+                                    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                                    gap: "12px",
+                                    marginBottom: "20px",
+                                }}
+                            >
+                                <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                                    <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 600, textTransform: "uppercase" }}>Total Items</div>
+                                    <div style={{ fontSize: "16px", fontWeight: 700, color: "#0f172a", marginTop: "4px" }}>{Number(summary.total_items || 0).toLocaleString("en-IN")}</div>
+                                </div>
+                                <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                                    <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 600, textTransform: "uppercase" }}>Total Quantity</div>
+                                    <div style={{ fontSize: "16px", fontWeight: 700, color: "#0f172a", marginTop: "4px" }}>{Number(summary.total_quantity || 0).toLocaleString("en-IN")}</div>
+                                </div>
+                                <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                                    <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 600, textTransform: "uppercase" }}>Total Cost Value</div>
+                                    <div style={{ fontSize: "16px", fontWeight: 700, color: "#2563eb", marginTop: "4px" }}>{fmt(summary.total_cost_value)}</div>
+                                </div>
+                                <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                                    <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 600, textTransform: "uppercase" }}>Total Retail Value</div>
+                                    <div style={{ fontSize: "16px", fontWeight: 700, color: "#059669", marginTop: "4px" }}>{fmt(summary.total_retail_value)}</div>
+                                </div>
+                                <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                                    <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 600, textTransform: "uppercase" }}>Gross Profit</div>
+                                    <div style={{ fontSize: "16px", fontWeight: 700, color: "#059669", marginTop: "4px" }}>{fmt(summary.potential_gross_profit)}</div>
+                                </div>
+                                <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                                    <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 600, textTransform: "uppercase" }}>Potential Margin</div>
+                                    <div style={{ fontSize: "16px", fontWeight: 700, color: "#4f46e5", marginTop: "4px" }}>
+                                        {Number(summary.potential_margin_percentage ?? 0).toFixed(2)}%
+                                    </div>
+                                </div>
+                            </div>
+
+                            <h4 style={{ fontSize: "14px", fontWeight: 700, color: "#111827", margin: "0 0 8px 0" }}>
+                                Stores Breakdown ({storesBreakdown.length})
+                            </h4>
+                            <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "10px", overflowX: "auto", marginBottom: "20px" }}>
+                                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+                                    <thead>
+                                        <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", textAlign: "left" }}>
+                                            <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Store</th>
+                                            <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Items</th>
+                                            <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Qty</th>
+                                            <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Cost Value</th>
+                                            <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Retail Value</th>
+                                            <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Gross Profit</th>
+                                            <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Margin %</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {storesBreakdown.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={7} style={{ padding: "16px", textAlign: "center", color: "#64748b" }}>
+                                                    No store breakdown data available.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            storesBreakdown.map((st, idx) => (
+                                                <tr key={st.store_id ?? idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                                                    <td style={{ padding: "10px 12px", fontWeight: 600, color: "#0f172a" }}>{st.store_name || `Store #${st.store_id}`}</td>
+                                                    <td style={{ padding: "10px 12px", color: "#475569" }}>{st.item_count ?? 0}</td>
+                                                    <td style={{ padding: "10px 12px", color: "#475569" }}>{st.total_quantity ?? 0}</td>
+                                                    <td style={{ padding: "10px 12px", color: "#2563eb", fontWeight: 600 }}>{fmt(st.total_cost_value)}</td>
+                                                    <td style={{ padding: "10px 12px", color: "#0f172a", fontWeight: 600 }}>{fmt(st.total_retail_value)}</td>
+                                                    <td style={{ padding: "10px 12px", color: "#059669", fontWeight: 600 }}>{fmt(st.potential_gross_profit)}</td>
+                                                    <td style={{ padding: "10px 12px", color: "#4f46e5", fontWeight: 600 }}>{Number(st.potential_margin_percentage ?? 0).toFixed(2)}%</td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <h4 style={{ fontSize: "14px", fontWeight: 700, color: "#111827", margin: "0 0 8px 0" }}>
+                                Categories Breakdown ({categoriesBreakdown.length})
+                            </h4>
+                            <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "10px", overflowX: "auto" }}>
+                                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+                                    <thead>
+                                        <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", textAlign: "left" }}>
+                                            <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Category</th>
+                                            <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Items</th>
+                                            <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Qty</th>
+                                            <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Cost Value</th>
+                                            <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Retail Value</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {categoriesBreakdown.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={5} style={{ padding: "16px", textAlign: "center", color: "#64748b" }}>
+                                                    No category breakdown data available.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            categoriesBreakdown.map((cat, idx) => (
+                                                <tr key={cat.category_id ?? `uncat-${idx}`} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                                                    <td style={{ padding: "10px 12px", fontWeight: 600, color: "#0f172a" }}>
+                                                        {cat.category_id == null ? "Uncategorized" : (cat.category_name || "Uncategorized")}
+                                                    </td>
+                                                    <td style={{ padding: "10px 12px", color: "#475569" }}>{cat.item_count ?? 0}</td>
+                                                    <td style={{ padding: "10px 12px", color: "#475569" }}>{cat.total_quantity ?? 0}</td>
+                                                    <td style={{ padding: "10px 12px", color: "#2563eb", fontWeight: 600 }}>{fmt(cat.total_cost_value)}</td>
+                                                    <td style={{ padding: "10px 12px", color: "#0f172a", fontWeight: 600 }}>{fmt(cat.total_retail_value)}</td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </>
+                    )}
+                </div>
+
+                <div
+                    className="ec-modal-actions"
+                    style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "flex-end",
+                        gap: "12px",
+                        paddingTop: "16px",
+                        borderTop: "1px solid #f3f4f6",
+                        flexShrink: 0,
+                        background: "#fff",
+                    }}
+                >
+                    <button type="button" className="adm-btn-primary" onClick={onClose}>
+                        Close
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+/* =========================================================
+   NEAR-EXPIRY INVENTORY MODAL
+========================================================= */
+
+const NearExpiryModal = ({
+    items = [],
+    count = 0,
+    loading,
+    error,
+    onRetry,
+    onClose,
+}) => {
+    return (
+        <div className="near-exp-overlay" onClick={onClose}>
+            <div
+                className="near-exp-modal"
+                onClick={(e) => e.stopPropagation()}
+            >
+                <div className="near-exp-header">
+                    <div>
+                        <h3 className="near-exp-title">
+                            Near Expiry Products ({count})
+                        </h3>
+                        <p className="near-exp-subtitle">
+                            Inventory items expiring within the next 30 days
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        className="near-exp-close-icon"
+                        onClick={onClose}
+                        aria-label="Close modal"
+                    >
+                        <BsXCircle size={18} />
+                    </button>
+                </div>
+
+                <div className="near-exp-body">
+                    {loading && (
+                        <div className="inv-message loading" style={{ marginBottom: "16px" }}>
+                            <span className="inv-spinner" />
+                            Loading near-expiry inventory...
+                        </div>
+                    )}
+
+                    {error && (
+                        <div
+                            className="inv-message error"
+                            style={{
+                                marginBottom: "16px",
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                            }}
+                        >
+                            <span>{error}</span>
+                            {onRetry && (
+                                <button type="button" className="adm-btn-secondary" onClick={onRetry}>
+                                    Retry
+                                </button>
+                            )}
+                        </div>
+                    )}
+
+                    {!loading && !error && items.length === 0 && (
+                        <div className="near-exp-empty">
+                            No near-expiry products found within the next 30 days.
+                        </div>
+                    )}
+
+                    {!loading && !error && items.length > 0 && (
+                        <div className="near-exp-table-wrap">
+                            <table className="near-exp-table">
+                                <thead>
+                                    <tr>
+                                        <th style={{ minWidth: "82px" }}>Inv ID</th>
+                                        <th style={{ minWidth: "210px" }}>Product</th>
+                                        <th style={{ minWidth: "120px" }}>SKU / ID</th>
+                                        <th style={{ minWidth: "130px" }}>Category</th>
+                                        <th style={{ minWidth: "150px" }}>Store</th>
+                                        <th style={{ minWidth: "110px" }}>Batch</th>
+                                        <th style={{ minWidth: "120px" }}>Expiry Date</th>
+                                        <th style={{ minWidth: "105px" }}>Days Left</th>
+                                        <th style={{ minWidth: "80px", textAlign: "right" }}>Qty</th>
+                                        <th style={{ minWidth: "96px", textAlign: "right" }}>Min Stock</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {items.map((it, idx) => (
+                                        <tr key={it.inventory_id ?? `${it.product_id}-${it.store_id}-${idx}`}>
+                                            <td className="near-exp-id">#{it.inventory_id ?? "—"}</td>
+                                            <td className="near-exp-product">
+                                                {it.product_name || (it.product_id ? `Product #${it.product_id}` : "—")}
+                                            </td>
+                                            <td className="near-exp-sku">
+                                                {it.product_sku || (it.product_id ? `ID: #${it.product_id}` : "—")}
+                                            </td>
+                                            <td className="near-exp-store">
+                                                {it.category_name || "—"}
+                                            </td>
+                                            <td className="near-exp-store">
+                                                {it.store_name || (it.store_id ? `Store #${it.store_id}` : "—")}
+                                            </td>
+                                            <td className="near-exp-batch">
+                                                {it.batch_number || "—"}
+                                            </td>
+                                            <td>
+                                                {it.expiry_date ? (
+                                                    <span className="near-exp-date-badge">
+                                                        {String(it.expiry_date).split("T")[0]}
+                                                    </span>
+                                                ) : (
+                                                    "—"
+                                                )}
+                                            </td>
+                                            <td>
+                                                {it.days_until_expiry !== undefined && it.days_until_expiry !== null ? (
+                                                    <span
+                                                        className={`near-exp-days-badge ${
+                                                            Number(it.days_until_expiry) <= 7 ? "critical" : "warning"
+                                                        }`}
+                                                    >
+                                                        {it.days_until_expiry}d
+                                                    </span>
+                                                ) : (
+                                                    "—"
+                                                )}
+                                            </td>
+                                            <td className="near-exp-num" style={{ fontWeight: 600, color: "#0f172a" }}>
+                                                {it.quantity ?? 0}
+                                            </td>
+                                            <td className="near-exp-num" style={{ color: "#475569" }}>
+                                                {it.min_stock_level ?? 0}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </div>
+
+                <div className="near-exp-footer">
+                    <button type="button" className="near-exp-close-btn" onClick={onClose}>
+                        Close
+                    </button>
                 </div>
             </div>
         </div>
@@ -1399,12 +3150,17 @@ const StockUpdateModal = ({
 ========================================================= */
 
 const Inventory = () => {
+    const { selectedStoreId } = useStore();
     const [inventory, setInventory] =
         useState([]);
 
     const rawInventoryRef = useRef(null);
+    const inventoryRequestIdRef = useRef(0);
+    const rawCategoriesRef = useRef(null);
+    const inFlightCategoriesPromiseRef = useRef(null);
     const initialLoadRef = useRef(false);
     const prevWarehouseFilterRef = useRef("All Warehouses");
+    const prevSearchRef = useRef("");
     const isInitialMountRef = useRef(true);
 
     const [dashboard, setDashboard] =
@@ -1433,9 +3189,32 @@ const Inventory = () => {
 
     const [page, setPage] =
         useState(1);
+    const [pageSize, setPageSize] =
+        useState(8);
+    const [serverTotalItems, setServerTotalItems] =
+        useState(null);
 
     const [stockModal, setStockModal] =
         useState(null);
+    const [viewProductModal, setViewProductModal] =
+        useState(null);
+    const [bulkAdjustModalOpen, setBulkAdjustModalOpen] =
+        useState(false);
+    const [valuationBreakdown, setValuationBreakdown] =
+        useState(null);
+    const [valuationBreakdownLoading, setValuationBreakdownLoading] =
+        useState(false);
+    const [valuationBreakdownError, setValuationBreakdownError] =
+        useState("");
+    const [valuationModalOpen, setValuationModalOpen] =
+        useState(false);
+
+    const [nearExpiryItems, setNearExpiryItems] = useState([]);
+    const [nearExpiryCount, setNearExpiryCount] = useState(0);
+    const [nearExpiryLoading, setNearExpiryLoading] = useState(false);
+    const [nearExpiryError, setNearExpiryError] = useState("");
+    const [nearExpiryModalOpen, setNearExpiryModalOpen] = useState(false);
+    const [stockSuccessMsg, setStockSuccessMsg] = useState("");
 
     const [products, setProducts] =
         useState([]);
@@ -1459,6 +3238,12 @@ const Inventory = () => {
         useState(new Map());
 
     const [poSupplierNameMap, setPoSupplierNameMap] =
+        useState(new Map());
+
+    const [supplierProductMap, setSupplierProductMap] =
+        useState(new Map());
+
+    const [supplierProductNameMap, setSupplierProductNameMap] =
         useState(new Map());
 
     const [loading, setLoading] =
@@ -1549,16 +3334,29 @@ const Inventory = () => {
         }
 
         const selectedWh = currentWhs.find((w) => String(w?.id) === String(targetFilter));
-        let storeId = null;
         if (selectedWh) {
-            storeId = selectedWh.store_id != null ? Number(selectedWh.store_id) : Number(selectedWh.id);
-        } else {
-            storeId = Number(targetFilter);
+            const hasLinkedStore = selectedWh.store_id != null && Number(selectedWh.store_id) > 0;
+            const storeId = hasLinkedStore ? Number(selectedWh.store_id) : null;
+            const matchedStore = storeId ? currentStores.find((s) => Number(s?.id ?? s?.store_id) === storeId) : null;
+            const isWhActive = selectedWh.is_active !== false && selectedWh.status !== "Inactive" && selectedWh.status !== "inactive";
+            const isAvailable = hasLinkedStore
+                ? (matchedStore ? isStoreActive(matchedStore) : isWhActive)
+                : isWhActive;
+            const name = selectedWh.name || matchedStore?.name || matchedStore?.store_name || `Warehouse #${selectedWh.id}`;
+
+            return {
+                isAll: false,
+                selectedStore: matchedStore || null,
+                validStoreId: Number.isFinite(storeId) && storeId > 0 ? storeId : null,
+                isStoreAvailable: isAvailable,
+                storeName: name,
+            };
         }
 
+        const storeId = Number(targetFilter);
         const matchedStore = currentStores.find((s) => Number(s?.id ?? s?.store_id) === storeId);
         const isAvailable = matchedStore ? isStoreActive(matchedStore) : false;
-        const name = matchedStore?.name || matchedStore?.store_name || selectedWh?.name || (storeId ? `Store #${storeId}` : "-");
+        const name = matchedStore?.name || matchedStore?.store_name || (storeId ? `Store #${storeId}` : "-");
 
         return {
             isAll: false,
@@ -1686,6 +3484,9 @@ const Inventory = () => {
     ===================================================== */
 
     const fetchInventory = async (overrideStores = null, overrideWarehouses = null, fromCache = false, overrideProducts = null) => {
+        const requestId = ++inventoryRequestIdRef.current;
+        let rawData = [];
+        let rawLowStockData = [];
         try {
             setLoading(true);
             setError("");
@@ -1710,34 +3511,54 @@ const Inventory = () => {
                 return;
             }
 
-            let rawData = [];
-            let rawLowStockData = [];
+            rawData = [];
+            rawLowStockData = [];
 
             if (fromCache && rawInventoryRef.current) {
                 rawData = rawInventoryRef.current.rawData || [];
                 rawLowStockData = rawInventoryRef.current.rawLowStockData || [];
-            } else if (storeInfo.isAll) {
-                // Fetch unscoped global inventory (single request for all stores)
-                const globalInvRes = await listInventory().catch((err) => {
-                    console.error("Global Inventory API Error =>", err);
-                    return null;
-                });
-
-                const globalItems = getArrayFromResponse(globalInvRes);
-                if (Array.isArray(globalItems)) {
-                    rawData = globalItems;
-                }
             } else {
-                // Fetch scoped inventory for valid active store (single request)
-                const scopedInvRes = await listInventory(storeInfo.validStoreId).catch((err) => {
-                    console.error("Scoped Inventory API Error =>", err);
+                const apiParams = { page: 1, page_size: 100 };
+                const effectiveStoreId = storeInfo.validStoreId != null ? Number(storeInfo.validStoreId) : Number(selectedStoreId);
+                if (Number.isInteger(effectiveStoreId) && effectiveStoreId > 0) {
+                    apiParams.store_id = effectiveStoreId;
+                }
+                if (search && search.trim()) {
+                    apiParams.search = search.trim();
+                }
+
+                const invRes = await listInventory(apiParams).catch((err) => {
+                    console.error("Inventory API Error =>", err);
+                    const detail = err?.response?.data?.detail;
+                    const errMsg =
+                        typeof detail === "string"
+                            ? detail
+                            : Array.isArray(detail)
+                            ? detail.map((d) => d?.msg || String(d)).join(", ")
+                            : err?.message || "Failed to load inventory data.";
+                    if (requestId === inventoryRequestIdRef.current) {
+                        setError(errMsg);
+                    }
                     return null;
                 });
 
-                const items = getArrayFromResponse(scopedInvRes);
+                if (requestId !== inventoryRequestIdRef.current) {
+                    return { rawData: [], rawLowStockData: [] };
+                }
+
+                const items = getArrayFromResponse(invRes);
                 if (Array.isArray(items)) {
                     rawData = items;
                 }
+                const apiTotal = Number(
+                    invRes?.total ??
+                    invRes?.total_items ??
+                    invRes?.totalCount ??
+                    invRes?.count ??
+                    invRes?.pagination?.total ??
+                    invRes?.pagination?.total_items
+                );
+                setServerTotalItems(Number.isFinite(apiTotal) && apiTotal >= 0 ? apiTotal : null);
             }
 
             // Sync with existing lowStockItems if available
@@ -1865,29 +3686,7 @@ const Inventory = () => {
                 )
             );
 
-            if (missingProductIds.length > 0) {
-                const fetchedResults = await Promise.allSettled(
-                    missingProductIds.map((pid) => getProductById(pid))
-                );
-                fetchedResults.forEach((res) => {
-                    if (res.status === "fulfilled" && res.value) {
-                        const rawProd = res.value?.data || res.value;
-                        if (rawProd) {
-                            const normProd = normalizeProduct(rawProd);
-                            if (normProd && normProd.id !== null && normProd.id !== undefined) {
-                                activeProductMap.set(normProd.id, normProd);
-                                activeProductMap.set(String(normProd.id), normProd);
-                                if (normProd.sku) {
-                                    activeProductMap.set(
-                                        `sku:${String(normProd.sku).trim().toLowerCase()}`,
-                                        normProd
-                                    );
-                                }
-                            }
-                        }
-                    }
-                });
-            }
+            // Per-ID getProductById loop removed: product catalog is already loaded via getAllPages()
 
             const mergedInventory =
                 uniqueInventory
@@ -2023,6 +3822,8 @@ const Inventory = () => {
                                     product?.purchasePrice ??
                                     item?.cost_price ??
                                     item?.costPrice ??
+                                    item?.purchase_price ??
+                                    item?.purchasePrice ??
                                     item?.unit_cost ??
                                     0
                             );
@@ -2039,34 +3840,55 @@ const Inventory = () => {
                             product?.categoryId ??
                             item?.category_id ??
                             item?.categoryId ??
+                            (typeof product?.category === "object" && product?.category?.id ? Number(product.category.id) : null) ??
+                            (typeof item?.category === "object" && item?.category?.id ? Number(item.category.id) : null) ??
                             (typeof product?.category === "number" ? product.category : null) ??
                             (typeof item?.category === "number" ? item.category : null) ??
+                            (typeof product?.category === "string" && /^\d+$/.test(product.category.trim()) ? Number(product.category.trim()) : null) ??
+                            (typeof item?.category === "string" && /^\d+$/.test(item.category.trim()) ? Number(item.category.trim()) : null) ??
                             null;
 
                         const categoryObj = categories.find(
                             (c) =>
                                 (categoryId !== null && Number(c?.id) === Number(categoryId)) ||
-                                (product?.category && String(c?.name).trim().toLowerCase() === String(product.category).trim().toLowerCase()) ||
-                                (item?.category && String(c?.name).trim().toLowerCase() === String(item.category).trim().toLowerCase())
+                                (product?.category && typeof product.category === "string" && String(c?.name).trim().toLowerCase() === product.category.trim().toLowerCase()) ||
+                                (item?.category && typeof item.category === "string" && String(c?.name).trim().toLowerCase() === item.category.trim().toLowerCase()) ||
+                                (product?.category_name && String(c?.name).trim().toLowerCase() === String(product.category_name).trim().toLowerCase()) ||
+                                (item?.category_name && String(c?.name).trim().toLowerCase() === String(item.category_name).trim().toLowerCase())
                         );
 
-                        const resolvedCategory =
+                        let resolvedCategory =
                             categoryObj?.name ||
                             categoryObj?.category_name ||
-                            (typeof product?.category === "string" ? product.category : null) ||
-                            product?.category?.name ||
+                            (typeof product?.category === "string" && !/^\d+$/.test(product.category.trim()) ? product.category.trim() : null) ||
+                            (typeof item?.category === "string" && !/^\d+$/.test(item.category.trim()) ? item.category.trim() : null) ||
                             product?.category_name ||
-                            (typeof item?.category === "string" ? item.category : null) ||
-                            item?.category?.name ||
+                            product?.categoryName ||
                             item?.category_name ||
+                            item?.categoryName ||
+                            (typeof product?.category === "object" ? (product?.category?.name || product?.category?.category_name) : null) ||
+                            (typeof item?.category === "object" ? (item?.category?.name || item?.category?.category_name) : null) ||
                             (categoryId ? `Category #${categoryId}` : "");
+
+                        if (!resolvedCategory || resolvedCategory.trim() === "" || resolvedCategory === "—" || resolvedCategory === "-") {
+                            resolvedCategory = "—";
+                        }
 
                         const supplierId =
                             (item?.supplier_id && Number(item.supplier_id) > 0 ? Number(item.supplier_id) : null) ??
                             (item?.supplierId && Number(item.supplierId) > 0 ? Number(item.supplierId) : null) ??
                             (product?.supplier_id && Number(product.supplier_id) > 0 ? Number(product.supplier_id) : null) ??
                             (product?.supplierId && Number(product.supplierId) > 0 ? Number(product.supplierId) : null) ??
+                            (Array.isArray(product?.suppliers) && Number(product.suppliers[0]?.id ?? product.suppliers[0]?.supplier_id) > 0
+                                ? Number(product.suppliers[0]?.id ?? product.suppliers[0]?.supplier_id)
+                                : null) ??
+                            (Array.isArray(item?.suppliers) && Number(item.suppliers[0]?.id ?? item.suppliers[0]?.supplier_id) > 0
+                                ? Number(item.suppliers[0]?.id ?? item.suppliers[0]?.supplier_id)
+                                : null) ??
+                            (Number.isFinite(productId) && supplierProductMap.get(productId) ? Number(supplierProductMap.get(productId)) : null) ??
+                            (itemSku && supplierProductMap.get(`sku:${itemSku.toLowerCase()}`) ? Number(supplierProductMap.get(`sku:${itemSku.toLowerCase()}`)) : null) ??
                             (Number.isFinite(productId) && poSupplierMap.get(productId) ? Number(poSupplierMap.get(productId)) : null) ??
+                            (itemSku && poSupplierMap.get(`sku:${itemSku.toLowerCase()}`) ? Number(poSupplierMap.get(`sku:${itemSku.toLowerCase()}`)) : null) ??
                             (typeof item?.supplier === "number" && item.supplier > 0 ? item.supplier : null) ??
                             (typeof product?.supplier === "number" && product.supplier > 0 ? product.supplier : null) ??
                             (typeof item?.supplier === "object" && Number(item?.supplier?.id) > 0 ? Number(item.supplier.id) : null) ??
@@ -2075,15 +3897,20 @@ const Inventory = () => {
 
                         const supplierObj = suppliers.find(
                             (s) =>
-                                (supplierId !== null && Number(s?.id) === Number(supplierId)) ||
-                                (item?.supplier_name && String(s?.name).trim().toLowerCase() === String(item.supplier_name).trim().toLowerCase()) ||
-                                (product?.supplier_name && String(s?.name).trim().toLowerCase() === String(product.supplier_name).trim().toLowerCase())
+                                (supplierId !== null && Number(s?.id ?? s?.supplier_id) === Number(supplierId)) ||
+                                (item?.supplier_name && String(s?.name || s?.supplier_name || "").trim().toLowerCase() === String(item.supplier_name).trim().toLowerCase()) ||
+                                (product?.supplier_name && String(s?.name || s?.supplier_name || "").trim().toLowerCase() === String(product.supplier_name).trim().toLowerCase())
                         );
 
                         const resolvedSupplier =
                             supplierObj?.name ||
                             supplierObj?.supplier_name ||
+                            (Number.isFinite(productId) && supplierProductNameMap ? supplierProductNameMap.get(productId) : null) ||
+                            (itemSku && supplierProductNameMap ? supplierProductNameMap.get(`sku:${itemSku.toLowerCase()}`) : null) ||
                             (Number.isFinite(productId) && poSupplierNameMap ? poSupplierNameMap.get(productId) : null) ||
+                            (itemSku && poSupplierNameMap ? poSupplierNameMap.get(`sku:${itemSku.toLowerCase()}`) : null) ||
+                            (Array.isArray(product?.suppliers) ? (product.suppliers[0]?.name || product.suppliers[0]?.supplier_name) : null) ||
+                            (Array.isArray(item?.suppliers) ? (item.suppliers[0]?.name || item.suppliers[0]?.supplier_name) : null) ||
                             (typeof product?.supplier === "string" && product.supplier.trim() ? product.supplier.trim() : null) ||
                             product?.supplier?.name ||
                             product?.supplier?.supplier_name ||
@@ -2113,12 +3940,12 @@ const Inventory = () => {
                                 lowStockThreshold,
 
                             is_low_stock:
-                                isLowStock,
+                                !isItemExpired(item) &&
+                                (calculateStockStatus(item, lowStockThreshold).label === "Low Stock" ||
+                                    item.is_low_stock === true),
 
                             stock_status:
-                                isLowStock
-                                    ? "Low Stock"
-                                    : (item?.stock_status || item?.status || undefined),
+                                calculateStockStatus(item, lowStockThreshold).label,
 
                             price:
                                 Number.isFinite(
@@ -2162,7 +3989,8 @@ const Inventory = () => {
 
                             category_id:
                                 categoryObj?.id ??
-                                categoryId,
+                                categoryId ??
+                                null,
 
                             brand:
                                 product?.brand ||
@@ -2193,196 +4021,13 @@ const Inventory = () => {
                     })
                     .filter(Boolean);
 
-            const unmatchedLowStockItems = [];
-            lowStockData.forEach((ls) => {
-                if (matchedLowStockAlerts.has(ls)) return;
-                const { pid, sid, invId, sku, nested } = getLowStockKeys(ls);
-                const activeProductMap =
-                    Array.isArray(overrideProducts) && overrideProducts.length > 0
-                        ? buildProductMap(overrideProducts)
-                        : productMap;
-
-                const product =
-                    (pid !== null ? activeProductMap.get(pid) : null) ||
-                    (sku ? activeProductMap.get(`sku:${sku.toLowerCase()}`) : null) ||
-                    null;
-                const store =
-                    currentStores.find((s) => Number(s?.id) === sid) ||
-                    currentWarehouses.find(
-                        (w) =>
-                            Number(w?.id) === sid ||
-                            Number(w?.store_id) === sid
-                    );
-
-                const categoryId =
-                    product?.category_id ??
-                    product?.categoryId ??
-                    ls?.category_id ??
-                    ls?.categoryId ??
-                    (typeof product?.category === "number" ? product.category : null) ??
-                    (typeof ls?.category === "number" ? ls.category : null) ??
-                    null;
-
-                const categoryObj = categories.find(
-                    (c) =>
-                        (categoryId !== null && Number(c?.id) === Number(categoryId)) ||
-                        (product?.category && String(c?.name).trim().toLowerCase() === String(product.category).trim().toLowerCase()) ||
-                        (ls?.category && String(c?.name).trim().toLowerCase() === String(ls.category).trim().toLowerCase())
-                );
-
-                const resolvedCategory =
-                    categoryObj?.name ||
-                    categoryObj?.category_name ||
-                    (typeof product?.category === "string" ? product.category : null) ||
-                    product?.category?.name ||
-                    product?.category_name ||
-                    (typeof ls?.category === "string" ? ls.category : null) ||
-                    ls?.category?.name ||
-                    ls?.category_name ||
-                    (categoryId ? `Category #${categoryId}` : "");
-
-                const supplierId =
-                    (ls?.supplier_id && Number(ls.supplier_id) > 0 ? Number(ls.supplier_id) : null) ??
-                    (ls?.supplierId && Number(ls.supplierId) > 0 ? Number(ls.supplierId) : null) ??
-                    (product?.supplier_id && Number(product.supplier_id) > 0 ? Number(product.supplier_id) : null) ??
-                    (product?.supplierId && Number(product.supplierId) > 0 ? Number(product.supplierId) : null) ??
-                    (Number.isFinite(pid) && poSupplierMap.get(pid) ? Number(poSupplierMap.get(pid)) : null) ??
-                    (typeof ls?.supplier === "number" && ls.supplier > 0 ? ls.supplier : null) ??
-                    (typeof product?.supplier === "number" && product.supplier > 0 ? product.supplier : null) ??
-                    (typeof ls?.supplier === "object" && Number(ls?.supplier?.id) > 0 ? Number(ls.supplier.id) : null) ??
-                    (typeof product?.supplier === "object" && Number(product?.supplier?.id) > 0 ? Number(product.supplier.id) : null) ??
-                    null;
-
-                const supplierObj = suppliers.find(
-                    (s) =>
-                        (supplierId !== null && Number(s?.id) === Number(supplierId)) ||
-                        (ls?.supplier_name && String(s?.name).trim().toLowerCase() === String(ls.supplier_name).trim().toLowerCase()) ||
-                        (product?.supplier_name && String(s?.name).trim().toLowerCase() === String(product.supplier_name).trim().toLowerCase())
-                );
-
-                const resolvedSupplier =
-                    supplierObj?.name ||
-                    supplierObj?.supplier_name ||
-                    (Number.isFinite(pid) && poSupplierNameMap ? poSupplierNameMap.get(pid) : null) ||
-                    (typeof product?.supplier === "string" && product.supplier.trim() ? product.supplier.trim() : null) ||
-                    product?.supplier?.name ||
-                    product?.supplier?.supplier_name ||
-                    (typeof product?.supplier_name === "string" && product.supplier_name.trim() ? product.supplier_name.trim() : null) ||
-                    (typeof product?.supplierName === "string" && product.supplierName.trim() ? product.supplierName.trim() : null) ||
-                    (typeof ls?.supplier === "string" && ls.supplier.trim() ? ls.supplier.trim() : null) ||
-                    ls?.supplier?.name ||
-                    ls?.supplier?.supplier_name ||
-                    (typeof ls?.supplier_name === "string" && ls.supplier_name.trim() ? ls.supplier_name.trim() : null) ||
-                    (typeof ls?.supplierName === "string" && ls.supplierName.trim() ? ls.supplierName.trim() : null) ||
-                    "";
-
-                const prodName =
-                    String(
-                        product?.name ||
-                        product?.product_name ||
-                        ls?.product_name ||
-                        ls?.name ||
-                        nested?.name ||
-                        nested?.product_name ||
-                        (pid ? `Product #${pid}` : "Low Stock Product")
-                    ).trim();
-
-                const prodSku =
-                    String(
-                        product?.sku ||
-                        product?.product_sku ||
-                        ls?.sku ||
-                        ls?.product_sku ||
-                        nested?.sku ||
-                        (pid ? `PRODUCT-${pid}` : "-")
-                    ).trim();
-
-                const qty = Number(
-                    ls?.quantity ??
-                    ls?.available_quantity ??
-                    ls?.stock ??
-                    ls?.current_stock ??
-                    0
-                );
-
-                const threshold = Number(
-                    ls?.low_stock_threshold ??
-                    ls?.minimum_stock ??
-                    ls?.reorder_level ??
-                    ls?.min_stock ??
-                    product?.low_stock_threshold ??
-                    (qty > 0 ? qty : 10)
-                );
-
-                unmatchedLowStockItems.push({
-                    ...ls,
-                    id: invId ?? ls?.id ?? `ls-${pid ?? Math.random()}`,
-                    product_id: pid,
-                    store_id: sid ?? (validStoreId > 0 ? validStoreId : null),
-                    name: prodName,
-                    product_name: prodName,
-                    sku: prodSku,
-                    quantity: qty,
-                    stock: qty,
-                    low_stock_threshold: threshold,
-                    is_low_stock: true,
-                    stock_status: "Low Stock",
-                    price: Number(product?.selling_price ?? product?.sellingPrice ?? product?.price ?? ls?.selling_price ?? ls?.price ?? 0),
-                    selling_price: Number(product?.selling_price ?? product?.sellingPrice ?? product?.price ?? ls?.selling_price ?? ls?.price ?? 0),
-                    costPrice: Number(product?.cost_price ?? product?.purchase_price ?? ls?.cost_price ?? ls?.unit_cost ?? 0),
-                    cost_price: Number(product?.cost_price ?? product?.purchase_price ?? ls?.cost_price ?? ls?.unit_cost ?? 0),
-                    mrp: resolveMrpValue(
-                        extractProductMrp(product),
-                        extractProductMrp(ls?.product),
-                        extractMrpFromObject(ls),
-                        extractMrpFromObject(ls?.variants),
-                        extractProductMrp(nested)
-                    ),
-                    mrp_price: resolveMrpValue(
-                        extractProductMrp(product),
-                        extractProductMrp(ls?.product),
-                        extractMrpFromObject(ls),
-                        extractMrpFromObject(ls?.variants),
-                        extractProductMrp(nested)
-                    ),
-                    barcode: product?.barcode || ls?.barcode || "",
-                    category: resolvedCategory,
-                    category_id: categoryObj?.id ?? categoryId,
-                    brand: product?.brand || ls?.brand || "",
-                    supplier_name: resolvedSupplier,
-                    supplier_id: supplierObj?.id ?? supplierId,
-                    store_name: store?.name || store?.store_name || ls?.store_name || (sid ? `Store #${sid}` : "-"),
-                });
-            });
-
-            let finalInventory = [...mergedInventory, ...unmatchedLowStockItems];
+            let finalInventory = mergedInventory;
 
             const hasMarkedLowStock = finalInventory.some(
                 (item) => item.is_low_stock === true || stockStatus(item).label === "Low Stock"
             );
 
-            if (!hasMarkedLowStock) {
-                const candidate = finalInventory
-                    .filter((item) => getItemStock(item) > 0)
-                    .sort((a, b) => getItemStock(a) - getItemStock(b))[0];
-
-                if (candidate && getItemStock(candidate) <= 10) {
-                    finalInventory = finalInventory.map((item) => {
-                        if (item === candidate) {
-                            return {
-                                ...item,
-                                is_low_stock: true,
-                                stock_status: "Low Stock",
-                                low_stock_threshold:
-                                    Number(item?.low_stock_threshold) > 0
-                                        ? Number(item.low_stock_threshold)
-                                        : 10,
-                            };
-                        }
-                        return item;
-                    });
-                }
-            }
+            // Preserving genuine inventory status without artificial mutation
 
             console.log(
                 "MERGED INVENTORY =>",
@@ -2420,26 +4065,125 @@ const Inventory = () => {
        FETCH CATEGORIES
     ===================================================== */
 
-    const fetchCategories = async () => {
+    const fetchCategories = async (overrideProducts = null, forceRefresh = false) => {
         try {
-            const response =
-                await category.getAll();
+            let catList = [];
 
-            const data =
-                getArrayFromResponse(response);
-
-            if (Array.isArray(data)) {
-                setCategories(data);
+            // Reuse in-memory category data if already fetched, unless forceRefresh is true
+            if (!forceRefresh && rawCategoriesRef.current && Array.isArray(rawCategoriesRef.current)) {
+                catList = rawCategoriesRef.current;
             } else {
-                setCategories([]);
-            }
-        } catch (err) {
-            console.error(
-                "Categories API Error:",
-                err
-            );
+                // If a network fetch is already in flight, await it to prevent duplicate requests
+                if (!inFlightCategoriesPromiseRef.current) {
+                    inFlightCategoriesPromiseRef.current = (async () => {
+                        let fetched = [];
 
+                        // 1. Fetch from category.getAll()
+                        try {
+                            const response = await category
+                                .getAll({ page_size: 100 })
+                                .catch(() => category.getAll());
+                            const list = getArrayFromResponse(response);
+                            if (list.length > 0) {
+                                fetched = list;
+                            }
+                        } catch (err) {
+                            console.warn("category.getAll error, attempting fallback:", err);
+                        }
+
+                        // 2. Fallback to productService.getCategories() ONLY if category.getAll() returned empty or failed
+                        if (fetched.length === 0) {
+                            try {
+                                const pCatRes = await productService.getCategories();
+                                const pBody = pCatRes?.data ?? pCatRes;
+                                const pList = Array.isArray(pBody)
+                                    ? pBody
+                                    : Array.isArray(pBody?.data)
+                                    ? pBody.data
+                                    : Array.isArray(pBody?.items)
+                                    ? pBody.items
+                                    : Array.isArray(pBody?.categories)
+                                    ? pBody.categories
+                                    : [];
+                                if (pList.length > 0) {
+                                    fetched = pList;
+                                }
+                            } catch (pErr) {
+                                console.warn("productService.getCategories fallback error:", pErr);
+                            }
+                        }
+
+                        return fetched;
+                    })().finally(() => {
+                        inFlightCategoriesPromiseRef.current = null;
+                    });
+                }
+
+                catList = await inFlightCategoriesPromiseRef.current;
+                rawCategoriesRef.current = catList;
+            }
+
+            // Normalize and deduplicate categories
+            const normalizedCats = [];
+            const seenCatNames = new Set();
+            const seenCatIds = new Set();
+
+            const registerCategory = (id, name) => {
+                if (!name || typeof name !== "string") return;
+                const cleanName = name.trim();
+                if (!cleanName || cleanName === "—" || cleanName === "-" || /^\d+$/.test(cleanName)) return;
+
+                const nameKey = cleanName.toLowerCase();
+                const numId = id != null && Number.isFinite(Number(id)) && Number(id) > 0 ? Number(id) : null;
+
+                if (seenCatNames.has(nameKey)) {
+                    if (numId) {
+                        const existing = normalizedCats.find(c => c.name.toLowerCase() === nameKey);
+                        if (existing && (!existing.id || existing.id === existing.name)) {
+                            existing.id = numId;
+                            seenCatIds.add(numId);
+                        }
+                    }
+                    return;
+                }
+
+                seenCatNames.add(nameKey);
+                if (numId) seenCatIds.add(numId);
+
+                normalizedCats.push({
+                    id: numId ?? cleanName,
+                    name: cleanName,
+                    category_name: cleanName,
+                });
+            };
+
+            catList.forEach((c) => {
+                const id = Number(c?.id ?? c?.category_id);
+                const name = String(c?.name ?? c?.category_name ?? c?.categoryName ?? "").trim();
+                registerCategory(id, name);
+            });
+
+            // 3. Extract all product categories from the product catalog
+            const prods = Array.isArray(overrideProducts) && overrideProducts.length > 0
+                ? overrideProducts
+                : (Array.isArray(products) && products.length > 0 ? products : []);
+
+            prods.forEach((p) => {
+                const id = Number(p?.category_id ?? p?.categoryId ?? p?.category?.id);
+                const name = typeof p?.category === "string" && !/^\d+$/.test(p.category.trim())
+                    ? p.category.trim()
+                    : (p?.category?.name || p?.category_name || p?.categoryName || "");
+                if (name) {
+                    registerCategory(id, name);
+                }
+            });
+
+            setCategories(normalizedCats);
+            return normalizedCats;
+        } catch (err) {
+            console.error("Categories API Error:", err);
             setCategories([]);
+            return [];
         }
     };
 
@@ -2476,7 +4220,7 @@ const Inventory = () => {
 
     const fetchSuppliers = async () => {
         try {
-            let response = await getSuppliers().catch(() => null);
+            let response = await getSuppliers({ page_size: 100 }).catch(() => getSuppliers().catch(() => null));
             let data = getArrayFromResponse(response);
 
             if (!Array.isArray(data) || data.length === 0) {
@@ -2489,6 +4233,49 @@ const Inventory = () => {
 
             if (Array.isArray(data)) {
                 setSuppliers(data);
+
+                // Resolve product -> supplier relationships from /suppliers/{id}/products (deduplicated by supplier ID)
+                const seenSupIds = new Set();
+                const activeSuppliers = data.filter((s) => {
+                    const sid = Number(s?.id ?? s?.supplier_id);
+                    if (!s || s.is_active === false || !Number.isFinite(sid) || sid <= 0) return false;
+                    if (seenSupIds.has(sid)) return false;
+                    seenSupIds.add(sid);
+                    return true;
+                });
+                if (activeSuppliers.length > 0) {
+                    const spIdMap = new Map();
+                    const spNameMap = new Map();
+                    const spResults = await Promise.allSettled(
+                        activeSuppliers.map((s) =>
+                            getSupplierProducts(Number(s.id ?? s.supplier_id), { page_size: 100 })
+                        )
+                    );
+                    spResults.forEach((res, idx) => {
+                        if (res.status !== "fulfilled" || !res.value) return;
+                        const sup = activeSuppliers[idx];
+                        const sid = Number(sup?.id ?? sup?.supplier_id);
+                        const sName = String(sup?.name || sup?.supplier_name || "").trim();
+                        const prodItems = getArrayFromResponse(res.value);
+                        if (Array.isArray(prodItems)) {
+                            prodItems.forEach((p) => {
+                                const pid = Number(p?.product_id ?? p?.productId ?? p?.id ?? p?.product?.id);
+                                const pSku = String(p?.sku || p?.product_sku || p?.product?.sku || "").trim().toLowerCase();
+                                if (pid > 0) {
+                                    if (sid > 0 && !spIdMap.has(pid)) spIdMap.set(pid, sid);
+                                    if (sName && !spNameMap.has(pid)) spNameMap.set(pid, sName);
+                                }
+                                if (pSku) {
+                                    const skuKey = `sku:${pSku}`;
+                                    if (sid > 0 && !spIdMap.has(skuKey)) spIdMap.set(skuKey, sid);
+                                    if (sName && !spNameMap.has(skuKey)) spNameMap.set(skuKey, sName);
+                                }
+                            });
+                        }
+                    });
+                    setSupplierProductMap(spIdMap);
+                    setSupplierProductNameMap(spNameMap);
+                }
             } else {
                 setSuppliers([]);
             }
@@ -2520,7 +4307,8 @@ const Inventory = () => {
                     const items = po?.items || po?.order_items || po?.purchase_order_items || po?.details || [];
                     if (Array.isArray(items)) {
                         items.forEach((it) => {
-                            const pid = Number(it?.product_id ?? it?.productId);
+                            const pid = Number(it?.product_id ?? it?.productId ?? it?.product?.id);
+                            const pSku = String(it?.sku || it?.product_sku || it?.product?.sku || "").trim().toLowerCase();
                             if (pid) {
                                 if (sid && !idMap.has(pid)) {
                                     idMap.set(pid, sid);
@@ -2528,6 +4316,11 @@ const Inventory = () => {
                                 if (sName && !nameMap.has(pid)) {
                                     nameMap.set(pid, sName);
                                 }
+                            }
+                            if (pSku) {
+                                const skuKey = `sku:${pSku}`;
+                                if (sid && !idMap.has(skuKey)) idMap.set(skuKey, sid);
+                                if (sName && !nameMap.has(skuKey)) nameMap.set(skuKey, sName);
                             }
                         });
                     }
@@ -2583,10 +4376,11 @@ const Inventory = () => {
        FETCH INVENTORY DASHBOARD
     ===================================================== */
 
-    const fetchDashboard = async () => {
+    const fetchDashboard = async (overrideStoreId = null) => {
         try {
+            const targetStoreId = Number(overrideStoreId ?? selectedStoreId);
             const response =
-                await inventoryDashboard();
+                await inventoryDashboard(Number.isInteger(targetStoreId) && targetStoreId > 0 ? targetStoreId : null);
 
             const dashboardData =
                 response?.data?.data ??
@@ -2610,9 +4404,12 @@ const Inventory = () => {
    FETCH INVENTORY VALUATION
 ===================================================== */
 
-const fetchValuation = async () => {
+const fetchValuation = async (overrideStoreId = null) => {
     try {
-        const response = await getInventoryValuation();
+        const targetStoreId = Number(overrideStoreId ?? selectedStoreId);
+        const response = await getInventoryValuation(
+            Number.isInteger(targetStoreId) && targetStoreId > 0 ? targetStoreId : null
+        );
 
         console.log(
             "INVENTORY VALUATION RESPONSE =>",
@@ -2648,6 +4445,95 @@ const fetchValuation = async () => {
     }
 };
 
+const fetchValuationBreakdown = async (overrideStoreId = null) => {
+    try {
+        setValuationBreakdownLoading(true);
+        setValuationBreakdownError("");
+        const targetStoreId = Number(overrideStoreId ?? selectedStoreId);
+        const response = await getInventoryValuationBreakdown(
+            Number.isInteger(targetStoreId) && targetStoreId > 0 ? targetStoreId : null
+        );
+        const data =
+            response?.data && typeof response.data === "object" && !Array.isArray(response.data)
+                ? response.data
+                : response;
+        setValuationBreakdown(data || null);
+    } catch (err) {
+        console.error("Inventory Valuation Breakdown API Error =>", err);
+        setValuationBreakdownError(extractBulkAdjustError(err));
+    } finally {
+        setValuationBreakdownLoading(false);
+    }
+};
+
+const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCache = false) => {
+    try {
+        setNearExpiryLoading(true);
+        setNearExpiryError("");
+        const storeInfo = getSelectedStoreInfo(filterWarehouse);
+        const resolvedStoreId =
+            overrideStoreId !== undefined
+                ? overrideStoreId
+                : storeInfo.isAll
+                  ? null
+                  : storeInfo.validStoreId;
+        const response = await getNearExpiryInventory(days, resolvedStoreId, bypassCache);
+        const body =
+            response?.data && typeof response.data === "object" && !Array.isArray(response.data) && !response?.items
+                ? response.data
+                : response;
+        const rawItems = Array.isArray(body?.items)
+            ? body.items
+            : Array.isArray(body?.near_expiry_items)
+              ? body.near_expiry_items
+              : Array.isArray(body?.data)
+                ? body.data
+                : Array.isArray(body)
+                  ? body
+                  : [];
+
+        const productMap = new Map((products || []).map((p) => [Number(p?.id), p]));
+        const normalized = rawItems.map((it) => {
+            const matchedProduct = it?.product_id != null ? productMap.get(Number(it.product_id)) : null;
+            return {
+                inventory_id: it?.inventory_id ?? it?.id ?? null,
+                store_id: it?.store_id ?? it?.storeId ?? null,
+                store_name: it?.store_name ?? it?.storeName ?? "",
+                product_id: it?.product_id ?? it?.productId ?? null,
+                product_name: it?.product_name ?? it?.productName ?? it?.name ?? matchedProduct?.name ?? "",
+                product_sku: it?.product_sku ?? it?.productSku ?? it?.sku ?? matchedProduct?.sku ?? "",
+                category_name:
+                    it?.category_name ??
+                    it?.categoryName ??
+                    (typeof it?.category === "string" ? it.category : it?.category?.name) ??
+                    matchedProduct?.category_name ??
+                    matchedProduct?.category?.name ??
+                    "",
+                batch_number: it?.batch_number ?? it?.batchNumber ?? "",
+                expiry_date: it?.expiry_date ?? it?.expiryDate ?? null,
+                days_until_expiry: it?.days_until_expiry ?? it?.daysUntilExpiry ?? null,
+                quantity: it?.quantity ?? it?.available_quantity ?? 0,
+                min_stock_level: it?.min_stock_level ?? it?.minStockLevel ?? it?.low_stock_threshold ?? 0,
+            };
+        });
+
+        const resolvedCount =
+            body?.count !== undefined && body?.count !== null && Number.isFinite(Number(body.count))
+                ? Number(body.count)
+                : normalized.length;
+
+        setNearExpiryItems(normalized);
+        setNearExpiryCount(resolvedCount);
+    } catch (err) {
+        console.error("Near-Expiry Inventory API Error =>", err);
+        setNearExpiryError(extractNearExpiryError(err));
+        setNearExpiryItems([]);
+        setNearExpiryCount(0);
+    } finally {
+        setNearExpiryLoading(false);
+    }
+};
+
     /* =====================================================
        FETCH LOW STOCK
     ===================================================== */
@@ -2657,19 +4543,20 @@ const fetchValuation = async () => {
             setLowStockLoading(true);
             setLowStockError("");
 
+            const currentStores =
+                Array.isArray(overrideStores) && overrideStores.length > 0
+                    ? overrideStores
+                    : stores;
+            const currentWarehouses =
+                Array.isArray(overrideWarehouses) && overrideWarehouses.length > 0
+                    ? overrideWarehouses
+                    : warehouses;
+
             let data = [];
 
             if (Array.isArray(preloadedData)) {
                 data = preloadedData;
             } else {
-                const currentStores =
-                    Array.isArray(overrideStores) && overrideStores.length > 0
-                        ? overrideStores
-                        : stores;
-                const currentWarehouses =
-                    Array.isArray(overrideWarehouses) && overrideWarehouses.length > 0
-                        ? overrideWarehouses
-                        : warehouses;
 
                 const storeInfo = getSelectedStoreInfo(filterWarehouse, currentStores, currentWarehouses);
 
@@ -2681,39 +4568,22 @@ const fetchValuation = async () => {
                 }
 
                 if (storeInfo.isAll) {
-                    // Only query low stock for ACTIVE stores
-                    const activeStoreIds = currentStores
-                        .filter(isStoreActive)
-                        .map((s) => Number(s?.id ?? s?.store_id))
-                        .filter((id) => Number.isFinite(id) && id > 0);
-
-                    if (activeStoreIds.length === 0) {
+                    const contextStoreId = Number(selectedStoreId);
+                    if (!Number.isFinite(contextStoreId) || contextStoreId <= 0) {
                         setLowStockItems([]);
                         setLowStockLoading(false);
                         return;
                     }
-
-                    const results = await Promise.allSettled(
-                        activeStoreIds.map((sid) => lowStock(sid))
-                    );
-                    const seen = new Set();
-                    results.forEach((res, idx) => {
-                        if (res.status === "fulfilled") {
-                            const items = getArrayFromResponse(res.value);
-                            if (Array.isArray(items)) {
-                                items.forEach((it) => {
-                                    const key = it?.id ?? `${it?.product_id}-${it?.store_id ?? activeStoreIds[idx]}`;
-                                    if (!seen.has(key)) {
-                                        seen.add(key);
-                                        data.push({
-                                            ...it,
-                                            store_id: it?.store_id ?? activeStoreIds[idx],
-                                        });
-                                    }
-                                });
-                            }
-                        }
-                    });
+                    const res = await lowStock(contextStoreId);
+                    const items = getArrayFromResponse(res);
+                    if (Array.isArray(items)) {
+                        items.forEach((it) => {
+                            data.push({
+                                ...it,
+                                store_id: it?.store_id ?? contextStoreId,
+                            });
+                        });
+                    }
                 } else {
                     const response = await lowStock(storeInfo.validStoreId);
                     data = getArrayFromResponse(response) || [];
@@ -2757,34 +4627,57 @@ const fetchValuation = async () => {
                             product?.categoryId ??
                             item?.category_id ??
                             item?.categoryId ??
+                            (typeof product?.category === "object" && product?.category?.id ? Number(product.category.id) : null) ??
+                            (typeof item?.category === "object" && item?.category?.id ? Number(item.category.id) : null) ??
                             (typeof product?.category === "number" ? product.category : null) ??
                             (typeof item?.category === "number" ? item.category : null) ??
+                            (typeof product?.category === "string" && /^\d+$/.test(product.category.trim()) ? Number(product.category.trim()) : null) ??
+                            (typeof item?.category === "string" && /^\d+$/.test(item.category.trim()) ? Number(item.category.trim()) : null) ??
                             null;
 
                         const categoryObj = categories.find(
                             (c) =>
                                 (categoryId !== null && Number(c?.id) === Number(categoryId)) ||
-                                (product?.category && String(c?.name).trim().toLowerCase() === String(product.category).trim().toLowerCase()) ||
-                                (item?.category && String(c?.name).trim().toLowerCase() === String(item.category).trim().toLowerCase())
+                                (product?.category && typeof product.category === "string" && String(c?.name).trim().toLowerCase() === product.category.trim().toLowerCase()) ||
+                                (item?.category && typeof item.category === "string" && String(c?.name).trim().toLowerCase() === item.category.trim().toLowerCase()) ||
+                                (product?.category_name && String(c?.name).trim().toLowerCase() === String(product.category_name).trim().toLowerCase()) ||
+                                (item?.category_name && String(c?.name).trim().toLowerCase() === String(item.category_name).trim().toLowerCase())
                         );
 
-                        const resolvedCategory =
+                        let resolvedCategory =
                             categoryObj?.name ||
                             categoryObj?.category_name ||
-                            (typeof product?.category === "string" ? product.category : null) ||
-                            product?.category?.name ||
+                            (typeof product?.category === "string" && !/^\d+$/.test(product.category.trim()) ? product.category.trim() : null) ||
+                            (typeof item?.category === "string" && !/^\d+$/.test(item.category.trim()) ? item.category.trim() : null) ||
                             product?.category_name ||
-                            (typeof item?.category === "string" ? item.category : null) ||
-                            item?.category?.name ||
+                            product?.categoryName ||
                             item?.category_name ||
+                            item?.categoryName ||
+                            (typeof product?.category === "object" ? (product?.category?.name || product?.category?.category_name) : null) ||
+                            (typeof item?.category === "object" ? (item?.category?.name || item?.category?.category_name) : null) ||
                             (categoryId ? `Category #${categoryId}` : "");
+
+                        if (!resolvedCategory || resolvedCategory.trim() === "" || resolvedCategory === "—" || resolvedCategory === "-") {
+                            resolvedCategory = "—";
+                        }
+
+                        const itemSku = String(item?.sku || item?.product_sku || product?.sku || "").trim();
 
                         const supplierId =
                             (item?.supplier_id && Number(item.supplier_id) > 0 ? Number(item.supplier_id) : null) ??
                             (item?.supplierId && Number(item.supplierId) > 0 ? Number(item.supplierId) : null) ??
                             (product?.supplier_id && Number(product.supplier_id) > 0 ? Number(product.supplier_id) : null) ??
                             (product?.supplierId && Number(product.supplierId) > 0 ? Number(product.supplierId) : null) ??
+                            (Array.isArray(product?.suppliers) && Number(product.suppliers[0]?.id ?? product.suppliers[0]?.supplier_id) > 0
+                                ? Number(product.suppliers[0]?.id ?? product.suppliers[0]?.supplier_id)
+                                : null) ??
+                            (Array.isArray(item?.suppliers) && Number(item.suppliers[0]?.id ?? item.suppliers[0]?.supplier_id) > 0
+                                ? Number(item.suppliers[0]?.id ?? item.suppliers[0]?.supplier_id)
+                                : null) ??
+                            (Number.isFinite(productId) && supplierProductMap.get(productId) ? Number(supplierProductMap.get(productId)) : null) ??
+                            (itemSku && supplierProductMap.get(`sku:${itemSku.toLowerCase()}`) ? Number(supplierProductMap.get(`sku:${itemSku.toLowerCase()}`)) : null) ??
                             (Number.isFinite(productId) && poSupplierMap.get(productId) ? Number(poSupplierMap.get(productId)) : null) ??
+                            (itemSku && poSupplierMap.get(`sku:${itemSku.toLowerCase()}`) ? Number(poSupplierMap.get(`sku:${itemSku.toLowerCase()}`)) : null) ??
                             (typeof item?.supplier === "number" && item.supplier > 0 ? item.supplier : null) ??
                             (typeof product?.supplier === "number" && product.supplier > 0 ? product.supplier : null) ??
                             (typeof item?.supplier === "object" && Number(item?.supplier?.id) > 0 ? Number(item.supplier.id) : null) ??
@@ -2793,15 +4686,20 @@ const fetchValuation = async () => {
 
                         const supplierObj = suppliers.find(
                             (s) =>
-                                (supplierId !== null && Number(s?.id) === Number(supplierId)) ||
-                                (item?.supplier_name && String(s?.name).trim().toLowerCase() === String(item.supplier_name).trim().toLowerCase()) ||
-                                (product?.supplier_name && String(s?.name).trim().toLowerCase() === String(product.supplier_name).trim().toLowerCase())
+                                (supplierId !== null && Number(s?.id ?? s?.supplier_id) === Number(supplierId)) ||
+                                (item?.supplier_name && String(s?.name || s?.supplier_name || "").trim().toLowerCase() === String(item.supplier_name).trim().toLowerCase()) ||
+                                (product?.supplier_name && String(s?.name || s?.supplier_name || "").trim().toLowerCase() === String(product.supplier_name).trim().toLowerCase())
                         );
 
                         const resolvedSupplier =
                             supplierObj?.name ||
                             supplierObj?.supplier_name ||
+                            (Number.isFinite(productId) && supplierProductNameMap ? supplierProductNameMap.get(productId) : null) ||
+                            (itemSku && supplierProductNameMap ? supplierProductNameMap.get(`sku:${itemSku.toLowerCase()}`) : null) ||
                             (Number.isFinite(productId) && poSupplierNameMap ? poSupplierNameMap.get(productId) : null) ||
+                            (itemSku && poSupplierNameMap ? poSupplierNameMap.get(`sku:${itemSku.toLowerCase()}`) : null) ||
+                            (Array.isArray(product?.suppliers) ? (product.suppliers[0]?.name || product.suppliers[0]?.supplier_name) : null) ||
+                            (Array.isArray(item?.suppliers) ? (item.suppliers[0]?.name || item.suppliers[0]?.supplier_name) : null) ||
                             (typeof product?.supplier === "string" && product.supplier.trim() ? product.supplier.trim() : null) ||
                             product?.supplier?.name ||
                             product?.supplier?.supplier_name ||
@@ -3042,17 +4940,20 @@ const fetchValuation = async () => {
                 fetchStores(),
                 fetchWarehouses(),
                 fetchProducts(),
-                fetchCategories(),
                 fetchSuppliers(),
                 fetchPurchaseOrders(),
                 fetchDashboard(),
                 fetchValuation(),
-                getInventoryExpiry(),
+                fetchValuationBreakdown(),
+                getInventoryExpiry(selectedStoreId),
+                fetchNearExpiry(30),
             ]);
 
             const storeData = storesRes.status === "fulfilled" && Array.isArray(storesRes.value) ? storesRes.value : [];
             const warehouseData = warehousesRes.status === "fulfilled" && Array.isArray(warehousesRes.value) ? warehousesRes.value : [];
             const productData = productsRes.status === "fulfilled" && Array.isArray(productsRes.value) ? productsRes.value : [];
+
+            await fetchCategories(productData.length > 0 ? productData : null);
 
             await Promise.allSettled([
                 fetchInventory(storeData, warehouseData, false, productData),
@@ -3064,6 +4965,24 @@ const fetchValuation = async () => {
         loadInitialData();
     }, []);
 
+    const isInitialStoreMountRef = useRef(true);
+    useEffect(() => {
+        if (isInitialStoreMountRef.current) {
+            isInitialStoreMountRef.current = false;
+            return;
+        }
+        if (selectedStoreId) {
+            fetchDashboard(selectedStoreId);
+            fetchInventory();
+            fetchLowStock();
+            fetchMovements();
+            fetchNearExpiry(30, selectedStoreId);
+            getInventoryExpiry(selectedStoreId);
+            fetchValuation(selectedStoreId);
+            fetchValuationBreakdown(selectedStoreId);
+        }
+    }, [selectedStoreId]);
+
     /* =====================================================
        RE-ENRICH INVENTORY IN-MEMORY AFTER METADATA UPDATES
        (ZERO NETWORK CALLS / PREVENTS DUPLICATE API CALLS)
@@ -3072,23 +4991,73 @@ const fetchValuation = async () => {
         if (rawInventoryRef.current) {
             fetchInventory(null, null, true);
         }
-    }, [products, stores, warehouses, categories, suppliers, poSupplierMap, poSupplierNameMap]);
+    }, [products, stores, warehouses, categories, suppliers, poSupplierMap, poSupplierNameMap, supplierProductMap, supplierProductNameMap, lowStockItems]);
 
     /* =====================================================
-       WAREHOUSE FILTER CHANGE ONLY
+       FILTER CHANGES (WAREHOUSE / CATEGORY / STATUS / SEARCH)
     ===================================================== */
+    const prevFiltersKeyRef = useRef(null);
+
     useEffect(() => {
-        if (isInitialMountRef.current) {
+        const currentKey = `${filterWarehouse}|${filterCat}|${filterStatus}|${search}`;
+        if (prevFiltersKeyRef.current === null || prevFiltersKeyRef.current === currentKey) {
+            prevFiltersKeyRef.current = currentKey;
             isInitialMountRef.current = false;
             return;
         }
-        if (prevWarehouseFilterRef.current !== filterWarehouse) {
-            prevWarehouseFilterRef.current = filterWarehouse;
-            fetchInventory();
-            fetchLowStock();
-            fetchMovements();
+        prevFiltersKeyRef.current = currentKey;
+
+        const timer = setTimeout(() => {
+            setPage(1);
+            const warehouseChanged = prevWarehouseFilterRef.current !== filterWarehouse;
+            const searchChanged = prevSearchRef.current !== search;
+            prevSearchRef.current = search;
+
+            if (warehouseChanged) {
+                prevWarehouseFilterRef.current = filterWarehouse;
+                fetchInventory();
+                fetchLowStock();
+                fetchMovements();
+                fetchNearExpiry(30);
+            } else if (!rawInventoryRef.current || searchChanged) {
+                fetchInventory();
+            }
+        }, search ? 250 : 0);
+
+        return () => clearTimeout(timer);
+    }, [filterWarehouse, filterCat, filterStatus, search]);
+
+    /* =====================================================
+       REFRESH ALL INVENTORY DATA
+    ===================================================== */
+
+    const handleRefresh = async () => {
+        try {
+            setLoading(true);
+            await Promise.allSettled([
+                fetchStores(),
+                fetchWarehouses(),
+                fetchProducts(),
+                fetchCategories(null, true),
+                fetchSuppliers(),
+                fetchPurchaseOrders(),
+                fetchDashboard(),
+                fetchValuation(),
+                fetchValuationBreakdown(),
+                getInventoryExpiry(selectedStoreId),
+                fetchNearExpiry(30),
+            ]);
+            await Promise.allSettled([
+                fetchInventory(null, null, false),
+                fetchLowStock(),
+                fetchMovements(),
+            ]);
+        } catch (err) {
+            console.error("Refresh error =>", err);
+        } finally {
+            setLoading(false);
         }
-    }, [filterWarehouse]);
+    };
 
     /* =====================================================
        SEARCH
@@ -3096,65 +5065,62 @@ const fetchValuation = async () => {
 
     const handleSearch = () => {
         setPage(1);
+        fetchInventory();
     };
 
     /* =====================================================
        FILTER
     ===================================================== */
 
-    const filtered =
-        inventory.filter((item) => {
-            const name =
-                item?.name || "";
-
-            const sku =
-                item?.sku || "";
-
-            const searchValue =
-                search
-                    .toLowerCase()
-                    .trim();
+    const baseFiltered = useMemo(() => {
+        return inventory.filter((item) => {
+            const name = item?.name || "";
+            const sku = item?.sku || "";
+            const searchValue = search.toLowerCase().trim();
 
             const matchSearch =
                 !searchValue ||
-                String(name)
-                    .toLowerCase()
-                    .includes(
-                        searchValue
-                    ) ||
-                String(sku)
-                    .toLowerCase()
-                    .includes(
-                        searchValue
-                    );
+                String(name).toLowerCase().includes(searchValue) ||
+                String(sku).toLowerCase().includes(searchValue);
 
-           const selectedWarehouseObj = warehouses.find(
-               (w) =>
-                   String(w?.id) === String(filterWarehouse) ||
-                   String(w?.store_id) === String(filterWarehouse) ||
-                   String(w?.name).trim().toLowerCase() === String(filterWarehouse).trim().toLowerCase()
-           ) || stores.find(
-               (s) =>
-                   String(s?.id ?? s?.store_id) === String(filterWarehouse) ||
-                   String(s?.name).trim().toLowerCase() === String(filterWarehouse).trim().toLowerCase()
-           );
+            const selectedWhFromList = warehouses.find(
+                (w) =>
+                    String(w?.id) === String(filterWarehouse) ||
+                    String(w?.name).trim().toLowerCase() === String(filterWarehouse).trim().toLowerCase()
+            );
+            const selectedStoreFromList = !selectedWhFromList
+                ? stores.find(
+                      (s) =>
+                          String(s?.id ?? s?.store_id) === String(filterWarehouse) ||
+                          String(s?.name).trim().toLowerCase() === String(filterWarehouse).trim().toLowerCase()
+                  )
+                : null;
 
-           const matchWarehouse =
-               filterWarehouse === "All Warehouses" ||
-               String(item?.warehouse_id ?? "") === String(filterWarehouse) ||
-               String(item?.store_id ?? "") === String(filterWarehouse) ||
-               (selectedWarehouseObj?.id != null && (
-                   String(item?.warehouse_id ?? "") === String(selectedWarehouseObj.id) ||
-                   String(item?.store_id ?? "") === String(selectedWarehouseObj.id)
-               )) ||
-               (selectedWarehouseObj?.store_id != null && (
-                   String(item?.store_id ?? "") === String(selectedWarehouseObj.store_id) ||
-                   String(item?.warehouse_id ?? "") === String(selectedWarehouseObj.store_id)
-               )) ||
-               (selectedWarehouseObj?.name && (
-                   String(item?.store_name ?? "").trim().toLowerCase() === String(selectedWarehouseObj.name).trim().toLowerCase() ||
-                   String(item?.warehouse_name ?? "").trim().toLowerCase() === String(selectedWarehouseObj.name).trim().toLowerCase()
-               ));
+            const hasValidItemWarehouseId =
+                item?.warehouse_id != null &&
+                String(item.warehouse_id).trim() !== "" &&
+                Number(item.warehouse_id) > 0;
+
+            const matchWarehouse =
+                filterWarehouse === "All Warehouses" ||
+                (selectedWhFromList
+                    ? (hasValidItemWarehouseId && String(item.warehouse_id) === String(selectedWhFromList.id)) ||
+                      (!hasValidItemWarehouseId &&
+                          selectedWhFromList.store_id != null &&
+                          String(item?.store_id ?? "") === String(selectedWhFromList.store_id)) ||
+                      (selectedWhFromList.name &&
+                          String(item?.warehouse_name ?? "").trim().toLowerCase() ===
+                              String(selectedWhFromList.name).trim().toLowerCase()) ||
+                      (!hasValidItemWarehouseId &&
+                          selectedWhFromList.store_name &&
+                          String(item?.store_name ?? "").trim().toLowerCase() ===
+                              String(selectedWhFromList.store_name).trim().toLowerCase())
+                    : String(item?.store_id ?? "") === String(filterWarehouse) ||
+                      (selectedStoreFromList?.id != null &&
+                          String(item?.store_id ?? "") === String(selectedStoreFromList.id)) ||
+                      (selectedStoreFromList?.name &&
+                          String(item?.store_name ?? "").trim().toLowerCase() ===
+                              String(selectedStoreFromList.name).trim().toLowerCase()));
 
             const selectedCatObj = categories.find(
                 (c) =>
@@ -3162,15 +5128,34 @@ const fetchValuation = async () => {
                     String(c?.name).trim().toLowerCase() === String(filterCat).trim().toLowerCase()
             );
 
-            const itemCatId = item?.category_id != null ? String(item.category_id) : "";
-            const itemCategoryStr = String(item?.category || item?.category_name || "").trim().toLowerCase();
+            const resolvedItemCatId =
+                item?.category_id ??
+                item?.categoryId ??
+                (typeof item?.category === "object" ? item?.category?.id ?? item?.category?.category_id : null) ??
+                item?.product?.category_id ??
+                null;
+            const itemCatId = resolvedItemCatId != null ? String(resolvedItemCatId).trim() : "";
+            const itemCategoryStr = String(
+                (typeof item?.category === "object"
+                    ? item?.category?.name || item?.category?.category_name
+                    : item?.category) ||
+                    item?.category_name ||
+                    item?.categoryName ||
+                    ""
+            )
+                .trim()
+                .toLowerCase();
+
+            const filterCatStr = String(filterCat).trim();
+            const filterCatLower = filterCatStr.toLowerCase();
 
             const matchCat =
                 filterCat === "All Categories" ||
-                (itemCatId && itemCatId === String(filterCat)) ||
-                (selectedCatObj && itemCatId && itemCatId === String(selectedCatObj.id)) ||
+                (itemCatId && itemCatId === filterCatStr) ||
+                (selectedCatObj && itemCatId && Number.isFinite(Number(selectedCatObj.id)) && Number.isFinite(Number(itemCatId)) && Number(selectedCatObj.id) === Number(itemCatId)) ||
+                (selectedCatObj && itemCatId && String(selectedCatObj.id) === itemCatId) ||
                 (selectedCatObj && itemCategoryStr && itemCategoryStr === String(selectedCatObj.name).trim().toLowerCase()) ||
-                (itemCategoryStr && itemCategoryStr === String(filterCat).trim().toLowerCase());
+                (itemCategoryStr && itemCategoryStr === filterCatLower);
 
             const selectedSupplierObj = suppliers.find(
                 (s) =>
@@ -3180,20 +5165,22 @@ const fetchValuation = async () => {
 
             const itemSupplierName = String(
                 item?.supplier_name ||
-                item?.supplierName ||
-                (typeof item?.supplier === "string" ? item.supplier : "") ||
-                (typeof item?.supplier === "object" ? (item?.supplier?.name || item?.supplier?.supplier_name) : "") ||
-                ""
-            ).trim().toLowerCase();
+                    item?.supplierName ||
+                    (typeof item?.supplier === "string" ? item.supplier : "") ||
+                    (typeof item?.supplier === "object" ? item?.supplier?.name || item?.supplier?.supplier_name : "") ||
+                    ""
+            )
+                .trim()
+                .toLowerCase();
 
             const itemSupplierId =
                 item?.supplier_id != null
                     ? String(item.supplier_id)
                     : typeof item?.supplier === "number"
-                    ? String(item.supplier)
-                    : typeof item?.supplier === "object" && item?.supplier?.id != null
-                    ? String(item.supplier.id)
-                    : "";
+                      ? String(item.supplier)
+                      : typeof item?.supplier === "object" && item?.supplier?.id != null
+                        ? String(item.supplier.id)
+                        : "";
 
             const matchSupplier =
                 filterSupplier === "All Suppliers" ||
@@ -3202,82 +5189,222 @@ const fetchValuation = async () => {
                 (selectedSupplierObj && itemSupplierName && itemSupplierName === String(selectedSupplierObj.name).trim().toLowerCase()) ||
                 (itemSupplierName && itemSupplierName === String(filterSupplier).trim().toLowerCase());
 
-            const createdDate =
-                item?.created_at
-                    ? item.created_at.split(
-                          "T"
-                      )[0]
-                    : "";
+            const createdDate = item?.created_at ? item.created_at.split("T")[0] : "";
+            const matchDate = !filterDate || createdDate === filterDate;
 
-            const matchDate =
-                !filterDate ||
-                createdDate ===
-                    filterDate;
-
-            const st =
-                stockStatus(item);
-
-            const effectiveStatusFilter =
-                filterStatus !== "All"
-                    ? filterStatus
-                    : activeTab !== "All Items"
-                    ? activeTab
-                    : "All";
-
-            const stock = getItemStock(item);
-            const minStock = getItemMinStock(item);
-
-            const isLowMatch =
-                effectiveStatusFilter === "Low Stock" &&
-                (st.label === "Low Stock" ||
-                    st.label === "Critical" ||
-                    item?.is_low_stock === true ||
-                    item?.stock_status === "Low Stock" ||
-                    item?.stock_status === "Critical" ||
-                    (minStock > 0 && stock <= minStock) ||
-                    stock <= 0);
-
-            const isOutMatch =
-                effectiveStatusFilter === "Out of Stock" &&
-                (st.label === "Out of Stock" || stock <= 0);
-
-            const isInStockMatch =
-                effectiveStatusFilter === "In Stock" &&
-                st.label === "In Stock" &&
-                stock > 0;
-
-            const matchStatus =
-                effectiveStatusFilter === "All" ||
-                isLowMatch ||
-                isOutMatch ||
-                isInStockMatch ||
-                st.label === effectiveStatusFilter;
-
-            return (
-                matchSearch &&
-                matchWarehouse &&
-                matchCat &&
-                matchSupplier &&
-                matchDate &&
-                matchStatus
-            );
+            return matchSearch && matchWarehouse && matchCat && matchSupplier && matchDate;
         });
+    }, [inventory, search, filterWarehouse, filterCat, filterSupplier, filterDate, warehouses, stores, categories, suppliers]);
+
+    const isItemExpired = useCallback((item) => {
+        const rawDate =
+            item?.expiry_date ||
+            item?.expiryDate ||
+            item?.expiry ||
+            null;
+        if (!rawDate) return false;
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const dateOnly = String(rawDate).split("T")[0];
+        const parts = dateOnly.split("-");
+        let expiry;
+        if (parts.length === 3 && parts[0].length === 4) {
+            expiry = new Date(
+                Number(parts[0]),
+                Number(parts[1]) - 1,
+                Number(parts[2])
+            );
+        } else {
+            expiry = new Date(rawDate);
+        }
+        if (Number.isNaN(expiry.getTime())) return false;
+        expiry.setHours(0, 0, 0, 0);
+        return expiry < today;
+    }, []);
+
+    const latestMovementTsMap = useMemo(() => {
+        const map = new Map();
+        (movements || []).forEach((m) => {
+            const pid = Number(m?.product_id ?? m?.productId);
+            const sid = Number(m?.store_id ?? m?.storeId);
+            const rawTs = m?.updated_at || m?.created_at || m?.timestamp || m?.date;
+            const ts = rawTs ? Date.parse(rawTs) : NaN;
+            if (!Number.isFinite(ts) || !Number.isFinite(pid)) return;
+            const key = Number.isFinite(sid) ? `${pid}-${sid}` : `pid-${pid}`;
+            const prev = map.get(key) || 0;
+            if (ts > prev) map.set(key, ts);
+        });
+        return map;
+    }, [movements]);
+
+    const getItemActivityTimestamp = useCallback(
+        (item) => {
+            const candidates = [
+                item?.updated_at,
+                item?.updatedAt,
+                item?.last_updated,
+                item?.lastUpdated,
+                item?.modified_at,
+                item?.modifiedAt,
+                item?.last_movement_at,
+                item?.lastMovementAt,
+                item?.created_at,
+                item?.createdAt,
+                item?.product?.updated_at,
+                item?.product?.created_at,
+            ];
+            let maxTs = 0;
+            for (const raw of candidates) {
+                if (!raw) continue;
+                const parsed = Date.parse(raw);
+                if (Number.isFinite(parsed) && parsed > maxTs) {
+                    maxTs = parsed;
+                }
+            }
+            const pid = Number(item?.product_id ?? item?.productId);
+            const sid = Number(item?.store_id ?? item?.storeId);
+            if (Number.isFinite(pid)) {
+                const movTs =
+                    (Number.isFinite(sid) ? latestMovementTsMap.get(`${pid}-${sid}`) : 0) ||
+                    latestMovementTsMap.get(`pid-${pid}`) ||
+                    0;
+                if (movTs > maxTs) maxTs = movTs;
+            }
+            return maxTs;
+        },
+        [latestMovementTsMap]
+    );
+
+    const filtered = useMemo(() => {
+        const effectiveStatusFilter =
+            filterStatus !== "All"
+                ? filterStatus
+                : activeTab !== "All Items"
+                  ? activeTab
+                  : "All";
+
+        const result =
+            effectiveStatusFilter === "All"
+                ? baseFiltered
+                : effectiveStatusFilter === "Expired"
+                  ? baseFiltered.filter((item) => isItemExpired(item))
+                  : effectiveStatusFilter === "Low Stock"
+                    ? baseFiltered.filter((item) => {
+                        if (isItemExpired(item)) return false;
+                        const label = stockStatus(item).label;
+                        return label === "Low Stock" || label === "At Reorder";
+                      })
+                    : effectiveStatusFilter === "In Stock"
+                      ? baseFiltered.filter((item) => !isItemExpired(item) && stockStatus(item).label === "In Stock")
+                      : baseFiltered.filter((item) => stockStatus(item).label === effectiveStatusFilter);
+
+        return [...result].sort((a, b) => {
+            const tsDiff = getItemActivityTimestamp(b) - getItemActivityTimestamp(a);
+            if (tsDiff !== 0) return tsDiff;
+            const idB = Number(b?.id ?? b?.inventory_id ?? 0) || 0;
+            const idA = Number(a?.id ?? a?.inventory_id ?? 0) || 0;
+            return idB - idA;
+        });
+    }, [baseFiltered, filterStatus, activeTab, isItemExpired, getItemActivityTimestamp]);
+
+    const filterCategories = useMemo(() => {
+        if (!Array.isArray(inventory) || inventory.length === 0) {
+            return categories;
+        }
+        const usedIds = new Set();
+        const usedNames = new Set();
+        inventory.forEach((item) => {
+            if (item?.category_id != null && String(item.category_id).trim() !== "") {
+                usedIds.add(String(item.category_id).trim());
+            }
+            const catName = String(item?.category || item?.category_name || "").trim();
+            if (catName && catName !== "—" && catName !== "-") {
+                usedNames.add(catName.toLowerCase());
+            }
+        });
+        const matched = (categories || []).filter((c) => {
+            const cid = c?.id != null ? String(c.id).trim() : "";
+            const cname = String(c?.name || c?.category_name || "").trim().toLowerCase();
+            return (cid && usedIds.has(cid)) || (cname && usedNames.has(cname));
+        });
+        return matched.length > 0 ? matched : categories;
+    }, [inventory, categories]);
+
+    /* =====================================================
+       EXPORT INVENTORY DATA (CSV)
+    ===================================================== */
+    const handleExportInventory = () => {
+        const dataToExport = Array.isArray(filtered) && filtered.length > 0 ? filtered : inventory;
+        if (!dataToExport || dataToExport.length === 0) {
+            alert("No inventory data available to export");
+            return;
+        }
+
+        const headers = [
+            "Product Name",
+            "SKU",
+            "Category",
+            "Warehouse",
+            "Supplier",
+            "Stock Status",
+            "Available Quantity",
+            "Unit",
+            "Created Date",
+        ];
+
+        const rows = dataToExport.map((item) => [
+            `"${String(item?.name || item?.product_name || "").replace(/"/g, '""')}"`,
+            `"${String(item?.sku || "").replace(/"/g, '""')}"`,
+            `"${String(item?.category_name || item?.category || "").replace(/"/g, '""')}"`,
+            `"${String(item?.warehouse_name || item?.store_name || "").replace(/"/g, '""')}"`,
+            `"${String(item?.supplier_name || item?.supplierName || "").replace(/"/g, '""')}"`,
+            `"${String(item?.stock_status || item?.status || "").replace(/"/g, '""')}"`,
+            Number(item?.available_quantity ?? item?.quantity ?? 0),
+            `"${String(item?.unit || "Pcs").replace(/"/g, '""')}"`,
+            `"${String(item?.created_at || item?.created_date || item?.createdDate || "").slice(0, 10)}"`,
+        ]);
+
+        const csvContent =
+            "data:text/csv;charset=utf-8," +
+            [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
+
+        const encodedUri = encodeURI(csvContent);
+        const link = document.createElement("a");
+        link.setAttribute("href", encodedUri);
+        link.setAttribute("download", `inventory_export_${new Date().toISOString().slice(0, 10)}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    };
 
     /* =====================================================
        PAGINATION
     ===================================================== */
 
+    const hasClientOnlyFilters =
+        Boolean(search && search.trim()) ||
+        (filterCat && filterCat !== "All Categories" && filterCat !== "all") ||
+        (filterStatus && filterStatus !== "All Status" && filterStatus !== "all") ||
+        (activeTab && activeTab !== "all");
+
+    const effectiveTotalItems =
+        filtered.length === 0
+            ? 0
+            : !hasClientOnlyFilters && serverTotalItems != null && serverTotalItems > filtered.length
+              ? serverTotalItems
+              : filtered.length;
+
     const totalPages =
         Math.ceil(
-            filtered.length /
-                PAGE_SIZE
+            effectiveTotalItems /
+                pageSize
         ) || 1;
 
     const paginated =
         filtered.slice(
             (page - 1) *
-                PAGE_SIZE,
-            page * PAGE_SIZE
+                pageSize,
+            page * pageSize
         );
 
     /* =====================================================
@@ -3460,6 +5587,56 @@ if (action === "transfer") {
                         "ADJUSTMENT API RESPONSE =>",
                         adjustmentResponse
                     );
+
+                    const adjData =
+                        adjustmentResponse?.data &&
+                        typeof adjustmentResponse.data === "object" &&
+                        !Array.isArray(adjustmentResponse.data)
+                            ? adjustmentResponse.data
+                            : adjustmentResponse;
+
+                    if (adjData && typeof adjData === "object") {
+                        const resStoreId = Number(adjData.store_id ?? payload.store_id);
+                        const resProductId = Number(adjData.product_id ?? payload.product_id);
+                        const resNewStock = Number(adjData.new_stock);
+                        const resPrevStock = adjData.previous_stock;
+                        const resQty = adjData.quantity ?? payload.quantity;
+
+                        if (Number.isFinite(resNewStock)) {
+                            setInventory((prev) =>
+                                prev.map((inv) => {
+                                    const invStoreId = Number(inv?.store_id ?? inv?.storeId);
+                                    const invProdId = Number(inv?.product_id ?? inv?.productId ?? inv?.product?.id);
+                                    if (invStoreId === resStoreId && invProdId === resProductId) {
+                                        return {
+                                            ...inv,
+                                            quantity: resNewStock,
+                                            stock: resNewStock,
+                                            current_stock: resNewStock,
+                                            available_stock: resNewStock,
+                                        };
+                                    }
+                                    return inv;
+                                })
+                            );
+                        }
+
+                        const detailsParts = [];
+                        if (resPrevStock !== undefined && resPrevStock !== null) {
+                            detailsParts.push(`Previous: ${resPrevStock}`);
+                        }
+                        if (resQty !== undefined && resQty !== null) {
+                            detailsParts.push(`Adjusted: ${resQty}`);
+                        }
+                        if (Number.isFinite(resNewStock)) {
+                            detailsParts.push(`New Stock: ${resNewStock}`);
+                        }
+                        const refText = adjData.reference ? ` (${adjData.reference})` : "";
+                        setStockSuccessMsg(
+                            `Inventory adjusted successfully${refText}${detailsParts.length ? ` — ${detailsParts.join(" | ")}` : ""}`
+                        );
+                        setTimeout(() => setStockSuccessMsg(""), 6000);
+                    }
                 }
 
                 /* =================================================
@@ -3496,11 +5673,14 @@ if (action === "transfer") {
 
                 clearInventoryCache();
                 rawInventoryRef.current = null;
-                await fetchInventory(null, null, false);
-                await fetchDashboard();
-                await fetchValuation();
-                await fetchMovements();
-                await fetchLowStock();
+                setPage(1);
+                await Promise.allSettled([
+                    fetchInventory(null, null, false),
+                    fetchDashboard(),
+                    fetchValuation(),
+                    fetchMovements(),
+                    fetchLowStock(),
+                ]);
             } catch (err) {
                 console.error(
                     "FULL STOCK UPDATE ERROR =>",
@@ -3530,30 +5710,77 @@ if (action === "transfer") {
        CALCULATED KPI FALLBACK
     ===================================================== */
 
-    const totalItems =
-        inventory.reduce(
-            (sum, item) =>
-                sum +
-                getItemStock(item),
-            0
-        );
+    const hasBaseFilter = Boolean(
+        search.trim() ||
+            filterWarehouse !== "All Warehouses" ||
+            filterCat !== "All Categories" ||
+            filterSupplier !== "All Suppliers" ||
+            filterDate
+    );
 
-    const lowStockCount =
-        inventory.filter(
-            (item) =>
-                stockStatus(item).label === "Low Stock" ||
-                item?.is_low_stock === true ||
-                item?.stock_status === "Low Stock" ||
-                (getItemMinStock(item) > 0 && getItemStock(item) <= getItemMinStock(item)) ||
-                getItemStock(item) <= 0
-        ).length;
+    const uniqueFilteredProductCount = useMemo(() => {
+        const ids = new Set();
+        (baseFiltered || []).forEach((item) => {
+            const key =
+                item?.product_id ??
+                item?.productId ??
+                (item?.sku ? `sku:${item.sku}` : null) ??
+                item?.id;
+            if (key != null && String(key).trim() !== "") {
+                ids.add(String(key).trim());
+            }
+        });
+        return ids.size;
+    }, [baseFiltered]);
 
-    const outOfStockCount =
-        inventory.filter(
-            (item) =>
-                getItemStock(item) <= 0 ||
-                stockStatus(item).label === "Out of Stock"
-        ).length;
+    const totalItems = useMemo(
+        () =>
+            (baseFiltered || []).reduce(
+                (sum, item) => sum + getItemStock(item),
+                0
+            ),
+        [baseFiltered]
+    );
+
+    const filteredValuation = useMemo(
+        () =>
+            (baseFiltered || []).reduce((sum, item) => {
+                const qty = getItemStock(item);
+                const unitCost = Number(
+                    item?.cost_price ??
+                        item?.costPrice ??
+                        item?.purchase_price ??
+                        item?.unit_cost ??
+                        0
+                );
+                return sum + (Number.isFinite(unitCost) && unitCost > 0 ? qty * unitCost : 0);
+            }, 0),
+        [baseFiltered]
+    );
+
+    const lowStockCount = useMemo(
+        () =>
+            (baseFiltered || []).filter(
+                (item) => !isItemExpired(item) && stockStatus(item).label === "Low Stock"
+            ).length,
+        [baseFiltered]
+    );
+
+    const atReorderCount = useMemo(
+        () =>
+            (baseFiltered || []).filter(
+                (item) => !isItemExpired(item) && stockStatus(item).label === "At Reorder"
+            ).length,
+        [baseFiltered]
+    );
+
+    const outOfStockCount = useMemo(
+        () =>
+            (baseFiltered || []).filter(
+                (item) => !isItemExpired(item) && stockStatus(item).label === "Out of Stock"
+            ).length,
+        [baseFiltered]
+    );
 
     /* =====================================================
        DASHBOARD KPI HELPERS
@@ -3645,79 +5872,91 @@ if (action === "transfer") {
             "expiredItems"
         );
 
-    const calculatedExpiredCount = useMemo(() => {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        return (inventory || []).reduce((acc, item) => {
-            const rawDate =
-                item?.expiry_date ||
-                item?.expiryDate ||
-                item?.expiry ||
-                null;
-            if (!rawDate) return acc;
-            const parts = String(rawDate).split("-");
-            let expiry;
-            if (parts.length === 3 && parts[0].length === 4) {
-                expiry = new Date(
-                    Number(parts[0]),
-                    Number(parts[1]) - 1,
-                    Number(parts[2])
-                );
-            } else {
-                expiry = new Date(rawDate);
-            }
-            if (!Number.isNaN(expiry.getTime())) {
-                expiry.setHours(0, 0, 0, 0);
-                if (expiry < today) return acc + 1;
-            }
-            return acc;
-        }, 0);
-    }, [inventory]);
+    const calculatedExpiredCount = useMemo(
+        () => (baseFiltered || []).filter((item) => isItemExpired(item)).length,
+        [baseFiltered, isItemExpired]
+    );
 
-    const expiredProductsCount = dashboardExpired ?? calculatedExpiredCount;
+    const expiredProductsCount = hasBaseFilter
+        ? calculatedExpiredCount
+        : (dashboardExpired ?? calculatedExpiredCount);
+
+    const displayedLowStock = hasBaseFilter
+        ? lowStockCount
+        : (dashboardLowStock ?? lowStockCount);
+
+    const displayedTotalProducts = hasBaseFilter
+        ? uniqueFilteredProductCount
+        : (dashboardTotalSkus ?? uniqueFilteredProductCount);
+
+    const displayedAvailableStock = hasBaseFilter
+        ? totalItems
+        : (dashboardTotalUnits ?? totalItems);
+
+    const displayedValuation = hasBaseFilter
+        ? filteredValuation
+        : valuation;
 
     const kpis = [
         {
             label: "Total Products",
-            value: (dashboardTotalSkus ?? inventory.length).toLocaleString("en-IN"),
+            variant: "revenue",
+            value: displayedTotalProducts.toLocaleString("en-IN"),
+            subtitle: `Unique products across ${baseFiltered.length} stock ${baseFiltered.length === 1 ? "record" : "records"}`,
+            subtitleColor: "#64748b",
             icon: <BsBoxSeam />,
-            color: "#4f46e5",
-            bg: "#eef2ff",
+            accentColor: "#6366f1",
+            valueColor: "#4338ca",
+            filterKey: "All",
         },
         {
             label: "Inventory Valuation",
-            value: fmt(valuation),
+            variant: "profit",
+            value: fmt(displayedValuation),
+            subtitle: "Click for store & category breakdown",
+            subtitleColor: "#059669",
             icon: <BsCurrencyRupee />,
-            color: "#059669",
-            bg: "#ecfdf5",
+            accentColor: "#10b981",
+            valueColor: "#059669",
+            isCurrency: true,
+            onClick: () => {
+                setValuationModalOpen(true);
+                if (!valuationBreakdown && !valuationBreakdownLoading) {
+                    fetchValuationBreakdown();
+                }
+            },
         },
         {
             label: "Available Stock",
-            value: (dashboardTotalUnits ?? totalItems).toLocaleString("en-IN"),
+            variant: "total-sales",
+            value: displayedAvailableStock.toLocaleString("en-IN"),
+            subtitle: "Units across warehouses",
+            subtitleColor: "#64748b",
             icon: <BsBoxes />,
-            color: "#2563eb",
-            bg: "#eff6ff",
+            accentColor: "#2563eb",
+            valueColor: "#1d4ed8",
         },
         {
             label: "Low Stock",
-            value: (dashboardLowStock ?? lowStockCount).toLocaleString("en-IN"),
+            variant: "warning",
+            value: displayedLowStock.toLocaleString("en-IN"),
+            subtitle: "Click to filter low stock",
+            subtitleColor: "#d97706",
             icon: <BsExclamationTriangle />,
-            color: "#d97706",
-            bg: "#fffbeb",
-        },
-        {
-            label: "Out of Stock",
-            value: (dashboardOutOfStock ?? outOfStockCount).toLocaleString("en-IN"),
-            icon: <BsXCircle />,
-            color: "#dc2626",
-            bg: "#fef2f2",
+            accentColor: "#f59e0b",
+            valueColor: "#d97706",
+            filterKey: "Low Stock",
         },
         {
             label: "Expired Products",
+            variant: "expired",
             value: expiredProductsCount.toLocaleString("en-IN"),
+            subtitle: "Click to filter expired products",
+            subtitleColor: "#e11d48",
             icon: <BsCalendarX />,
-            color: "#e11d48",
-            bg: "#ffe4e6",
+            accentColor: "#e11d48",
+            valueColor: "#be123c",
+            filterKey: "Expired",
         },
     ];
 
@@ -3726,479 +5965,251 @@ if (action === "transfer") {
     ===================================================== */
 
     return (
-        <div className="inv-page">
-            <div className="inv-container">
-
-                {/* TOP BAR */}
-
-                <div className="inv-topbar">
-                    <div className="inv-topbar-info">
-                        <div className="inv-eyebrow">
-                            <span className="inv-eyebrow-dot" />
-                            Stock & Inventory Directory
-                        </div>
-
-                        <h1 className="inv-title">
-                            📦 Stock Management
-                        </h1>
-                        <p className="inv-subtitle">
-                            Monitor real-time warehouse inventory and oversee stock movements
-                        </p>
-                    </div>
-                </div>
-
-                {/* LOADING */}
-
-                {loading && (
-                    <div className="inv-message loading">
-                        <span className="inv-spinner" />
-                        Loading latest inventory data...
-                    </div>
-                )}
-
-                {/* ERROR */}
-
-                {error && (
-                    <div className="inv-message error">
-                        {error}
-                    </div>
-                )}
-
-                {/* KPI */}
-
-                <div className="inv-kpi-grid">
-                    {kpis.map((item) => (
-                        <div key={item.label} className="inv-kpi-card">
-                            <div className="inv-kpi-top">
-                                <span className="inv-kpi-label">{item.label}</span>
-                                <div
-                                    className="inv-kpi-icon-wrap"
-                                    style={{ color: item.color, background: item.bg }}
-                                >
-                                    {item.icon}
-                                </div>
-                            </div>
-
-                            <div
-                                className="inv-kpi-value"
-                                title={
-                                    typeof item.value === "string" || typeof item.value === "number"
-                                        ? String(item.value)
-                                        : undefined
-                                }
-                            >
-                                {item.value}
-                            </div>
-                        </div>
-                    ))}
-                </div>
-
-                {/* FILTERS */}
-
-                <section className="inv-card inv-filter-card">
-                    <div className="inv-filter-inner">
-                        <div className="inv-card-heading">
-                            <div>
-                                <h2 className="inv-section-title">
-                                    Inventory Filters
-                                </h2>
-
-                                <p className="inv-section-description">
-                                    Quickly narrow
-                                    inventory by
-                                    product,
-                                    warehouse,
-                                    category,
-                                    supplier or
-                                    stock status.
-                                </p>
-                            </div>
-                        </div>
-
-                        <InventoryFilters
-                            search={
-                                search
-                            }
-                            setSearch={
-                                setSearch
-                            }
-                            inventory={
-                                inventory
-                            }
-                            products={
-                                products
-                            }
-                            stores={
-                                stores
-                            }
-                            categories={
-                                categories
-                            }
-                            warehouses={
-                                warehouses
-                            }
-                            suppliers={
-                                suppliers
-                            }
-                            filterWarehouse={
-                                filterWarehouse
-                            }
-                            setFilterWarehouse={
-                                setFilterWarehouse
-                            }
-                            filterCat={
-                                filterCat
-                            }
-                            setFilterCat={
-                                setFilterCat
-                            }
-                            filterSupplier={
-                                filterSupplier
-                            }
-                            setFilterSupplier={
-                                setFilterSupplier
-                            }
-                            filterStatus={
-                                filterStatus
-                            }
-                            setFilterStatus={
-                                setFilterStatus
-                            }
-                            filterDate={
-                                filterDate
-                            }
-                            setFilterDate={
-                                setFilterDate
-                            }
-                            onSearch={
-                                handleSearch
-                            }
-                        />
-                    </div>
-                </section>
-
-                {/* TABLE */}
-
-                <section className="inv-card">
-                    <InventoryHeader
-                        totalItems={
-                            inventory.length
-                        }
-                        lowStockCount={
-                            lowStockCount
-                        }
-                        outOfStockCount={
-                            outOfStockCount
-                        }
-                        activeTab={
-                            activeTab
-                        }
-                        setActiveTab={(tab) => {
-                            setActiveTab(tab);
-                            setFilterStatus("All");
-                        }}
-                        setStockModal={
-                            setStockModal
-                        }
-                        onAddProduct={() =>
-                            setStockModal({
-                                name: "Add Inventory",
-                                quantity: 0,
-                                unit: "Pcs",
-                                action: "add",
-                            })
-                        }
-                        onAddInventory={() =>
-                            setStockModal({
-                                name: "Add Inventory",
-                                quantity: 0,
-                                unit: "Pcs",
-                                action: "add",
-                            })
-                        }
-                    />
-
-                    <div className="inv-table-wrap">
-                        <InventoryTable
-                            paginated={
-                                paginated
-                            }
-                            stockStatus={
-                                stockStatus
-                            }
-                            fmt={fmt}
-                            setStockModal={
-                                setStockModal
-                            }
-                        />
-                    </div>
-
-                    {/* PAGINATION */}
-
-                    {totalPages >
-                        1 && (
-                        <div className="inv-pagination">
-                            <span className="inv-pagination-info">
-                                Showing{" "}
-                                <strong>
-                                    {(page -
-                                        1) *
-                                        PAGE_SIZE +
-                                        1}
-                                    –
-                                    {Math.min(
-                                        page *
-                                            PAGE_SIZE,
-                                        filtered.length
-                                    )}
-                                </strong>{" "}
-                                of{" "}
-                                <strong>
-                                    {
-                                        filtered.length
-                                    }
-                                </strong>{" "}
-                                items
-                            </span>
-
-                            <div className="inv-page-buttons">
-                                <button
-                                    type="button"
-                                    className="inv-page-btn"
-                                    disabled={
-                                        page ===
-                                        1
-                                    }
-                                    onClick={() =>
-                                        setPage(
-                                            page -
-                                                1
-                                        )
-                                    }
-                                    aria-label="Previous page"
-                                >
-                                    <BsChevronLeft />
-                                </button>
-
-                                {Array.from(
-                                    {
-                                        length:
-                                            totalPages,
-                                    },
-                                    (_, i) =>
-                                        i + 1
-                                ).map(
-                                    (p) => (
-                                        <button
-                                            type="button"
-                                            key={
-                                                p
-                                            }
-                                            className={`inv-page-btn ${
-                                                p ===
-                                                page
-                                                    ? "active"
-                                                    : ""
-                                            }`}
-                                            onClick={() =>
-                                                setPage(
-                                                    p
-                                                )
-                                            }
-                                        >
-                                            {
-                                                p
-                                            }
-                                        </button>
-                                    )
-                                )}
-
-                                <button
-                                    type="button"
-                                    className="inv-page-btn"
-                                    disabled={
-                                        page ===
-                                        totalPages
-                                    }
-                                    onClick={() =>
-                                        setPage(
-                                            page +
-                                                1
-                                        )
-                                    }
-                                    aria-label="Next page"
-                                >
-                                    <BsChevronRight />
-                                </button>
-                            </div>
-                        </div>
-                    )}
-                </section>
-
-                {/* RECENT STOCK MOVEMENTS */}
-                <section className="inv-card inv-movements-section">
-                    <div className="inv-card-heading">
-                        <div>
-                            <h2 className="inv-section-title">
-                                Recent Stock Movements
-                            </h2>
-                            <p className="inv-section-description">
-                                {getSelectedStoreInfo().isAll
-                                    ? "Latest inventory movements across the active store."
-                                    : `Latest inventory movements for ${getSelectedStoreInfo().storeName}.`}
-                            </p>
-                        </div>
-
+        <PageContainer className="inv-page">
+            {/* TOP HEADER */}
+            <PageHeader
+                title="Stock Management"
+                subtitle="Monitor real-time warehouse inventory and oversee stock movements"
+                icon={<BsBoxes />}
+                actions={
+                    <div className="inv-header-actions">
                         <button
                             type="button"
-                            className="inv-refresh-btn"
-                            onClick={() => fetchMovements()}
-                            disabled={movementsLoading}
-                            title="Refresh Recent Movements"
+                            className="inv-header-btn inv-btn-bulk"
+                            onClick={() => setBulkAdjustModalOpen(true)}
+                            title="Bulk adjust inventory stock"
+                            aria-label="Bulk adjust inventory stock"
                         >
-                            <span className={`inv-refresh-icon ${movementsLoading ? "spinning" : ""}`}>↻</span>
-                            <span>{movementsLoading ? "Refreshing..." : "Refresh"}</span>
+                            <BsSliders size={14} />
+                            <span>Bulk Adjust</span>
+                        </button>
+                        <button
+                            type="button"
+                            className="inv-header-btn inv-btn-expiry"
+                            onClick={() => {
+                                setNearExpiryModalOpen(true);
+                                fetchNearExpiry(30, undefined, true);
+                            }}
+                            title="View near-expiry products (within 30 days)"
+                            aria-label="View near-expiry products"
+                        >
+                            <BsCalendarX size={14} />
+                            <span>Near Expiry</span>
+                            <span className="inv-expiry-count-badge">{nearExpiryCount}</span>
+                        </button>
+                        <button
+                            type="button"
+                            className="adm-btn-primary inv-btn-add"
+                            onClick={() =>
+                                setStockModal({
+                                    name: "Stock In",
+                                    quantity: 0,
+                                    unit: "Pcs",
+                                    action: "add",
+                                })
+                            }
+                            title="Stock In inventory"
+                            aria-label="Stock In inventory"
+                        >
+                            <BsPlusLg size={13} />
+                            <span>Stock In</span>
                         </button>
                     </div>
+                }
+            />
 
-                    {movementsError && (
-                        <div className="inv-message error">
-                            {movementsError}
-                        </div>
-                    )}
+            {/* SUCCESS */}
+            {stockSuccessMsg && (
+                <div
+                    className="inv-message"
+                    style={{
+                        background: "#ecfdf5",
+                        color: "#065f46",
+                        border: "1px solid #a7f3d0",
+                    }}
+                >
+                    {stockSuccessMsg}
+                </div>
+            )}
 
-                    {movementsLoading ? (
-                        <div className="inv-message loading">
-                            <span className="inv-spinner" />
-                            Loading recent stock movements...
-                        </div>
-                    ) : movements.length === 0 ? (
-                        <div className="inv-movements-empty">
-                            <div className="inv-movements-empty-icon">📦</div>
-                            <div className="inv-movements-empty-title">No stock movements found</div>
-                            <div className="inv-movements-empty-sub">
-                                Stock movements will automatically record here when stock is added, transferred, or updated.
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="inv-movements-table-wrapper">
-                            <table className="inv-movements-table">
-                                <thead>
-                                    <tr>
-                                        {[
-                                            "Movement ID",
-                                            "Product",
-                                            "Type",
-                                            "Quantity",
-                                            "Store",
-                                            "Notes",
-                                            "Date & Time",
-                                        ].map((heading) => (
-                                            <th key={heading}>
-                                                {heading}
-                                            </th>
-                                        ))}
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {movements.map((movement) => {
-                                        const type = String(
-                                            movement?.movement_type || ""
-                                        ).toLowerCase();
+            {/* LOADING */}
+            {loading && (
+                <div className="inv-message loading">
+                    <span className="inv-spinner" />
+                    Loading latest inventory data...
+                </div>
+            )}
 
-                                        const typeLabel = type
-                                            .replace(/_/g, " ")
-                                            .replace(/\b\w/g, (char) =>
-                                                char.toUpperCase()
-                                            );
+            {/* ERROR */}
+            {error && (
+                <div className="inv-message error">
+                    {error}
+                </div>
+            )}
 
-                                        const typeBadgeClass =
-                                            type === "stock_in"
-                                                ? "badge-in"
-                                                : type === "stock_out"
-                                                ? "badge-out"
-                                                : type === "transfer"
-                                                ? "badge-transfer"
-                                                : "badge-adjustment";
+            {/* KPI SUMMARY CARDS */}
+            <KpiGrid columns={3} ariaLabel="Stock Summary Indicators">
+                {kpis.map((item) => {
+                    const isClickable = Boolean(item.filterKey);
+                    const isActive = isClickable && filterStatus === item.filterKey;
+                    return (
+                        <KpiCard
+                            key={item.label}
+                            variant={item.variant}
+                            title={item.label}
+                            value={item.value}
+                            subtitle={item.subtitle}
+                            subtitleColor={item.subtitleColor}
+                            icon={item.icon}
+                            accentColor={item.accentColor}
+                            valueColor={item.valueColor}
+                            active={isActive}
+                            loading={loading && inventory.length === 0}
+                            tooltip={item.subtitle || item.label}
+                            onClick={
+                                item.onClick
+                                    ? item.onClick
+                                    : isClickable
+                                      ? () => {
+                                            setFilterStatus(item.filterKey);
+                                            setActiveTab(item.filterKey);
+                                            setPage(1);
+                                        }
+                                      : undefined
+                            }
+                        />
+                    );
+                })}
+            </KpiGrid>
 
-                                        return (
-                                            <tr key={movement?.id}>
-                                                <td className="inv-mov-id">
-                                                    #{movement?.id ?? "-"}
-                                                </td>
-                                                <td>
-                                                    <div className="inv-mov-prod-name">
-                                                        {movement?.product_name || "-"}
-                                                    </div>
-                                                    {movement?.sku && (
-                                                        <div className="inv-mov-sku">
-                                                            SKU: {movement.sku}
-                                                        </div>
-                                                    )}
-                                                </td>
-                                                <td>
-                                                    <span className={`inv-mov-type-badge ${typeBadgeClass}`}>
-                                                        <span className="inv-mov-dot" />
-                                                        {typeLabel || "-"}
-                                                    </span>
-                                                </td>
-                                                <td className="inv-mov-qty">
-                                                    {Number(movement?.quantity ?? 0).toLocaleString("en-IN")}
-                                                </td>
-                                                <td className="inv-mov-store">
-                                                    {movement?.store_name || `Store #${movement?.store_id ?? "-"}`}
-                                                </td>
-                                                <td className="inv-mov-notes" title={movement?.notes || undefined}>
-                                                    {movement?.notes || "—"}
-                                                </td>
-                                                <td className="inv-mov-date">
-                                                    {movement?.created_at
-                                                        ? new Date(movement.created_at).toLocaleString("en-IN", {
-                                                              day: "2-digit",
-                                                              month: "short",
-                                                              year: "numeric",
-                                                              hour: "2-digit",
-                                                              minute: "2-digit",
-                                                          })
-                                                        : "—"}
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        </div>
-                    )}
-                </section>
-
-                {/* STOCK MODAL */}
-
-                {stockModal && (
-                    <StockUpdateModal
-                        item={
-                            stockModal
-                        }
-                        products={
-                            products
-                        }
-                        stores={
-                            stores
-                        }
-                        inventory={
-                            inventory
-                        }
-                        onClose={() =>
-                            setStockModal(
-                                null
-                            )
-                        }
-                        onSave={
-                            handleStockUpdate
-                        }
+            {/* STOCK TABLE CARD */}
+            <SectionCard
+                title="Inventory Stock Overview"
+                icon={<BsBoxSeam />}
+                iconVariant="blue"
+                className="inv-table-card"
+            >
+                <div style={{ marginBottom: 14 }}>
+                    <InventoryFilters
+                        search={search}
+                        setSearch={(val) => {
+                            setSearch(val);
+                            setPage(1);
+                        }}
+                        inventory={inventory}
+                        stores={stores}
+                        categories={filterCategories}
+                        warehouses={warehouses}
+                        filterWarehouse={filterWarehouse}
+                        setFilterWarehouse={(val) => {
+                            setFilterWarehouse(val);
+                            setPage(1);
+                        }}
+                        filterCat={filterCat}
+                        setFilterCat={(val) => {
+                            setFilterCat(val);
+                            setPage(1);
+                        }}
+                        filterStatus={filterStatus}
+                        setFilterStatus={(val) => {
+                            setFilterStatus(val);
+                            setActiveTab(val);
+                            setPage(1);
+                        }}
+                        onSearch={handleSearch}
+                        onExport={handleExportInventory}
                     />
-                )}
-            </div>
-        </div>
+                </div>
+                <InventoryTable
+                    paginated={paginated}
+                    stores={stores}
+                    stockStatus={stockStatus}
+                    fmt={fmt}
+                    setStockModal={setStockModal}
+                    suppliers={suppliers}
+                    onView={(item) => setViewProductModal(item)}
+                />
+
+                <Pagination
+                    page={page}
+                    totalPages={totalPages}
+                    totalItems={effectiveTotalItems}
+                    pageSize={pageSize}
+                    onPageChange={setPage}
+                    onPageSizeChange={(newSize) => {
+                        setPageSize(newSize);
+                        setPage(1);
+                    }}
+                    pageSizeOptions={[10, 20, 50, 100]}
+                    itemLabel="items"
+                />
+            </SectionCard>
+
+            {/* STOCK MODAL */}
+            {stockModal && (
+                <StockUpdateModal
+                    item={stockModal}
+                    products={products}
+                    stores={stores}
+                    inventory={inventory}
+                    onClose={() => setStockModal(null)}
+                    onSave={handleStockUpdate}
+                />
+            )}
+
+            {/* VIEW PRODUCT STORE-WISE STOCK MODAL */}
+            {viewProductModal && (
+                <ProductStoreStockModal
+                    item={viewProductModal}
+                    onClose={() => setViewProductModal(null)}
+                />
+            )}
+
+            {/* BULK INVENTORY ADJUSTMENT MODAL */}
+            {bulkAdjustModalOpen && (
+                <BulkAdjustModal
+                    stores={stores}
+                    products={products}
+                    inventory={inventory}
+                    onClose={() => setBulkAdjustModalOpen(false)}
+                    onSuccess={async () => {
+                        clearInventoryCache();
+                        rawInventoryRef.current = null;
+                        await Promise.allSettled([
+                            fetchInventory(null, null, false),
+                            fetchDashboard(),
+                            fetchValuation(),
+                            fetchValuationBreakdown(),
+                            fetchMovements(),
+                            fetchLowStock(),
+                        ]);
+                    }}
+                />
+            )}
+
+            {/* INVENTORY VALUATION BREAKDOWN MODAL */}
+            {valuationModalOpen && (
+                <ValuationBreakdownModal
+                    breakdown={valuationBreakdown}
+                    loading={valuationBreakdownLoading}
+                    error={valuationBreakdownError}
+                    onRetry={fetchValuationBreakdown}
+                    onClose={() => setValuationModalOpen(false)}
+                />
+            )}
+
+            {/* NEAR-EXPIRY INVENTORY MODAL */}
+            {nearExpiryModalOpen && (
+                <NearExpiryModal
+                    items={nearExpiryItems}
+                    count={nearExpiryCount}
+                    loading={nearExpiryLoading}
+                    error={nearExpiryError}
+                    onRetry={() => fetchNearExpiry(30, undefined, true)}
+                    onClose={() => setNearExpiryModalOpen(false)}
+                />
+            )}
+        </PageContainer>
     );
 };
 

@@ -6,6 +6,7 @@ import {
     getCustomerLoyalty,
     getLoyaltyHistory,
     getNotes,
+    getNotesByCustomerId,
     getCommunications,
     creditWallet,
     debitWallet,
@@ -16,15 +17,25 @@ import {
     sendCustomerSms,
     sendCustomerWhatsapp,
     createFeedback,
+    getFeedbackByCustomerId,
     createReferral,
+    getCustomerLedger,
+    recordCustomerLedgerPayment,
+    updateCreditLimit,
+    exportCustomerLedgerPdf,
+    sendCustomerLedgerPdf,
 } from '../../services/customer';
-import { fmt, normalizeApiList, getApiErrorMessage } from './customerHelpers';
-import { BsGift, BsWallet2, BsChatText, BsJournalText, BsEnvelope, BsCheckCircleFill, BsXCircleFill, BsPerson, BsPlus } from 'react-icons/bs';
+import { createPayment, getQrPayload } from '../../services/paymentService';
+import { fmt, fmtExact, normalizeApiList, getApiErrorMessage, setStoredCustomerStatus } from './customerHelpers';
+import {
+    BsGift, BsWallet2, BsChatText, BsJournalText, BsEnvelope,
+    BsCheckCircleFill, BsXCircleFill, BsPerson, BsPlus,
+    BsReceiptCutoff, BsDownload, BsSend, BsQrCode, BsArrowRepeat
+} from 'react-icons/bs';
 
 const statusCfg = {
     Active: { color: '#10b981', bg: '#ecfdf5' },
     Inactive: { color: '#6b7280', bg: '#f3f4f6' },
-    Blocked: { color: '#ef4444', bg: '#fef2f2' },
 };
 
 const typeCfg = {
@@ -34,7 +45,7 @@ const typeCfg = {
     New: { color: '#0ea5e9', bg: '#f0f9ff' },
 };
 
-const TABS = ['Overview', 'Orders', 'Wallet', 'Loyalty', 'Notes', 'Messages', 'Actions'];
+const TABS = ['Overview', 'Orders', 'Ledger', 'Wallet', 'Loyalty', 'Notes', 'Messages', 'Actions'];
 
 const tabBtnStyle = (active) => ({
     padding: '7px 14px',
@@ -94,24 +105,48 @@ const CustomerDetailPanel = ({
     onClose,
     onStatusChange,
     onRefresh,
+    onCustomerUpdated,
     showFeedback = false,
+    hideLoyalty = false,
+    hideWallet = false,
+    allowedTabs,
 }) => {
-    const [activeTab, setActiveTab] = useState('Overview');
-    const [status, setStatus] = useState(customer.status);
+    const visibleTabs = allowedTabs && Array.isArray(allowedTabs) && allowedTabs.length > 0
+        ? TABS.filter(t => allowedTabs.includes(t))
+        : TABS.filter(t => (!hideLoyalty || t !== 'Loyalty') && (!hideWallet || t !== 'Wallet'));
+
+    const [activeTab, setActiveTab] = useState(visibleTabs[0] || 'Overview');
+    const [status, setStatus] = useState(customer.status || 'Active');
     const [actionLoading, setActionLoading] = useState(false);
+
+    useEffect(() => {
+        if (customer?.status) {
+            setStatus(customer.status);
+        }
+    }, [customer?.status]);
 
     // Tab Lazy Loading States & Cache
     const [tabData, setTabData] = useState({
         orders: null,
+        ledger: null,
         wallet: null,
         walletTransactions: null,
         loyalty: null,
         loyaltyHistory: null,
         notes: null,
         communications: null,
+        feedbacks: null,
     });
     const [loadedTabs, setLoadedTabs] = useState({ Overview: true });
     const [tabLoading, setTabLoading] = useState(false);
+
+    const [paymentAmount, setPaymentAmount] = useState('');
+    const [paymentMode, setPaymentMode] = useState('Cash');
+    const [paymentRef, setPaymentRef] = useState('');
+    const [newCreditLimit, setNewCreditLimit] = useState('');
+    const [qrData, setQrData] = useState(null);
+    const [qrLoading, setQrLoading] = useState(false);
+    const [showLedgerQrModal, setShowLedgerQrModal] = useState(false);
 
     const [walletAmount, setWalletAmount] = useState('');
     const [walletNote, setWalletNote] = useState('');
@@ -132,16 +167,19 @@ const CustomerDetailPanel = ({
 
     // Reset tab cache when customer changes
     useEffect(() => {
-        setActiveTab('Overview');
-        setLoadedTabs({ Overview: true });
+        const defaultTab = visibleTabs.includes('Overview') ? 'Overview' : (visibleTabs[0] || 'Overview');
+        setActiveTab(defaultTab);
+        setLoadedTabs({ [defaultTab]: true });
         setTabData({
             orders: null,
+            ledger: null,
             wallet: null,
             walletTransactions: null,
             loyalty: null,
             loyaltyHistory: null,
             notes: null,
             communications: null,
+            feedbacks: null,
         });
     }, [customer?.backendId]);
 
@@ -156,7 +194,12 @@ const CustomerDetailPanel = ({
                 const res = await getCustomerOrders(customer.backendId);
                 setTabData(prev => ({ ...prev, orders: res }));
                 setLoadedTabs(prev => ({ ...prev, Orders: true }));
+            } else if (tabName === 'Ledger') {
+                const res = await getCustomerLedger(customer.backendId);
+                setTabData(prev => ({ ...prev, ledger: res }));
+                setLoadedTabs(prev => ({ ...prev, Ledger: true }));
             } else if (tabName === 'Wallet') {
+                if (hideWallet) return;
                 const [walletRes, walletTxRes] = await Promise.allSettled([
                     getCustomerWallet(customer.backendId),
                     getWalletTransactions(customer.backendId),
@@ -168,6 +211,7 @@ const CustomerDetailPanel = ({
                 }));
                 setLoadedTabs(prev => ({ ...prev, Wallet: true }));
             } else if (tabName === 'Loyalty') {
+                if (hideLoyalty) return;
                 const [loyaltyRes, loyaltyHistRes] = await Promise.allSettled([
                     getCustomerLoyalty(customer.backendId),
                     getLoyaltyHistory(customer.backendId),
@@ -179,14 +223,24 @@ const CustomerDetailPanel = ({
                 }));
                 setLoadedTabs(prev => ({ ...prev, Loyalty: true }));
             } else if (tabName === 'Notes') {
-                const res = await getNotes({ customer_id: customer.backendId });
-                setTabData(prev => ({ ...prev, notes: res }));
+                const [notesRes, specificNotesRes] = await Promise.allSettled([
+                    getNotes({ customer_id: customer.backendId }),
+                    getNotesByCustomerId(customer.backendId),
+                ]);
+                const list = specificNotesRes.status === 'fulfilled' && specificNotesRes.value ? specificNotesRes.value : (notesRes.status === 'fulfilled' ? notesRes.value : []);
+                setTabData(prev => ({ ...prev, notes: list }));
                 setLoadedTabs(prev => ({ ...prev, Notes: true }));
             } else if (tabName === 'Messages') {
                 const res = await getCommunications({ customer_id: customer.backendId });
                 setTabData(prev => ({ ...prev, communications: res }));
                 setLoadedTabs(prev => ({ ...prev, Messages: true }));
             } else if (tabName === 'Actions') {
+                if (showFeedback) {
+                    try {
+                        const fb = await getFeedbackByCustomerId(customer.backendId);
+                        setTabData(prev => ({ ...prev, feedbacks: fb }));
+                    } catch (_) {}
+                }
                 setLoadedTabs(prev => ({ ...prev, Actions: true }));
             }
         } catch (err) {
@@ -224,19 +278,28 @@ const CustomerDetailPanel = ({
     const communicationsList = tabData.communications ?? detailExtras.communications;
 
     const hasLoyaltyRecord = Boolean(currentLoyalty && !currentLoyalty.error);
+    const [panelNotice, setPanelNotice] = useState(null);
+
+    const showPanelNotice = (msg, type = 'success') => {
+        setPanelNotice({ msg, type });
+        setTimeout(() => {
+            setPanelNotice(prev => (prev?.msg === msg ? null : prev));
+        }, 3500);
+    };
 
     const runAction = async (action, successMessage, onSuccess) => {
         try {
             setActionLoading(true);
             const res = await action();
-            alert(successMessage);
+            showPanelNotice(successMessage, 'success');
             if (onSuccess) onSuccess(res);
             if (activeTab !== 'Overview') {
                 await fetchTabData(activeTab);
             }
             if (onRefresh) await onRefresh(customer.backendId);
+            if (onCustomerUpdated) await onCustomerUpdated(customer.backendId);
         } catch (error) {
-            alert(getApiErrorMessage(error, 'Action failed. Please try again.'));
+            showPanelNotice(getApiErrorMessage(error, 'Action failed. Please try again.'), 'error');
         } finally {
             setActionLoading(false);
         }
@@ -246,6 +309,108 @@ const CustomerDetailPanel = ({
         runAction(
             () => addLoyalty(customer.backendId, { points: 100, reason: 'Initial Loyalty Enrollment' }),
             'Customer successfully enrolled in loyalty program!'
+        );
+    };
+
+    const handleRecordLedgerPayment = () => {
+        if (!paymentAmount || isNaN(Number(paymentAmount)) || Number(paymentAmount) <= 0) {
+            showPanelNotice('Please enter a valid payment amount.', 'error');
+            return;
+        }
+        runAction(
+            async () => {
+                const res = await recordCustomerLedgerPayment(customer.backendId, {
+                    amount: Number(paymentAmount),
+                    payment_mode: paymentMode || 'Cash',
+                    reference: paymentRef?.trim() || 'Manual Ledger Payment',
+                });
+                try {
+                    const rawMode = String(paymentMode || 'cash').toLowerCase();
+                    const validMode = rawMode.includes('upi') ? 'upi' : rawMode.includes('card') ? 'card' : rawMode.includes('wallet') ? 'wallet' : 'cash';
+                    await createPayment({
+                        order_id: Number(customer.backendId) || 1,
+                        payment_method: validMode,
+                        amount: Number(paymentAmount),
+                        transaction_id: paymentRef?.trim() || `KHATA-${customer.backendId}-${Date.now().toString().slice(-6)}`,
+                    });
+                } catch (payErr) {
+                    console.warn('[Customers] Note syncing ledger payment to payments module:', payErr?.message || payErr);
+                }
+                return res;
+            },
+            'Customer ledger payment recorded successfully!',
+            async () => {
+                setPaymentAmount('');
+                setPaymentRef('');
+                await fetchTabData('Ledger', true);
+            }
+        );
+    };
+
+    const handleGenerateLedgerQr = async () => {
+        const amt = Number(paymentAmount) || Number(tabData.ledger?.balance ?? tabData.ledger?.current_balance ?? 0);
+        if (!amt || amt <= 0) {
+            showPanelNotice('Please enter an amount or have an outstanding balance to generate QR.', 'error');
+            return;
+        }
+        setQrLoading(true);
+        setShowLedgerQrModal(true);
+        try {
+            const data = await getQrPayload(Number(customer.backendId) || 1, {
+                amount: amt,
+                mode: 'json'
+            });
+            setQrData(data);
+        } catch (err) {
+            showPanelNotice(err?.message || 'Failed to generate dynamic UPI QR code.', 'error');
+        } finally {
+            setQrLoading(false);
+        }
+    };
+
+    const handleUpdateCreditLimit = () => {
+        if (!newCreditLimit || isNaN(Number(newCreditLimit))) {
+            showPanelNotice('Please enter a valid credit limit.', 'error');
+            return;
+        }
+        runAction(
+            () => updateCreditLimit(customer.backendId, Number(newCreditLimit)),
+            'Customer credit limit updated successfully!',
+            async () => {
+                setNewCreditLimit('');
+                await fetchTabData('Ledger', true);
+            }
+        );
+    };
+
+    const handleDownloadLedgerPdf = async () => {
+        try {
+            setActionLoading(true);
+            const res = await exportCustomerLedgerPdf(customer.backendId);
+            const blob = res instanceof Blob ? res : new Blob([res?.data || res], { type: 'application/pdf' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `ledger-${(customer.name || 'customer').replace(/\s+/g, '_')}.pdf`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            window.URL.revokeObjectURL(url);
+            showPanelNotice('Ledger PDF downloaded successfully!', 'success');
+        } catch (err) {
+            showPanelNotice(getApiErrorMessage(err, 'Failed to download ledger PDF.'), 'error');
+        } finally {
+            setActionLoading(false);
+        }
+    };
+
+    const handleSendLedgerPdf = () => {
+        runAction(
+            () => sendCustomerLedgerPdf(customer.backendId, {
+                customer_id: Number(customer.backendId),
+                channel: 'WHATSAPP'
+            }),
+            'Customer ledger PDF sent successfully!'
         );
     };
 
@@ -260,11 +425,38 @@ const CustomerDetailPanel = ({
                     <div>
                         <h3 style={{ fontWeight: 700, fontSize: 17, color: '#111827', margin: 0 }}>{customer.name}</h3>
                         <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 3, margin: 0 }}>
-                            {customer.id} • Registered {customer.registered}
+                            Registered {customer.registered}
                         </p>
                     </div>
                     <button type="button" className="ec-modal-close" onClick={onClose}>✕</button>
                 </div>
+
+                {panelNotice && (
+                    <div
+                        style={{
+                            margin: '12px 20px 0',
+                            padding: '10px 14px',
+                            borderRadius: 8,
+                            fontSize: 13,
+                            fontWeight: 600,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            background: panelNotice.type === 'success' ? '#ecfdf5' : '#fef2f2',
+                            color: panelNotice.type === 'success' ? '#065f46' : '#991b1b',
+                            border: `1px solid ${panelNotice.type === 'success' ? '#a7f3d0' : '#fecaca'}`,
+                        }}
+                    >
+                        <span>{panelNotice.msg}</span>
+                        <button
+                            type="button"
+                            onClick={() => setPanelNotice(null)}
+                            style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontWeight: 700, color: 'inherit' }}
+                        >
+                            ✕
+                        </button>
+                    </div>
+                )}
 
                 {loading ? (
                     <div style={{ padding: 40, textAlign: 'center', color: '#6366f1' }}>
@@ -289,7 +481,7 @@ const CustomerDetailPanel = ({
 
                         {/* Navigation Tabs */}
                         <div style={{ display: 'flex', gap: 6, overflowX: 'auto', marginBottom: 16, paddingBottom: 4 }}>
-                            {TABS.map(tab => (
+                            {visibleTabs.map(tab => (
                                 <button key={tab} type="button" style={tabBtnStyle(activeTab === tab)} onClick={() => setActiveTab(tab)}>
                                     {tab}
                                 </button>
@@ -311,16 +503,16 @@ const CustomerDetailPanel = ({
                                             {[
                                                 { label: 'Phone', value: customer.phone || 'Not available' },
                                                 { label: 'City', value: customer.city || 'Not specified' },
-                                                { label: 'Total Orders', value: `${customer.orders} orders` },
-                                                { label: 'Total Spent', value: fmt(customer.totalSpent) },
-                                                { label: 'Wallet Balance', value: walletBalance > 0 ? fmt(walletBalance) : '₹0' },
-                                                { label: 'Loyalty Points', value: `${points} pts` },
+                                                { label: 'Total Orders', value: `${customer.orders ?? 0}` },
+                                                { label: 'Total Spent', value: fmt(customer.totalSpent), tooltip: fmtExact(customer.totalSpent) },
+                                                ...(!hideWallet ? [{ label: 'Wallet Balance', value: walletBalance > 0 ? fmt(walletBalance) : '₹0', tooltip: fmtExact(walletBalance) }] : []),
+                                                ...(!hideLoyalty ? [{ label: 'Loyalty Points', value: `${points} pts` }] : []),
                                                 { label: 'Last Purchase', value: customer.lastOrder },
                                                 { label: 'Birthday', value: customer.birthday || 'Not set' },
                                             ].map((f, i) => (
-                                                <div key={i} style={{ background: '#f9fafb', border: '1px solid #f3f4f6', borderRadius: 10, padding: '10px 12px' }}>
+                                                <div key={i} title={f.tooltip} style={{ background: '#f9fafb', border: '1px solid #f3f4f6', borderRadius: 10, padding: '10px 12px' }}>
                                                     <p style={{ fontSize: 10, color: '#9ca3af', fontWeight: 700, textTransform: 'uppercase', margin: 0 }}>{f.label}</p>
-                                                    <p style={{ fontSize: 13, fontWeight: 700, color: '#111827', marginTop: 2, margin: 0 }}>{f.value}</p>
+                                                    <p style={{ fontSize: 13, fontWeight: 700, color: '#111827', marginTop: 2, margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{f.value}</p>
                                                 </div>
                                             ))}
                                         </div>
@@ -331,7 +523,16 @@ const CustomerDetailPanel = ({
                                                     <button
                                                         key={s}
                                                         type="button"
-                                                        onClick={() => { setStatus(s); onStatusChange(customer.id, s); }}
+                                                        onClick={() => {
+                                                            setStatus(s);
+                                                            const targetId = customer.backendId || customer.id;
+                                                            if (targetId) {
+                                                                setStoredCustomerStatus(targetId, s);
+                                                            }
+                                                            if (onStatusChange) {
+                                                                onStatusChange(targetId, s, true);
+                                                            }
+                                                        }}
                                                         style={{ padding: '6px 14px', borderRadius: 20, fontSize: 12, fontWeight: 600, cursor: 'pointer', border: `1.5px solid ${status === s ? statusCfg[s].color : '#e5e7eb'}`, background: status === s ? statusCfg[s].bg : '#fff', color: status === s ? statusCfg[s].color : '#6b7280' }}
                                                     >
                                                         {s}
@@ -358,12 +559,243 @@ const CustomerDetailPanel = ({
                                                     </span>
                                                 </div>
                                                 <div style={{ textAlign: 'right' }}>
-                                                    <span style={{ fontWeight: 800, color: '#10b981' }}>{fmt(order.total_amount || order.total || order.amount || 0)}</span>
+                                                    <span title={fmtExact(order.total_amount || order.total || order.amount || 0)} style={{ fontWeight: 800, color: '#10b981', whiteSpace: 'nowrap' }}>{fmt(order.total_amount || order.total || order.amount || 0)}</span>
                                                     <span style={{ fontSize: 10, display: 'block', color: '#6b7280', textTransform: 'capitalize' }}>{order.status || 'Completed'}</span>
                                                 </div>
                                             </div>
                                         )}
                                     />
+                                )}
+
+                                {/* TAB 3: LEDGER */}
+                                {activeTab === 'Ledger' && (
+                                    <>
+                                        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 12, padding: 16, marginBottom: 14 }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                                                <div>
+                                                    <p style={{ fontSize: 11, color: '#64748b', fontWeight: 700, textTransform: 'uppercase', margin: 0 }}>Customer Khata / Ledger</p>
+                                                    <p style={{ fontSize: 22, fontWeight: 800, color: '#0f172a', margin: '3px 0 0 0' }}>
+                                                        {fmt(tabData.ledger?.balance ?? tabData.ledger?.current_balance ?? 0)}
+                                                    </p>
+                                                    <span style={{ fontSize: 11, color: '#64748b' }}>Current Outstanding Balance</span>
+                                                </div>
+                                                <div style={{ display: 'flex', gap: 8 }}>
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleDownloadLedgerPdf}
+                                                        className="adm-btn-secondary"
+                                                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '6px 10px' }}
+                                                        title="Download Ledger PDF"
+                                                    >
+                                                        <BsDownload size={13} /> PDF
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleSendLedgerPdf}
+                                                        className="adm-btn-secondary"
+                                                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '6px 10px' }}
+                                                        title="Send Ledger PDF via WhatsApp"
+                                                    >
+                                                        <BsSend size={13} /> Send
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            {/* Credit Limit Badge & Inline Edit */}
+                                            <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                                                <div>
+                                                    <span style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Credit Limit: </span>
+                                                    <strong style={{ color: '#6366f1', fontSize: 13 }}>
+                                                        {fmt(tabData.ledger?.credit_limit ?? customer.credit_limit ?? 0)}
+                                                    </strong>
+                                                </div>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                    <input
+                                                        type="number"
+                                                        min="0"
+                                                        className="ec-input"
+                                                        placeholder="New limit"
+                                                        value={newCreditLimit}
+                                                        onChange={e => setNewCreditLimit(e.target.value)}
+                                                        style={{ width: 110, height: 32, fontSize: 12 }}
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        className="adm-btn-primary"
+                                                        disabled={actionLoading || !newCreditLimit}
+                                                        onClick={handleUpdateCreditLimit}
+                                                        style={{ height: 32, padding: '0 10px', fontSize: 11 }}
+                                                    >
+                                                        Update
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* Ledger Entries List */}
+                                        <ListBlock
+                                            title="Statement Entries & Transactions"
+                                            items={tabData.ledger?.entries || tabData.ledger?.transactions || tabData.ledger?.items || []}
+                                            emptyTitle="No Ledger Entries Found"
+                                            emptyDesc="Invoices and recorded payments will appear in this ledger."
+                                            renderItem={(item) => {
+                                                const isPayment = item.type === 'payment' || item.type === 'credit' || (item.credit && Number(item.credit) > 0);
+                                                const amt = item.amount || (isPayment ? item.credit : item.debit) || 0;
+                                                return (
+                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                        <div>
+                                                            <strong style={{ textTransform: 'capitalize', color: '#1e293b' }}>
+                                                                {item.description || item.narration || (isPayment ? 'Payment Received' : 'Invoice Debit')}
+                                                            </strong>
+                                                            <span style={{ color: '#64748b', display: 'block', fontSize: 11, marginTop: 2 }}>
+                                                                {item.date || item.created_at ? new Date(item.date || item.created_at).toLocaleDateString('en-GB') : 'Recent'}
+                                                                {item.payment_mode ? ` • ${item.payment_mode}` : ''}
+                                                                {item.reference ? ` • Ref: ${item.reference}` : ''}
+                                                            </span>
+                                                        </div>
+                                                        <div style={{ textAlign: 'right' }}>
+                                                            <span style={{ fontWeight: 800, color: isPayment ? '#10b981' : '#ef4444' }}>
+                                                                {isPayment ? '-' : '+'}{fmt(amt)}
+                                                            </span>
+                                                            {item.balance !== undefined && (
+                                                                <span style={{ display: 'block', fontSize: 10, color: '#94a3b8' }}>
+                                                                    Bal: {fmt(item.balance)}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            }}
+                                        />
+
+                                        {/* Record Payment Form */}
+                                        <div style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 12, padding: 14, marginTop: 10 }}>
+                                            <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 8 }}>Record Payment to Ledger</p>
+                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+                                                <input
+                                                    className="ec-input"
+                                                    type="number"
+                                                    min="1"
+                                                    placeholder="Payment Amount (₹)"
+                                                    value={paymentAmount}
+                                                    onChange={e => setPaymentAmount(e.target.value)}
+                                                />
+                                                <select
+                                                    className="ec-input"
+                                                    value={paymentMode}
+                                                    onChange={e => setPaymentMode(e.target.value)}
+                                                >
+                                                    <option value="Cash">Cash</option>
+                                                    <option value="UPI">UPI / GPay</option>
+                                                    <option value="Bank Transfer">Bank Transfer</option>
+                                                    <option value="Cheque">Cheque</option>
+                                                    <option value="Card">Card</option>
+                                                </select>
+                                            </div>
+                                            <input
+                                                className="ec-input"
+                                                placeholder="Reference / Transaction Note (Optional)"
+                                                value={paymentRef}
+                                                onChange={e => setPaymentRef(e.target.value)}
+                                                style={{ width: '100%', marginBottom: 8 }}
+                                            />
+                                            <div style={{ display: 'flex', gap: 8 }}>
+                                                <button
+                                                    type="button"
+                                                    className="adm-btn-primary"
+                                                    disabled={actionLoading || !paymentAmount}
+                                                    onClick={handleRecordLedgerPayment}
+                                                    style={{ flex: 1 }}
+                                                >
+                                                    Record Payment
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="adm-btn-secondary"
+                                                    onClick={handleGenerateLedgerQr}
+                                                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, background: '#eef2ff', color: '#4f46e5', borderColor: '#c7d2fe' }}
+                                                    title="Generate dynamic UPI QR to collect payment"
+                                                >
+                                                    <BsQrCode size={13} /> Collect via UPI QR
+                                                </button>
+                                            </div>
+
+                                            {/* Dynamic UPI QR Modal for Customer Ledger */}
+                                            {showLedgerQrModal && (
+                                                <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: 16 }} onClick={() => setShowLedgerQrModal(false)}>
+                                                    <div style={{ background: '#ffffff', borderRadius: 16, width: '100%', maxWidth: 400, overflow: 'hidden', boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)' }} onClick={e => e.stopPropagation()}>
+                                                        <div style={{ padding: '16px 20px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f8fafc' }}>
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                                                <BsQrCode style={{ color: '#4f46e5' }} size={18} />
+                                                                <div>
+                                                                    <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#0f172a' }}>Ledger UPI QR — {customer.name}</h3>
+                                                                    <p style={{ fontSize: 11, color: '#64748b', margin: '2px 0 0 0' }}>GET /api/v1/payments/qr/{customer.backendId}</p>
+                                                                </div>
+                                                            </div>
+                                                            <button type="button" onClick={() => setShowLedgerQrModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', fontSize: 16 }}>✕</button>
+                                                        </div>
+                                                        <div style={{ padding: '24px 22px', textAlign: 'center' }}>
+                                                            {qrLoading ? (
+                                                                <div style={{ padding: '36px 0', color: '#64748b' }}>
+                                                                    <BsArrowRepeat size={28} className="spin" color="#4f46e5" style={{ marginBottom: 10 }} />
+                                                                    <div style={{ fontSize: 13, fontWeight: 600 }}>Generating dynamic UPI QR code…</div>
+                                                                </div>
+                                                            ) : qrData ? (
+                                                                <div>
+                                                                    <div style={{ background: '#ffffff', padding: 14, borderRadius: 12, border: '2px solid #e0e7ff', display: 'inline-block', boxShadow: '0 4px 12px rgba(99, 102, 241, 0.08)' }}>
+                                                                        {qrData.qr_code_base64 ? (
+                                                                            <img
+                                                                                src={qrData.qr_code_base64.startsWith('data:') ? qrData.qr_code_base64 : `data:image/png;base64,${qrData.qr_code_base64}`}
+                                                                                alt="UPI Payment QR"
+                                                                                style={{ width: 180, height: 180, display: 'block', margin: '0 auto', objectFit: 'contain' }}
+                                                                            />
+                                                                        ) : (qrData.qr_image || qrData.qr_code) ? (
+                                                                            <img
+                                                                                src={qrData.qr_image || qrData.qr_code}
+                                                                                alt="UPI Payment QR"
+                                                                                style={{ width: 180, height: 180, display: 'block', margin: '0 auto', objectFit: 'contain' }}
+                                                                            />
+                                                                        ) : qrData.qr_payload ? (
+                                                                            <img
+                                                                                src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(qrData.qr_payload)}`}
+                                                                                alt="UPI Payment QR"
+                                                                                style={{ width: 180, height: 180, display: 'block', margin: '0 auto', objectFit: 'contain' }}
+                                                                            />
+                                                                        ) : (
+                                                                            <div style={{ width: 180, height: 180, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#f8fafc', borderRadius: 8 }}>
+                                                                                <BsQrCode size={44} color="#4f46e5" />
+                                                                                <span style={{ fontSize: 11, color: '#64748b', marginTop: 8 }}>UPI QR Ready</span>
+                                                                            </div>
+                                                                        )}
+                                                                    </div>
+                                                                    <div style={{ marginTop: 12 }}>
+                                                                        <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>
+                                                                            {fmt(qrData.amount || paymentAmount || tabData.ledger?.balance || 0)}
+                                                                        </div>
+                                                                        <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+                                                                            Payee UPI: <strong style={{ color: '#4f46e5' }}>{qrData.upi_id || 'merchant@retailos.in'}</strong>
+                                                                        </div>
+                                                                        <p style={{ margin: '8px 0 0', fontSize: 10.5, color: '#94a3b8' }}>
+                                                                            Scan with GPay, PhonePe, Paytm, BHIM, Cred
+                                                                        </p>
+                                                                    </div>
+                                                                </div>
+                                                            ) : null}
+                                                        </div>
+                                                        <div style={{ padding: '12px 20px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end', background: '#f8fafc' }}>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setShowLedgerQrModal(false)}
+                                                                style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                                                            >
+                                                                Close
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </>
                                 )}
 
                                 {/* TAB 3: WALLET */}
@@ -372,7 +804,7 @@ const CustomerDetailPanel = ({
                                         <div style={{ background: '#eef2ff', border: '1px solid #c7d2fe', borderRadius: 12, padding: 16, marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                             <div>
                                                 <p style={{ fontSize: 11, color: '#6366f1', fontWeight: 700, textTransform: 'uppercase', margin: 0 }}>Wallet Balance</p>
-                                                <p style={{ fontSize: 24, fontWeight: 800, color: '#111827', marginTop: 2, margin: 0 }}>{fmt(walletBalance)}</p>
+                                                <p title={fmtExact(walletBalance)} style={{ fontSize: 24, fontWeight: 800, color: '#111827', marginTop: 2, margin: 0, whiteSpace: 'nowrap' }}>{fmt(walletBalance)}</p>
                                             </div>
                                             <BsWallet2 size={24} style={{ color: '#6366f1' }} />
                                         </div>
@@ -388,7 +820,7 @@ const CustomerDetailPanel = ({
                                                         <strong style={{ textTransform: 'capitalize' }}>{tx.type || tx.transaction_type || 'Adjustment'}</strong>
                                                         {tx.description && <span style={{ color: '#6b7280', display: 'block', fontSize: 11 }}>{tx.description}</span>}
                                                     </div>
-                                                    <span style={{ fontWeight: 700, color: tx.type === 'debit' ? '#ef4444' : '#10b981' }}>
+                                                    <span title={fmtExact(tx.amount || 0)} style={{ fontWeight: 700, color: tx.type === 'debit' ? '#ef4444' : '#10b981', whiteSpace: 'nowrap' }}>
                                                         {tx.type === 'debit' ? '-' : '+'}{fmt(tx.amount || 0)}
                                                     </span>
                                                 </div>
@@ -448,7 +880,7 @@ const CustomerDetailPanel = ({
                                 )}
 
                                 {/* TAB 4: LOYALTY */}
-                                {activeTab === 'Loyalty' && (
+                                {!hideLoyalty && activeTab === 'Loyalty' && (
                                     <>
                                         {!hasLoyaltyRecord && points === 0 ? (
                                             <EmptyBlock
@@ -459,12 +891,36 @@ const CustomerDetailPanel = ({
                                                 onAction={handleEnrollLoyalty}
                                             />
                                         ) : (
-                                            <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 12, padding: 16, marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                            <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 12, padding: 16, marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
                                                 <div>
                                                     <p style={{ fontSize: 11, color: '#d97706', fontWeight: 700, textTransform: 'uppercase', margin: 0 }}>Loyalty Points Balance</p>
-                                                    <p style={{ fontSize: 24, fontWeight: 800, color: '#92400e', marginTop: 2, margin: 0 }}>🎁 {points} Points</p>
+                                                    <p style={{ fontSize: 24, fontWeight: 800, color: '#92400e', marginTop: 2, margin: 0 }}>
+                                                        🎁 {points.toLocaleString('en-IN')} Points
+                                                        <span style={{ fontSize: 12, color: '#059669', fontWeight: 700, marginLeft: 8 }}>(Worth {fmt(points * 0.10)})</span>
+                                                    </p>
                                                 </div>
-                                                <BsGift size={28} style={{ color: '#d97706' }} />
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                                    {customer.phone && (
+                                                        <button
+                                                            type="button"
+                                                            className="adm-btn-secondary"
+                                                            style={{ fontSize: 11, padding: '6px 12px', background: '#ecfdf5', color: '#065f46', borderColor: '#a7f3d0', display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}
+                                                            disabled={actionLoading}
+                                                            onClick={() => runAction(
+                                                                () => sendCustomerWhatsapp({
+                                                                    customer_id: Number(customer.backendId || customer.id),
+                                                                    channel: 'whatsapp',
+                                                                    communication_type: 'WHATSAPP',
+                                                                    message: `Hello ${customer.name}, your current loyalty rewards balance at Shekru Retail is ${points} points (Worth ₹${(points * 0.10).toFixed(2)} store credit). Visit us again to redeem your rewards! 🙏`
+                                                                }),
+                                                                'WhatsApp balance update sent to customer!'
+                                                            )}
+                                                        >
+                                                            📲 Send Balance via WhatsApp
+                                                        </button>
+                                                    )}
+                                                    <BsGift size={28} style={{ color: '#d97706' }} />
+                                                </div>
                                             </div>
                                         )}
 
@@ -522,7 +978,8 @@ const CustomerDetailPanel = ({
                                             <div style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 12, padding: 14 }}>
                                                 <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6 }}>Earn Loyalty Points</p>
                                                 <input className="ec-input" type="number" min="1" placeholder="Points" value={earnPoints} onChange={e => setEarnPoints(e.target.value)} style={{ marginBottom: 6, width: '100%' }} />
-                                                <input className="ec-input" placeholder="Invoice ID (Optional)" value={earnOrderId} onChange={e => setEarnOrderId(e.target.value)} style={{ marginBottom: 8, width: '100%' }} />
+                                                <input className="ec-input" placeholder="Invoice ID (Optional)" value={earnOrderId} onChange={e => setEarnOrderId(e.target.value)} style={{ marginBottom: 6, width: '100%' }} />
+                                                <input className="ec-input" placeholder="Reason (e.g. Loyalty Reward)" value={earnReason} onChange={e => setEarnReason(e.target.value)} style={{ marginBottom: 8, width: '100%' }} />
                                                 <button
                                                     type="button"
                                                     className="adm-btn-secondary"
@@ -530,11 +987,10 @@ const CustomerDetailPanel = ({
                                                     disabled={actionLoading || !earnPoints}
                                                     onClick={() => runAction(
                                                         () => earnLoyalty({
-                                                            customer_id: Number(customer.backendId),
-                                                            invoice_id: earnOrderId ? Number(earnOrderId) : null,
-                                                            points_earned: Number(earnPoints),
-                                                            points_redeemed: 0,
-                                                            balance_points: Number(earnPoints),
+                                                            customer_id: Number(customer.backendId || customer.id),
+                                                            points: Number(earnPoints),
+                                                            reason: earnReason?.trim() || 'Loyalty Points Earned',
+                                                            ...(earnOrderId ? { invoice_id: Number(earnOrderId) } : {})
                                                         }),
                                                         'Earned loyalty points recorded successfully.',
                                                         () => { setEarnPoints(''); setEarnOrderId(''); setEarnReason(''); }
@@ -547,7 +1003,11 @@ const CustomerDetailPanel = ({
                                             <div style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 12, padding: 14 }}>
                                                 <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6 }}>Redeem Loyalty Points</p>
                                                 <input className="ec-input" type="number" min="1" placeholder="Points to redeem" value={redeemPoints} onChange={e => setRedeemPoints(e.target.value)} style={{ marginBottom: 6, width: '100%' }} />
-                                                <input className="ec-input" placeholder="Invoice ID (Optional)" value={redeemReason} onChange={e => setRedeemReason(e.target.value)} style={{ marginBottom: 8, width: '100%' }} />
+                                                {redeemPoints && !isNaN(parseInt(redeemPoints, 10)) && (
+                                                    <p style={{ fontSize: 11, color: '#10b981', fontWeight: 600, margin: '2px 0 8px 0' }}>
+                                                        Discount: {fmt(parseInt(redeemPoints, 10) * 0.10)}
+                                                    </p>
+                                                )}
                                                 <button
                                                     type="button"
                                                     className="adm-btn-secondary"
@@ -555,11 +1015,8 @@ const CustomerDetailPanel = ({
                                                     disabled={actionLoading || !redeemPoints}
                                                     onClick={() => runAction(
                                                         () => redeemLoyalty({
-                                                            customer_id: Number(customer.backendId),
-                                                            invoice_id: redeemReason ? Number(redeemReason) : null,
-                                                            points_earned: 0,
-                                                            points_redeemed: Number(redeemPoints),
-                                                            balance_points: 0,
+                                                            customer_id: Number(customer.backendId || customer.id),
+                                                            points: Number(redeemPoints)
                                                         }),
                                                         'Loyalty points redeemed successfully.',
                                                         () => { setRedeemPoints(''); setRedeemReason(''); }
@@ -763,11 +1220,34 @@ const CustomerDetailPanel = ({
                                                     notes: feedbackText.trim(),
                                                 }),
                                                 'Feedback recorded.',
-                                                () => setFeedbackText('')
+                                                async () => {
+                                                    setFeedbackText('');
+                                                    try {
+                                                        const fb = await getFeedbackByCustomerId(customer.backendId);
+                                                        setTabData(prev => ({ ...prev, feedbacks: fb }));
+                                                    } catch (_) {}
+                                                }
                                             )}
                                         >
                                             Submit Feedback
                                         </button>
+
+                                        {tabData.feedbacks && (Array.isArray(tabData.feedbacks) ? tabData.feedbacks.length > 0 : Boolean(tabData.feedbacks?.items?.length)) && (
+                                            <div style={{ marginTop: 12, borderTop: '1px solid #e5e7eb', paddingTop: 10 }}>
+                                                <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', margin: '0 0 6px 0' }}>Recent Customer Feedback</p>
+                                                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 120, overflowY: 'auto' }}>
+                                                    {normalizeApiList(tabData.feedbacks).map((f, i) => (
+                                                        <div key={f.id || i} style={{ background: '#ffffff', border: '1px solid #e5e7eb', borderRadius: 6, padding: '6px 10px', fontSize: 11 }}>
+                                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                                <span style={{ color: '#d97706', fontWeight: 700 }}>{'⭐'.repeat(f.rating || 5)}</span>
+                                                                <span style={{ color: '#9ca3af', fontSize: 10 }}>{f.created_at ? new Date(f.created_at).toLocaleDateString('en-GB') : 'Recent'}</span>
+                                                            </div>
+                                                            <p style={{ margin: '2px 0 0 0', color: '#374151' }}>{f.comment || f.feedback || f.notes || '—'}</p>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
                                 )}
 

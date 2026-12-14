@@ -9,9 +9,9 @@ import {
   BsBoxSeam,
   BsBuildings,
 } from "react-icons/bs";
-import { listStores, listInventory, getProductMultiStoreStock } from "../services/inventoryService";
+import { listInventory, getProductMultiStoreStock } from "../services/inventoryService";
 import productService from "../services/product";
-import { createStoreTransfer } from "../services/storeTransferService";
+import { createStoreTransfer, getAvailableStoresForTransfers } from "../services/storeTransferService";
 
 /**
  * Helper: Safely extract error message from API response
@@ -107,7 +107,7 @@ export const TransferStockModal = ({
     setSuccessMsg("");
 
     Promise.all([
-      listStores().catch((err) => {
+      getAvailableStoresForTransfers().catch((err) => {
         console.error("Failed to load stores for transfer:", err);
         return [];
       }),
@@ -120,10 +120,10 @@ export const TransferStockModal = ({
         if (!isMounted) return;
 
         // Extract stores
-        const storesList = Array.isArray(storesRes?.data)
-          ? storesRes.data
-          : Array.isArray(storesRes)
+        const storesList = Array.isArray(storesRes)
           ? storesRes
+          : Array.isArray(storesRes?.data)
+          ? storesRes.data
           : [];
         setStores(storesList);
 
@@ -218,6 +218,40 @@ export const TransferStockModal = ({
       return true;
     });
   }, [stores]);
+
+  // Combine product catalog with current store inventory to ensure all items in branch are available
+  const availableProducts = useMemo(() => {
+    const map = new Map();
+
+    // 1. Add catalog products
+    products.forEach((p) => {
+      const id = Number(p.id);
+      if (id > 0) {
+        map.set(id, {
+          id,
+          name: p.name || p.product_name || `Product #${id}`,
+          sku: p.sku || "",
+          category: p.category_name || "",
+        });
+      }
+    });
+
+    // 2. Add or enrich with source store inventory products
+    sourceInventory.forEach((inv) => {
+      const id = Number(inv?.product_id ?? inv?.productId ?? inv?.product?.id);
+      if (id > 0) {
+        const existing = map.get(id);
+        map.set(id, {
+          id,
+          name: inv.product_name || inv.name || existing?.name || `Product #${id}`,
+          sku: inv.product_sku || inv.sku || existing?.sku || "",
+          category: inv.category_name || existing?.category || "",
+        });
+      }
+    });
+
+    return Array.from(map.values());
+  }, [products, sourceInventory]);
 
   // Map of product_id -> available stock in the selected source store
   const sourceStockMap = useMemo(() => {
@@ -362,9 +396,9 @@ export const TransferStockModal = ({
         return;
       }
 
-      // Check product exists in catalog
-      const prodExists = products.some((p) => Number(p.id) === pId);
-      if (!prodExists && products.length > 0) {
+      // Check product exists in catalog or store inventory
+      const prodExists = availableProducts.some((p) => Number(p.id) === pId);
+      if (!prodExists && availableProducts.length > 0) {
         setError(`Product #${pId} at row #${i + 1} was not found in the active product catalog.`);
         return;
       }
@@ -446,8 +480,10 @@ export const TransferStockModal = ({
         setError(`Invalid Request (400): ${backendMsg}`);
       } else if (status === 409) {
         setError(`Conflict (409): ${backendMsg}`);
-      } else if (status === 401 || status === 403) {
-        setError("Authentication or permission error. Please verify your login session.");
+      } else if (status === 401) {
+        setError(backendMsg || "Unauthorized (401): Invalid or expired token. Please log in again.");
+      } else if (status === 403) {
+        setError(backendMsg || "Forbidden (403): You do not have permission to create stock transfers.");
       } else {
         setError(backendMsg || "An unexpected error occurred while creating the stock transfer.");
       }
@@ -613,7 +649,7 @@ export const TransferStockModal = ({
                   marginBottom: 6,
                 }}
               >
-                Source Store (From) *
+                Source Store *
               </label>
               <select
                 value={sourceStoreId}
@@ -634,7 +670,7 @@ export const TransferStockModal = ({
                   color: "#0f172a",
                 }}
               >
-                <option value="">Select Source Store (Active)</option>
+                <option value="">Select Source Store</option>
                 {activeStores.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name || s.store_name || `Store #${s.id}`} (ID: {s.id})
@@ -665,7 +701,7 @@ export const TransferStockModal = ({
                   marginBottom: 6,
                 }}
               >
-                Destination Store (To) *
+                Destination Store *
               </label>
               <select
                 value={destinationStoreId}
@@ -686,7 +722,7 @@ export const TransferStockModal = ({
                   color: "#0f172a",
                 }}
               >
-                <option value="">Select Destination Store (Active)</option>
+                <option value="">Select Destination Store</option>
                 {activeStores.map((s) => (
                   <option
                     key={s.id}
@@ -800,8 +836,8 @@ export const TransferStockModal = ({
                           background: "#fff",
                         }}
                       >
-                        <option value="">-- Choose Product (Real Catalog) --</option>
-                        {products.map((p) => {
+                        <option value="">-- Select Product --</option>
+                        {availableProducts.map((p) => {
                           const pId = Number(p.id);
                           const isAlreadyAdded = otherSelectedIds.has(pId);
                           const storeStock = getAvailableStockForProduct(pId);
@@ -837,10 +873,10 @@ export const TransferStockModal = ({
                         >
                           {stockAvail > 0 ? (
                             <>
-                              ✓ Available in source store: <strong>{stockAvail}</strong> units
+                              ✓ Available Stock in Source Store: <strong>{stockAvail}</strong> units
                             </>
                           ) : (
-                            <>⚠ 0 stock available in source store</>
+                            <>⚠ 0 available stock in source store</>
                           )}
                         </div>
                       )}
@@ -853,7 +889,7 @@ export const TransferStockModal = ({
                         min="1"
                         max={stockAvail > 0 ? stockAvail : 100000}
                         step="1"
-                        placeholder="Quantity"
+                        placeholder="Transfer Quantity"
                         value={item.quantity}
                         onChange={(e) => handleQuantityChange(index, e.target.value)}
                         disabled={submitting}

@@ -1,9 +1,12 @@
 import React from "react";
 import "./InventoryFilters.css";
+import { SearchInput } from "./Common";
 import {
   FiRotateCcw,
-  FiSearch,
+  FiFilter,
   FiDownload,
+  FiSearch,
+  FiX,
 } from "react-icons/fi";
 
 const InventoryFilters = ({
@@ -11,11 +14,9 @@ const InventoryFilters = ({
   setSearch,
 
   inventory,
-  products,
-  stores,
   categories,
   warehouses,
-  suppliers,
+  stores,
 
   filterWarehouse,
   setFilterWarehouse,
@@ -23,16 +24,11 @@ const InventoryFilters = ({
   filterCat,
   setFilterCat,
 
-  filterSupplier,
-  setFilterSupplier,
-
   filterStatus,
   setFilterStatus,
 
-  filterDate,
-  setFilterDate,
-
   onSearch,
+  onExport,
 }) => {
   /* =====================================================
      WAREHOUSE OPTIONS
@@ -43,7 +39,7 @@ const InventoryFilters = ({
   ===================================================== */
 
   const warehouseOptions =
-    Array.isArray(warehouses)
+    Array.isArray(warehouses) && warehouses.length > 0
       ? warehouses.filter((wh) => wh?.is_active !== false)
       : (stores || []).filter(
           (store) =>
@@ -52,45 +48,20 @@ const InventoryFilters = ({
         );
 
   /* =====================================================
-     SUPPLIER OPTIONS
-  ===================================================== */
-
-  const supplierOptions =
-    Array.isArray(suppliers) && suppliers.length > 0
-      ? suppliers.filter((supplier) => supplier?.is_active !== false)
-      : [
-          ...new Set(
-            (inventory || [])
-              .map((item) =>
-                String(
-                  item?.supplier_name ||
-                    item?.supplierName ||
-                    ""
-                ).trim()
-              )
-              .filter(Boolean)
-          ),
-        ];
-
-  /* =====================================================
-     RESET FILTERS
+     CLEAR / RESET FILTERS
   ===================================================== */
 
   const handleReset = () => {
-    setSearch("");
+    if (typeof setSearch === "function") {
+      setSearch("");
+    }
     setFilterWarehouse("All Warehouses");
     setFilterCat("All Categories");
-    setFilterSupplier("All Suppliers");
     setFilterStatus("All");
-    setFilterDate("");
-
-    if (typeof onSearch === "function") {
-      onSearch();
-    }
   };
 
   /* =====================================================
-     SEARCH
+     FILTER / APPLY SEARCH CRITERIA
   ===================================================== */
 
   const handleSearch = () => {
@@ -99,175 +70,103 @@ const InventoryFilters = ({
     }
   };
 
+  /* =====================================================
+     EXPORT INVENTORY DATA
+  ===================================================== */
+
+  const handleExport = () => {
+    if (typeof onExport === "function") {
+      onExport();
+      return;
+    }
+
+    const exportData = Array.isArray(inventory) ? inventory : [];
+    if (exportData.length === 0) {
+      alert("No inventory data available to export");
+      return;
+    }
+
+    const headers = [
+      "Product Name",
+      "SKU",
+      "Category",
+      "Warehouse",
+      "Supplier",
+      "Stock Status",
+      "Available Quantity",
+      "Unit",
+      "Purchase Price",
+      "Selling Price",
+      "Created Date",
+    ];
+
+    const rows = exportData.map((item) => [
+      `"${String(item?.name || item?.product_name || "").replace(/"/g, '""')}"`,
+      `"${String(item?.sku || "").replace(/"/g, '""')}"`,
+      `"${String(item?.category_name || item?.category || "").replace(/"/g, '""')}"`,
+      `"${String(item?.warehouse_name || item?.store_name || "").replace(/"/g, '""')}"`,
+      `"${String(item?.supplier_name || item?.supplierName || "").replace(/"/g, '""')}"`,
+      `"${String(item?.stock_status || item?.status || "").replace(/"/g, '""')}"`,
+      Number(item?.available_quantity ?? item?.quantity ?? 0),
+      `"${String(item?.unit || "Pcs").replace(/"/g, '""')}"`,
+      Number(item?.purchase_price ?? item?.cost_price ?? 0),
+      Number(item?.selling_price ?? item?.price ?? 0),
+      `"${String(item?.created_at || item?.created_date || item?.createdDate || "").slice(0, 10)}"`,
+    ]);
+
+    const csvContent =
+      "data:text/csv;charset=utf-8," +
+      [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
+
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `inventory_export_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   return (
     <div className="inventory-filters">
       {/* =================================================
-          FIRST ROW
-          Search Product + Created Date
+          SEARCH & FILTERS GRID
       ================================================= */}
-
-      <div className="filters-row filters-row-top">
-        {/* Search Product */}
-
-        <div className="filter-group search-product-group">
-          <label htmlFor="inventory-search">
-            Search Product
-          </label>
-
-          <div className="inventory-search-input-wrap">
-            <FiSearch className="inventory-search-icon" size={15} />
-            <input
-              id="inventory-search"
-              type="text"
-              placeholder="Search by Product Name / SKU / Barcode"
-              value={search}
-              onChange={(e) =>
-                setSearch(e.target.value)
-              }
-            />
-          </div>
-        </div>
-
-        {/* Created Date */}
-
-        <div className="filter-group created-date-group">
-          <label htmlFor="inventory-created-date">
-            Created Date
-          </label>
-
-          <input
-            id="inventory-created-date"
-            type="date"
-            value={filterDate}
-            onChange={(e) =>
-              setFilterDate(e.target.value)
-            }
-          />
-        </div>
-      </div>
-
-      {/* =================================================
-          SECOND ROW
-          Warehouse + Category + Supplier + Stock Status
-      ================================================= */}
-
       <div className="filters-row filters-row-middle">
         {/* =====================
-            Warehouse
+            Search Product / SKU
         ===================== */}
-
-        <div className="filter-group">
-          <label htmlFor="inventory-warehouse">
-            Warehouse
+        <div className="filter-group search-product-group">
+          <label htmlFor="inventory-search">
+            Search Product / SKU
           </label>
-
-          <select
-            id="inventory-warehouse"
-            value={filterWarehouse}
-            onChange={(e) =>
-              setFilterWarehouse(e.target.value)
-            }
-          >
-            <option value="All Warehouses">
-              All Warehouses
-            </option>
-
-            {warehouseOptions.length === 0 ? (
-              <option value="" disabled>
-                No warehouses found
-              </option>
-            ) : (
-              warehouseOptions.map((wh) => {
-                const label = wh.store_name
-                  ? `${wh.name || wh.code || `Warehouse #${wh.id}`} (${wh.store_name})`
-                  : (wh.name || wh.code || `Warehouse #${wh.id}`);
-                return (
-                  <option
-                    key={wh.id}
-                    value={String(wh.id)}
-                  >
-                    {label}
-                  </option>
-                );
-              })
-            )}
-          </select>
-        </div>
-
-        {/* =====================
-            Category
-        ===================== */}
-
-        <div className="filter-group">
-          <label htmlFor="inventory-category">
-            Category
-          </label>
-
-          <select
-            id="inventory-category"
-            value={filterCat}
-            onChange={(e) =>
-              setFilterCat(e.target.value)
-            }
-          >
-            <option value="All Categories">
-              All Categories
-            </option>
-
-            {(categories || []).map((cat) => (
-              <option
-                key={cat.id}
-                value={String(cat.id)}
+          <div className="inv-search-input-container">
+            <SearchInput
+              id="inventory-search"
+              className="inv-filter-search"
+              style={{ paddingLeft: 36 }}
+              value={search || ""}
+              onChange={(e) => setSearch && setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  handleSearch();
+                }
+              }}
+              placeholder="Search by product name or SKU..."
+              icon={<FiSearch size={14} />}
+            />
+            {search && (
+              <button
+                type="button"
+                className="inv-search-clear-btn"
+                onClick={() => setSearch && setSearch("")}
+                title="Clear search"
+                aria-label="Clear search"
               >
-                {cat.name ||
-                  cat.category_name ||
-                  `Category ${cat.id}`}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* =====================
-            Supplier
-        ===================== */}
-
-        <div className="filter-group">
-          <label htmlFor="inventory-supplier">
-            Supplier
-          </label>
-
-          <select
-            id="inventory-supplier"
-            value={filterSupplier}
-            onChange={(e) =>
-              setFilterSupplier(e.target.value)
-            }
-          >
-            <option value="All Suppliers">
-              All Suppliers
-            </option>
-
-            {supplierOptions.map((supplier) => {
-              const id = typeof supplier === "object" ? supplier.id : supplier;
-              const name =
-                typeof supplier === "object"
-                  ? supplier.name || `Supplier #${supplier.id}`
-                  : supplier;
-              const value =
-                typeof supplier === "object"
-                  ? supplier.name || String(supplier.id)
-                  : supplier;
-
-              return (
-                <option
-                  key={id}
-                  value={value}
-                >
-                  {name}
-                </option>
-              );
-            })}
-          </select>
+                <FiX size={13} />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* =====================
@@ -303,48 +202,29 @@ const InventoryFilters = ({
             </option>
           </select>
         </div>
-      </div>
 
-      {/* =================================================
-          THIRD ROW
-          ACTION BUTTONS
-      ================================================= */}
-
-      <div className="filter-actions">
-        {/* Reset */}
-
-        <button
-          type="button"
-          className="reset-btn"
-          onClick={handleReset}
-          title="Reset Filters"
-          aria-label="Reset Filters"
-        >
-          <FiRotateCcw size={18} />
-        </button>
-
-        {/* Search */}
-
-        <button
-          type="button"
-          className="search-btn"
-          onClick={handleSearch}
-          title="Search"
-          aria-label="Search"
-        >
-          <FiSearch size={18} />
-        </button>
-
-        {/* Export */}
-
-        <button
-          type="button"
-          className="export-btn"
-          title="Export"
-          aria-label="Export"
-        >
-          <FiDownload size={18} />
-        </button>
+        {/* =====================
+            Filter Actions (Filter, Clear, Export)
+        ===================== */}
+        <div className="filter-group filter-action-group">
+          <label className="filter-action-label" aria-hidden="true">
+            &nbsp;
+          </label>
+          <div className="filter-actions-btn-group">
+            {/* Export */}
+            <button
+              type="button"
+              className="adm-btn-secondary inv-filter-action-btn"
+              onClick={handleExport}
+              title="Export – Download/export inventory data"
+              aria-label="Export – Download/export inventory data"
+              data-action="export"
+            >
+              <FiDownload size={14} />
+              <span>Export</span>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

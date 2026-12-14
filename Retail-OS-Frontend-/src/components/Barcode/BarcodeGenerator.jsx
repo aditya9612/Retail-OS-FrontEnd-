@@ -46,46 +46,46 @@ const BarcodeGenerator = ({ value }) => {
                 {
                     value ?
 
-                    <div className="text-center">
+                        <div className="text-center">
 
 
-                        <div className="
+                            <div className="
                             text-4xl
                             tracking-[0.3em]
                             font-black
                         ">
 
-                            |||||||||||
+                                |||||||||||
 
-                        </div>
+                            </div>
 
 
-                        <p className="
+                            <p className="
                             mt-3
                             text-xs
                             font-bold
                             text-slate-500
                         ">
 
-                            {value}
+                                {value}
 
-                        </p>
-
-
-                    </div>
+                            </p>
 
 
-                    :
+                        </div>
 
-                    <p className="
+
+                        :
+
+                        <p className="
                         text-sm
                         font-bold
                         text-slate-400
                     ">
 
-                        Enter SKU to generate barcode
+                            Enter SKU to generate barcode
 
-                    </p>
+                        </p>
 
                 }
 

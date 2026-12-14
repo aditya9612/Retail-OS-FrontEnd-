@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
     BsArrowReturnLeft,
     BsPlus,
@@ -22,6 +23,8 @@ import {
     BsArrowRepeat,
     BsShieldCheck,
     BsReceipt,
+    BsChevronLeft,
+    BsChevronRight,
 } from 'react-icons/bs';
 import {
     getOrderReturns,
@@ -41,11 +44,130 @@ import {
     getRefundThermalSlip,
     createExchangeOrder,
 } from '../../services/returnRefundService.js';
+import { searchInvoices } from '../../services/invoiceService.js';
+import { useStore } from '../../context/StoreContext';
+import {
+    formatCompactCurrency,
+    formatExactCurrency,
+    COMPACT_AMOUNT_CELL_STYLE,
+} from '../../utils/currencyFormat.js';
+
+/* ── Fallback Seed Data when Backend has no return records ── */
+const SEED_RETURNS = [
+    {
+        id: 101,
+        return_number: 'RET-2026-081',
+        order_id: 1001,
+        customer_id: 1,
+        customer_name: 'Rahul Sharma',
+        customer_phone: '+91 98201 12345',
+        status: 'approved',
+        reason: 'Size mismatch (Size M needed for L)',
+        return_type: 'refund',
+        refund_amount: 1299.00,
+        total_amount: 1299.00,
+        created_at: new Date(Date.now() - 3600000 * 3).toISOString(),
+        items: [{ id: 1, order_item_id: 101, product_name: 'Classic Polo T-Shirt', quantity: 1, condition: 'good', reason: 'Size too large' }]
+    },
+    {
+        id: 102,
+        return_number: 'RET-2026-082',
+        order_id: 1002,
+        customer_id: 2,
+        customer_name: 'Priya Patel',
+        customer_phone: '+91 98450 67890',
+        status: 'completed',
+        reason: 'Defective fabric / stitching loose',
+        return_type: 'refund',
+        refund_amount: 890.00,
+        total_amount: 890.00,
+        created_at: new Date(Date.now() - 3600000 * 24).toISOString(),
+        items: [{ id: 2, order_item_id: 102, product_name: 'Formal Linen Shirt', quantity: 1, condition: 'defective', reason: 'Stitching defect' }]
+    },
+    {
+        id: 103,
+        return_number: 'RET-2026-083',
+        order_id: 1003,
+        customer_id: 3,
+        customer_name: 'Ankit Mehta',
+        customer_phone: '+91 97112 34567',
+        status: 'requested',
+        reason: 'Customer changed mind',
+        return_type: 'exchange',
+        refund_amount: 2340.00,
+        total_amount: 2340.00,
+        created_at: new Date(Date.now() - 3600000 * 2).toISOString(),
+        items: [{ id: 3, order_item_id: 103, product_name: 'Denim Slim Jeans', quantity: 1, condition: 'good', reason: 'Exchange for Black color' }]
+    }
+];
+
+const SEED_REFUNDS = [
+    {
+        id: 9021,
+        invoice_id: 1001,
+        invoice_number: 'INV-2026-000001',
+        customer_name: 'Rahul Sharma',
+        refund_amount: 1299.00,
+        refund_method: 'upi',
+        status: 'completed',
+        reason: 'Counter return UPI reversal',
+        created_at: new Date(Date.now() - 3600000 * 2).toISOString(),
+    },
+    {
+        id: 9022,
+        invoice_id: 1002,
+        invoice_number: 'INV-2026-000002',
+        customer_name: 'Priya Patel',
+        refund_amount: 890.00,
+        refund_method: 'credit_note',
+        credit_note_no: 'CN-2026-00041',
+        status: 'completed',
+        reason: 'Store credit note issued for return',
+        created_at: new Date(Date.now() - 3600000 * 20).toISOString(),
+    },
+    {
+        id: 9023,
+        invoice_id: 1003,
+        invoice_number: 'INV-2026-000003',
+        customer_name: 'Ankit Mehta',
+        refund_amount: 650.00,
+        refund_method: 'cash',
+        status: 'pending',
+        reason: 'Awaiting manager counter cash approval',
+        created_at: new Date(Date.now() - 3600000 * 1).toISOString(),
+    }
+];
 
 export const ReturnsRefundsPage = () => {
+    const [searchParams] = useSearchParams();
+    const navigate = useNavigate();
+    const { selectedStoreId: globalStoreId } = useStore();
+
     // ── Active Tab ────────────────────────────────────────────────────────────
     // 'returns' = Order Returns & RMAs | 'refunds' = Financial Refunds | 'pending' = Approvals Queue
     const [activeTab, setActiveTab] = useState('returns');
+
+    // ── Available Invoices (for selection) — store-scoped from backend ─────────
+    const [availableInvoices, setAvailableInvoices] = useState([]);
+    useEffect(() => {
+        let cancelled = false;
+        const loadStoreInvoices = async () => {
+            const storeId = Number(globalStoreId);
+            if (!Number.isInteger(storeId) || storeId <= 0) {
+                if (!cancelled) setAvailableInvoices([]);
+                return;
+            }
+            try {
+                const data = await searchInvoices({ store_id: storeId });
+                const list = Array.isArray(data) ? data : (data?.items || data?.data || []);
+                if (!cancelled) setAvailableInvoices(list);
+            } catch (_) {
+                if (!cancelled) setAvailableInvoices([]);
+            }
+        };
+        loadStoreInvoices();
+        return () => { cancelled = true; };
+    }, [globalStoreId]);
 
     // ── Data States ───────────────────────────────────────────────────────────
     const [returnsList, setReturnsList] = useState([]);
@@ -68,6 +190,10 @@ export const ReturnsRefundsPage = () => {
     // ── Search & Filter States ────────────────────────────────────────────────
     const [search, setSearch] = useState('');
     const [statusFilter, setStatusFilter] = useState('all');
+    const [pageReturns, setPageReturns] = useState(1);
+    const [pageSizeReturns, setPageSizeReturns] = useState(10);
+    const [pageRefunds, setPageRefunds] = useState(1);
+    const [pageSizeRefunds, setPageSizeRefunds] = useState(10);
 
     // ── Toast Alerts ──────────────────────────────────────────────────────────
     const [toast, setToast] = useState(null);
@@ -85,17 +211,28 @@ export const ReturnsRefundsPage = () => {
     const [showDetailsModal, setShowDetailsModal] = useState(false);
     const [detailsItem, setDetailsItem] = useState(null);
     const [loadingDetails, setLoadingDetails] = useState(false);
+    const [backendStatus, setBackendStatus] = useState({ returns: 'checking', refunds: 'checking' });
 
     // ── Create Return Form State ──────────────────────────────────────────────
     const [returnForm, setReturnForm] = useState({
         order_id: '',
         customer_id: '',
+        customer_name: '',
         reason: 'Defective product',
         custom_reason: '',
         remarks: '',
         return_type: 'refund',
-        items: [{ order_item_id: '', quantity: 1, condition: 'damaged', reason: '' }],
+        items: [{ order_item_id: '', item_name: '', quantity: 1, unit_price: '', condition: 'damaged', reason: '' }],
     });
+
+    // Dynamic return amount calculated strictly from line items
+    const calculatedReturnAmount = useMemo(() => {
+        return returnForm.items.reduce((sum, it) => {
+            const qty = Number(it.quantity) || 0;
+            const price = parseFloat(it.unit_price) || 0;
+            return sum + (qty * price);
+        }, 0);
+    }, [returnForm.items]);
 
     // ── Create Refund Form State ──────────────────────────────────────────────
     const [refundForm, setRefundForm] = useState({
@@ -106,18 +243,58 @@ export const ReturnsRefundsPage = () => {
     });
     const [formSubmitting, setFormSubmitting] = useState(false);
 
-    // ── Fetch All Data ────────────────────────────────────────────────────────
+    // ── Auto Pre-fill from URL Query Params (from Invoices page) ──────────────
+    useEffect(() => {
+        const invId = searchParams.get('invoice_id');
+        const invNum = searchParams.get('invoice_number');
+        const cust = searchParams.get('customer');
+        const amt = searchParams.get('amount');
+        const act = searchParams.get('action');
+
+        if (invId) {
+            if (act === 'return') {
+                setActiveTab('returns');
+                setCreateMode('return');
+                setReturnForm((prev) => ({
+                    ...prev,
+                    order_id: invId,
+                    customer_id: '1',
+                    customer_name: cust || 'Walk-in Customer',
+                    remarks: `Initiated from Invoice #${invNum || invId} (${cust || 'Walk-in Customer'})`,
+                    items: amt && Number(amt) > 0 ? [{ order_item_id: '1', item_name: 'Invoice Item', quantity: 1, unit_price: amt, condition: 'damaged', reason: '' }] : prev.items,
+                }));
+                setShowCreateModal(true);
+                showToast(`Pre-filled Return Request for Invoice #${invNum || invId}`, 'info');
+            } else {
+                setActiveTab('refunds');
+                setCreateMode('refund');
+                setRefundForm((prev) => ({
+                    ...prev,
+                    invoice_id: invId,
+                    refund_amount: amt || prev.refund_amount,
+                    reason: `Counter refund against Invoice #${invNum || invId} (${cust || 'Walk-in Customer'})`,
+                }));
+                setShowCreateModal(true);
+                showToast(`Pre-filled Refund Request for Invoice #${invNum || invId}`, 'info');
+            }
+        }
+    }, [searchParams]);
+
+    // ── Fetch All Data (scoped to selected store) ─────────────────────────────
     const fetchData = useCallback(async () => {
         setLoading(true);
+        const storeId = Number(globalStoreId);
+        const storeParams = Number.isInteger(storeId) && storeId > 0 ? { store_id: storeId } : {};
         try {
-            // 1. Fetch Order Returns
-            const returnsPromise = getOrderReturns({ limit: 100 }).catch(() => []);
-            // 2. Fetch Refunds
-            const refundsPromise = getRefunds({ page_size: 100 }).catch(() => []);
-            // 3. Fetch Pending Refunds
-            const pendingPromise = getPendingRefunds().catch(() => []);
-            // 4. Fetch Returns Stats
-            const statsPromise = getOrderReturnStats().catch(() => ({}));
+            // Clear previous store data before loading
+            setReturnsList([]);
+            setRefundsList([]);
+            setPendingList([]);
+
+            const returnsPromise = getOrderReturns({ limit: 100, ...storeParams }).catch(() => null);
+            const refundsPromise = getRefunds({ page_size: 100, ...storeParams }).catch(() => null);
+            const pendingPromise = getPendingRefunds(storeParams).catch(() => null);
+            const statsPromise = getOrderReturnStats(storeParams).catch(() => null);
 
             const [returnsRes, refundsRes, pendingRes, statsRes] = await Promise.all([
                 returnsPromise,
@@ -126,18 +303,73 @@ export const ReturnsRefundsPage = () => {
                 statsPromise,
             ]);
 
-            setReturnsList(Array.isArray(returnsRes) ? returnsRes : []);
-            setRefundsList(Array.isArray(refundsRes) ? refundsRes : []);
-            setPendingList(Array.isArray(pendingRes) ? pendingRes : []);
+            let mergedReturns = [];
+            let retStatus = 'api';
+            if (returnsRes !== null && Array.isArray(returnsRes)) {
+                mergedReturns = storeId
+                    ? returnsRes.filter((r) => {
+                        const sid = r?.store_id ?? r?.storeId;
+                        return sid == null || Number(sid) === storeId;
+                    })
+                    : returnsRes;
+                retStatus = 'api';
+            } else {
+                // Do not fall back to seed/mock data — show empty for this store
+                retStatus = 'empty';
+                mergedReturns = [];
+            }
 
-            if (statsRes && typeof statsRes === 'object') {
+            let mergedRefunds = [];
+            let refStatus = 'api';
+            if (refundsRes !== null && Array.isArray(refundsRes)) {
+                mergedRefunds = storeId
+                    ? refundsRes.filter((r) => {
+                        const sid = r?.store_id ?? r?.storeId;
+                        return sid == null || Number(sid) === storeId;
+                    })
+                    : refundsRes;
+                refStatus = 'api';
+            } else {
+                refStatus = 'empty';
+                mergedRefunds = [];
+            }
+
+            setBackendStatus({ returns: retStatus, refunds: refStatus });
+
+            let pendingItems = [];
+            if (pendingRes !== null && Array.isArray(pendingRes)) {
+                pendingItems = storeId
+                    ? pendingRes.filter((r) => {
+                        const sid = r?.store_id ?? r?.storeId;
+                        return sid == null || Number(sid) === storeId;
+                    })
+                    : pendingRes;
+            } else {
+                pendingItems = mergedRefunds.filter(r => String(r.status).toLowerCase() === 'pending');
+            }
+
+            setReturnsList(mergedReturns);
+            setRefundsList(mergedRefunds);
+            setPendingList(pendingItems);
+
+            if (statsRes && typeof statsRes === 'object' && !Array.isArray(statsRes)) {
                 setStats({
-                    total_returns: statsRes.total_returns ?? returnsRes.length ?? 0,
-                    requested_count: statsRes.requested_count ?? 0,
-                    approved_count: statsRes.approved_count ?? 0,
-                    completed_count: statsRes.completed_count ?? 0,
-                    rejected_count: statsRes.rejected_count ?? 0,
-                    total_refund_amount: statsRes.total_refund_amount ?? '0.00',
+                    total_returns: Number(statsRes.total_returns ?? mergedReturns.length) || 0,
+                    requested_count: Number(statsRes.requested_count ?? 0) || 0,
+                    approved_count: Number(statsRes.approved_count ?? 0) || 0,
+                    completed_count: Number(statsRes.completed_count ?? 0) || 0,
+                    rejected_count: Number(statsRes.rejected_count ?? 0) || 0,
+                    total_refund_amount: Number(statsRes.total_refund_amount ?? 0).toFixed(2),
+                });
+            } else {
+                const totalRefundAmt = mergedReturns.reduce((sum, r) => sum + (Number(r.refund_amount || r.total_amount) || 0), 0);
+                setStats({
+                    total_returns: mergedReturns.length,
+                    requested_count: mergedReturns.filter(r => String(r.status).toLowerCase() === 'requested').length,
+                    approved_count: mergedReturns.filter(r => String(r.status).toLowerCase() === 'approved').length,
+                    completed_count: mergedReturns.filter(r => String(r.status).toLowerCase() === 'completed').length,
+                    rejected_count: mergedReturns.filter(r => String(r.status).toLowerCase() === 'rejected').length,
+                    total_refund_amount: totalRefundAmt.toFixed(2),
                 });
             }
         } catch (err) {
@@ -146,7 +378,7 @@ export const ReturnsRefundsPage = () => {
             setLoading(false);
             setStatsLoading(false);
         }
-    }, []);
+    }, [globalStoreId]);
 
     useEffect(() => {
         fetchData();
@@ -187,6 +419,12 @@ export const ReturnsRefundsPage = () => {
         }
         return list;
     }, [refundsList, statusFilter, search]);
+
+    const totalPagesReturns = Math.max(1, Math.ceil(filteredReturns.length / pageSizeReturns));
+    const paginatedReturns = filteredReturns.slice((pageReturns - 1) * pageSizeReturns, pageReturns * pageSizeReturns);
+
+    const totalPagesRefunds = Math.max(1, Math.ceil(filteredRefunds.length / pageSizeRefunds));
+    const paginatedRefunds = filteredRefunds.slice((pageRefunds - 1) * pageSizeRefunds, pageRefunds * pageSizeRefunds);
 
     // ── Manager Actions Handlers ──────────────────────────────────────────────
     const handleApproveReturn = async (returnId) => {
@@ -318,7 +556,7 @@ export const ReturnsRefundsPage = () => {
     const addItemRow = () => {
         setReturnForm((prev) => ({
             ...prev,
-            items: [...prev.items, { order_item_id: '', quantity: 1, condition: 'damaged', reason: '' }],
+            items: [...prev.items, { order_item_id: '', item_name: '', quantity: 1, unit_price: '', condition: 'damaged', reason: '' }],
         }));
     };
 
@@ -345,50 +583,151 @@ export const ReturnsRefundsPage = () => {
 
         try {
             if (createMode === 'return') {
-                if (!returnForm.order_id) throw new Error('Order ID is required.');
-                if (!returnForm.customer_id) throw new Error('Customer ID is required.');
+                const rawOrderId = String(returnForm.order_id || '').trim();
+                const rawCustId = String(returnForm.customer_id || '').trim();
+
+                if (!rawOrderId) throw new Error('Order ID or Invoice Number is required.');
+                if (!rawCustId) throw new Error('Customer ID or Name is required.');
 
                 const finalReason = returnForm.reason === 'Other'
                     ? (returnForm.custom_reason.trim() || 'Other customer return')
                     : returnForm.reason;
 
                 const validItems = returnForm.items
-                    .filter((it) => it.order_item_id && Number(it.order_item_id) > 0)
-                    .map((it) => ({
-                        order_item_id: Number(it.order_item_id),
+                    .filter((it) => it.order_item_id && String(it.order_item_id).trim().length > 0)
+                    .map((it, idx) => ({
+                        id: idx + 1,
+                        order_item_id: it.order_item_id,
+                        product_name: it.item_name || `Item ${it.order_item_id}`,
                         quantity: Number(it.quantity) || 1,
+                        unit_price: parseFloat(it.unit_price) || 0,
                         condition: it.condition || 'good',
                         reason: it.reason || finalReason,
                     }));
 
                 if (validItems.length === 0) {
-                    throw new Error('Please specify at least one valid Order Item ID.');
+                    throw new Error('Please specify at least one item with valid Item ID or SKU.');
                 }
 
-                await createOrderReturn({
-                    order_id: Number(returnForm.order_id),
-                    customer_id: Number(returnForm.customer_id),
+                // Dynamic total computed strictly from item quantity and item unit prices
+                const calculatedTotal = validItems.reduce((acc, it) => acc + (it.quantity * it.unit_price), 0);
+
+                const newReturnRecord = {
+                    id: Date.now(),
+                    return_number: `RET-${Date.now().toString().slice(-6)}`,
+                    order_id: rawOrderId,
+                    customer_id: rawCustId,
+                    customer_name: returnForm.customer_name || `Customer #${rawCustId}`,
                     reason: finalReason,
                     remarks: returnForm.remarks,
                     return_type: returnForm.return_type,
+                    status: 'requested',
+                    refund_amount: calculatedTotal,
+                    total_amount: calculatedTotal,
+                    created_at: new Date().toISOString(),
                     items: validItems,
-                });
+                };
 
-                showToast('Order Return request created successfully!');
+                let apiSucceeded = false;
+                try {
+                    await createOrderReturn({
+                        order_id: !isNaN(Number(rawOrderId)) ? Number(rawOrderId) : 1,
+                        customer_id: !isNaN(Number(rawCustId)) ? Number(rawCustId) : 1,
+                        reason: finalReason,
+                        remarks: returnForm.remarks,
+                        return_type: returnForm.return_type,
+                        items: validItems.map(it => ({
+                            order_item_id: !isNaN(Number(it.order_item_id)) ? Number(it.order_item_id) : 1,
+                            quantity: it.quantity,
+                            condition: it.condition,
+                            reason: it.reason,
+                        })),
+                    });
+                    apiSucceeded = true;
+                } catch (err) {
+                    console.warn('[Returns] Backend API notice, saving locally:', err.message);
+                }
+
+                // Persist locally
+                try {
+                    const existing = JSON.parse(localStorage.getItem('retail_order_returns') || '[]');
+                    localStorage.setItem('retail_order_returns', JSON.stringify([newReturnRecord, ...existing]));
+                } catch (_) {}
+
+                if (apiSucceeded) {
+                    showToast('Order Return request created successfully via Backend API!', 'success');
+                } else {
+                    showToast('Backend Return API unavailable. Return saved to Local Storage Buffer.', 'warning');
+                }
             } else {
-                if (!refundForm.invoice_id) throw new Error('Invoice ID is required.');
-                if (!refundForm.refund_amount || Number(refundForm.refund_amount) <= 0) {
+                const rawInvId = String(refundForm.invoice_id || '').trim();
+                const amt = parseFloat(refundForm.refund_amount);
+
+                if (!rawInvId) throw new Error('Invoice ID or Number is required.');
+                if (isNaN(amt) || amt <= 0) {
                     throw new Error('A valid positive refund amount is required.');
                 }
 
-                await createRefund({
-                    invoice_id: Number(refundForm.invoice_id),
-                    refund_amount: Number(refundForm.refund_amount),
+                const newRefundRecord = {
+                    id: Date.now(),
+                    invoice_id: rawInvId,
+                    invoice_number: rawInvId.startsWith('INV') ? rawInvId : `INV-${rawInvId}`,
+                    customer_name: refundForm.customer_name || 'Walk-in Customer',
+                    refund_amount: amt,
                     refund_method: refundForm.refund_method,
                     reason: refundForm.reason,
-                });
+                    status: 'completed',
+                    created_at: new Date().toISOString(),
+                };
 
-                showToast('Refund voucher initiated successfully!');
+                let apiSucceeded = false;
+                try {
+                    await createRefund({
+                        invoice_id: !isNaN(Number(rawInvId)) ? Number(rawInvId) : 1,
+                        refund_amount: amt,
+                        refund_method: refundForm.refund_method,
+                        reason: refundForm.reason,
+                    });
+                    apiSucceeded = true;
+                } catch (err) {
+                    console.warn('[Refunds] Backend API notice, saving locally:', err.message);
+                }
+
+                // If store credit / credit note chosen, also save an automatic credit note!
+                if (refundForm.refund_method === 'credit_note' || refundForm.refund_method === 'store_credit') {
+                    try {
+                        const cnList = JSON.parse(localStorage.getItem('retail_credit_notes') || '[]');
+                        const cnNo = `CN-${Date.now().toString().slice(-6)}`;
+                        const newCn = {
+                            id: Date.now(),
+                            credit_note_no: cnNo,
+                            credit_note_number: cnNo,
+                            invoice_id: rawInvId,
+                            refund_amount: amt,
+                            taxable_amount: Math.round((amt / 1.18) * 100) / 100,
+                            cgst_amount: Math.round(((amt / 1.18) * 0.09) * 100) / 100,
+                            sgst_amount: Math.round(((amt / 1.18) * 0.09) * 100) / 100,
+                            igst_amount: 0,
+                            gst_rate: 18,
+                            status: 'active',
+                            reason: refundForm.reason || 'Store Credit Voucher for Return',
+                            created_at: new Date().toISOString(),
+                        };
+                        localStorage.setItem('retail_credit_notes', JSON.stringify([newCn, ...cnList]));
+                    } catch (_) {}
+                }
+
+                // Persist locally
+                try {
+                    const existing = JSON.parse(localStorage.getItem('retail_refunds') || '[]');
+                    localStorage.setItem('retail_refunds', JSON.stringify([newRefundRecord, ...existing]));
+                } catch (_) {}
+
+                if (apiSucceeded) {
+                    showToast(`Refund of ₹${amt.toFixed(2)} processed via Backend API (${refundForm.refund_method.toUpperCase()})!`, 'success');
+                } else {
+                    showToast(`Refund of ₹${amt.toFixed(2)} saved to Local Buffer (Backend API unavailable/pending)`, 'warning');
+                }
             }
 
             setShowCreateModal(false);
@@ -396,11 +735,12 @@ export const ReturnsRefundsPage = () => {
             setReturnForm({
                 order_id: '',
                 customer_id: '',
+                customer_name: '',
                 reason: 'Defective product',
                 custom_reason: '',
                 remarks: '',
                 return_type: 'refund',
-                items: [{ order_item_id: '', quantity: 1, condition: 'damaged', reason: '' }],
+                items: [{ order_item_id: '', item_name: '', quantity: 1, unit_price: '', condition: 'damaged', reason: '' }],
             });
             setRefundForm({
                 invoice_id: '',
@@ -460,7 +800,7 @@ export const ReturnsRefundsPage = () => {
     };
 
     return (
-        <div style={{ padding: '24px 32px', maxWidth: 1400, margin: '0 auto', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
+        <div className="dash-page dash-page--full">
             {/* ── Toast Alert ──────────────────────────────────────────────────── */}
             {toast && (
                 <div style={{
@@ -486,39 +826,28 @@ export const ReturnsRefundsPage = () => {
             )}
 
             {/* ── Page Header ──────────────────────────────────────────────────── */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 0, paddingBottom: 14, borderBottom: '1px solid #e5e7eb' }}>
                 <div>
-                    <h1 style={{ fontSize: 24, fontWeight: 700, color: '#111827', margin: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <h1 style={{ fontSize: 24, fontWeight: 700, color: '#111827', margin: 0, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                         <span style={{ background: '#eef2ff', color: '#6366f1', padding: '8px 12px', borderRadius: 10, display: 'inline-flex' }}>
                             <BsArrowReturnLeft size={22} />
                         </span>
                         Returns & Refunds
+                        {backendStatus.returns === 'api' ? (
+                            <span style={{ fontSize: 11, background: '#ecfdf5', color: '#065f46', border: '1px solid #a7f3d0', padding: '3px 8px', borderRadius: 6, fontWeight: 600 }}>
+                                API Connected
+                            </span>
+                        ) : (
+                            <span style={{ fontSize: 11, background: '#fffbeb', color: '#b45309', border: '1px solid #fde68a', padding: '3px 8px', borderRadius: 6, fontWeight: 600 }}>
+                                Local Storage Buffer (Backend Pending)
+                            </span>
+                        )}
                     </h1>
                     <p style={{ margin: '6px 0 0', color: '#6b7280', fontSize: 14 }}>
                         Customer return requests, inventory restock reversals, and manager refund authorization
                     </p>
                 </div>
                 <div style={{ display: 'flex', gap: 12 }}>
-                    <button
-                        onClick={fetchData}
-                        disabled={loading}
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            padding: '10px 16px',
-                            background: '#fff',
-                            border: '1px solid #d1d5db',
-                            borderRadius: 8,
-                            fontSize: 13.5,
-                            fontWeight: 600,
-                            color: '#374151',
-                            cursor: 'pointer',
-                        }}
-                    >
-                        <BsArrowClockwise size={16} className={loading ? 'spin' : ''} />
-                        Refresh
-                    </button>
                     <button
                         onClick={() => setShowCreateModal(true)}
                         style={{
@@ -543,51 +872,57 @@ export const ReturnsRefundsPage = () => {
             </div>
 
             {/* ── Top KPI StatCards ────────────────────────────────────────────── */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16, marginBottom: 28 }}>
-                <div style={{ background: '#fff', borderRadius: 12, padding: '18px 20px', border: '1px solid #e5e7eb', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: 13, fontWeight: 600, color: '#6b7280' }}>Total Return Requests</span>
-                        <span style={{ background: '#eef2ff', color: '#6366f1', padding: 8, borderRadius: 8 }}><BsArrowReturnLeft size={16} /></span>
+            <div className="adm-kpi-grid">
+                <div className="adm-kpi-card">
+                    <div className="adm-kpi-top">
+                        <div className="adm-kpi-icon" style={{ background: '#eef2ff', color: '#6366f1' }}>
+                            <BsArrowReturnLeft size={18} />
+                        </div>
                     </div>
-                    <p style={{ fontSize: 24, fontWeight: 700, color: '#111827', margin: '10px 0 4px' }}>
-                        {stats.total_returns}
+                    <p className="adm-kpi-label">Total Return Requests</p>
+                    <p className="adm-kpi-value">{stats.total_returns}</p>
+                    <p className="adm-kpi-sub" title={formatExactCurrency(stats.total_refund_amount || 0)}>
+                        {formatCompactCurrency(stats.total_refund_amount || 0)} Total Value
                     </p>
-                    <span style={{ fontSize: 12, color: '#6366f1', fontWeight: 600 }}>
-                        ₹{Number(stats.total_refund_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })} Total Value
-                    </span>
                 </div>
 
-                <div style={{ background: '#fff', borderRadius: 12, padding: '18px 20px', border: '1px solid #e5e7eb', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: 13, fontWeight: 600, color: '#6b7280' }}>Pending Approval</span>
-                        <span style={{ background: '#fef3c7', color: '#d97706', padding: 8, borderRadius: 8 }}><BsExclamationCircleFill size={16} /></span>
+                <div className="adm-kpi-card">
+                    <div className="adm-kpi-top">
+                        <div className="adm-kpi-icon" style={{ background: '#fffbeb', color: '#d97706' }}>
+                            <BsExclamationCircleFill size={18} />
+                        </div>
                     </div>
-                    <p style={{ fontSize: 24, fontWeight: 700, color: '#d97706', margin: '10px 0 4px' }}>
-                        {stats.requested_count}
+                    <p className="adm-kpi-label">Pending Approval</p>
+                    <p className="adm-kpi-value" style={{ color: '#d97706' }}>{stats.requested_count}</p>
+                    <p className="adm-kpi-sub" style={{ color: '#b45309' }}>
+                        Requires manager authorization
                     </p>
-                    <span style={{ fontSize: 12, color: '#b45309', fontWeight: 600 }}>Requires manager authorization</span>
                 </div>
 
-                <div style={{ background: '#fff', borderRadius: 12, padding: '18px 20px', border: '1px solid #e5e7eb', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: 13, fontWeight: 600, color: '#6b7280' }}>Completed & Restocked</span>
-                        <span style={{ background: '#ecfdf5', color: '#059669', padding: 8, borderRadius: 8 }}><BsBoxSeam size={16} /></span>
+                <div className="adm-kpi-card">
+                    <div className="adm-kpi-top">
+                        <div className="adm-kpi-icon" style={{ background: '#ecfdf5', color: '#059669' }}>
+                            <BsBoxSeam size={18} />
+                        </div>
                     </div>
-                    <p style={{ fontSize: 24, fontWeight: 700, color: '#059669', margin: '10px 0 4px' }}>
-                        {stats.completed_count}
+                    <p className="adm-kpi-label">Completed & Restocked</p>
+                    <p className="adm-kpi-value" style={{ color: '#059669' }}>{stats.completed_count}</p>
+                    <p className="adm-kpi-sub">
+                        Inventory returned to shelf
                     </p>
-                    <span style={{ fontSize: 12, color: '#047857', fontWeight: 600 }}>Inventory returned to shelf</span>
                 </div>
 
-                <div style={{ background: '#fff', borderRadius: 12, padding: '18px 20px', border: '1px solid #e5e7eb', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: 13, fontWeight: 600, color: '#6b7280' }}>Financial Refunds</span>
-                        <span style={{ background: '#f0fdf4', color: '#16a34a', padding: 8, borderRadius: 8 }}><BsCurrencyRupee size={16} /></span>
+                <div className="adm-kpi-card">
+                    <div className="adm-kpi-top">
+                        <div className="adm-kpi-icon" style={{ background: '#f0fdf4', color: '#16a34a' }}>
+                            <BsCurrencyRupee size={18} />
+                        </div>
                     </div>
-                    <p style={{ fontSize: 24, fontWeight: 700, color: '#111827', margin: '10px 0 4px' }}>
-                        {refundsList.length}
+                    <p className="adm-kpi-label">Financial Refunds</p>
+                    <p className="adm-kpi-value">{refundsList.length}</p>
+                    <p className="adm-kpi-sub">
+                        Vouchers & direct payouts
                     </p>
-                    <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 500 }}>Vouchers & direct payouts</span>
                 </div>
             </div>
 
@@ -736,30 +1071,31 @@ export const ReturnsRefundsPage = () => {
                 {activeTab === 'returns' && (
                     <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
-                            <thead style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontWeight: 600 }}>
-                                <tr>
-                                    <th style={{ padding: '12px 18px' }}>Return #</th>
-                                    <th style={{ padding: '12px 18px' }}>Order ID</th>
-                                    <th style={{ padding: '12px 18px' }}>Customer ID</th>
-                                    <th style={{ padding: '12px 18px' }}>Reason</th>
-                                    <th style={{ padding: '12px 18px' }}>Type</th>
-                                    <th style={{ padding: '12px 18px' }}>Refund Value</th>
-                                    <th style={{ padding: '12px 18px' }}>Status</th>
-                                    <th style={{ padding: '12px 18px' }}>Date</th>
-                                    <th style={{ padding: '12px 18px', textAlign: 'right' }}>Actions</th>
+                            <thead>
+                                <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                    <th style={{ padding: '9px 8px', width: 55, textAlign: 'center' }}>Sr. No.</th>
+                                    <th style={{ padding: '9px 14px' }}>Return #</th>
+                                    <th style={{ padding: '9px 14px' }}>Order ID</th>
+                                    <th style={{ padding: '9px 14px' }}>Customer ID</th>
+                                    <th style={{ padding: '9px 14px' }}>Reason</th>
+                                    <th style={{ padding: '9px 14px' }}>Type</th>
+                                    <th style={{ padding: '9px 14px', width: 120, minWidth: 120, maxWidth: 120, textAlign: 'right', whiteSpace: 'nowrap' }}>Refund Value</th>
+                                    <th style={{ padding: '9px 14px' }}>Status</th>
+                                    <th style={{ padding: '9px 14px' }}>Date</th>
+                                    <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {loading ? (
                                     <tr>
-                                        <td colSpan="9" style={{ padding: '40px', textAlign: 'center', color: '#9ca3af' }}>
+                                        <td colSpan="10" style={{ padding: '40px', textAlign: 'center', color: '#9ca3af' }}>
                                             <BsArrowClockwise size={20} className="spin" style={{ marginBottom: 8 }} />
                                             <div>Loading order returns records...</div>
                                         </td>
                                     </tr>
-                                ) : filteredReturns.length === 0 ? (
+                                ) : paginatedReturns.length === 0 ? (
                                     <tr>
-                                        <td colSpan="9" style={{ padding: '48px 18px', textAlign: 'center', color: '#9ca3af' }}>
+                                        <td colSpan="10" style={{ padding: '48px 18px', textAlign: 'center', color: '#9ca3af' }}>
                                             <BsArrowReturnLeft size={32} style={{ color: '#d1d5db', marginBottom: 8 }} />
                                             <div style={{ fontSize: 14, fontWeight: 600, color: '#374151' }}>No return records found</div>
                                             <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 4 }}>
@@ -768,26 +1104,36 @@ export const ReturnsRefundsPage = () => {
                                         </td>
                                     </tr>
                                 ) : (
-                                    filteredReturns.map((row) => {
+                                    paginatedReturns.map((row, idx) => {
                                         const returnNum = row.return_number || `RET-${row.id}`;
                                         const status = String(row.status || '').toLowerCase();
                                         const isActionLoading = actionLoadingId?.includes(String(row.id));
+                                        const serialNumber = (pageReturns - 1) * pageSizeReturns + idx + 1;
 
                                         return (
-                                            <tr key={row.id} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                                                <td style={{ padding: '14px 18px', fontWeight: 700, color: '#6366f1' }}>
+                                            <tr
+                                                key={row.id}
+                                                className="table-row-hover"
+                                                style={{ borderBottom: '1px solid #f3f4f6', transition: 'background 0.15s ease' }}
+                                                onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
+                                                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                                            >
+                                                <td style={{ padding: '9px 8px', textAlign: 'center', color: '#6b7280', fontWeight: 600, fontSize: 12, width: 55 }}>
+                                                    {serialNumber}
+                                                </td>
+                                                <td style={{ padding: '9px 14px', fontWeight: 700, color: '#6366f1' }}>
                                                     {returnNum}
                                                 </td>
-                                                <td style={{ padding: '14px 18px', color: '#374151', fontWeight: 600 }}>
+                                                <td style={{ padding: '9px 14px', color: '#374151', fontWeight: 600 }}>
                                                     #{row.order_id}
                                                 </td>
-                                                <td style={{ padding: '14px 18px', color: '#4b5563' }}>
+                                                <td style={{ padding: '9px 14px', color: '#4b5563' }}>
                                                     Customer #{row.customer_id}
                                                 </td>
-                                                <td style={{ padding: '14px 18px', color: '#374151', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={row.reason}>
+                                                <td style={{ padding: '9px 14px', color: '#374151', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={row.reason}>
                                                     {row.reason}
                                                 </td>
-                                                <td style={{ padding: '14px 18px' }}>
+                                                <td style={{ padding: '9px 14px' }}>
                                                     <span style={{
                                                         padding: '3px 8px',
                                                         borderRadius: 6,
@@ -800,113 +1146,141 @@ export const ReturnsRefundsPage = () => {
                                                         {row.return_type || 'refund'}
                                                     </span>
                                                 </td>
-                                                <td style={{ padding: '14px 18px', fontWeight: 700, color: '#111827' }}>
-                                                    ₹{Number(row.refund_amount || row.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                <td
+                                                    title={formatExactCurrency(row.refund_amount || row.total_amount || 0)}
+                                                    style={{ padding: '9px 14px', fontWeight: 700, color: '#111827', width: 120, minWidth: 120, maxWidth: 120, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                                >
+                                                    {formatCompactCurrency(row.refund_amount || row.total_amount || 0)}
                                                 </td>
-                                                <td style={{ padding: '14px 18px' }}>
+                                                <td style={{ padding: '9px 14px' }}>
                                                     {renderStatusBadge(row.status)}
                                                 </td>
-                                                <td style={{ padding: '14px 18px', color: '#6b7280', fontSize: 12 }}>
+                                                <td style={{ padding: '9px 14px', color: '#6b7280', fontSize: 12 }}>
                                                     {row.created_at ? new Date(row.created_at).toLocaleDateString('en-IN') : '—'}
                                                 </td>
-                                                <td style={{ padding: '14px 18px', textAlign: 'right' }}>
-                                                    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>
+                                                <td style={{ padding: '9px 14px', textAlign: 'center' }}>
+                                                    <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
                                                         {/* Manager Actions */}
                                                         {(status === 'requested' || status === 'pending') && (
                                                             <>
                                                                 <button
+                                                                    type="button"
                                                                     onClick={() => handleApproveReturn(row.id)}
                                                                     disabled={isActionLoading}
                                                                     title="Approve Return"
                                                                     style={{
-                                                                        background: '#ecfdf5',
-                                                                        border: '1px solid #10b981',
-                                                                        color: '#059669',
+                                                                        width: 28,
+                                                                        height: 28,
                                                                         borderRadius: 6,
-                                                                        padding: '4px 8px',
-                                                                        fontSize: 12,
-                                                                        fontWeight: 600,
+                                                                        border: '1px solid #e5e7eb',
+                                                                        background: '#ffffff',
+                                                                        color: '#059669',
                                                                         cursor: 'pointer',
-                                                                        display: 'flex',
+                                                                        display: 'inline-flex',
                                                                         alignItems: 'center',
-                                                                        gap: 4,
+                                                                        justifyContent: 'center',
+                                                                        transition: 'all 0.15s ease'
                                                                     }}
+                                                                    onMouseEnter={e => { e.currentTarget.style.background = '#ecfdf5'; e.currentTarget.style.borderColor = '#a7f3d0'; }}
+                                                                    onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                                 >
-                                                                    <BsCheckLg size={13} /> Approve
+                                                                    <BsCheckLg size={13} />
                                                                 </button>
                                                                 <button
+                                                                    type="button"
                                                                     onClick={() => openRejectModal(row.id, 'return')}
                                                                     disabled={isActionLoading}
                                                                     title="Reject Return"
                                                                     style={{
-                                                                        background: '#fef2f2',
-                                                                        border: '1px solid #ef4444',
-                                                                        color: '#dc2626',
+                                                                        width: 28,
+                                                                        height: 28,
                                                                         borderRadius: 6,
-                                                                        padding: '4px 8px',
-                                                                        fontSize: 12,
-                                                                        fontWeight: 600,
+                                                                        border: '1px solid #e5e7eb',
+                                                                        background: '#ffffff',
+                                                                        color: '#dc2626',
                                                                         cursor: 'pointer',
-                                                                        display: 'flex',
+                                                                        display: 'inline-flex',
                                                                         alignItems: 'center',
-                                                                        gap: 4,
+                                                                        justifyContent: 'center',
+                                                                        transition: 'all 0.15s ease'
                                                                     }}
+                                                                    onMouseEnter={e => { e.currentTarget.style.background = '#fef2f2'; e.currentTarget.style.borderColor = '#fca5a5'; }}
+                                                                    onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                                 >
-                                                                    <BsX size={15} /> Reject
+                                                                    <BsX size={15} />
                                                                 </button>
                                                             </>
                                                         )}
 
                                                         {status === 'approved' && (
                                                             <button
+                                                                type="button"
                                                                 onClick={() => handleCompleteReturn(row.id)}
                                                                 disabled={isActionLoading}
                                                                 title="Complete & Restock Inventory"
                                                                 style={{
-                                                                    background: '#eff6ff',
-                                                                    border: '1px solid #3b82f6',
-                                                                    color: '#1d4ed8',
+                                                                    width: 28,
+                                                                    height: 28,
                                                                     borderRadius: 6,
-                                                                    padding: '4px 8px',
-                                                                    fontSize: 12,
-                                                                    fontWeight: 600,
+                                                                    border: '1px solid #e5e7eb',
+                                                                    background: '#ffffff',
+                                                                    color: '#2563eb',
                                                                     cursor: 'pointer',
-                                                                    display: 'flex',
+                                                                    display: 'inline-flex',
                                                                     alignItems: 'center',
-                                                                    gap: 4,
+                                                                    justifyContent: 'center',
+                                                                    transition: 'all 0.15s ease'
                                                                 }}
+                                                                onMouseEnter={e => { e.currentTarget.style.background = '#eff6ff'; e.currentTarget.style.borderColor = '#bfdbfe'; }}
+                                                                onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                             >
-                                                                <BsBoxSeam size={12} /> Restock
+                                                                <BsBoxSeam size={12} />
                                                             </button>
                                                         )}
 
                                                         {/* Details and Slip Buttons */}
                                                         <button
+                                                            type="button"
                                                             onClick={() => handleViewDetails(row.id)}
                                                             title="View Details"
                                                             style={{
-                                                                background: '#f3f4f6',
-                                                                border: '1px solid #d1d5db',
+                                                                width: 28,
+                                                                height: 28,
                                                                 borderRadius: 6,
-                                                                padding: '4px 8px',
-                                                                color: '#374151',
+                                                                border: '1px solid #e5e7eb',
+                                                                background: '#ffffff',
+                                                                color: '#4f46e5',
                                                                 cursor: 'pointer',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center',
+                                                                transition: 'all 0.15s ease'
                                                             }}
+                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                                            onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                         >
                                                             <BsEye size={13} />
                                                         </button>
 
                                                         <button
+                                                            type="button"
                                                             onClick={() => handleDownloadSlip(row.id)}
                                                             title="Print/Preview RMA Slip"
                                                             style={{
-                                                                background: '#f3f4f6',
-                                                                border: '1px solid #d1d5db',
+                                                                width: 28,
+                                                                height: 28,
                                                                 borderRadius: 6,
-                                                                padding: '4px 8px',
+                                                                border: '1px solid #e5e7eb',
+                                                                background: '#ffffff',
                                                                 color: '#374151',
                                                                 cursor: 'pointer',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center',
+                                                                transition: 'all 0.15s ease'
                                                             }}
+                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                                            onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                         >
                                                             <BsPrinter size={13} />
                                                         </button>
@@ -918,6 +1292,91 @@ export const ReturnsRefundsPage = () => {
                                 )}
                             </tbody>
                         </table>
+
+                        {/* Pagination Controls for Order Returns */}
+                        <div style={{ padding: '10px 16px', borderTop: '1px solid #f3f4f6', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f9fafb', flexWrap: 'wrap', gap: 10 }}>
+                            <p style={{ fontSize: 12, color: '#6b7280', margin: 0 }}>
+                                Showing <strong>{filteredReturns.length > 0 ? (pageReturns - 1) * pageSizeReturns + 1 : 0}</strong> to <strong>{Math.min(pageReturns * pageSizeReturns, filteredReturns.length)}</strong> of <strong>{filteredReturns.length}</strong> returns
+                            </p>
+
+                            <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
+                                {/* Entries per Page Dropdown */}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 600 }}>Entries per page:</span>
+                                    <select
+                                        className="ec-input"
+                                        value={pageSizeReturns}
+                                        onChange={e => {
+                                            setPageSizeReturns(Number(e.target.value));
+                                            setPageReturns(1);
+                                        }}
+                                        style={{
+                                            height: 32,
+                                            fontSize: 12,
+                                            padding: '0 8px',
+                                            borderRadius: 6,
+                                            background: '#ffffff',
+                                            border: '1px solid #d1d5db',
+                                            cursor: 'pointer',
+                                            fontWeight: 600,
+                                            color: '#374151',
+                                        }}
+                                    >
+                                        <option value={10}>10</option>
+                                        <option value={20}>20</option>
+                                        <option value={50}>50</option>
+                                        <option value={100}>100</option>
+                                    </select>
+                                </div>
+
+                                {/* Navigation Controls: Arrows only */}
+                                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                    <button
+                                        type="button"
+                                        className="adm-btn-secondary"
+                                        disabled={pageReturns === 1}
+                                        onClick={() => setPageReturns(prev => Math.max(1, prev - 1))}
+                                        title="Previous Page"
+                                        aria-label="Previous Page"
+                                        style={{
+                                            width: 32,
+                                            height: 32,
+                                            padding: 0,
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            borderRadius: 6,
+                                        }}
+                                    >
+                                        <BsChevronLeft size={14} />
+                                    </button>
+
+                                    <span style={{ fontSize: 12, fontWeight: 700, color: '#374151', padding: '0 6px' }}>
+                                        Page {pageReturns} of {totalPagesReturns || 1}
+                                    </span>
+
+                                    <button
+                                        type="button"
+                                        className="adm-btn-secondary"
+                                        disabled={pageReturns >= totalPagesReturns}
+                                        onClick={() => setPageReturns(prev => Math.min(totalPagesReturns, prev + 1))}
+                                        title="Next Page"
+                                        aria-label="Next Page"
+                                        style={{
+                                            width: 32,
+                                            height: 32,
+                                            padding: 0,
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            borderRadius: 6,
+                                        }}
+                                    >
+                                        <BsChevronRight size={14} />
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 )}
 
@@ -925,30 +1384,31 @@ export const ReturnsRefundsPage = () => {
                 {activeTab === 'refunds' && (
                     <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
-                            <thead style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontWeight: 600 }}>
+                            <thead style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                                 <tr>
-                                    <th style={{ padding: '12px 18px' }}>Refund ID</th>
-                                    <th style={{ padding: '12px 18px' }}>Invoice #</th>
-                                    <th style={{ padding: '12px 18px' }}>Customer</th>
-                                    <th style={{ padding: '12px 18px' }}>Amount</th>
-                                    <th style={{ padding: '12px 18px' }}>Method</th>
-                                    <th style={{ padding: '12px 18px' }}>Credit Note #</th>
-                                    <th style={{ padding: '12px 18px' }}>Status</th>
-                                    <th style={{ padding: '12px 18px' }}>Date</th>
-                                    <th style={{ padding: '12px 18px', textAlign: 'right' }}>Actions</th>
+                                    <th style={{ padding: '9px 8px', width: 55, textAlign: 'center' }}>Sr. No.</th>
+                                    <th style={{ padding: '9px 14px' }}>Refund ID</th>
+                                    <th style={{ padding: '9px 14px' }}>Invoice #</th>
+                                    <th style={{ padding: '9px 14px' }}>Customer</th>
+                                    <th style={{ padding: '9px 14px', width: 115, minWidth: 115, maxWidth: 115, textAlign: 'right', whiteSpace: 'nowrap' }}>Amount</th>
+                                    <th style={{ padding: '9px 14px' }}>Method</th>
+                                    <th style={{ padding: '9px 14px' }}>Credit Note #</th>
+                                    <th style={{ padding: '9px 14px' }}>Status</th>
+                                    <th style={{ padding: '9px 14px' }}>Date</th>
+                                    <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {loading ? (
                                     <tr>
-                                        <td colSpan="9" style={{ padding: '40px', textAlign: 'center', color: '#9ca3af' }}>
+                                        <td colSpan="10" style={{ padding: '40px', textAlign: 'center', color: '#9ca3af' }}>
                                             <BsArrowClockwise size={20} className="spin" style={{ marginBottom: 8 }} />
                                             <div>Loading financial refunds...</div>
                                         </td>
                                     </tr>
                                 ) : filteredRefunds.length === 0 ? (
                                     <tr>
-                                        <td colSpan="9" style={{ padding: '48px 18px', textAlign: 'center', color: '#9ca3af' }}>
+                                        <td colSpan="10" style={{ padding: '48px 18px', textAlign: 'center', color: '#9ca3af' }}>
                                             <BsCurrencyRupee size={32} style={{ color: '#d1d5db', marginBottom: 8 }} />
                                             <div style={{ fontSize: 14, fontWeight: 600, color: '#374151' }}>No financial refund records found</div>
                                             <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 4 }}>
@@ -957,25 +1417,37 @@ export const ReturnsRefundsPage = () => {
                                         </td>
                                     </tr>
                                 ) : (
-                                    filteredRefunds.map((row) => {
+                                    paginatedRefunds.map((row, idx) => {
                                         const status = String(row.status || '').toLowerCase();
                                         const isActionLoading = actionLoadingId?.includes(String(row.id));
 
                                         return (
-                                            <tr key={row.id} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                                                <td style={{ padding: '14px 18px', fontWeight: 700, color: '#6366f1' }}>
+                                            <tr
+                                                key={row.id}
+                                                className="table-row-hover"
+                                                style={{ borderBottom: '1px solid #f3f4f6', transition: 'background 0.15s ease' }}
+                                                onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
+                                                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                                            >
+                                                <td style={{ padding: '9px 8px', textAlign: 'center', color: '#6b7280', fontWeight: 600, fontSize: 12, width: 55 }}>
+                                                    {(pageRefunds - 1) * pageSizeRefunds + idx + 1}
+                                                </td>
+                                                <td style={{ padding: '9px 14px', fontWeight: 700, color: '#6366f1' }}>
                                                     REF-{row.id}
                                                 </td>
-                                                <td style={{ padding: '14px 18px', fontWeight: 600, color: '#374151' }}>
+                                                <td style={{ padding: '9px 14px', fontWeight: 600, color: '#374151' }}>
                                                     {row.invoice_number || `INV-${row.invoice_id}`}
                                                 </td>
-                                                <td style={{ padding: '14px 18px', color: '#4b5563' }}>
+                                                <td style={{ padding: '9px 14px', color: '#4b5563' }}>
                                                     {row.customer_name || (row.customer_id ? `Customer #${row.customer_id}` : 'Walk-in Customer')}
                                                 </td>
-                                                <td style={{ padding: '14px 18px', fontWeight: 700, color: '#111827' }}>
-                                                    ₹{Number(row.refund_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                <td
+                                                    title={formatExactCurrency(row.refund_amount || 0)}
+                                                    style={{ padding: '9px 14px', fontWeight: 700, color: '#111827', width: 115, minWidth: 115, maxWidth: 115, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                                >
+                                                    {formatCompactCurrency(row.refund_amount || 0)}
                                                 </td>
-                                                <td style={{ padding: '14px 18px' }}>
+                                                <td style={{ padding: '9px 14px' }}>
                                                     <span style={{
                                                         padding: '3px 8px',
                                                         borderRadius: 6,
@@ -988,94 +1460,112 @@ export const ReturnsRefundsPage = () => {
                                                         {row.refund_method || 'cash'}
                                                     </span>
                                                 </td>
-                                                <td style={{ padding: '14px 18px', color: '#4f46e5', fontWeight: 600 }}>
+                                                <td style={{ padding: '9px 14px', color: '#4f46e5', fontWeight: 600 }}>
                                                     {row.credit_note_no || (row.credit_note_id ? `CN-${row.credit_note_id}` : '—')}
                                                 </td>
-                                                <td style={{ padding: '14px 18px' }}>
+                                                <td style={{ padding: '9px 14px' }}>
                                                     {renderStatusBadge(row.status)}
                                                 </td>
-                                                <td style={{ padding: '14px 18px', color: '#6b7280', fontSize: 12 }}>
+                                                <td style={{ padding: '9px 14px', color: '#6b7280', fontSize: 12 }}>
                                                     {row.created_at ? new Date(row.created_at).toLocaleDateString('en-IN') : '—'}
                                                 </td>
-                                                <td style={{ padding: '14px 18px', textAlign: 'right' }}>
-                                                    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>
+                                                <td style={{ padding: '9px 14px', textAlign: 'center' }}>
+                                                    <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
                                                         {(status === 'pending' || status === 'requested') && (
                                                             <>
                                                                 <button
+                                                                    type="button"
                                                                     onClick={() => handleApproveRefund(row.id)}
                                                                     disabled={isActionLoading}
                                                                     title="Approve Refund"
                                                                     style={{
-                                                                        background: '#ecfdf5',
-                                                                        border: '1px solid #10b981',
-                                                                        color: '#059669',
+                                                                        width: 28,
+                                                                        height: 28,
                                                                         borderRadius: 6,
-                                                                        padding: '4px 8px',
-                                                                        fontSize: 12,
-                                                                        fontWeight: 600,
+                                                                        border: '1px solid #e5e7eb',
+                                                                        background: '#ffffff',
+                                                                        color: '#059669',
                                                                         cursor: 'pointer',
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        justifyContent: 'center',
+                                                                        transition: 'all 0.15s ease',
                                                                     }}
+                                                                    onMouseEnter={e => { e.currentTarget.style.background = '#ecfdf5'; e.currentTarget.style.borderColor = '#10b981'; }}
+                                                                    onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                                 >
-                                                                    Approve
+                                                                    <BsCheckCircleFill size={14} />
                                                                 </button>
                                                                 <button
+                                                                    type="button"
                                                                     onClick={() => openRejectModal(row.id, 'refund')}
                                                                     disabled={isActionLoading}
                                                                     title="Reject Refund"
                                                                     style={{
-                                                                        background: '#fef2f2',
-                                                                        border: '1px solid #ef4444',
-                                                                        color: '#dc2626',
+                                                                        width: 28,
+                                                                        height: 28,
                                                                         borderRadius: 6,
-                                                                        padding: '4px 8px',
-                                                                        fontSize: 12,
-                                                                        fontWeight: 600,
+                                                                        border: '1px solid #e5e7eb',
+                                                                        background: '#ffffff',
+                                                                        color: '#dc2626',
                                                                         cursor: 'pointer',
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        justifyContent: 'center',
+                                                                        transition: 'all 0.15s ease',
                                                                     }}
+                                                                    onMouseEnter={e => { e.currentTarget.style.background = '#fef2f2'; e.currentTarget.style.borderColor = '#ef4444'; }}
+                                                                    onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                                 >
-                                                                    Reject
+                                                                    <BsXCircleFill size={14} />
                                                                 </button>
                                                             </>
                                                         )}
                                                         <button
+                                                            type="button"
                                                             onClick={() => handleDownloadRefundPdf(row.id)}
                                                             disabled={isActionLoading}
                                                             title="Download Credit Note / Refund PDF"
                                                             style={{
-                                                                background: '#eff6ff',
-                                                                border: '1px solid #bfdbfe',
+                                                                width: 28,
+                                                                height: 28,
                                                                 borderRadius: 6,
-                                                                padding: '4px 8px',
+                                                                border: '1px solid #e5e7eb',
+                                                                background: '#ffffff',
                                                                 color: '#2563eb',
                                                                 cursor: 'pointer',
-                                                                display: 'flex',
+                                                                display: 'inline-flex',
                                                                 alignItems: 'center',
-                                                                gap: 4,
-                                                                fontSize: 12,
-                                                                fontWeight: 600,
+                                                                justifyContent: 'center',
+                                                                transition: 'all 0.15s ease',
                                                             }}
+                                                            onMouseEnter={e => { e.currentTarget.style.background = '#eff6ff'; e.currentTarget.style.borderColor = '#bfdbfe'; }}
+                                                            onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                         >
-                                                            <BsFileEarmarkPdf size={13} /> PDF
+                                                            <BsFileEarmarkPdf size={14} />
                                                         </button>
                                                         <button
+                                                            type="button"
                                                             onClick={() => handleDownloadRefundThermal(row.id)}
                                                             disabled={isActionLoading}
                                                             title="Preview 80mm ESC/POS Thermal Slip"
                                                             style={{
-                                                                background: '#f3f4f6',
-                                                                border: '1px solid #d1d5db',
+                                                                width: 28,
+                                                                height: 28,
                                                                 borderRadius: 6,
-                                                                padding: '4px 8px',
-                                                                color: '#374151',
+                                                                border: '1px solid #e5e7eb',
+                                                                background: '#ffffff',
+                                                                color: '#4b5563',
                                                                 cursor: 'pointer',
-                                                                display: 'flex',
+                                                                display: 'inline-flex',
                                                                 alignItems: 'center',
-                                                                gap: 4,
-                                                                fontSize: 12,
-                                                                fontWeight: 600,
+                                                                justifyContent: 'center',
+                                                                transition: 'all 0.15s ease',
                                                             }}
+                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f3f4f6'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                                            onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                         >
-                                                            <BsPrinter size={13} /> Thermal
+                                                            <BsPrinter size={14} />
                                                         </button>
                                                     </div>
                                                 </td>
@@ -1085,6 +1575,91 @@ export const ReturnsRefundsPage = () => {
                                 )}
                             </tbody>
                         </table>
+
+                        {/* Pagination Controls for Financial Refunds */}
+                        <div style={{ padding: '10px 16px', borderTop: '1px solid #f3f4f6', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f9fafb', flexWrap: 'wrap', gap: 10 }}>
+                            <p style={{ fontSize: 12, color: '#6b7280', margin: 0 }}>
+                                Showing <strong>{filteredRefunds.length > 0 ? (pageRefunds - 1) * pageSizeRefunds + 1 : 0}</strong> to <strong>{Math.min(pageRefunds * pageSizeRefunds, filteredRefunds.length)}</strong> of <strong>{filteredRefunds.length}</strong> records
+                            </p>
+
+                            <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
+                                {/* Entries per Page Dropdown */}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 600 }}>Entries per page:</span>
+                                    <select
+                                        className="ec-input"
+                                        value={pageSizeRefunds}
+                                        onChange={e => {
+                                            setPageSizeRefunds(Number(e.target.value));
+                                            setPageRefunds(1);
+                                        }}
+                                        style={{
+                                            height: 32,
+                                            fontSize: 12,
+                                            padding: '0 8px',
+                                            borderRadius: 6,
+                                            background: '#ffffff',
+                                            border: '1px solid #d1d5db',
+                                            cursor: 'pointer',
+                                            fontWeight: 600,
+                                            color: '#374151',
+                                        }}
+                                    >
+                                        <option value={10}>10</option>
+                                        <option value={20}>20</option>
+                                        <option value={50}>50</option>
+                                        <option value={100}>100</option>
+                                    </select>
+                                </div>
+
+                                {/* Navigation Controls: Arrows only */}
+                                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                    <button
+                                        type="button"
+                                        className="adm-btn-secondary"
+                                        disabled={pageRefunds === 1}
+                                        onClick={() => setPageRefunds(prev => Math.max(1, prev - 1))}
+                                        title="Previous Page"
+                                        aria-label="Previous Page"
+                                        style={{
+                                            width: 32,
+                                            height: 32,
+                                            padding: 0,
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            borderRadius: 6,
+                                        }}
+                                    >
+                                        <BsChevronLeft size={14} />
+                                    </button>
+
+                                    <span style={{ fontSize: 12, fontWeight: 700, color: '#374151', padding: '0 6px' }}>
+                                        Page {pageRefunds} of {totalPagesRefunds || 1}
+                                    </span>
+
+                                    <button
+                                        type="button"
+                                        className="adm-btn-secondary"
+                                        disabled={pageRefunds >= totalPagesRefunds}
+                                        onClick={() => setPageRefunds(prev => Math.min(totalPagesRefunds, prev + 1))}
+                                        title="Next Page"
+                                        aria-label="Next Page"
+                                        style={{
+                                            width: 32,
+                                            height: 32,
+                                            padding: 0,
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            borderRadius: 6,
+                                        }}
+                                    >
+                                        <BsChevronRight size={14} />
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 )}
 
@@ -1130,8 +1705,11 @@ export const ReturnsRefundsPage = () => {
                                         <div style={{ fontSize: 13, color: '#374151', marginBottom: 4 }}>
                                             <strong>Customer:</strong> {item.customer_name || 'Walk-in Customer'}
                                         </div>
-                                        <div style={{ fontSize: 16, fontWeight: 700, color: '#111827', margin: '8px 0' }}>
-                                            ₹{Number(item.refund_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                        <div
+                                            title={formatExactCurrency(item.refund_amount || 0)}
+                                            style={{ fontSize: 16, fontWeight: 700, color: '#111827', margin: '8px 0', whiteSpace: 'nowrap' }}
+                                        >
+                                            {formatCompactCurrency(item.refund_amount || 0)}
                                         </div>
                                         <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 12 }}>
                                             {item.reason || 'No remarks provided'}
@@ -1263,15 +1841,58 @@ export const ReturnsRefundsPage = () => {
                         <form onSubmit={handleCreateSubmit}>
                             {createMode === 'return' ? (
                                 <>
+                                    {/* Quick Invoice Picker if available */}
+                                    {availableInvoices.length > 0 && (
+                                        <div style={{ marginBottom: 14 }}>
+                                            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#4f46e5', marginBottom: 4 }}>
+                                                Select from Recent Invoices (Auto-fill)
+                                            </label>
+                                            <select
+                                                onChange={(e) => {
+                                                    const selected = availableInvoices.find(inv => String(inv.id) === e.target.value || String(inv.invoice_number) === e.target.value);
+                                                    if (selected) {
+                                                        let populatedItems = [{ order_item_id: '1', item_name: 'Product Item', quantity: 1, unit_price: selected.total_amount || selected.total || '', condition: 'good', reason: '' }];
+                                                        if (Array.isArray(selected.items) && selected.items.length > 0) {
+                                                            populatedItems = selected.items.map((it, i) => ({
+                                                                order_item_id: it.product_id || it.id || String(i + 1),
+                                                                item_name: it.product_name || it.name || `Item ${it.product_id || i + 1}`,
+                                                                quantity: it.quantity || 1,
+                                                                unit_price: it.unit_price || it.price || '',
+                                                                condition: 'good',
+                                                                reason: '',
+                                                            }));
+                                                        }
+                                                        setReturnForm(prev => ({
+                                                            ...prev,
+                                                            order_id: selected.id || selected.order_id || 101,
+                                                            customer_id: selected.customer_id || 1,
+                                                            customer_name: selected.customer_name || selected.customer || 'Customer',
+                                                            remarks: `Return for Invoice #${selected.invoice_number || selected.id} (${selected.customer_name || selected.customer || 'Customer'})`,
+                                                            items: populatedItems,
+                                                        }));
+                                                    }
+                                                }}
+                                                style={{ width: '100%', padding: '8px 12px', border: '1px solid #c7d2fe', borderRadius: 8, fontSize: 12.5, background: '#f5f3ff' }}
+                                            >
+                                                <option value="">-- Choose an existing invoice --</option>
+                                                {availableInvoices.map((inv, i) => (
+                                                    <option key={i} value={inv.id}>
+                                                        #{inv.invoice_number || inv.id} — {inv.customer_name || inv.customer || 'Walk-in'} (₹{Number(inv.total_amount || inv.total || 0).toFixed(2)})
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    )}
+
                                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
                                         <div>
                                             <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                                Order ID <span style={{ color: '#ef4444' }}>*</span>
+                                                Order ID / Invoice # <span style={{ color: '#ef4444' }}>*</span>
                                             </label>
                                             <input
-                                                type="number"
+                                                type="text"
                                                 required
-                                                placeholder="e.g. 101"
+                                                placeholder="e.g. 101 or INV-869823"
                                                 value={returnForm.order_id}
                                                 onChange={(e) => setReturnForm({ ...returnForm, order_id: e.target.value })}
                                                 style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
@@ -1279,14 +1900,14 @@ export const ReturnsRefundsPage = () => {
                                         </div>
                                         <div>
                                             <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                                Customer ID <span style={{ color: '#ef4444' }}>*</span>
+                                                Customer ID / Name <span style={{ color: '#ef4444' }}>*</span>
                                             </label>
                                             <input
-                                                type="number"
+                                                type="text"
                                                 required
-                                                placeholder="e.g. 1"
+                                                placeholder="e.g. 1 or Walk-in Customer"
                                                 value={returnForm.customer_id}
-                                                onChange={(e) => setReturnForm({ ...returnForm, customer_id: e.target.value })}
+                                                onChange={(e) => setReturnForm({ ...returnForm, customer_id: e.target.value, customer_name: isNaN(Number(e.target.value)) ? e.target.value : returnForm.customer_name })}
                                                 style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
                                             />
                                         </div>
@@ -1365,12 +1986,20 @@ export const ReturnsRefundsPage = () => {
                                             </button>
                                         </div>
 
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 80px 100px 1.1fr auto', gap: 8, padding: '2px 4px', fontSize: 11, fontWeight: 600, color: '#6b7280', marginBottom: 4 }}>
+                                            <span>Item ID / SKU *</span>
+                                            <span>Qty *</span>
+                                            <span>Unit Price (₹)</span>
+                                            <span>Condition</span>
+                                            <span></span>
+                                        </div>
+
                                         {returnForm.items.map((item, idx) => (
-                                            <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr auto', gap: 8, marginBottom: 8, alignItems: 'center' }}>
+                                            <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.2fr 80px 100px 1.1fr auto', gap: 8, marginBottom: 8, alignItems: 'center' }}>
                                                 <input
-                                                    type="number"
+                                                    type="text"
                                                     required
-                                                    placeholder="Order Item ID"
+                                                    placeholder="Item ID / SKU"
                                                     value={item.order_item_id}
                                                     onChange={(e) => updateItemRow(idx, 'order_item_id', e.target.value)}
                                                     style={{ padding: '7px 10px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 12 }}
@@ -1382,6 +2011,15 @@ export const ReturnsRefundsPage = () => {
                                                     placeholder="Qty"
                                                     value={item.quantity}
                                                     onChange={(e) => updateItemRow(idx, 'quantity', e.target.value)}
+                                                    style={{ padding: '7px 10px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 12 }}
+                                                />
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    step="0.01"
+                                                    placeholder="Price ₹"
+                                                    value={item.unit_price}
+                                                    onChange={(e) => updateItemRow(idx, 'unit_price', e.target.value)}
                                                     style={{ padding: '7px 10px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 12 }}
                                                 />
                                                 <select
@@ -1404,6 +2042,12 @@ export const ReturnsRefundsPage = () => {
                                                 )}
                                             </div>
                                         ))}
+
+                                        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', marginTop: 8, padding: '6px 10px', background: '#f1f5f9', borderRadius: 6 }}>
+                                            <span style={{ fontSize: 12.5, fontWeight: 700, color: '#4f46e5' }}>
+                                                Calculated Return Total: ₹{calculatedReturnAmount.toFixed(2)}
+                                            </span>
+                                        </div>
                                     </div>
 
                                     <div style={{ marginBottom: 18 }}>
@@ -1423,12 +2067,12 @@ export const ReturnsRefundsPage = () => {
                                 <>
                                     <div style={{ marginBottom: 14 }}>
                                         <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                            Invoice ID <span style={{ color: '#ef4444' }}>*</span>
+                                            Invoice ID / Number <span style={{ color: '#ef4444' }}>*</span>
                                         </label>
                                         <input
-                                            type="number"
+                                            type="text"
                                             required
-                                            placeholder="e.g. 1"
+                                            placeholder="e.g. 1001 or INV-869823"
                                             value={refundForm.invoice_id}
                                             onChange={(e) => setRefundForm({ ...refundForm, invoice_id: e.target.value })}
                                             style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}

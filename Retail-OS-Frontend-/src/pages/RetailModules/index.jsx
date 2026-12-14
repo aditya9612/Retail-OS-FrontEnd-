@@ -2,305 +2,1234 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom';
 import apiClient from '../../services/api';
 import { getInvoices } from '../../services/billingService';
-import { getWarehouses, getWarehouseDashboard, getWarehouseById, deleteWarehouse, getWarehouseTransfers } from '../../api/warehouseApi';
+import productService from '../../services/product';
+import { generateBarcodeDataUrl, generateBarcodeLabelsPDF, downloadBarcodeImage, generateBarcodeSVG, generateLabelSVG, downloadBarcodeSVG, downloadLabelSVG, downloadBlob } from './barcodeUtils';
+import { getWarehouses, getWarehouseDashboard, getWarehouseById, createWarehouse, updateWarehouse, getWarehouseStatus, updateWarehouseStatus, deleteWarehouse, getWarehouseTransfers, getWarehouseStock, getWarehouseBlockingProducts } from '../../api/warehouseApi';
 import { warehouseService } from '../../services/warehouseService';
 import userService from '../../services/userService';
-import { listStores } from '../../services/inventoryService';
-import grnService, { createGRN, getGRNs, getGRNById, getGRNStats, getGRNByNumber, exportGRNs, deleteGRN, qualityCheckGRN, receiveGRN, rejectGRN, getGRNHistory, downloadGRNPdf, getGRNPrintSlip } from '../../services/grnService';
+import { listStores, transferStock } from '../../services/inventoryService';
+import grnService, { createGRN, getGRNs, getGRNList, getGRNById, getGRNDetails, getGRNStats, getGRNByNumber, exportGRNs, exportGRN, updateGRN, deleteGRN, qualityCheckGRN, submitGRNQualityCheck, performGRNQualityCheck, receiveGRN, rejectGRN, getGRNHistory, downloadGRNPdf, previewGRNPdf, downloadGRNCsv, getGRNPrintSlip } from '../../services/grnService';
 import { getPurchaseOrders, getPurchaseOrder } from '../../api/purchaseOrdersApi';
 import { listSuppliers } from '../../api/supplierApi';
 import PurchaseOrderReturns from '../PurchaseOrderReturns';
 import TransferStockModal from '../../components/TransferStockModel';
+import './Warehouse.css';
+import './StoreTransfers.css';
 import { getStoreTransfers, getStoreTransfersSummary, getStoreTransferById, approveStoreTransfer, rejectStoreTransfer, dispatchStoreTransfer, receiveStoreTransfer, receiveStoreTransferWithDiscrepancy, checkStoreActiveStatus } from '../../services/storeTransferService';
-
+import notificationService from '../../utils/notificationService';
+import { getSelectedStoreId, useStore } from '../../context/StoreContext';
+import '../../components/Common/PageComponents.css';
+import '../../components/Categories/CategoryCards.css';
+import {
+    PageContainer,
+    PageHeader,
+    KpiGrid,
+    KpiCard,
+    SectionCard,
+    SearchInput,
+    StatusBadge,
+    Pagination,
+} from '../../components/Common/PageComponents';
 import {
     BsSearch, BsPlus, BsDownload, BsFilter, BsCheckCircleFill, BsClockHistory,
     BsXCircleFill, BsPrinter, BsUpcScan, BsBuildings, BsTruck, BsArrowRepeat,
     BsArrowLeftRight, BsAwardFill, BsShieldLock, BsMegaphone, BsChatDots,
     BsStars, BsPlug, BsDisplay, BsCashStack, BsArrowReturnLeft, BsReceiptCutoff,
-    BsCreditCard2Front, BsBoxSeam, BsSend, BsGear, BsTag, BsExclamationTriangle,
+    BsCreditCard2Front, BsBoxSeam, BsSend, BsGear, BsTag, BsExclamationTriangle, BsImage,
     BsTrash, BsShop, BsChevronLeft, BsChevronRight, BsX, BsEye, BsCheckCircle, BsXCircle,
-    BsChevronDown, BsChevronUp
+    BsChevronDown, BsChevronUp, BsActivity, BsTable, BsPencilFill, BsTrashFill, BsPlusCircle,
+    BsFileEarmarkPdf, BsShieldCheck, BsClipboardData, BsCalendarCheck, BsFunnel, BsGeoAlt
 } from 'react-icons/bs';
 
 
-/* ─────────────────────────────────────────────────────────────
-   Shared Module Header & Wrapper
-───────────────────────────────────────────────────────────── */
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+   Shared Module Header & Wrapper Ã¢â‚¬â€ Standardized against Dashboard
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
+
+
 const ModuleContainer = ({ title, subtitle, icon, actionBtn, children }) => (
-    <div style={{ padding: '24px 28px', maxWidth: '1440px', margin: '0 auto' }}>
-        <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 16,
-            marginBottom: 24,
-            paddingBottom: 20,
-            borderBottom: '1px solid #e5e7eb'
-        }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <div style={{
-                    width: 44,
-                    height: 44,
-                    borderRadius: 12,
-                    background: '#eef2ff',
-                    color: '#6366f1',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: 22
-                }}>
-                    {icon}
-                </div>
-                <div>
-                    <h1 style={{ fontSize: 22, fontWeight: 800, color: '#111827', margin: 0, letterSpacing: '-0.02em' }}>
-                        {title}
-                    </h1>
-                    <p style={{ fontSize: 13, color: '#6b7280', margin: '3px 0 0 0' }}>
-                        {subtitle}
-                    </p>
-                </div>
-            </div>
-            {actionBtn && <div>{actionBtn}</div>}
-        </div>
+    <PageContainer>
+        <PageHeader
+            title={title}
+            subtitle={subtitle}
+            icon={icon}
+            actions={actionBtn}
+        />
         {children}
-    </div>
+    </PageContainer>
 );
 
-const StatCard = ({ label, value, sub, color = '#6366f1' }) => (
-    <div style={{
-        background: '#fff',
-        borderRadius: 12,
-        padding: '16px 20px',
-        border: '1px solid #e5e7eb',
-        boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-        flex: 1,
-        minWidth: 180
-    }}>
-        <p style={{ fontSize: 12, fontWeight: 600, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>
-            {label}
-        </p>
-        <p style={{ fontSize: 24, fontWeight: 800, color: '#111827', margin: 0 }}>
-            {value}
-        </p>
-        {sub && <p style={{ fontSize: 12, color, margin: '4px 0 0 0', fontWeight: 600 }}>{sub}</p>}
-    </div>
-);
-
-/* ─────────────────────────────────────────────────────────────
-   1. BILLING & GST: Returns & Refunds
-───────────────────────────────────────────────────────────── */
-export { ReturnsRefundsPage } from '../ReturnsRefunds';
-
-/* ─────────────────────────────────────────────────────────────
-   2. BILLING & GST: Credit Notes
-───────────────────────────────────────────────────────────── */
-export { CreditNotesPage } from '../CreditNotes';
-
-/* ─────────────────────────────────────────────────────────────
-   3. BILLING & GST: Payments
-───────────────────────────────────────────────────────────── */
-export const BillingPaymentsPage = () => {
-    const [payments, setPayments] = useState([]);
-    const [loading, setLoading] = useState(true);
-
-    useEffect(() => {
-        let isMounted = true;
-        const loadPayments = async () => {
-            setLoading(true);
-            try {
-                let list = [];
-                const res = await getInvoices().catch(() => null);
-                if (res) {
-                    list = Array.isArray(res) ? res : (res?.data || res?.items || []);
-                }
-                const stored = localStorage.getItem('gst_invoices');
-                if (stored) {
-                    const parsed = JSON.parse(stored);
-                    if (Array.isArray(parsed)) {
-                        parsed.forEach(loc => {
-                            if (!list.some(inv => String(inv.id || inv.invoice_number) === String(loc.id))) {
-                                list.push(loc);
-                            }
-                        });
-                    }
-                }
-
-                if (isMounted) {
-                    const mapped = list.map((inv, i) => {
-                        const amt = Number(inv.total || inv.grand_total || inv.amount || 0);
-                        const mode = inv.payment_mode || inv.paymentMode || inv.mode || 'Cash';
-                        return {
-                            ref: `TXN-${String(inv.id || i + 1).replace(/[^0-9A-Za-z]/g, '').slice(-8)}`,
-                            inv: inv.id || inv.invoice_number || `INV-${i + 1}`,
-                            method: mode,
-                            term: mode === 'UPI' ? 'UPI QR' : mode === 'Card' ? 'Card Terminal' : 'Cash Counter',
-                            rawAmt: amt,
-                            amt: '₹' + amt.toLocaleString('en-IN', { minimumFractionDigits: 2 }),
-                            time: inv.date || (inv.created_at ? new Date(inv.created_at).toLocaleDateString('en-IN') : 'Today'),
-                            status: inv.status || 'Success',
-                        };
-                    });
-                    setPayments(mapped);
-                }
-            } catch (_) {
-                if (isMounted) setPayments([]);
-            } finally {
-                if (isMounted) setLoading(false);
-            }
-        };
-        loadPayments();
-        return () => { isMounted = false; };
-    }, []);
-
-    const totalCollections = useMemo(() => {
-        return payments.reduce((s, p) => s + (p.rawAmt || 0), 0);
-    }, [payments]);
-
-    const upiCollections = useMemo(() => {
-        return payments.filter(p => (p.method || '').toLowerCase().includes('upi')).reduce((s, p) => s + (p.rawAmt || 0), 0);
-    }, [payments]);
-
-    const cardCollections = useMemo(() => {
-        return payments.filter(p => (p.method || '').toLowerCase().includes('card')).reduce((s, p) => s + (p.rawAmt || 0), 0);
-    }, [payments]);
-
-    const cashCollections = useMemo(() => {
-        return payments.filter(p => (p.method || '').toLowerCase().includes('cash')).reduce((s, p) => s + (p.rawAmt || 0), 0);
-    }, [payments]);
+const StatCard = ({ label, value, sub, color = '#6366f1' }) => {
+    const isValueBox = label === "Total Stock Value" || (typeof value === "string" && value.includes("₹"));
+    const dynamicFontSize = isValueBox
+        ? (String(value).length >= 14 ? 18 : String(value).length >= 11 ? 20 : 22)
+        : undefined;
 
     return (
-        <ModuleContainer
-            title="Payments & Settlements"
-            subtitle="Real-time register of POS collections, UPI QR settlements, Cards, and cash drawer reconciliations"
-            icon={<BsCreditCard2Front />}
-        >
-            <div style={{ display: 'flex', gap: 16, marginBottom: 24, flexWrap: 'wrap' }}>
-                <StatCard label="Total Collections" value={'₹' + totalCollections.toLocaleString('en-IN', { minimumFractionDigits: 2 })} sub={`${payments.length} Transactions`} color="#10b981" />
-                <StatCard label="UPI / Dynamic QR" value={'₹' + upiCollections.toLocaleString('en-IN', { minimumFractionDigits: 2 })} sub={totalCollections > 0 ? `${Math.round((upiCollections / totalCollections) * 100)}% of total volume` : '0%'} color="#6366f1" />
-                <StatCard label="Card POS" value={'₹' + cardCollections.toLocaleString('en-IN', { minimumFractionDigits: 2 })} sub="Settled automatically" color="#0ea5e9" />
-                <StatCard label="Cash In Drawer" value={'₹' + cashCollections.toLocaleString('en-IN', { minimumFractionDigits: 2 })} sub="Cash collections" color="#f59e0b" />
-            </div>
-
-            <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', padding: 20 }}>
-                <h3 style={{ fontSize: 15, fontWeight: 700, marginBottom: 16 }}>Live Payment Ledger</h3>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
-                    <thead style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontWeight: 600 }}>
-                        <tr>
-                            <th style={{ padding: '12px 16px' }}>Txn Ref</th>
-                            <th style={{ padding: '12px 16px' }}>Invoice ID</th>
-                            <th style={{ padding: '12px 16px' }}>Method</th>
-                            <th style={{ padding: '12px 16px' }}>Gateway / Terminal</th>
-                            <th style={{ padding: '12px 16px' }}>Amount</th>
-                            <th style={{ padding: '12px 16px' }}>Time</th>
-                            <th style={{ padding: '12px 16px' }}>Status</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {payments.length === 0 ? (
-                            <tr>
-                                <td colSpan="7" style={{ padding: '36px 16px', textAlign: 'center', color: '#9ca3af' }}>
-                                    {loading ? 'Loading payment transactions...' : 'No payment transactions recorded yet'}
-                                </td>
-                            </tr>
-                        ) : (
-                            payments.map((tx, i) => (
-                                <tr key={i} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                                    <td style={{ padding: '12px 16px', fontWeight: 600 }}>{tx.ref}</td>
-                                    <td style={{ padding: '12px 16px', color: '#6366f1' }}>{tx.inv}</td>
-                                    <td style={{ padding: '12px 16px' }}><span style={{ background: '#f3f4f6', padding: '3px 8px', borderRadius: 6, fontWeight: 600, fontSize: 12 }}>{tx.method}</span></td>
-                                    <td style={{ padding: '12px 16px', color: '#6b7280' }}>{tx.term}</td>
-                                    <td style={{ padding: '12px 16px', fontWeight: 800 }}>{tx.amt}</td>
-                                    <td style={{ padding: '12px 16px', color: '#6b7280' }}>{tx.time}</td>
-                                    <td style={{ padding: '12px 16px' }}>
-                                        <span style={{ padding: '3px 8px', borderRadius: 10, background: '#ecfdf5', color: '#059669', fontWeight: 700, fontSize: 11 }}>
-                                            {tx.status}
-                                        </span>
-                                    </td>
-                                </tr>
-                            ))
-                        )}
-                    </tbody>
-                </table>
-            </div>
-        </ModuleContainer>
+        <KpiCard
+            title={label}
+            value={dynamicFontSize ? <span style={{ fontSize: dynamicFontSize }}>{value}</span> : value}
+            subtitle={sub}
+            accentColor={color}
+            tooltip={typeof value === 'string' || typeof value === 'number' ? String(value) : undefined}
+        />
     );
 };
 
-/* ─────────────────────────────────────────────────────────────
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+   1. BILLING & GST: Returns & Refunds
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
+
+
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+   1. BILLING & GST: Returns & Refunds
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
+
+
+export { ReturnsRefundsPage } from '../ReturnsRefunds';
+
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+   2. BILLING & GST: Credit Notes
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
+export { CreditNotesPage } from '../CreditNotes';
+
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+   3. BILLING & GST: Payments
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
+export { BillingPaymentsPage } from '../Payments';
+
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
    4. PRODUCTS: Barcode
-───────────────────────────────────────────────────────────── */
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
 export const BarcodePage = () => {
+    // Product data & search state
+    const [products, setProducts] = useState([]);
+    const [searchQuery, setSearchQuery] = useState('');
+    const [selectedProduct, setSelectedProduct] = useState(null);
+    const [showDropdown, setShowDropdown] = useState(false);
+    const [isLoadingProducts, setIsLoadingProducts] = useState(false);
+
+    // Form controls
+    const [barcodeStandard, setBarcodeStandard] = useState('EAN-13 (Standard Retail)');
+    const [labelSize, setLabelSize] = useState('50mm x 25mm (Thermal)');
+    const [copies, setCopies] = useState('20');
+    const [barcodeSellingPrice, setBarcodeSellingPrice] = useState('');
+    const [barcodeCostPrice, setBarcodeCostPrice] = useState('');
+    const [priceErrors, setPriceErrors] = useState({});
+
+    // Generated label data from backend (GET /api/v1/products/{product_id}/barcode-label)
+    const [backendLabel, setBackendLabel] = useState(null);
+
+    // Action & status states
+    const [isGenerating, setIsGenerating] = useState(false);
+    const [isPreviewing, setIsPreviewing] = useState(false);
+    const [isDownloading, setIsDownloading] = useState(false);
+    const [isDownloadingBarcode, setIsDownloadingBarcode] = useState(false);
+    const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
+    const [isPrinting, setIsPrinting] = useState(false);
+    const [statusMessage, setStatusMessage] = useState(null);
+
+    const searchRef = useRef(null);
+    const downloadMenuRef = useRef(null);
+
+    // Close search & download dropdowns on outside click or Escape key
+    useEffect(() => {
+        const handleClickOutside = (e) => {
+            if (searchRef.current && !searchRef.current.contains(e.target)) {
+                setShowDropdown(false);
+            }
+            if (downloadMenuRef.current && !downloadMenuRef.current.contains(e.target)) {
+                setDownloadMenuOpen(false);
+            }
+        };
+        const handleKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                setShowDropdown(false);
+                setDownloadMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        document.addEventListener('keydown', handleKeyDown);
+        return () => {
+            document.removeEventListener('mousedown', handleClickOutside);
+            document.removeEventListener('keydown', handleKeyDown);
+        };
+    }, []);
+
+    // Helper to fetch latest product details and existing label from backend
+    const fetchLatestProductData = async (productId) => {
+        try {
+            // GET /api/v1/products/{product_id}
+            const res = await productService.getById(productId);
+            const freshProd = res?.data?.product || res?.data?.data || res?.data || null;
+            if (freshProd) {
+                setSelectedProduct(freshProd);
+                // If product already has a barcode, fetch its printable label
+                if (freshProd.barcode) {
+                    try {
+                        const labelRes = await productService.getBarcodeLabel(freshProd.id, 'json');
+                        const labelData = labelRes?.data?.data || labelRes?.data || labelRes;
+                        setBackendLabel(labelData);
+                    } catch {
+                        setBackendLabel(null);
+                    }
+                } else {
+                    setBackendLabel(null);
+                }
+                return freshProd;
+            }
+        } catch (err) {
+            console.error('Failed to fetch latest product details:', err);
+        }
+        return null;
+    };
+
+    // Load initial products from backend
+    useEffect(() => {
+        let mounted = true;
+        const loadInitialProducts = async () => {
+            setIsLoadingProducts(true);
+            try {
+                const res = await productService.getAll(1, 100, true);
+                const list = Array.isArray(res?.data)
+                    ? res.data
+                    : Array.isArray(res?.data?.items)
+                        ? res.data.items
+                        : Array.isArray(res?.items)
+                            ? res.items
+                            : [];
+                if (mounted) {
+                    setProducts(list);
+                    if (list.length > 0) {
+                        setSelectedProduct(list[0]);
+                        setSearchQuery(list[0].name ? `${list[0].name}${list[0].sku ? ` (${list[0].sku})` : ''}` : '');
+                        // Fetch latest product details from backend
+                        fetchLatestProductData(list[0].id);
+                    }
+                }
+            } catch (err) {
+                console.error('Failed to load products for barcode management:', err);
+            } finally {
+                if (mounted) setIsLoadingProducts(false);
+            }
+        };
+        loadInitialProducts();
+        return () => { mounted = false; };
+    }, []);
+
+    // Filter products based on search input
+    const searchResults = useMemo(() => {
+        const q = (searchQuery || '').trim().toLowerCase();
+        if (!q) return products.slice(0, 8);
+        return products.filter(p =>
+            (p.name || '').toLowerCase().includes(q) ||
+            (p.sku || '').toLowerCase().includes(q) ||
+            (p.barcode || '').toLowerCase().includes(q)
+        ).slice(0, 10);
+    }, [products, searchQuery]);
+
+    // Handle product selection
+    const handleSelectProduct = async (prod) => {
+        setSelectedProduct(prod);
+        setBackendLabel(null);
+        setSearchQuery(prod.name ? `${prod.name}${prod.sku ? ` (${prod.sku})` : ''}` : '');
+        setShowDropdown(false);
+        setStatusMessage(null);
+        setPriceErrors({});
+        setBarcodeSellingPrice(prod.selling_price ?? prod.price ?? '');
+        setBarcodeCostPrice(prod.cost_price ?? prod.cost ?? '');
+        // Immediately retrieve latest product details via GET /api/v1/products/{product_id}
+        const freshProd = await fetchLatestProductData(prod.id);
+        if (freshProd) {
+            setBarcodeSellingPrice(freshProd.selling_price ?? freshProd.price ?? prod.selling_price ?? prod.price ?? '');
+            setBarcodeCostPrice(freshProd.cost_price ?? freshProd.cost ?? prod.cost_price ?? prod.cost ?? '');
+        }
+    };
+
+    const validateBarcodePrices = () => {
+        const nextErrors = {};
+        if (barcodeSellingPrice === '' || barcodeSellingPrice === null || barcodeSellingPrice === undefined || isNaN(Number(barcodeSellingPrice)) || Number(barcodeSellingPrice) <= 0) {
+            nextErrors.sellingPrice = 'Selling Price is required and must be greater than 0.';
+        }
+        if (barcodeCostPrice === '' || barcodeCostPrice === null || barcodeCostPrice === undefined || isNaN(Number(barcodeCostPrice)) || Number(barcodeCostPrice) <= 0) {
+            nextErrors.costPrice = 'Cost Price is required and must be greater than 0.';
+        }
+        setPriceErrors(nextErrors);
+        if (Object.keys(nextErrors).length > 0) {
+            const msg = 'Selling Price and Cost Price are required.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
+            return false;
+        }
+        return true;
+    };
+
+    // 1. Generate Barcode (POST /api/v1/products/{id}/generate-barcode) - Independent (Issue 14)
+    const handleGenerateBarcodeOnly = async () => {
+        if (!selectedProduct) {
+            setStatusMessage({ type: 'error', text: 'Please select a product first.' });
+            return;
+        }
+        if (!validateBarcodePrices()) return;
+
+        setIsGenerating(true);
+        setStatusMessage(null);
+
+        try {
+            // Step 1: Retrieve latest product details via GET /api/v1/products/{product_id}
+            let currentProd = selectedProduct;
+            try {
+                const freshRes = await productService.getById(selectedProduct.id);
+                if (freshRes?.data) {
+                    currentProd = freshRes.data?.product || freshRes.data;
+                    setSelectedProduct(currentProd);
+                }
+            } catch (fetchErr) {
+                console.warn('Could not refresh product details before generation:', fetchErr);
+            }
+
+            // Step 2: Call POST /api/v1/products/{product_id}/generate-barcode
+            let generatedBarcode = currentProd.barcode;
+            try {
+                const genRes = await productService.generateBarcode(currentProd.id, true);
+                const candidateBarcode = (
+                    genRes?.data?.barcode ||
+                    genRes?.data?.data?.barcode ||
+                    genRes?.data?.product?.barcode ||
+                    genRes?.barcode ||
+                    (typeof genRes?.data === 'string' ? genRes.data : null)
+                );
+                if (candidateBarcode && typeof candidateBarcode === 'string') {
+                    generatedBarcode = candidateBarcode;
+                }
+            } catch (genErr) {
+                // If 409 Conflict, barcode already exists; fallback without overwrite
+                if (genErr?.response?.status === 409 && currentProd.barcode) {
+                    generatedBarcode = currentProd.barcode;
+                } else {
+                    throw genErr;
+                }
+            }
+
+            if (generatedBarcode && typeof generatedBarcode === 'string') {
+                currentProd = { ...currentProd, barcode: generatedBarcode };
+                setSelectedProduct(currentProd);
+                setProducts(prev => prev.map(p => p.id === currentProd.id ? { ...p, barcode: generatedBarcode } : p));
+            }
+
+            const successText = `Barcode successfully generated: ${generatedBarcode || currentProd.barcode || ''} for ${currentProd.name}!`;
+            setStatusMessage({
+                type: 'success',
+                text: successText
+            });
+            notificationService.success(successText);
+        } catch (err) {
+            console.error('Failed to generate barcode on server:', err);
+            const msg = err?.response?.data?.message ||
+                (typeof err?.response?.data?.detail === 'string' ? err?.response?.data?.detail : err?.response?.data?.detail?.message) ||
+                'Failed to generate barcode on server. Please try again.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
+        } finally {
+            setIsGenerating(false);
+        }
+    };
+
+    // 2. Preview Label (GET /api/v1/products/{id}/barcode-label?mode=json) - Independent (Issue 14)
+    const handlePreviewBarcodeOnly = async () => {
+        if (!selectedProduct) {
+            setStatusMessage({ type: 'error', text: 'Please select a product first.' });
+            return;
+        }
+
+        setIsPreviewing(true);
+        setStatusMessage(null);
+
+        try {
+            // Retrieve GET /api/v1/products/{product_id}/barcode-label?mode=json without re-generating barcode
+            let labelData = null;
+            try {
+                const labelRes = await productService.getBarcodeLabel(selectedProduct.id, 'json');
+                labelData = labelRes?.data?.data || labelRes?.data || labelRes;
+            } catch (labelErr) {
+                console.warn('Could not retrieve barcode label sticker data:', labelErr);
+            }
+
+            if (labelData && typeof labelData === 'object') {
+                setBackendLabel(labelData);
+                const serverBarcode = labelData?.barcode || labelData?.data?.barcode;
+                if (serverBarcode && typeof serverBarcode === 'string' && serverBarcode !== selectedProduct.barcode) {
+                    setSelectedProduct(prev => ({ ...prev, barcode: serverBarcode }));
+                    setProducts(prev => prev.map(p => p.id === selectedProduct.id ? { ...p, barcode: serverBarcode } : p));
+                }
+            }
+
+            const previewText = `Preview updated for ${selectedProduct.name} (Barcode: ${labelData?.barcode || selectedProduct.barcode || 'Generated'})`;
+            setStatusMessage({
+                type: 'success',
+                text: previewText
+            });
+            notificationService.success(previewText);
+        } catch (err) {
+            console.error('Failed to load barcode preview:', err);
+            const infoText = `Preview rendered locally for ${selectedProduct.name}.`;
+            setStatusMessage({
+                type: 'info',
+                text: infoText
+            });
+            notificationService.info(infoText);
+        } finally {
+            setIsPreviewing(false);
+        }
+    };
+
+    // 2. Download Barcode standalone image (PNG via backend endpoint or canvas fallback)
+    const handleDownloadBarcode = async () => {
+        setDownloadMenuOpen(false);
+        if (!selectedProduct) {
+            const msg = 'Please select a product first.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
+            return;
+        }
+        if (!previewBarcodeNumber) {
+            const msg = 'No barcode has been generated for this product yet. Click "Generate & Preview Labels" first.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
+            return;
+        }
+
+        const fileId = selectedProduct.sku ? String(selectedProduct.sku).replace(/[^a-zA-Z0-9_-]/g, '_') : selectedProduct.id;
+        const filename = `barcode-${fileId}-${previewBarcodeNumber}.png`;
+
+        setIsDownloadingBarcode(true);
+        try {
+            // Use backend standalone barcode PNG endpoint for EAN-13 (GET /api/v1/products/{id}/barcode/download)
+            if (!isCode128 && !isQR) {
+                try {
+                    const blobRes = await productService.downloadBarcodePng(selectedProduct.id);
+                    const blobData = blobRes?.data || blobRes;
+                    if (blobData instanceof Blob && blobData.size > 0) {
+                        downloadBlob(blobData, filename);
+                        const okText = `Downloaded barcode PNG: ${filename}`;
+                        setStatusMessage({ type: 'success', text: okText });
+                        notificationService.success(okText);
+                        return;
+                    }
+                } catch (serverErr) {
+                    console.warn('Server barcode PNG download fallback to rendered barcode graphic:', serverErr);
+                }
+            }
+
+            if (previewBarcodeImg) {
+                const success = downloadBarcodeImage(previewBarcodeImg, filename);
+                if (success) {
+                    const okText = `Downloaded barcode PNG: ${filename}`;
+                    setStatusMessage({ type: 'success', text: okText });
+                    notificationService.success(okText);
+                } else {
+                    throw new Error('Failed to trigger PNG download.');
+                }
+            } else {
+                throw new Error('No barcode graphic available to download.');
+            }
+        } catch (err) {
+            const errMsg = err?.message || 'Failed to download barcode PNG.';
+            setStatusMessage({ type: 'error', text: errMsg });
+            notificationService.error(errMsg);
+        } finally {
+            setIsDownloadingBarcode(false);
+        }
+    };
+
+    // Download standalone barcode vector SVG
+    const handleDownloadBarcodeSVG = () => {
+        setDownloadMenuOpen(false);
+        if (!selectedProduct) {
+            const msg = 'Please select a product first.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
+            return;
+        }
+        if (!previewBarcodeNumber) {
+            const msg = 'No barcode has been generated for this product yet. Click "Generate & Preview Labels" first.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
+            return;
+        }
+
+        setIsDownloadingBarcode(true);
+        try {
+            const fileId = selectedProduct.sku ? String(selectedProduct.sku).replace(/[^a-zA-Z0-9_-]/g, '_') : selectedProduct.id;
+            const filename = `barcode-${fileId}-${previewBarcodeNumber}.svg`;
+            const svgString = generateBarcodeSVG(previewBarcodeNumber, barcodeStandard);
+            const ok = downloadBarcodeSVG(svgString, filename);
+            if (!ok) throw new Error('Failed to download barcode SVG.');
+            const okText = `Downloaded vector barcode SVG: ${filename}`;
+            setStatusMessage({ type: 'success', text: okText });
+            notificationService.success(okText);
+        } catch (err) {
+            const errMsg = err?.message || 'Failed to generate barcode SVG.';
+            setStatusMessage({ type: 'error', text: errMsg });
+            notificationService.error(errMsg);
+        } finally {
+            setIsDownloadingBarcode(false);
+        }
+    };
+
+    // Download complete label vector SVG
+    const handleDownloadLabelSVG = () => {
+        setDownloadMenuOpen(false);
+        if (!selectedProduct) {
+            const msg = 'Please select a product first.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
+            return;
+        }
+        if (!previewBarcodeNumber) {
+            const msg = 'No barcode has been generated for this product yet. Click "Generate & Preview Labels" first.';
+            setStatusMessage({ type: 'error', text: msg });
+            notificationService.error(msg);
+            return;
+        }
+
+        setIsDownloadingBarcode(true);
+        try {
+            const fileId = selectedProduct.sku ? String(selectedProduct.sku).replace(/[^a-zA-Z0-9_-]/g, '_') : selectedProduct.id;
+            const filename = `barcode-label-${fileId}-${previewBarcodeNumber}.svg`;
+            const svgString = generateLabelSVG({
+                product: {
+                    ...selectedProduct,
+                    name: previewProductName,
+                    sku: cleanSku
+                },
+                barcode: previewBarcodeNumber,
+                storeName: previewStore,
+                mrp: rawPrice,
+                priceLabel,
+                barcodeStandard
+            });
+            const ok = downloadLabelSVG(svgString, filename);
+            if (!ok) throw new Error('Failed to download barcode label SVG.');
+            const okText = `Downloaded vector barcode label sticker SVG: ${filename}`;
+            setStatusMessage({ type: 'success', text: okText });
+            notificationService.success(okText);
+        } catch (err) {
+            const errMsg = err?.message || 'Failed to generate label SVG.';
+            setStatusMessage({ type: 'error', text: errMsg });
+            notificationService.error(errMsg);
+        } finally {
+            setIsDownloadingBarcode(false);
+        }
+    };
+
+    // 3. Download Barcode Labels via Backend API (GET /api/v1/products/{product_id}/barcode-label?mode=download)
+    const handleDownloadLabel = async () => {
+        if (!selectedProduct) {
+            setStatusMessage({ type: 'error', text: 'Please select a product to download barcode labels.' });
+            return;
+        }
+        if (!previewBarcodeNumber) {
+            setStatusMessage({ type: 'error', text: 'No barcode has been generated for this product yet. Click "Generate" first.' });
+            return;
+        }
+        if (!validateBarcodePrices()) return;
+
+        const cleanCopies = parseInt(copies, 10);
+        if (isNaN(cleanCopies) || cleanCopies <= 0) {
+            setStatusMessage({ type: 'error', text: 'Please enter a valid positive number of copies (at least 1).' });
+            return;
+        }
+
+        setIsDownloading(true);
+        setStatusMessage(null);
+
+        try {
+            const rawSku = (backendLabel?.sku || selectedProduct?.sku || '').trim();
+            let cleanSku = rawSku;
+            while (/^SKU[:\s-]+\s*SKU[:\s-]/i.test(cleanSku)) {
+                cleanSku = cleanSku.replace(/^SKU[:\s-]+\s*/i, '');
+            }
+
+            const res = await productService.getBarcodeLabel(selectedProduct.id, 'download');
+            const blobData = res?.data ?? res;
+            const contentType = res?.headers?.['content-type'] || blobData?.type || '';
+            const disposition = res?.headers?.['content-disposition'] || '';
+            const match = disposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+            const defaultExt = contentType.includes('pdf') ? 'pdf' : 'png';
+            const filename = match?.[1] || `barcode-label-${cleanSku || selectedProduct.id}.${defaultExt}`;
+
+            if (blobData instanceof Blob && blobData.size > 0) {
+                downloadBlob(blobData, filename);
+                const okMsg = `Downloaded barcode label (${filename}).`;
+                setStatusMessage({ type: 'success', text: okMsg });
+                notificationService.success(okMsg);
+            } else {
+                throw new Error('Empty label file received from server.');
+            }
+        } catch (err) {
+            console.error('Download error:', err);
+            const errMsg = err?.response?.data?.detail || err?.response?.data?.message || err?.message || 'Failed to download barcode label from server.';
+            setStatusMessage({ type: 'error', text: errMsg });
+            notificationService.error(errMsg);
+        } finally {
+            setIsDownloading(false);
+        }
+    };
+
+    // 4. Print Barcode Labels (Single or Batch)
+    const handlePrintWithCopies = (copiesToPrint = null) => {
+        if (!selectedProduct) {
+            setStatusMessage({ type: 'error', text: 'Please select a product to print barcode labels.' });
+            return;
+        }
+        if (!previewBarcodeNumber) {
+            setStatusMessage({ type: 'error', text: 'No barcode has been generated for this product yet. Click "Generate & Preview Labels" first.' });
+            return;
+        }
+
+        const requestedCopies = copiesToPrint !== null ? copiesToPrint : parseInt(copies, 10);
+        if (isNaN(requestedCopies) || requestedCopies <= 0) {
+            setStatusMessage({ type: 'error', text: 'Please enter a valid positive number of copies (at least 1).' });
+            return;
+        }
+
+        setIsPrinting(true);
+        setStatusMessage(null);
+
+        try {
+            const hasMrp = (backendLabel?.mrp !== undefined && backendLabel?.mrp !== null && Number(backendLabel.mrp) > 0)
+                || (selectedProduct?.mrp !== undefined && selectedProduct?.mrp !== null && Number(selectedProduct.mrp) > 0);
+            const priceLabel = hasMrp ? 'MRP' : 'Price';
+            const priceVal = hasMrp
+                ? (backendLabel?.mrp ?? selectedProduct.mrp)
+                : (selectedProduct.selling_price ?? selectedProduct.price ?? backendLabel?.price ?? backendLabel?.mrp ?? selectedProduct.mrp ?? 0);
+
+            const rawSku = (backendLabel?.sku || selectedProduct?.sku || '').trim();
+            let cleanSku = rawSku;
+            while (/^SKU[:\s-]+\s*SKU[:\s-]/i.test(cleanSku)) {
+                cleanSku = cleanSku.replace(/^SKU[:\s-]+\s*/i, '');
+            }
+
+            const productForPdf = {
+                id: selectedProduct.id,
+                name: backendLabel?.product_name || selectedProduct.name,
+                sku: cleanSku,
+                barcode: previewBarcodeNumber,
+                mrp: priceVal,
+                priceLabel
+            };
+
+            generateBarcodeLabelsPDF({
+                product: productForPdf,
+                barcodeStandard,
+                labelSize,
+                copies: requestedCopies,
+                storeName: backendLabel?.store_name || 'RetailOS Store',
+                customBarcodeImage: (backendLabel?.barcode_image_base64 && !String(barcodeStandard).toLowerCase().includes('128') && !String(barcodeStandard).toLowerCase().includes('qr')) ? backendLabel.barcode_image_base64 : null,
+                action: 'print'
+            });
+
+            setStatusMessage({
+                type: 'success',
+                text: `Sent ${requestedCopies} barcode ${requestedCopies === 1 ? 'label' : 'labels'} to printer.`
+            });
+        } catch (err) {
+            console.error('Print error:', err);
+            setStatusMessage({ type: 'error', text: err.message || 'Failed to initiate printing.' });
+        } finally {
+            setIsPrinting(false);
+        }
+    };
+
+    // Preview fields derived from selected product or backend response
+    const previewStore = backendLabel?.store_name || 'RetailOS Store';
+    const previewProductName = backendLabel?.product_name || selectedProduct?.name || (products.length === 0 ? 'No Products Available' : 'Select a Product');
+    const rawSku = (backendLabel?.sku || selectedProduct?.sku || '').trim();
+    let cleanSku = rawSku;
+    while (/^SKU[:\s-]+\s*SKU[:\s-]/i.test(cleanSku)) {
+        cleanSku = cleanSku.replace(/^SKU[:\s-]+\s*/i, '');
+    }
+    const formattedSku = cleanSku
+        ? (/^SKU\b/i.test(cleanSku) ? cleanSku : `SKU: ${cleanSku}`)
+        : '';
+    const previewSubtitle = formattedSku
+        || (selectedProduct?.category?.name || selectedProduct?.category || (selectedProduct ? 'Standard Item' : ''));
+    const previewBarcodeNumber = backendLabel?.barcode || selectedProduct?.barcode || null;
+
+    const hasMrp = (backendLabel?.mrp !== undefined && backendLabel?.mrp !== null && Number(backendLabel.mrp) > 0)
+        || (selectedProduct?.mrp !== undefined && selectedProduct?.mrp !== null && Number(selectedProduct.mrp) > 0);
+    const priceLabel = hasMrp ? 'MRP' : 'Price';
+    const rawPrice = hasMrp
+        ? (backendLabel?.mrp ?? selectedProduct?.mrp)
+        : (selectedProduct?.selling_price ?? selectedProduct?.price ?? backendLabel?.price ?? backendLabel?.mrp ?? selectedProduct?.mrp ?? 0);
+    const previewPriceFormatted = Number(rawPrice || 0).toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    });
+
+    const isQR = String(barcodeStandard).toLowerCase().includes('qr');
+    const isCode128 = String(barcodeStandard).toLowerCase().includes('128');
+
+    // Barcode image for Live Preview
+    const previewBarcodeImg = useMemo(() => {
+        if (!previewBarcodeNumber) return null;
+        // If standard is EAN-13 and backend returned base64 image, use it directly
+        if (backendLabel?.barcode_image_base64 && !isCode128 && !isQR) {
+            return backendLabel.barcode_image_base64;
+        }
+        try {
+            return generateBarcodeDataUrl(previewBarcodeNumber, barcodeStandard);
+        } catch {
+            return null;
+        }
+    }, [backendLabel, previewBarcodeNumber, barcodeStandard, isCode128, isQR]);
+
     return (
         <ModuleContainer
-            title="Barcode Management & Label Printing"
+            title="Barcode Management"
             subtitle="Generate EAN-13 / Code 128 barcodes, customize label sticker layouts, and batch print for products"
             icon={<BsUpcScan />}
             actionBtn={
-                <button style={{
-                    background: '#6366f1', color: '#fff', border: 'none', padding: '10px 18px',
-                    borderRadius: 8, fontWeight: 600, fontSize: 13.5, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6
-                }}>
-                    <BsPrinter size={18} /> Print Barcode Batch
-                </button>
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <div ref={downloadMenuRef} style={{ position: 'relative', display: 'inline-block' }}>
+                        <button
+                            type="button"
+                            onClick={() => setDownloadMenuOpen((prev) => !prev)}
+                            disabled={isDownloadingBarcode || !previewBarcodeNumber || !selectedProduct}
+                            aria-haspopup="menu"
+                            aria-expanded={downloadMenuOpen}
+                            title="Download Barcode Options (PNG, SVG, Label SVG)"
+                            style={{
+                                background: '#fff',
+                                color: '#374151',
+                                border: `1px solid ${downloadMenuOpen ? '#6366f1' : '#d1d5db'}`,
+                                padding: '8px 16px',
+                                borderRadius: 8,
+                                fontWeight: 600,
+                                fontSize: 13,
+                                lineHeight: 1.4,
+                                cursor: isDownloadingBarcode || !previewBarcodeNumber || !selectedProduct ? 'not-allowed' : 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                opacity: isDownloadingBarcode || !previewBarcodeNumber || !selectedProduct ? 0.6 : 1,
+                                boxShadow: downloadMenuOpen ? '0 0 0 3px rgba(99, 102, 241, 0.12)' : '0 1px 2px rgba(0, 0, 0, 0.04)',
+                                transition: 'all 0.15s ease'
+                            }}
+                        >
+                            <BsDownload size={15} />
+                            <span>{isDownloadingBarcode ? 'Downloading...' : 'Download Barcode'}</span>
+                            <BsChevronDown
+                                size={12}
+                                style={{
+                                    marginLeft: 2,
+                                    transform: downloadMenuOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                                    transition: 'transform 0.15s ease'
+                                }}
+                            />
+                        </button>
+
+                        {downloadMenuOpen && (
+                            <div
+                                role="menu"
+                                aria-label="Barcode Download Options"
+                                style={{
+                                    position: 'absolute',
+                                    top: 'calc(100% + 6px)',
+                                    left: 0,
+                                    minWidth: 215,
+                                    maxWidth: 'calc(100vw - 32px)',
+                                    background: '#ffffff',
+                                    border: '1px solid #e2e8f0',
+                                    borderRadius: 10,
+                                    boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.14), 0 4px 10px -4px rgba(15, 23, 42, 0.08)',
+                                    padding: 6,
+                                    zIndex: 1000,
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: 2
+                                }}
+                            >
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={isDownloadingBarcode}
+                                    onClick={handleDownloadBarcode}
+                                    style={{
+                                        width: '100%',
+                                        textAlign: 'left',
+                                        background: 'transparent',
+                                        color: '#1e293b',
+                                        border: 'none',
+                                        padding: '9px 12px',
+                                        borderRadius: 7,
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        cursor: isDownloadingBarcode ? 'wait' : 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 8,
+                                        whiteSpace: 'nowrap'
+                                    }}
+                                    onMouseEnter={(e) => { e.currentTarget.style.background = '#eef2ff'; e.currentTarget.style.color = '#4f46e5'; }}
+                                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#1e293b'; }}
+                                >
+                                    <BsDownload size={13} />
+                                    <span>Download Barcode (PNG)</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={isDownloadingBarcode}
+                                    onClick={handleDownloadBarcodeSVG}
+                                    style={{
+                                        width: '100%',
+                                        textAlign: 'left',
+                                        background: 'transparent',
+                                        color: '#1e293b',
+                                        border: 'none',
+                                        padding: '9px 12px',
+                                        borderRadius: 7,
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        cursor: isDownloadingBarcode ? 'wait' : 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 8,
+                                        whiteSpace: 'nowrap'
+                                    }}
+                                    onMouseEnter={(e) => { e.currentTarget.style.background = '#eef2ff'; e.currentTarget.style.color = '#4f46e5'; }}
+                                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#1e293b'; }}
+                                >
+                                    <BsDownload size={13} />
+                                    <span>Download Barcode (SVG)</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={isDownloadingBarcode}
+                                    onClick={handleDownloadLabelSVG}
+                                    style={{
+                                        width: '100%',
+                                        textAlign: 'left',
+                                        background: 'transparent',
+                                        color: '#1e293b',
+                                        border: 'none',
+                                        padding: '9px 12px',
+                                        borderRadius: 7,
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        cursor: isDownloadingBarcode ? 'wait' : 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 8,
+                                        whiteSpace: 'nowrap'
+                                    }}
+                                    onMouseEnter={(e) => { e.currentTarget.style.background = '#eef2ff'; e.currentTarget.style.color = '#4f46e5'; }}
+                                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#1e293b'; }}
+                                >
+                                    <BsDownload size={13} />
+                                    <span>Download Label (SVG)</span>
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                    <button
+                        type="button"
+                        onClick={handleDownloadLabel}
+                        disabled={isDownloading || !previewBarcodeNumber || !selectedProduct}
+                        title="Download printable PDF of labels"
+                        style={{
+                            background: '#fff',
+                            color: '#374151',
+                            border: '1px solid #d1d5db',
+                            padding: '8px 16px',
+                            borderRadius: 8,
+                            fontWeight: 600,
+                            fontSize: 13,
+                            lineHeight: 1.4,
+                            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
+                            cursor: isDownloading || !previewBarcodeNumber || !selectedProduct ? 'not-allowed' : 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            opacity: isDownloading || !previewBarcodeNumber || !selectedProduct ? 0.6 : 1
+                        }}
+                    >
+                        <BsDownload size={15} /> {isDownloading ? 'Downloading...' : 'Download Label'}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => handlePrintWithCopies()}
+                        disabled={isPrinting || !previewBarcodeNumber || !selectedProduct}
+                        title="Print configured number of copies"
+                        style={{
+                            background: '#6366f1',
+                            color: '#fff',
+                            border: 'none',
+                            padding: '8px 16px',
+                            borderRadius: 8,
+                            fontWeight: 600,
+                            fontSize: 13,
+                            lineHeight: 1.4,
+                            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)',
+                            cursor: isPrinting || !previewBarcodeNumber || !selectedProduct ? 'not-allowed' : 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            opacity: isPrinting || !previewBarcodeNumber || !selectedProduct ? 0.6 : 1
+                        }}
+                    >
+                        <BsPrinter size={16} /> {isPrinting ? 'Printing...' : 'Print Barcode Batch'}
+                    </button>
+                </div>
             }
         >
+            {/* Status message */}
+            {statusMessage && (
+                <div style={{
+                    marginBottom: 16,
+                    padding: '10px 14px',
+                    borderRadius: 8,
+                    background: statusMessage.type === 'error' ? '#fef2f2' : '#f0fdf4',
+                    border: `1px solid ${statusMessage.type === 'error' ? '#fca5a5' : '#86efac'}`,
+                    color: statusMessage.type === 'error' ? '#b91c1c' : '#15803d',
+                    fontSize: 13,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between'
+                }}>
+                    <span>{statusMessage.text}</span>
+                    <button
+                        type="button"
+                        onClick={() => setStatusMessage(null)}
+                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 700 }}
+                    >
+                        Ã¢Å“â€¢
+                    </button>
+                </div>
+            )}
+
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 24 }}>
                 <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', padding: 24 }}>
                     <h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 14 }}>Generate Single / Batch Barcode</h3>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                        <div>
+                        {/* Select Product */}
+                        <div ref={searchRef} style={{ position: 'relative' }}>
                             <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 5 }}>Select Product</label>
-                            <input type="text" placeholder="Search product name or SKU..." style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }} />
+                            <input
+                                type="text"
+                                value={searchQuery}
+                                onChange={e => {
+                                    setSearchQuery(e.target.value);
+                                    setShowDropdown(true);
+                                }}
+                                onFocus={() => setShowDropdown(true)}
+                                placeholder={isLoadingProducts ? "Loading products..." : (products.length === 0 ? "No products found in catalog" : "Search product name or SKU...")}
+                                disabled={isLoadingProducts || products.length === 0}
+                                style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, boxSizing: 'border-box' }}
+                            />
+                            {/* Autocomplete Dropdown */}
+                            {showDropdown && searchResults.length > 0 && (
+                                <div style={{
+                                    position: 'absolute',
+                                    top: '100%',
+                                    left: 0,
+                                    right: 0,
+                                    background: '#fff',
+                                    border: '1px solid #e5e7eb',
+                                    borderRadius: 8,
+                                    boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)',
+                                    maxHeight: 220,
+                                    overflowY: 'auto',
+                                    zIndex: 50,
+                                    marginTop: 4
+                                }}>
+                                    {searchResults.map(p => (
+                                        <div
+                                            key={p.id}
+                                            onClick={() => handleSelectProduct(p)}
+                                            style={{
+                                                padding: '9px 12px',
+                                                cursor: 'pointer',
+                                                borderBottom: '1px solid #f3f4f6',
+                                                fontSize: 12.5,
+                                                display: 'flex',
+                                                justifyContent: 'space-between',
+                                                alignItems: 'center',
+                                                background: selectedProduct?.id === p.id ? '#eef2ff' : '#fff'
+                                            }}
+                                            onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
+                                            onMouseLeave={e => e.currentTarget.style.background = selectedProduct?.id === p.id ? '#eef2ff' : '#fff'}
+                                        >
+                                            <div>
+                                                <div style={{ fontWeight: 600, color: '#111827' }}>{p.name}</div>
+                                                <div style={{ fontSize: 11, color: '#6b7280' }}>
+                                                    SKU: {p.sku || 'N/A'} {p.barcode ? `Ã¢â‚¬Â¢ Barcode: ${p.barcode}` : 'Ã¢â‚¬Â¢ No barcode'}
+                                                </div>
+                                            </div>
+                                            <div style={{ fontWeight: 700, color: '#4f46e5', fontSize: 12 }}>
+                                                ₹{Number(p.mrp || p.selling_price || p.price || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                            {showDropdown && searchResults.length === 0 && searchQuery.trim() && (
+                                <div style={{
+                                    position: 'absolute',
+                                    top: '100%',
+                                    left: 0,
+                                    right: 0,
+                                    background: '#fff',
+                                    border: '1px solid #e5e7eb',
+                                    borderRadius: 8,
+                                    boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)',
+                                    padding: '12px',
+                                    color: '#6b7280',
+                                    fontSize: 12.5,
+                                    textAlign: 'center',
+                                    zIndex: 50,
+                                    marginTop: 4
+                                }}>
+                                    No products found matching "{searchQuery}"
+                                </div>
+                            )}
                         </div>
+
+                        {/* Barcode Standard & Label Size */}
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                             <div>
                                 <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 5 }}>Barcode Standard</label>
-                                <select style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, background: '#fff' }}>
-                                    <option>EAN-13 (Standard Retail)</option>
-                                    <option>Code 128</option>
-                                    <option>QR Code (GST e-Invoice)</option>
+                                <select
+                                    value={barcodeStandard}
+                                    onChange={e => setBarcodeStandard(e.target.value)}
+                                    style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, background: '#fff' }}
+                                >
+                                    <option value="EAN-13 (Standard Retail)">EAN-13 (Standard Retail)</option>
+                                    <option value="Code 128">Code 128</option>
+                                    <option value="QR Code (GST e-Invoice)">QR Code (GST e-Invoice)</option>
                                 </select>
                             </div>
                             <div>
                                 <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 5 }}>Label Size</label>
-                                <select style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, background: '#fff' }}>
-                                    <option>50mm x 25mm (Thermal)</option>
-                                    <option>38mm x 25mm (Standard)</option>
-                                    <option>A4 Sheet (24 labels/sheet)</option>
+                                <select
+                                    value={labelSize}
+                                    onChange={e => setLabelSize(e.target.value)}
+                                    style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, background: '#fff' }}
+                                >
+                                    <option value="50mm x 25mm (Thermal)">50mm x 25mm (Thermal)</option>
+                                    <option value="38mm x 25mm (Standard)">38mm x 25mm (Standard)</option>
+                                    <option value="A4 Sheet (24 labels/sheet)">A4 Sheet (24 labels/sheet)</option>
                                 </select>
                             </div>
                         </div>
+
+                        {/* Copies to Print */}
                         <div>
                             <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 5 }}>Copies to Print</label>
-                            <input type="number" defaultValue="20" style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }} />
+                            <input
+                                type="number"
+                                min="1"
+                                max="1000"
+                                value={copies}
+                                onChange={e => setCopies(e.target.value)}
+                                style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, boxSizing: 'border-box' }}
+                            />
                         </div>
-                        <button style={{
-                            marginTop: 10, background: '#6366f1', color: '#fff', border: 'none', padding: '12px',
-                            borderRadius: 8, fontWeight: 700, fontSize: 14, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8
-                        }}>
-                            <BsUpcScan size={18} /> Generate & Preview Labels
-                        </button>
+
+                        {/* Selling Price & Cost Price (Required Fields) */}
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                            <div>
+                                <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 5 }}>
+                                    Selling Price (₹) <span style={{ color: '#ef4444' }}>*</span>
+                                </label>
+                                <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0.01"
+                                    required
+                                    value={barcodeSellingPrice}
+                                    onChange={e => {
+                                        setBarcodeSellingPrice(e.target.value);
+                                        if (priceErrors.sellingPrice) setPriceErrors(prev => ({ ...prev, sellingPrice: null }));
+                                    }}
+                                    placeholder="0.00"
+                                    style={{
+                                        width: '100%',
+                                        padding: '9px 12px',
+                                        border: `1px solid ${priceErrors.sellingPrice ? '#ef4444' : '#d1d5db'}`,
+                                        borderRadius: 8,
+                                        fontSize: 13,
+                                        boxSizing: 'border-box'
+                                    }}
+                                />
+                                {priceErrors.sellingPrice && (
+                                    <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 500, display: 'block', marginTop: 3 }}>
+                                        {priceErrors.sellingPrice}
+                                    </span>
+                                )}
+                            </div>
+                            <div>
+                                <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 5 }}>
+                                    Cost Price (₹) <span style={{ color: '#ef4444' }}>*</span>
+                                </label>
+                                <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0.01"
+                                    required
+                                    value={barcodeCostPrice}
+                                    onChange={e => {
+                                        setBarcodeCostPrice(e.target.value);
+                                        if (priceErrors.costPrice) setPriceErrors(prev => ({ ...prev, costPrice: null }));
+                                    }}
+                                    placeholder="0.00"
+                                    style={{
+                                        width: '100%',
+                                        padding: '9px 12px',
+                                        border: `1px solid ${priceErrors.costPrice ? '#ef4444' : '#d1d5db'}`,
+                                        borderRadius: 8,
+                                        fontSize: 13,
+                                        boxSizing: 'border-box'
+                                    }}
+                                />
+                                {priceErrors.costPrice && (
+                                    <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 500, display: 'block', marginTop: 3 }}>
+                                        {priceErrors.costPrice}
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Separate Generate and Preview Buttons (Issue 14) */}
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 }}>
+                            <button
+                                type="button"
+                                disabled={isGenerating || !selectedProduct}
+                                onClick={handleGenerateBarcodeOnly}
+                                title="Generate barcode for product"
+                                style={{
+                                    background: '#6366f1',
+                                    color: '#fff',
+                                    border: 'none',
+                                    padding: '12px 10px',
+                                    borderRadius: 8,
+                                    fontWeight: 700,
+                                    fontSize: 13.5,
+                                    cursor: isGenerating || !selectedProduct ? 'not-allowed' : 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: 6,
+                                    opacity: isGenerating || !selectedProduct ? 0.65 : 1
+                                }}
+                            >
+                                <BsUpcScan size={16} /> {isGenerating ? 'Generating...' : 'Generate'}
+                            </button>
+                            <button
+                                type="button"
+                                disabled={isPreviewing || !selectedProduct}
+                                onClick={handlePreviewBarcodeOnly}
+                                title="Preview label layout for product"
+                                style={{
+                                    background: '#ffffff',
+                                    color: '#4f46e5',
+                                    border: '1.5px solid #6366f1',
+                                    padding: '12px 10px',
+                                    borderRadius: 8,
+                                    fontWeight: 700,
+                                    fontSize: 13.5,
+                                    cursor: isPreviewing || !selectedProduct ? 'not-allowed' : 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: 6,
+                                    opacity: isPreviewing || !selectedProduct ? 0.65 : 1
+                                }}
+                            >
+                                <BsEye size={16} /> {isPreviewing ? 'Loading...' : 'Preview'}
+                            </button>
+                        </div>
                     </div>
                 </div>
 
+                {/* Live Label Preview */}
                 <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', padding: 24 }}>
                     <h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 14 }}>Live Label Preview</h3>
                     <div style={{
                         border: '2px dashed #cbd5e1', borderRadius: 10, padding: 20, textAlign: 'center',
                         background: '#f8fafc', minHeight: 240, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center'
                     }}>
-                        <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '16px 24px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', maxWidth: 280 }}>
-                            <p style={{ fontSize: 11, fontWeight: 700, color: '#6366f1', textTransform: 'uppercase', margin: 0 }}>RetailOS Store</p>
-                            <p style={{ fontSize: 13, fontWeight: 800, color: '#111827', margin: '4px 0' }}>Classic Polo T-Shirt</p>
-                            <p style={{ fontSize: 11, color: '#64748b', margin: '0 0 8px 0' }}>Size: L | Color: Navy Blue</p>
-                            <div style={{ background: '#1e293b', height: 42, width: 200, margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', letterSpacing: 4, fontFamily: 'monospace', fontSize: 15 }}>
-                                ||||| | |||| |||
+                        <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '16px 24px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', maxWidth: 280, width: '100%', boxSizing: 'border-box' }}>
+                            <p style={{ fontSize: 11, fontWeight: 700, color: '#6366f1', textTransform: 'uppercase', margin: 0 }}>
+                                {previewStore}
+                            </p>
+                            <p style={{ fontSize: 13, fontWeight: 800, color: '#111827', margin: '4px 0', wordBreak: 'break-word' }}>
+                                {previewProductName}
+                            </p>
+                            <p style={{ fontSize: 11, color: '#64748b', margin: '0 0 8px 0', wordBreak: 'break-word' }}>
+                                {previewSubtitle}
+                            </p>
+
+                            {/* Barcode Graphic */}
+                            <div style={{ minHeight: 46, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '6px 0' }}>
+                                {previewBarcodeImg ? (
+                                    <img
+                                        src={previewBarcodeImg}
+                                        alt={`Barcode ${previewBarcodeNumber}`}
+                                        style={{ height: isQR ? 64 : 44, width: 'auto', maxWidth: '100%', objectFit: 'contain' }}
+                                    />
+                                ) : (
+                                    <div style={{
+                                        padding: '10px 14px',
+                                        background: '#f1f5f9',
+                                        borderRadius: 6,
+                                        color: '#64748b',
+                                        fontSize: 12,
+                                        fontWeight: 500,
+                                        textAlign: 'center',
+                                        border: '1px dashed #cbd5e1'
+                                    }}>
+                                        {selectedProduct ? 'Barcode not generated yet Ã¢â‚¬Â¢ Click "Generate & Preview Labels"' : 'Select a product to view barcode'}
+                                    </div>
+                                )}
                             </div>
-                            <p style={{ fontSize: 11, fontFamily: 'monospace', fontWeight: 600, color: '#334155', margin: '4px 0 0 0' }}>8901234567890</p>
-                            <p style={{ fontSize: 15, fontWeight: 900, color: '#111827', margin: '6px 0 0 0' }}>MRP: ₹1,299.00 <span style={{ fontSize: 10, fontWeight: 500, color: '#64748b' }}>(Incl. of GST)</span></p>
+
+                            <p style={{ fontSize: 11, fontFamily: 'monospace', fontWeight: 600, color: '#334155', margin: '4px 0 0 0' }}>
+                                {previewBarcodeNumber || (selectedProduct ? 'Pending Generation' : 'Ã¢â‚¬â€')}
+                            </p>
+                            <p style={{ fontSize: 15, fontWeight: 900, color: '#111827', margin: '6px 0 0 0' }}>
+                                {priceLabel}: ₹{previewPriceFormatted} <span style={{ fontSize: 10, fontWeight: 500, color: '#64748b' }}>(Incl. of GST)</span>
+                            </p>
                         </div>
+
+                        {/* Quick actions for Live Label Preview */}
+                        {selectedProduct && previewBarcodeNumber && (
+                            <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap', justifyContent: 'center' }}>
+                                <button
+                                    type="button"
+                                    onClick={() => handlePrintWithCopies(1)}
+                                    disabled={isPrinting}
+                                    style={{
+                                        background: '#f8fafc',
+                                        color: '#334155',
+                                        border: '1px solid #cbd5e1',
+                                        padding: '6px 12px',
+                                        borderRadius: 6,
+                                        fontSize: 12,
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 5
+                                    }}
+                                >
+                                    <BsPrinter size={13} /> Print Single Label
+                                </button>
+                            </div>
+                        )}
                     </div>
                 </div>
             </div>
@@ -308,9 +1237,9 @@ export const BarcodePage = () => {
     );
 };
 
-/* ─────────────────────────────────────────────────────────────
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
    5. INVENTORY: Warehouses
-───────────────────────────────────────────────────────────── */
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
 const extractWarehouses = (data) => {
     if (!data) return [];
     if (Array.isArray(data)) return data;
@@ -342,14 +1271,20 @@ const formatWarehouseCount = (val) => {
 };
 
 const formatWarehouseStockUnits = (val) => {
-    if (val === null || val === undefined || val === "" || isNaN(Number(val))) return "0";
+    if (val === null || val === undefined || val === "" || isNaN(Number(val))) return "--";
     return Number(val).toLocaleString("en-IN");
 };
 
 const formatWarehouseStockValue = (val) => {
-    if (val === null || val === undefined || val === "" || isNaN(Number(val))) return "₹0.00";
+    if (val === null || val === undefined || val === "" || isNaN(Number(val))) return "--";
     return `₹${Number(val).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
+
+
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+   5. INVENTORY: Warehouses
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
+
 
 export const WarehousesPage = () => {
     const [searchParams] = useSearchParams();
@@ -367,19 +1302,82 @@ export const WarehousesPage = () => {
     const [selectedWarehouseError, setSelectedWarehouseError] = useState(null);
 
     const [warehouseTransfers, setWarehouseTransfers] = useState([]);
+    const [warehouseTransfersMeta, setWarehouseTransfersMeta] = useState(null);
     const [transfersLoading, setTransfersLoading] = useState(false);
     const [transfersError, setTransfersError] = useState(null);
+
+    const [warehouseStockData, setWarehouseStockData] = useState(null);
+    const [warehouseStockLoading, setWarehouseStockLoading] = useState(false);
+    const [warehouseStockError, setWarehouseStockError] = useState(null);
 
     const [deletingId, setDeletingId] = useState(null);
     const [warehouseToDelete, setWarehouseToDelete] = useState(null);
     const [modalError, setModalError] = useState(null);
     const [deleteFeedback, setDeleteFeedback] = useState(null);
+    const [blockingProducts, setBlockingProducts] = useState([]);
+    const [blockingLoading, setBlockingLoading] = useState(false);
+    const [blockingError, setBlockingError] = useState(null);
+    const [transferTargetStoreId, setTransferTargetStoreId] = useState("");
+    const [transferringStock, setTransferringStock] = useState(false);
+    const [transferStockError, setTransferStockError] = useState(null);
+    const [transferStockSuccess, setTransferStockSuccess] = useState(null);
+
+    const [rawWarehouses, setRawWarehouses] = useState([]);
+    const allWarehousesRef = useRef([]);
+
+    // Add Warehouse Modal State
+    const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+    const [isSubmittingWarehouse, setIsSubmittingWarehouse] = useState(false);
+    const submittingWarehouseRef = useRef(false);
+    const [addFormError, setAddFormError] = useState(null);
+    const [addFormSuccess, setAddFormSuccess] = useState(null);
+    const [availableStores, setAvailableStores] = useState([]);
+    const [loadingStores, setLoadingStores] = useState(false);
+
+    const initialAddForm = {
+        name: "",
+        code: "",
+        store_id: "",
+        address: "",
+    };
+    const [addFormData, setAddFormData] = useState(initialAddForm);
+    const [validationErrors, setValidationErrors] = useState({});
+
+    // Edit Warehouse Modal State
+    const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+    const [editingWarehouse, setEditingWarehouse] = useState(null);
+    const [isSubmittingEdit, setIsSubmittingEdit] = useState(false);
+    const [editFormError, setEditFormError] = useState(null);
+    const [editFormSuccess, setEditFormSuccess] = useState(null);
+    const [editValidationErrors, setEditValidationErrors] = useState({});
+    const initialEditForm = {
+        name: "",
+        code: "",
+        store_id: "",
+        address: "",
+        is_active: true,
+    };
+    const [editFormData, setEditFormData] = useState(initialEditForm);
 
     const [search, setSearch] = useState("");
     const [statusFilter, setStatusFilter] = useState("all");
     const [storeFilter, setStoreFilter] = useState("all");
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(50);
+    const [warehouseCounts, setWarehouseCounts] = useState(null);
+    const [serverTotal, setServerTotal] = useState(null);
+    const [serverTotalPages, setServerTotalPages] = useState(null);
+    const [viewMode, setViewMode] = useState("table");
+    const [togglingStatusId, setTogglingStatusId] = useState(null);
+    const [statusToast, setStatusToast] = useState(null);
+
+    useEffect(() => {
+        if (!statusToast) return;
+        const timer = setTimeout(() => {
+            setStatusToast(null);
+        }, 4000);
+        return () => clearTimeout(timer);
+    }, [statusToast]);
 
     const hasFetchedRef = useRef(false);
 
@@ -410,13 +1408,35 @@ export const WarehousesPage = () => {
                 params.store_id = Number(activeStore);
             }
 
-            if (overrideParams.page !== undefined || activeSearch || activeStatus !== "all" || activeStore !== "all") {
-                params.page = activePage;
-                params.page_size = activePageSize;
-            }
+            params.page = Number(activePage) > 0 ? Number(activePage) : 1;
+            params.page_size = Number(activePageSize) > 0 ? Number(activePageSize) : 50;
 
             const data = await getWarehouses(params);
             const list = extractWarehouses(data);
+
+            const countsObj = data?.counts ?? data?.data?.counts;
+            if (countsObj && typeof countsObj === "object") {
+                setWarehouseCounts({
+                    total: countsObj.total ?? data?.total ?? list.length,
+                    active: countsObj.active ?? 0,
+                    inactive: countsObj.inactive ?? 0,
+                });
+            }
+            const resTotal = data?.total ?? data?.data?.total;
+            const resTotalPages = data?.total_pages ?? data?.data?.total_pages;
+            setServerTotal(resTotal !== undefined && resTotal !== null ? Number(resTotal) : null);
+            setServerTotalPages(resTotalPages !== undefined && resTotalPages !== null ? Number(resTotalPages) : null);
+
+            if (!activeSearch || String(activeSearch).trim() === "") {
+                allWarehousesRef.current = list;
+                setRawWarehouses(list);
+            } else if (list.length > 0) {
+                setRawWarehouses(list);
+            } else if (allWarehousesRef.current && allWarehousesRef.current.length > 0) {
+                setRawWarehouses(allWarehousesRef.current);
+            } else {
+                setRawWarehouses(list);
+            }
             setWarehouses(list);
         } catch (err) {
             console.error("Failed to fetch warehouses:", err);
@@ -432,9 +1452,121 @@ export const WarehousesPage = () => {
         }
     };
 
+    const filteredWarehouses = useMemo(() => {
+        const q = String(search || "").trim().toLowerCase();
+
+        return (rawWarehouses || []).filter((wh) => {
+            if (!wh) return false;
+
+            // Status filter
+            const isWhActive = wh.is_active === true || wh.status === "Active" || wh.status === "active";
+            if (statusFilter === "active" && !isWhActive) return false;
+            if (statusFilter === "inactive" && isWhActive) return false;
+
+            // Store filter
+            if (storeFilter && storeFilter !== "all") {
+                const whStoreId = wh.store_id ?? wh.storeId;
+                if (String(whStoreId) !== String(storeFilter)) return false;
+            }
+
+            // Search filter: Warehouse Name, Code, Location / City / Address, ID, Store Name
+            if (!q) return true;
+
+            const name = String(wh.warehouse_name || wh.name || "").toLowerCase();
+            const rawCode = wh.code ?? wh.warehouse_code ?? wh.warehouseCode ?? wh.wh_code ?? "";
+            const code = String(rawCode).toLowerCase();
+            const address = String(wh.address || "").toLowerCase();
+            const location = String(wh.location || "").toLowerCase();
+            const city = String(wh.city || "").toLowerCase();
+            const state = String(wh.state || "").toLowerCase();
+            const id = String(wh.id || "").toLowerCase();
+            const storeName = String(wh.store_name || wh.storeName || "").toLowerCase();
+
+            return (
+                name.includes(q) ||
+                code.includes(q) ||
+                address.includes(q) ||
+                location.includes(q) ||
+                city.includes(q) ||
+                state.includes(q) ||
+                id.includes(q) ||
+                storeName.includes(q)
+            );
+        });
+    }, [rawWarehouses, search, statusFilter, storeFilter]);
+
+    useEffect(() => {
+        setPage(1);
+    }, [search, statusFilter, storeFilter]);
+
+    useEffect(() => {
+        const mainEl = document.querySelector('main');
+        if (mainEl) {
+            mainEl.classList.add('warehouse-main-scroll');
+            return () => {
+                mainEl.classList.remove('warehouse-main-scroll');
+            };
+        }
+    }, []);
+
+    const hasLocalSearch = Boolean(search && search.trim() !== "");
+    const effectiveTotalItems = !hasLocalSearch && serverTotal !== null ? serverTotal : filteredWarehouses.length;
+    const totalPages = Math.max(1, !hasLocalSearch && serverTotalPages !== null ? serverTotalPages : Math.ceil(filteredWarehouses.length / pageSize));
+    const paginatedWarehouses = useMemo(() => {
+        if (!hasLocalSearch && serverTotalPages !== null && filteredWarehouses.length <= pageSize) {
+            return filteredWarehouses;
+        }
+        const startIndex = (page - 1) * pageSize;
+        return filteredWarehouses.slice(startIndex, startIndex + pageSize);
+    }, [filteredWarehouses, page, pageSize, hasLocalSearch, serverTotalPages]);
+
+    const hasActiveFilters = Boolean(
+        (search && search.trim() !== '') ||
+        (statusFilter && statusFilter !== 'all') ||
+        (storeFilter && storeFilter !== 'all')
+    );
+
+    const getPageNumbers = () => {
+        const pages = [];
+        if (totalPages <= 5) {
+            for (let i = 1; i <= totalPages; i++) pages.push(i);
+        } else {
+            if (page <= 3) {
+                pages.push(1, 2, 3, 4, '...', totalPages);
+            } else if (page >= totalPages - 2) {
+                pages.push(1, '...', totalPages - 3, totalPages - 2, totalPages - 1, totalPages);
+            } else {
+                pages.push(1, '...', page - 1, page, page + 1, '...', totalPages);
+            }
+        }
+        return pages;
+    };
+
+    const storeOptions = useMemo(() => {
+        const map = new Map();
+        (availableStores || []).forEach(st => {
+            if (st && st.id) {
+                map.set(String(st.id), st.name || `Store #${st.id}`);
+            }
+        });
+        (rawWarehouses || []).forEach(wh => {
+            const sId = wh.store_id ?? wh.storeId;
+            if (sId && !map.has(String(sId))) {
+                map.set(String(sId), wh.store_name || wh.storeName || `Store #${sId}`);
+            }
+        });
+        return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+    }, [availableStores, rawWarehouses]);
+
     const handleSearchSubmit = (e) => {
         if (e) e.preventDefault();
-        fetchWarehouses({ page: 1 });
+        setPage(1);
+        fetchWarehouses({
+            page: 1,
+            search: search.trim(),
+            storeFilter,
+            statusFilter,
+        });
     };
 
     const handleResetFilters = () => {
@@ -442,6 +1574,10 @@ export const WarehousesPage = () => {
         setStatusFilter("all");
         setStoreFilter("all");
         setPage(1);
+        if (allWarehousesRef.current && allWarehousesRef.current.length > 0) {
+            setRawWarehouses(allWarehousesRef.current);
+            setWarehouses(allWarehousesRef.current);
+        }
         fetchWarehouses({ search: "", statusFilter: "all", storeFilter: "all", page: 1 });
     };
 
@@ -471,7 +1607,12 @@ export const WarehousesPage = () => {
             setTransfersLoading(true);
             setTransfersError(null);
             const data = await getWarehouseTransfers(whId, { limit: 50 });
-            setWarehouseTransfers(extractTransfers(data));
+            const list = extractTransfers(data);
+            setWarehouseTransfers(list);
+            setWarehouseTransfersMeta({
+                warehouse_name: data?.warehouse_name || data?.data?.warehouse_name || null,
+                total_transfers: data?.total_transfers ?? data?.data?.total_transfers ?? list.length,
+            });
         } catch (err) {
             console.error(`Failed to fetch transfers for warehouse #${whId}:`, err);
             const errorDetail =
@@ -482,8 +1623,41 @@ export const WarehousesPage = () => {
                 "Failed to load warehouse transfers";
             setTransfersError(errorDetail);
             setWarehouseTransfers([]);
+            setWarehouseTransfersMeta(null);
         } finally {
             setTransfersLoading(false);
+        }
+    };
+
+    const fetchStockForWarehouse = async (whId, pageNum = 1) => {
+        if (!whId) return;
+        try {
+            setWarehouseStockLoading(true);
+            setWarehouseStockError(null);
+            const data = await getWarehouseStock(whId, { page: pageNum, page_size: 50 });
+            setWarehouseStockData(data || null);
+        } catch (err) {
+            console.error(`Failed to fetch stock for warehouse #${whId}:`, err);
+            const status = err?.response?.status;
+            const resData = err?.response?.data;
+            let errMsg =
+                resData?.message ||
+                (typeof resData?.detail === "string" ? resData.detail : null) ||
+                resData?.detail?.message ||
+                (Array.isArray(resData?.detail)
+                    ? resData.detail.map((d) => d?.msg || JSON.stringify(d)).join(" | ")
+                    : null) ||
+                err?.message ||
+                "Failed to load warehouse stock details.";
+            if (status === 404 && !resData?.message && !resData?.detail) {
+                errMsg = "Warehouse not found";
+            } else if (status === 401) {
+                errMsg = resData?.detail || resData?.message || "Authentication required. Please log in again.";
+            }
+            setWarehouseStockData(null);
+            setWarehouseStockError(errMsg);
+        } finally {
+            setWarehouseStockLoading(false);
         }
     };
 
@@ -495,20 +1669,46 @@ export const WarehousesPage = () => {
         setSelectedWarehouseError(null);
         setSelectedWarehouse(null);
         setWarehouseTransfers([]);
+        setWarehouseTransfersMeta(null);
         setTransfersError(null);
+        setWarehouseStockData(null);
+        setWarehouseStockError(null);
         fetchTransfersForWarehouse(normalizedId);
+        fetchStockForWarehouse(normalizedId, 1);
+
         try {
-            const data = await getWarehouseById(normalizedId);
-            const resolved = data?.data ?? data?.warehouse ?? data;
-            setSelectedWarehouse(Array.isArray(resolved) ? resolved[0] : resolved);
+            const [detailRes, statusRes] = await Promise.allSettled([
+                getWarehouseById(normalizedId),
+                getWarehouseStatus(normalizedId),
+            ]);
+            const rawDetail =
+                detailRes.status === "fulfilled"
+                    ? (detailRes.value?.data && typeof detailRes.value.data === "object" && !Array.isArray(detailRes.value.data)
+                        ? detailRes.value.data
+                        : detailRes.value)
+                    : null;
+            const rawStatus =
+                statusRes.status === "fulfilled"
+                    ? (statusRes.value?.data && typeof statusRes.value.data === "object" && !Array.isArray(statusRes.value.data)
+                        ? statusRes.value.data
+                        : statusRes.value)
+                    : null;
+            if (!rawDetail && !rawStatus) {
+                throw (detailRes.status === "rejected" ? detailRes.reason : statusRes.reason);
+            }
+            const resolved = {
+                ...(rawDetail || {}),
+                ...(rawStatus || {}),
+            };
+            setSelectedWarehouse(resolved || null);
         } catch (err) {
-            console.error(`Failed to fetch warehouse #${id}:`, err);
+            console.error(`Failed to fetch warehouse #${normalizedId}:`, err);
             const errorDetail =
                 err?.response?.data?.detail?.message ||
                 (typeof err?.response?.data?.detail === "string" ? err.response.data.detail : null) ||
                 err?.response?.data?.message ||
                 err?.message ||
-                "Failed to load warehouse details";
+                "Failed to load warehouse details.";
             setSelectedWarehouseError(errorDetail);
         } finally {
             setSelectedWarehouseLoading(false);
@@ -521,22 +1721,111 @@ export const WarehousesPage = () => {
         setSelectedWarehouseError(null);
         setWarehouseTransfers([]);
         setTransfersError(null);
+        setWarehouseStockData(null);
+        setWarehouseStockError(null);
+        setWarehouseStockLoading(false);
+    };
+
+    const loadBlockingProducts = async (wh) => {
+        if (!wh || !wh.id) return;
+        try {
+            setBlockingLoading(true);
+            setBlockingError(null);
+            const result = await getWarehouseBlockingProducts(wh);
+            setBlockingProducts(Array.isArray(result?.products) ? result.products : []);
+        } catch (err) {
+            console.error(`Failed to check blocking stock for warehouse #${wh.id}:`, err);
+            setBlockingProducts([]);
+            setBlockingError(
+                err?.response?.data?.detail ||
+                err?.response?.data?.message ||
+                err?.message ||
+                "Failed to fetch warehouse stock details."
+            );
+        } finally {
+            setBlockingLoading(false);
+        }
     };
 
     const handleRequestDelete = (wh) => {
         if (!wh || !wh.id) return;
         setModalError(null);
+        setBlockingProducts([]);
+        setBlockingError(null);
+        setTransferTargetStoreId("");
+        setTransferStockError(null);
+        setTransferStockSuccess(null);
         setWarehouseToDelete(wh);
+        loadBlockingProducts(wh);
     };
 
     const handleCancelDelete = () => {
-        if (deletingId) return;
+        if (deletingId || transferringStock) return;
         setWarehouseToDelete(null);
         setModalError(null);
+        setBlockingProducts([]);
+        setBlockingError(null);
+        setBlockingLoading(false);
+        setTransferTargetStoreId("");
+        setTransferStockError(null);
+        setTransferStockSuccess(null);
+    };
+
+    const handleTransferBlockingStock = async () => {
+        if (!warehouseToDelete || transferringStock || blockingProducts.length === 0) return;
+        const fromStoreId = Number(warehouseToDelete.store_id ?? warehouseToDelete.storeId);
+        const toStoreId = Number(transferTargetStoreId);
+        if (!Number.isFinite(fromStoreId) || fromStoreId <= 0) {
+            setTransferStockError("This warehouse is not linked to a source Store ID for stock transfer. Please transfer or clear stock from Inventory.");
+            return;
+        }
+        if (!Number.isFinite(toStoreId) || toStoreId <= 0) {
+            setTransferStockError("Please select a destination store to transfer stock to.");
+            return;
+        }
+        if (fromStoreId === toStoreId) {
+            setTransferStockError("Destination store must be different from the source warehouse store.");
+            return;
+        }
+
+        try {
+            setTransferringStock(true);
+            setTransferStockError(null);
+            setTransferStockSuccess(null);
+
+            for (const bp of blockingProducts) {
+                await transferStock({
+                    from_store_id: fromStoreId,
+                    to_store_id: toStoreId,
+                    product_id: bp.productId,
+                    quantity: bp.availableStock,
+                    notes: `Stock transfer prior to deleting Warehouse #${warehouseToDelete.id}`,
+                });
+            }
+
+            const msg = `Transferred ${blockingProducts.length} product(s) successfully. Re-checking warehouse stock...`;
+            setTransferStockSuccess(msg);
+            notificationService.success(msg);
+            await loadBlockingProducts(warehouseToDelete);
+            await fetchDashboard();
+        } catch (err) {
+            console.error("Failed to transfer blocking warehouse stock:", err);
+            const errMsg =
+                err?.response?.data?.message ||
+                (typeof err?.response?.data?.detail === "string" ? err.response.data.detail : null) ||
+                err?.response?.data?.detail?.message ||
+                err?.message ||
+                "Failed to transfer stock.";
+            setTransferStockError(errMsg);
+            notificationService.error(errMsg);
+        } finally {
+            setTransferringStock(false);
+        }
     };
 
     const handleConfirmDelete = async () => {
         if (!warehouseToDelete || !warehouseToDelete.id) return;
+        if (blockingLoading || blockingProducts.length > 0) return;
         const targetId = Number(warehouseToDelete.id) || warehouseToDelete.id;
 
         if (deletingId) return;
@@ -553,6 +1842,7 @@ export const WarehousesPage = () => {
                 message: successMsg,
                 warehouseId: targetId
             });
+            notificationService.success(successMsg);
 
             setWarehouseToDelete(null);
             setModalError(null);
@@ -590,6 +1880,8 @@ export const WarehousesPage = () => {
                     detail: conflictDetail,
                     warehouseId: targetId
                 });
+                notificationService.error(backendMessage);
+                loadBlockingProducts(warehouseToDelete);
             } else if (status === 401) {
                 const authMsg = "Authentication expired. Please log in again.";
                 setModalError({ isConflict: false, message: authMsg });
@@ -611,6 +1903,80 @@ export const WarehousesPage = () => {
         }
     };
 
+    const handleToggleStatus = async (warehouse) => {
+        if (!warehouse || !warehouse.id || togglingStatusId) return;
+        const currentActive = warehouse.is_active === true || warehouse.status === 'Active' || warehouse.status === 'active';
+        const newActive = !currentActive;
+        const whName = warehouse.name || warehouse.warehouse_name || `Warehouse #${warehouse.id}`;
+
+        const confirmed = window.confirm(
+            `Are you sure you want to change status of "${whName}" to ${newActive ? 'Active' : 'Inactive'}?`
+        );
+        if (!confirmed) return;
+
+        try {
+            setTogglingStatusId(warehouse.id);
+            setStatusToast(null);
+
+            // Call PATCH /api/v1/warehouses/{warehouse_id}/status
+            const res = await updateWarehouseStatus(warehouse.id, newActive);
+            const updated =
+                res?.data && typeof res.data === "object" && !Array.isArray(res.data)
+                    ? res.data
+                    : res;
+            const resolvedActive =
+                updated && typeof updated.is_active === "boolean"
+                    ? updated.is_active
+                    : newActive;
+            const resolvedName =
+                updated?.warehouse_name || updated?.name || whName;
+
+            const applyUpdated = (list) =>
+                list.map((w) =>
+                    w.id === warehouse.id
+                        ? {
+                              ...w,
+                              ...(updated && typeof updated === "object" ? updated : {}),
+                              is_active: resolvedActive,
+                              status: resolvedActive ? "Active" : "Inactive",
+                          }
+                        : w
+                );
+
+            setRawWarehouses(applyUpdated);
+            setWarehouses(applyUpdated);
+
+            const successMsg =
+                res?.message ||
+                `Warehouse "${resolvedName}" status changed to ${resolvedActive ? "Active" : "Inactive"} successfully.`;
+            setStatusToast({
+                type: "success",
+                message: successMsg,
+            });
+            notificationService.success(successMsg);
+
+            // Re-fetch to ensure fresh server sync
+            await Promise.allSettled([fetchWarehouses(), fetchDashboard()]);
+        } catch (err) {
+            console.error("Failed to update warehouse status:", err);
+
+            const errMsg =
+                err?.response?.data?.detail?.message ||
+                (typeof err?.response?.data?.detail === "string" ? err.response.data.detail : null) ||
+                err?.response?.data?.message ||
+                err?.message ||
+                "Failed to update warehouse status.";
+
+            setStatusToast({
+                type: "error",
+                message: errMsg,
+            });
+            notificationService.error(errMsg);
+        } finally {
+            setTogglingStatusId(null);
+        }
+    };
+
 
     const handleRefresh = () => {
         fetchWarehouses();
@@ -622,6 +1988,22 @@ export const WarehousesPage = () => {
         hasFetchedRef.current = true;
         fetchWarehouses();
         fetchDashboard();
+        // Load available stores on mount for store filter dropdown
+        listStores()
+            .then((res) => {
+                const list =
+                    (Array.isArray(res?.data?.data) && res.data.data) ||
+                    (Array.isArray(res?.data?.items) && res.data.items) ||
+                    (Array.isArray(res?.data?.stores) && res.data.stores) ||
+                    (Array.isArray(res?.data) && res.data) ||
+                    (Array.isArray(res?.items) && res.items) ||
+                    (Array.isArray(res?.stores) && res.stores) ||
+                    (Array.isArray(res) ? res : []);
+                setAvailableStores(list);
+            })
+            .catch((err) => {
+                console.error("Failed to load stores for warehouse filters:", err);
+            });
     }, []);
 
     useEffect(() => {
@@ -631,98 +2013,509 @@ export const WarehousesPage = () => {
         }
     }, [searchParams]);
 
+    useEffect(() => {
+        if (isAddModalOpen && availableStores.length === 0) {
+            setLoadingStores(true);
+            listStores()
+                .then((res) => {
+                    const list = res?.data?.data || res?.data || (Array.isArray(res) ? res : []);
+                    setAvailableStores(list);
+                })
+                .catch((err) => {
+                    console.error("Failed to load stores for warehouse modal:", err);
+                })
+                .finally(() => {
+                    setLoadingStores(false);
+                });
+        }
+    }, [isAddModalOpen]);
+
+    const handleOpenAddModal = () => {
+        setAddFormData(initialAddForm);
+        setValidationErrors({});
+        setAddFormError(null);
+        setAddFormSuccess(null);
+        setIsAddModalOpen(true);
+    };
+
+    const handleCloseAddModal = () => {
+        if (isSubmittingWarehouse) return;
+        setIsAddModalOpen(false);
+        setValidationErrors({});
+        setAddFormError(null);
+        setAddFormSuccess(null);
+    };
+
+    const validateAddWarehouseForm = () => {
+        const errors = {};
+        const trimmedName = String(addFormData.name || "").trim();
+        const trimmedCode = String(addFormData.code || "").trim();
+        const trimmedAddress = String(addFormData.address || "").trim();
+
+        if (!trimmedName) {
+            errors.name = "Warehouse name is required";
+        } else if (trimmedName.length < 2) {
+            errors.name = "Warehouse name must be at least 2 characters";
+        } else if (trimmedName.length > 100) {
+            errors.name = "Warehouse name cannot exceed 100 characters";
+        }
+
+        if (!trimmedCode) {
+            errors.code = "Warehouse code is required";
+        } else if (trimmedCode.length < 2) {
+            errors.code = "Warehouse code must be at least 2 characters";
+        } else if (trimmedCode.length > 50) {
+            errors.code = "Warehouse code cannot exceed 50 characters";
+        } else if (/^\d+$/.test(trimmedCode)) {
+            // Backend validation rule: 'Warehouse code cannot contain only numbers'
+            errors.code = "Warehouse code cannot contain only numbers. Please include letters (e.g. WH-001 or WH01).";
+        }
+
+        if (trimmedAddress && trimmedAddress.length < 5) {
+            errors.address = "Address must be at least 5 characters if provided";
+        } else if (trimmedAddress && trimmedAddress.length > 500) {
+            errors.address = "Address cannot exceed 500 characters";
+        }
+
+        setValidationErrors(errors);
+        return Object.keys(errors).length === 0;
+    };
+
+    const handleCreateWarehouse = async (e) => {
+        if (e && e.preventDefault) e.preventDefault();
+        if (submittingWarehouseRef.current || isSubmittingWarehouse) return;
+
+        if (!validateAddWarehouseForm()) {
+            return;
+        }
+
+        try {
+            submittingWarehouseRef.current = true;
+            setIsSubmittingWarehouse(true);
+            setAddFormError(null);
+            setAddFormSuccess(null);
+
+            const payload = {
+                warehouse_name: addFormData.name.trim(),
+                code: addFormData.code.trim().toUpperCase(),
+            };
+
+            if (addFormData.store_id && Number(addFormData.store_id) > 0) {
+                payload.store_id = Number(addFormData.store_id);
+            }
+
+            if (addFormData.address && addFormData.address.trim()) {
+                payload.address = addFormData.address.trim();
+            }
+
+            console.log("Submitting new warehouse:", payload);
+            const createdRes = await createWarehouse(payload);
+            const createdName =
+                createdRes?.warehouse_name ||
+                createdRes?.data?.warehouse_name ||
+                payload.warehouse_name;
+
+            setAddFormSuccess("Warehouse created successfully!");
+            notificationService.success(`Warehouse "${createdName}" created successfully!`);
+
+            // Refresh warehouse list and dashboard statistics
+            await fetchWarehouses();
+            await fetchDashboard();
+
+            setTimeout(() => {
+                setIsAddModalOpen(false);
+                setAddFormData(initialAddForm);
+                setAddFormSuccess(null);
+            }, 800);
+        } catch (err) {
+            console.error("Create Warehouse Error:", err);
+            const data = err?.response?.data;
+            const backendErrors = {};
+
+            // 1. Extract field-level errors (FastAPI 422: detail = [{ loc, msg, type }] or errors = [{ field, message }])
+            if (Array.isArray(data?.errors)) {
+                data.errors.forEach((e) => {
+                    if (e.field) {
+                        const mappedField = e.field === "warehouse_name" ? "name" : e.field;
+                        backendErrors[mappedField] = e.message;
+                    }
+                });
+            }
+
+            if (Array.isArray(data?.detail)) {
+                data.detail.forEach((d) => {
+                    const field = Array.isArray(d.loc)
+                        ? d.loc[d.loc.length - 1]
+                        : null;
+                    if (field && typeof field === "string") {
+                        const mappedField = field === "warehouse_name" ? "name" : field;
+                        const cleanMsg = (d.msg || "").replace(/^Value error,\s*/i, "");
+                        backendErrors[mappedField] = cleanMsg;
+                    }
+                });
+            }
+
+            if (Object.keys(backendErrors).length > 0) {
+                setValidationErrors((prev) => ({ ...prev, ...backendErrors }));
+            }
+
+            // 2. Banner error message
+            const errorMsg =
+                data?.message ||
+                (typeof data?.detail === "string" ? data.detail : null) ||
+                (Array.isArray(data?.detail)
+                    ? data.detail
+                        .map((d) => {
+                            const loc = Array.isArray(d.loc)
+                                ? d.loc.filter((p) => p !== "body").join(".")
+                                : "";
+                            const cleanMsg = (d.msg || "").replace(/^Value error,\s*/i, "");
+                            return loc ? `${loc}: ${cleanMsg}` : cleanMsg;
+                        })
+                        .join(" | ")
+                    : null) ||
+                err?.message ||
+                "Failed to create warehouse. Please check the entered data.";
+
+            setAddFormError(errorMsg);
+        } finally {
+            submittingWarehouseRef.current = false;
+            setIsSubmittingWarehouse(false);
+        }
+    };
+
+    const handleOpenEditModal = (wh) => {
+        if (!wh) return;
+        setEditingWarehouse(wh);
+        const rawCode = wh.code ?? wh.warehouse_code ?? wh.warehouseCode ?? wh.wh_code ?? "";
+        setEditFormData({
+            name: wh.name || wh.warehouse_name || "",
+            code: (rawCode !== undefined && rawCode !== null && String(rawCode).trim() !== "Ã¢â‚¬â€") ? String(rawCode).trim() : "",
+            store_id: wh.store_id ?? wh.storeId ?? "",
+            address: wh.address || wh.location || "",
+            is_active: wh.is_active !== false && wh.status !== 'Inactive' && wh.status !== 'inactive',
+        });
+        setEditValidationErrors({});
+        setEditFormError(null);
+        setEditFormSuccess(null);
+        setIsEditModalOpen(true);
+
+        if (availableStores.length === 0) {
+            setLoadingStores(true);
+            listStores()
+                .then((res) => {
+                    const list = res?.data?.data || res?.data || (Array.isArray(res) ? res : []);
+                    setAvailableStores(list);
+                })
+                .catch((err) => {
+                    console.error("Failed to load stores for warehouse modal:", err);
+                })
+                .finally(() => {
+                    setLoadingStores(false);
+                });
+        }
+    };
+
+    const handleCloseEditModal = () => {
+        if (isSubmittingEdit) return;
+        setIsEditModalOpen(false);
+        setEditingWarehouse(null);
+        setEditValidationErrors({});
+        setEditFormError(null);
+        setEditFormSuccess(null);
+    };
+
+    const validateEditWarehouseForm = () => {
+        const errors = {};
+        const trimmedName = String(editFormData.name || "").trim();
+        const trimmedCode = String(editFormData.code || "").trim();
+        const trimmedAddress = String(editFormData.address || "").trim();
+
+        if (!trimmedName) {
+            errors.name = "Warehouse name is required";
+        } else if (trimmedName.length < 2) {
+            errors.name = "Warehouse name must be at least 2 characters";
+        } else if (trimmedName.length > 100) {
+            errors.name = "Warehouse name cannot exceed 100 characters";
+        }
+
+        if (!trimmedCode) {
+            errors.code = "Warehouse code is required";
+        } else if (trimmedCode.length < 2) {
+            errors.code = "Warehouse code must be at least 2 characters";
+        } else if (trimmedCode.length > 50) {
+            errors.code = "Warehouse code cannot exceed 50 characters";
+        } else if (/^\d+$/.test(trimmedCode)) {
+            errors.code = "Warehouse code cannot contain only numbers. Please include letters (e.g. WH-001 or WH01).";
+        }
+
+        if (trimmedAddress && trimmedAddress.length < 5) {
+            errors.address = "Address must be at least 5 characters if provided";
+        } else if (trimmedAddress && trimmedAddress.length > 500) {
+            errors.address = "Address cannot exceed 500 characters";
+        }
+
+        setEditValidationErrors(errors);
+        return Object.keys(errors).length === 0;
+    };
+
+    const handleUpdateWarehouse = async (e) => {
+        if (e && e.preventDefault) e.preventDefault();
+        if (isSubmittingEdit || !editingWarehouse?.id) return;
+
+        if (!validateEditWarehouseForm()) {
+            return;
+        }
+
+        try {
+            setIsSubmittingEdit(true);
+            setEditFormError(null);
+            setEditFormSuccess(null);
+
+            const targetId = Number(editingWarehouse.id) || editingWarehouse.id;
+            const payload = {
+                name: editFormData.name.trim(),
+                code: editFormData.code.trim().toUpperCase(),
+                is_active: Boolean(editFormData.is_active),
+            };
+
+            if (editFormData.store_id && Number(editFormData.store_id) > 0) {
+                payload.store_id = Number(editFormData.store_id);
+            } else {
+                payload.store_id = null;
+            }
+
+            if (editFormData.address && editFormData.address.trim()) {
+                payload.address = editFormData.address.trim();
+            } else {
+                payload.address = null;
+            }
+
+            console.log(`Submitting update for warehouse #${targetId}:`, payload);
+            const res = await updateWarehouse(targetId, payload);
+
+            const successMsg = res?.message || `Warehouse #${targetId} updated successfully!`;
+            setEditFormSuccess(successMsg);
+
+            await fetchWarehouses();
+            await fetchDashboard();
+
+            if (selectedWarehouseId === targetId) {
+                handleViewWarehouse(targetId);
+            }
+
+            setTimeout(() => {
+                setIsEditModalOpen(false);
+                setEditingWarehouse(null);
+                setEditFormSuccess(null);
+            }, 800);
+        } catch (err) {
+            console.error("Update Warehouse Error:", err);
+            const data = err?.response?.data;
+            const backendErrors = {};
+
+            if (Array.isArray(data?.errors)) {
+                data.errors.forEach((e) => {
+                    if (e.field) {
+                        backendErrors[e.field] = e.message;
+                    }
+                });
+            }
+
+            if (Array.isArray(data?.detail)) {
+                data.detail.forEach((d) => {
+                    const field = Array.isArray(d.loc)
+                        ? d.loc[d.loc.length - 1]
+                        : null;
+                    if (field && typeof field === "string") {
+                        const cleanMsg = (d.msg || "").replace(/^Value error,\s*/i, "");
+                        backendErrors[field] = cleanMsg;
+                    }
+                });
+            }
+
+            if (Object.keys(backendErrors).length > 0) {
+                setEditValidationErrors((prev) => ({ ...prev, ...backendErrors }));
+            }
+
+            const errorMsg =
+                data?.message ||
+                (typeof data?.detail === "string" ? data.detail : null) ||
+                data?.detail?.message ||
+                (Array.isArray(data?.detail)
+                    ? data.detail
+                        .map((d) => {
+                            const loc = Array.isArray(d.loc)
+                                ? d.loc.filter((p) => p !== "body").join(".")
+                                : "";
+                            const cleanMsg = (d.msg || "").replace(/^Value error,\s*/i, "");
+                            return loc ? `${loc}: ${cleanMsg}` : cleanMsg;
+                        })
+                        .join(" | ")
+                    : null) ||
+                err?.message ||
+                "Failed to update warehouse. Please check the entered data.";
+
+            setEditFormError(errorMsg);
+        } finally {
+            setIsSubmittingEdit(false);
+        }
+    };
+
     const dashboardData = dashboard?.data ?? dashboard;
 
     const totalWarehouses = dashboardLoading
         ? "..."
         : (dashboardData?.total_warehouses !== undefined && dashboardData?.total_warehouses !== null)
             ? formatWarehouseCount(dashboardData.total_warehouses)
-            : 0;
+            : (warehouseCounts?.total !== undefined && warehouseCounts?.total !== null)
+                ? formatWarehouseCount(warehouseCounts.total)
+                : "--";
 
     const activeWarehouses = dashboardLoading
         ? "..."
         : (dashboardData?.active_warehouses !== undefined && dashboardData?.active_warehouses !== null)
             ? formatWarehouseCount(dashboardData.active_warehouses)
-            : 0;
+            : (warehouseCounts?.active !== undefined && warehouseCounts?.active !== null)
+                ? formatWarehouseCount(warehouseCounts.active)
+                : "--";
 
     const inactiveWarehouses = dashboardLoading
         ? "..."
         : (dashboardData?.inactive_warehouses !== undefined && dashboardData?.inactive_warehouses !== null)
             ? formatWarehouseCount(dashboardData.inactive_warehouses)
-            : 0;
+            : (warehouseCounts?.inactive !== undefined && warehouseCounts?.inactive !== null)
+                ? formatWarehouseCount(warehouseCounts.inactive)
+                : "--";
 
     const totalStockUnits = dashboardLoading
         ? "..."
         : (dashboardData?.total_stock_units !== undefined && dashboardData?.total_stock_units !== null)
             ? formatWarehouseStockUnits(dashboardData.total_stock_units)
-            : "0";
+            : "--";
 
     const totalStockValue = dashboardLoading
         ? "..."
         : (dashboardData?.total_stock_value !== undefined && dashboardData?.total_stock_value !== null)
             ? formatWarehouseStockValue(dashboardData.total_stock_value)
-            : "₹0.00";
+            : "--";
+
+    const WarehouseStatCard = ({ label, value, sub, icon, iconBg, iconColor, accentColor, trendType }) => (
+        <div className={`wh-stat-card wh-stat-card-${accentColor || 'indigo'}`}>
+            <div className="wh-stat-card-header">
+                <span className="wh-stat-label">{label}</span>
+                <div className="wh-stat-icon-wrapper" style={{ background: iconBg, color: iconColor }}>
+                    {icon}
+                </div>
+            </div>
+            <div className="wh-stat-value" title={String(value)}>
+                {value}
+            </div>
+            {sub && (
+                <div className="wh-stat-sub">
+                    <span className={`wh-stat-dot wh-stat-dot-${trendType || 'neutral'}`} />
+                    <span>{sub}</span>
+                </div>
+            )}
+        </div>
+    );
 
     return (
-        <ModuleContainer
-            title="Warehouses & Stock Locations"
-            subtitle="Central depots, store stockrooms, transit hubs and multi-location inventory levels"
-            icon={<BsBuildings />}
-            actionBtn={
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <button
-                        onClick={handleRefresh}
-                        disabled={loading || dashboardLoading}
-                        title="Refresh Warehouses"
-                        style={{
-                            background: '#f3f4f6', color: '#374151', border: '1px solid #d1d5db', padding: '10px 14px',
-                            borderRadius: 8, fontWeight: 600, fontSize: 13.5, cursor: (loading || dashboardLoading) ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: 6
-                        }}
-                    >
-                        <BsArrowRepeat size={16} /> Refresh
-                    </button>
-                    <button style={{
-                        background: '#6366f1', color: '#fff', border: 'none', padding: '10px 18px',
-                        borderRadius: 8, fontWeight: 600, fontSize: 13.5, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6
-                    }}>
-                        <BsPlus size={18} /> Add Warehouse
-                    </button>
-                </div>
-            }
-        >
-            {/* Dashboard Stat Cards */}
-            <div style={{ display: 'flex', gap: 16, marginBottom: 24, flexWrap: 'wrap' }}>
-                <StatCard
-                    label="Total Warehouses"
-                    value={totalWarehouses}
-                    sub="Registered stock locations"
-                    color="#6366f1"
+        <PageContainer className="warehouse-page-root">
+            {/* 1. Page Header */}
+            <PageHeader
+                title="Warehouses"
+                subtitle="Central depots, store stockrooms, transit hubs and multi-location inventory levels"
+                icon={<BsBuildings />}
+                actions={
+                    <>
+                        <button
+                            type="button"
+                            onClick={handleOpenAddModal}
+                            title="Add New Warehouse"
+                            aria-label="Add New Warehouse"
+                            className="adm-btn-primary"
+                        >
+                            <BsPlus size={18} />
+                            <span>Add Warehouse</span>
+                        </button>
+                    </>
+                }
+            />
+
+            {/* 2. Dashboard-Aligned KPI Summary Cards */}
+            <KpiGrid columns={5} ariaLabel="Warehouse Summary Indicators">
+                <KpiCard
+                    title="Total Warehouses"
+                    value={dashboardLoading ? '...' : totalWarehouses}
+                    subtitle="Registered stock locations"
+                    subtitleColor="#64748b"
+                    icon={<BsBuildings />}
+                    accentColor="#6366f1"
+                    valueColor="#4338ca"
+                    loading={dashboardLoading}
+                    active={statusFilter === 'all'}
+                    tooltip="Show all warehouses"
+                    onClick={() => {
+                        setStatusFilter('all');
+                        fetchWarehouses({ statusFilter: 'all', page: 1 });
+                    }}
                 />
-                <StatCard
-                    label="Active Warehouses"
-                    value={activeWarehouses}
-                    sub="Operational & ready"
-                    color="#10b981"
+                <KpiCard
+                    title="Active Warehouses"
+                    value={dashboardLoading ? '...' : activeWarehouses}
+                    subtitle="Operational & ready"
+                    subtitleColor="#059669"
+                    icon={<BsCheckCircleFill />}
+                    accentColor="#10b981"
+                    valueColor="#059669"
+                    loading={dashboardLoading}
+                    active={statusFilter === 'active'}
+                    tooltip="Click to filter active warehouses"
+                    onClick={() => {
+                        setStatusFilter('active');
+                        fetchWarehouses({ statusFilter: 'active', page: 1 });
+                    }}
                 />
-                <StatCard
-                    label="Inactive Warehouses"
-                    value={inactiveWarehouses}
-                    sub={Number(inactiveWarehouses) > 0 ? "Requires attention" : "All operational"}
-                    color={Number(inactiveWarehouses) > 0 ? "#ef4444" : "#6b7280"}
+                <KpiCard
+                    title="Inactive Warehouses"
+                    value={dashboardLoading ? '...' : inactiveWarehouses}
+                    subtitle={Number(inactiveWarehouses) > 0 ? "Requires attention" : "All operational"}
+                    subtitleColor={Number(inactiveWarehouses) > 0 ? "#dc2626" : "#64748b"}
+                    icon={<BsExclamationTriangle />}
+                    accentColor={Number(inactiveWarehouses) > 0 ? "#ef4444" : "#64748b"}
+                    valueColor={Number(inactiveWarehouses) > 0 ? "#dc2626" : "#334155"}
+                    loading={dashboardLoading}
+                    active={statusFilter === 'inactive'}
+                    tooltip="Click to filter inactive warehouses"
+                    onClick={() => {
+                        setStatusFilter('inactive');
+                        fetchWarehouses({ statusFilter: 'inactive', page: 1 });
+                    }}
                 />
-                <StatCard
-                    label="Total Stock Units"
-                    value={totalStockUnits}
-                    sub="Units in warehouses"
-                    color="#0ea5e9"
+                <KpiCard
+                    title="Total Stock Units"
+                    value={dashboardLoading ? '...' : totalStockUnits}
+                    subtitle="Units in warehouses"
+                    subtitleColor="#64748b"
+                    icon={<BsBoxSeam />}
+                    accentColor="#0284c7"
+                    valueColor="#0369a1"
+                    loading={dashboardLoading}
+                    tooltip="Total stock units across warehouses"
                 />
-                <StatCard
-                    label="Total Stock Value"
-                    value={totalStockValue}
-                    sub="Inventory valuation"
-                    color="#8b5cf6"
+                <KpiCard
+                    title="Total Stock Value"
+                    value={dashboardLoading ? '...' : totalStockValue}
+                    subtitle="Inventory valuation"
+                    subtitleColor="#64748b"
+                    icon={<BsCashStack />}
+                    accentColor="#7c3aed"
+                    valueColor="#6d28d9"
+                    loading={dashboardLoading}
+                    tooltip="Total inventory valuation"
                 />
-            </div>
+            </KpiGrid>
 
             {dashboardError && (
                 <div style={{
@@ -801,131 +2594,120 @@ export const WarehousesPage = () => {
                         }}
                         title="Dismiss"
                     >
-                        ✕
+                        Ã¢Å“â€¢
                     </button>
                 </div>
             )}
 
-            {/* Warehouse Search and Filter Controls */}
-            <form
-                onSubmit={handleSearchSubmit}
-                style={{
-                    background: '#ffffff',
-                    border: '1px solid #e5e7eb',
-                    borderRadius: 12,
-                    padding: '14px 18px',
-                    marginBottom: 20,
+            {/* Status Update Toast Notification */}
+            {statusToast && (
+                <div style={{
+                    borderRadius: 10,
+                    padding: '12px 18px',
+                    marginBottom: 18,
                     display: 'flex',
                     alignItems: 'center',
+                    justifyContent: 'space-between',
                     gap: 12,
-                    flexWrap: 'wrap',
-                }}
-            >
-                <div style={{ position: 'relative', flex: '1 1 240px' }}>
-                    <BsSearch style={{ position: 'absolute', left: 12, top: 11, color: '#9ca3af' }} />
-                    <input
-                        type="text"
-                        placeholder="Search by name, code, ID..."
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        style={{
-                            width: '100%',
-                            padding: '8px 12px 8px 36px',
-                            border: '1px solid #d1d5db',
-                            borderRadius: 8,
-                            fontSize: 13.5,
-                            outline: 'none',
-                            color: '#111827',
-                            boxSizing: 'border-box'
-                        }}
-                    />
-                </div>
-
-                <div style={{ flex: '0 0 auto', minWidth: 140 }}>
-                    <select
-                        value={statusFilter}
-                        onChange={(e) => {
-                            const val = e.target.value;
-                            setStatusFilter(val);
-                            fetchWarehouses({ statusFilter: val, page: 1 });
-                        }}
-                        style={{
-                            width: '100%',
-                            padding: '8px 12px',
-                            border: '1px solid #d1d5db',
-                            borderRadius: 8,
-                            fontSize: 13,
-                            color: '#374151',
-                            background: '#fff',
-                            cursor: 'pointer',
-                        }}
-                    >
-                        <option value="all">All Status</option>
-                        <option value="active">Active Only</option>
-                        <option value="inactive">Inactive Only</option>
-                    </select>
-                </div>
-
-                <div style={{ flex: '0 0 auto', minWidth: 140 }}>
-                    <input
-                        type="number"
-                        placeholder="Store ID (e.g. 2)"
-                        value={storeFilter === 'all' ? '' : storeFilter}
-                        onChange={(e) => {
-                            const val = e.target.value;
-                            setStoreFilter(val === '' ? 'all' : val);
-                        }}
-                        style={{
-                            width: '100%',
-                            padding: '8px 12px',
-                            border: '1px solid #d1d5db',
-                            borderRadius: 8,
-                            fontSize: 13,
-                            color: '#374151',
-                            boxSizing: 'border-box'
-                        }}
-                    />
-                </div>
-
-                <button
-                    type="submit"
-                    disabled={loading}
-                    style={{
-                        background: '#6366f1',
-                        color: '#fff',
-                        border: 'none',
-                        padding: '8px 16px',
-                        borderRadius: 8,
-                        fontWeight: 600,
-                        fontSize: 13,
-                        cursor: loading ? 'not-allowed' : 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                    }}
-                >
-                    <BsSearch size={13} /> Filter
-                </button>
-
-                {(search.trim() || statusFilter !== 'all' || storeFilter !== 'all') && (
+                    background: statusToast.type === 'success' ? '#ecfdf5' : '#fef2f2',
+                    border: `1px solid ${statusToast.type === 'success' ? '#a7f3d0' : '#fecaca'}`,
+                    color: statusToast.type === 'success' ? '#065f46' : '#991b1b',
+                    boxShadow: '0 2px 4px rgba(0,0,0,0.04)'
+                }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        {statusToast.type === 'success' ? (
+                            <BsCheckCircleFill size={18} style={{ color: '#059669', flexShrink: 0 }} />
+                        ) : (
+                            <BsExclamationTriangle size={18} style={{ color: '#dc2626', flexShrink: 0 }} />
+                        )}
+                        <span style={{ fontSize: 13.5, fontWeight: 600 }}>
+                            {statusToast.message}
+                        </span>
+                    </div>
                     <button
                         type="button"
-                        onClick={handleResetFilters}
+                        onClick={() => setStatusToast(null)}
                         style={{
-                            background: '#f3f4f6',
-                            color: '#4b5563',
-                            border: '1px solid #d1d5db',
-                            padding: '8px 14px',
-                            borderRadius: 8,
-                            fontWeight: 600,
-                            fontSize: 13,
+                            background: 'transparent',
+                            border: 'none',
+                            color: 'currentColor',
+                            opacity: 0.7,
+                            fontSize: 16,
+                            lineHeight: 1,
                             cursor: 'pointer',
+                            padding: '2px 6px'
                         }}
+                        title="Dismiss"
                     >
-                        Clear
+                        Ã¢Å“â€¢
                     </button>
-                )}
-            </form>
+                </div>
+            )}
+
+
+
+            {/* Search and Filters Toolbar Container */}
+            <SectionCard
+                title="Search & Filter Warehouses"
+                subtitle="Filter stock locations by name, code, location or operational status"
+                icon={<BsFunnel />}
+                iconVariant="blue"
+            >
+                <div className="wh-toolbar-row">
+                    {/* 1. Search Input */}
+                    <form onSubmit={handleSearchSubmit} className="wh-search-form">
+                        <div className="wh-search-input-container">
+                            <SearchInput
+                                className="wh-search-input-wrap"
+                                placeholder="Search by name, code, location, ID..."
+                                value={search}
+                                onChange={(e) => {
+                                    setSearch(e.target.value);
+                                    setPage(1);
+                                }}
+                                icon={<BsSearch size={14} />}
+                            />
+                            {search && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setSearch("");
+                                        setPage(1);
+                                        if (allWarehousesRef.current && allWarehousesRef.current.length > 0) {
+                                            setRawWarehouses(allWarehousesRef.current);
+                                        }
+                                    }}
+                                    title="Clear search"
+                                    aria-label="Clear search"
+                                    className="wh-search-clear-btn"
+                                >
+                                    <BsX size={14} />
+                                </button>
+                            )}
+                        </div>
+                    </form>
+
+                    {/* 2. Status Filter Dropdown */}
+                    <div className="wh-filter-wrapper wh-status-filter-wrapper">
+                        <BsActivity className="wh-filter-prefix-icon" size={13} />
+                        <select
+                            className={`wh-filter-select ${statusFilter !== 'all' ? 'is-active' : ''}`}
+                            value={statusFilter}
+                            onChange={(e) => {
+                                const val = e.target.value;
+                                setStatusFilter(val);
+                                fetchWarehouses({ statusFilter: val, page: 1 });
+                            }}
+                            aria-label="Filter by status"
+                        >
+                            <option value="all">All Status</option>
+                            <option value="active">Active Only</option>
+                            <option value="inactive">Inactive Only</option>
+                        </select>
+                        <BsChevronDown size={11} className="wh-filter-select-icon" />
+                    </div>
+                </div>
+            </SectionCard>
 
             {loading ? (
                 <div style={{ textAlign: 'center', padding: '48px 20px', color: '#6b7280' }}>
@@ -975,7 +2757,7 @@ export const WarehousesPage = () => {
                         </button>
                     </div>
                 </div>
-            ) : warehouses.length === 0 ? (
+            ) : filteredWarehouses.length === 0 ? (
                 <div style={{
                     textAlign: 'center',
                     padding: '48px 20px',
@@ -991,7 +2773,7 @@ export const WarehousesPage = () => {
                                 No Matching Warehouses Found
                             </h3>
                             <p style={{ margin: '0 0 16px 0', fontSize: 13, color: '#6b7280' }}>
-                                No active or registered warehouses matched your search criteria {storeFilter !== 'all' ? `for Store #${storeFilter}` : ''} (HTTP 200 OK with 0 records).
+                                No active or registered warehouses matched your search criteria {search.trim() ? `for "${search.trim()}"` : ''} {storeFilter !== 'all' ? `(Store #${storeFilter})` : ''}.
                             </p>
                             <button
                                 type="button"
@@ -1021,128 +2803,351 @@ export const WarehousesPage = () => {
                     )}
                 </div>
             ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20 }}>
-                    {warehouses.map((wh, i) => {
-                        const isActive = wh.is_active !== false;
-                        const code = wh.code || `WH-${wh.id || (i + 1)}`;
-                        const name = wh.name || `Warehouse #${wh.id}`;
-                        const address = wh.address || wh.location || "Address not provided";
-                        const storeId = wh.store_id ?? wh.storeId;
-                        const storeName = wh.store_name || wh.storeName;
-                        const tenantId = wh.tenant_id ?? wh.tenantId;
+                <>
+                    {viewMode === "table" ? (
+                    <SectionCard
+                        title="Warehouses Directory"
+                        subtitle={`Showing ${filteredWarehouses.length} ${filteredWarehouses.length === 1 ? 'warehouse' : 'warehouses'}${search.trim() ? ` matching "${search.trim()}"` : ''}`}
+                        icon={<BsBuildings />}
+                        iconVariant="blue"
+                        className="wh-table-section-card"
+                    >
+                        <div className="warehouse-table-scroll dashboard-table-wrap custom-scrollbar">
+                            <table className="warehouse-table dashboard-table">
+                                <colgroup>
+                                    <col className="wh-col-code" style={{ width: '14%' }} />
+                                    <col className="wh-col-name" style={{ width: '23%' }} />
+                                    <col className="wh-col-location" style={{ width: '30%' }} />
+                                    <col className="wh-col-date" style={{ width: '13%' }} />
+                                    <col className="wh-col-status" style={{ width: '10%' }} />
+                                    <col className="wh-col-action" style={{ width: '10%' }} />
+                                </colgroup>
+                                <thead className="wh-thead">
+                                    <tr className="wh-thead-row">
+                                        <th className="wh-th wh-col-code" style={{ textAlign: 'left' }}>Warehouse Code</th>
+                                        <th className="wh-th wh-col-name" style={{ textAlign: 'left' }}>Warehouse Name</th>
+                                        <th className="wh-th wh-col-location" style={{ textAlign: 'left' }}>Address / Location</th>
+                                        <th className="wh-th wh-col-date" style={{ textAlign: 'center' }}>Created Date</th>
+                                        <th className="wh-th wh-col-status" style={{ textAlign: 'center' }}>Status</th>
+                                        <th className="wh-th wh-col-action" style={{ textAlign: 'center' }}>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {paginatedWarehouses.map((wh, i) => {
+                                        const rawCode = wh.code ?? wh.warehouse_code ?? wh.warehouseCode ?? wh.wh_code;
+                                        const code = (rawCode !== undefined && rawCode !== null && String(rawCode).trim() !== "")
+                                            ? String(rawCode).trim()
+                                            : "Ã¢â‚¬â€";
+                                        const name = wh.warehouse_name || wh.name || `Warehouse #${wh.id || (i + 1)}`;
+                                        const address = wh.address || wh.location || "Address not provided";
+                                        const storeId = wh.store_id ?? wh.storeId;
+                                        const storeName = wh.store_name || wh.storeName;
+                                        const tenantId = wh.tenant_id ?? wh.tenantId;
+                                        const isActive = wh.is_active === true || wh.status === "Active" || wh.status === "active";
 
-                        return (
-                            <div
-                                key={wh.id || i}
-                                style={{
-                                    background: '#fff',
-                                    borderRadius: 12,
-                                    border: '1px solid #e5e7eb',
-                                    padding: 22,
-                                    boxShadow: '0 1px 3px rgba(0,0,0,0.05)'
+                                        return (
+                                            <tr key={wh.id || i} className="wh-tbody-row">
+                                                <td className="wh-col-code" style={{ textAlign: 'left' }}>
+                                                    {code !== "Ã¢â‚¬â€" ? (
+                                                        <span className="wh-code-badge">{code}</span>
+                                                    ) : (
+                                                        <span className="wh-empty-dash">Ã¢â‚¬â€</span>
+                                                    )}
+                                                </td>
+                                                <td className="wh-col-name" style={{ textAlign: 'left' }}>
+                                                    <div className="wh-name-wrap">
+                                                        <span className="wh-name-text" title={name}>{name}</span>
+                                                    </div>
+                                                </td>
+                                                <td className="wh-col-location" style={{ textAlign: 'left' }}>
+                                                    <div className="wh-location-wrap">
+                                                        <div className="wh-location-row">
+                                                            <BsGeoAlt className="wh-location-icon" size={12} />
+                                                            <span className="wh-address-text" title={address}>{address}</span>
+                                                        </div>
+                                                        {wh.city && <span className="wh-city-sub">{wh.city}{wh.state ? `, ${wh.state}` : ''}</span>}
+                                                    </div>
+                                                </td>
+                                                {false && (<td className="wh-col-tenant" style={{ textAlign: 'center' }}>
+                                                    {tenantId !== undefined && tenantId !== null ? (
+                                                        <span className="wh-tenant-badge">#{tenantId}</span>
+                                                    ) : (
+                                                        <span className="wh-empty-dash">Ã¢â‚¬â€</span>
+                                                    )}
+                                                </td>)}
+                                                <td className="wh-col-date wh-td-date" style={{ textAlign: 'center' }}>
+                                                    {wh.created_at ? new Date(wh.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'Ã¢â‚¬â€'}
+                                                </td>
+                                                <td className="wh-col-status" style={{ textAlign: 'center' }}>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleToggleStatus(wh)}
+                                                        disabled={togglingStatusId === wh.id}
+                                                        title={togglingStatusId === wh.id ? "Updating status..." : `Click to change status to ${isActive ? 'Inactive' : 'Active'}`}
+                                                        className={`status-pill wh-status-pill ${isActive ? 'status-badge-success is-active' : 'status-badge-danger is-inactive'}`}
+                                                    >
+                                                        {togglingStatusId === wh.id ? (
+                                                            <>
+                                                                <span className="wh-spinner" />
+                                                                <span>Updating...</span>
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <span className={`wh-status-dot ${isActive ? 'is-active' : 'is-inactive'}`} />
+                                                                <span>{isActive ? 'Active' : 'Inactive'}</span>
+                                                            </>
+                                                        )}
+                                                    </button>
+                                                </td>
+                                                <td className="wh-col-action wh-td-action" style={{ textAlign: 'center' }}>
+                                                    <div className="wh-actions">
+                                                        {/* VIEW */}
+                                                        <button
+                                                            type="button"
+                                                            className="wh-action-btn wh-btn-view"
+                                                            data-tooltip="View Warehouse"
+                                                            title="View Warehouse"
+                                                            aria-label="View Warehouse"
+                                                            onClick={() => handleViewWarehouse(wh.id)}
+                                                        >
+                                                            <BsEye size={14} />
+                                                        </button>
+
+                                                        {/* EDIT */}
+                                                        <button
+                                                            type="button"
+                                                            className="wh-action-btn wh-btn-edit"
+                                                            data-tooltip="Edit Warehouse"
+                                                            title="Edit Warehouse"
+                                                            aria-label="Edit Warehouse"
+                                                            onClick={() => handleOpenEditModal(wh)}
+                                                        >
+                                                            <BsPencilFill size={13} />
+                                                        </button>
+
+                                                        {/* DELETE */}
+                                                        <button
+                                                            type="button"
+                                                            className="wh-action-btn wh-btn-delete"
+                                                            data-tooltip="Delete Warehouse"
+                                                            title="Delete Warehouse"
+                                                            aria-label="Delete Warehouse"
+                                                            disabled={deletingId !== null}
+                                                            onClick={() => handleRequestDelete(wh)}
+                                                        >
+                                                            <BsTrashFill size={13} />
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                        {/* Warehouse Table Pagination Controls */}
+                        {!loading && filteredWarehouses.length > 0 && (
+                            <Pagination
+                                page={page}
+                                totalPages={totalPages}
+                                totalItems={effectiveTotalItems}
+                                pageSize={pageSize}
+                                onPageChange={(newPage) => {
+                                    setPage(newPage);
+                                    fetchWarehouses({ page: newPage });
                                 }}
-                            >
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
-                                    <div>
-                                        <span style={{ fontSize: 11, fontWeight: 700, color: '#6366f1', background: '#eef2ff', padding: '2px 8px', borderRadius: 4 }}>
-                                            {code}
-                                        </span>
-                                        <h3 style={{ fontSize: 16, fontWeight: 700, color: '#111827', margin: '6px 0 2px 0' }}>
-                                            {name}
-                                        </h3>
-                                        <p style={{ fontSize: 12, color: '#6b7280', margin: 0 }}>
-                                            {address}
-                                        </p>
+                                onPageSizeChange={(newSize) => {
+                                    setPageSize(newSize);
+                                    setPage(1);
+                                    fetchWarehouses({ page: 1, pageSize: newSize });
+                                }}
+                                pageSizeOptions={[8, 10, 20, 50, 100]}
+                                itemLabel={effectiveTotalItems === 1 ? 'warehouse' : 'warehouses'}
+                            />
+                        )}
+                    </SectionCard>) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20 }}>
+                        {paginatedWarehouses.map((wh, i) => {
+                            const rawCode = wh.code ?? wh.warehouse_code ?? wh.warehouseCode ?? wh.wh_code;
+                            const code = (rawCode !== undefined && rawCode !== null && String(rawCode).trim() !== "")
+                                ? String(rawCode).trim()
+                                : "Ã¢â‚¬â€";
+                            const isActive = wh.is_active === true || wh.status === "Active" || wh.status === "active";
+                            const name = wh.warehouse_name || wh.name || `Warehouse #${wh.id || (i + 1)}`;
+                            const address = wh.address || wh.location || "Address not provided";
+                            const storeId = wh.store_id ?? wh.storeId;
+                            const storeName = wh.store_name || wh.storeName;
+                            const tenantId = wh.tenant_id ?? wh.tenantId;
+
+                            return (
+                                <div
+                                    key={wh.id || i}
+                                    style={{
+                                        background: '#fff',
+                                        borderRadius: 12,
+                                        border: '1px solid #e5e7eb',
+                                        padding: 22,
+                                        boxShadow: '0 1px 3px rgba(0,0,0,0.05)'
+                                    }}
+                                >
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
+                                        <div>
+                                            <span style={{
+                                                fontSize: 11,
+                                                fontWeight: 700,
+                                                color: code !== "Ã¢â‚¬â€" ? '#6366f1' : '#9ca3af',
+                                                background: code !== "Ã¢â‚¬â€" ? '#eef2ff' : '#f3f4f6',
+                                                padding: '2px 8px',
+                                                borderRadius: 4
+                                            }}>
+                                                {code}
+                                            </span>
+                                            <h3 style={{ fontSize: 16, fontWeight: 700, color: '#111827', margin: '6px 0 2px 0' }}>
+                                                {name}
+                                            </h3>
+                                            <p style={{ fontSize: 12, color: '#6b7280', margin: 0 }}>
+                                                {address}
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleToggleStatus(wh)}
+                                            disabled={togglingStatusId === wh.id}
+                                            title={togglingStatusId === wh.id ? "Updating status..." : `Click to change status to ${isActive ? 'Inactive' : 'Active'}`}
+                                            style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: 5,
+                                                background: isActive ? '#ecfdf5' : '#fef2f2',
+                                                color: isActive ? '#059669' : '#dc2626',
+                                                border: '1px solid ' + (isActive ? '#a7f3d0' : '#fecaca'),
+                                                fontSize: 11,
+                                                fontWeight: 700,
+                                                padding: '3px 10px',
+                                                borderRadius: 12,
+                                                cursor: togglingStatusId === wh.id ? 'wait' : 'pointer',
+                                                transition: 'all 0.15s ease'
+                                            }}
+                                        >
+                                            {togglingStatusId === wh.id ? (
+                                                <>
+                                                    <span style={{
+                                                        display: 'inline-block',
+                                                        width: 9,
+                                                        height: 9,
+                                                        border: '2px solid currentColor',
+                                                        borderTopColor: 'transparent',
+                                                        borderRadius: '50%',
+                                                        animation: 'spin 0.8s linear infinite'
+                                                    }} />
+                                                    <span>Updating...</span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <span style={{
+                                                        width: 6,
+                                                        height: 6,
+                                                        borderRadius: '50%',
+                                                        background: isActive ? '#10b981' : '#ef4444'
+                                                    }} />
+                                                    <span>{isActive ? 'Active' : 'Inactive'}</span>
+                                                </>
+                                            )}
+                                        </button>
                                     </div>
-                                    <span style={{
-                                        background: isActive ? '#ecfdf5' : '#fef2f2',
-                                        color: isActive ? '#059669' : '#dc2626',
-                                        fontSize: 11,
-                                        fontWeight: 700,
-                                        padding: '3px 8px',
-                                        borderRadius: 10
-                                    }}>
-                                        {isActive ? (wh.status || 'Active') : 'Inactive'}
-                                    </span>
+                                    <div style={{ borderTop: '1px solid #f3f4f6', paddingTop: 14, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                        <div>
+                                            <span style={{ fontSize: 11, color: '#9ca3af', display: 'block' }}>Warehouse Code</span>
+                                            <strong style={{ fontSize: 13, color: '#4f46e5', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                {code}
+                                            </strong>
+                                        </div>
+                                        <div>
+                                            <span style={{ fontSize: 11, color: '#9ca3af', display: 'block' }}>Store</span>
+                                            <strong style={{ fontSize: 13, color: '#111827', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={storeName || (storeId != null ? `Store #${storeId}` : '-')}>
+                                                {storeName ? `${storeName}${storeId != null ? ` (#${storeId})` : ''}` : (storeId != null ? `Store #${storeId}` : (wh.items || '-'))}
+                                            </strong>
+                                        </div>
+                                        <div>
+                                            <span style={{ fontSize: 11, color: '#9ca3af', display: 'block' }}>Tenant ID</span>
+                                            <strong style={{ fontSize: 14, color: '#10b981' }}>
+                                                {tenantId !== undefined && tenantId !== null ? `#${tenantId}` : (wh.value || '-')}
+                                            </strong>
+                                        </div>
+                                        <div>
+                                            <span style={{ fontSize: 11, color: '#9ca3af', display: 'block' }}>Created At</span>
+                                            <span style={{ fontSize: 12, color: '#374151', fontWeight: 600 }}>
+                                                {wh.created_at ? new Date(wh.created_at).toLocaleDateString() : '-'}
+                                            </span>
+                                        </div>
+                                        <div>
+                                            <span style={{ fontSize: 11, color: '#9ca3af', display: 'block' }}>Updated At</span>
+                                            <span style={{ fontSize: 12, color: '#374151', fontWeight: 600 }}>
+                                                {wh.updated_at ? new Date(wh.updated_at).toLocaleDateString() : (wh.created_at ? new Date(wh.created_at).toLocaleDateString() : '-')}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid #f3f4f6', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
+                                        <button
+                                            type="button"
+                                            className="wh-action-btn wh-btn-view"
+                                            data-tooltip="View Warehouse"
+                                            title="View Warehouse"
+                                            aria-label="View Warehouse"
+                                            onClick={() => handleViewWarehouse(wh.id)}
+                                        >
+                                            <BsEye size={14} />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="wh-action-btn wh-btn-edit"
+                                            data-tooltip="Edit Warehouse"
+                                            title="Edit Warehouse"
+                                            aria-label="Edit Warehouse"
+                                            onClick={() => handleOpenEditModal(wh)}
+                                        >
+                                            <BsPencilFill size={13} />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="wh-action-btn wh-btn-delete"
+                                            data-tooltip="Delete Warehouse"
+                                            title="Delete Warehouse"
+                                            aria-label="Delete Warehouse"
+                                            disabled={deletingId !== null}
+                                            onClick={() => handleRequestDelete(wh)}
+                                        >
+                                            <BsTrashFill size={13} />
+                                        </button>
+                                    </div>
                                 </div>
-                                <div style={{ borderTop: '1px solid #f3f4f6', paddingTop: 14, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                    <div>
-                                        <span style={{ fontSize: 11, color: '#9ca3af', display: 'block' }}>Store</span>
-                                        <strong style={{ fontSize: 13, color: '#111827', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={storeName || (storeId != null ? `Store #${storeId}` : '-')}>
-                                            {storeName ? `${storeName}${storeId != null ? ` (#${storeId})` : ''}` : (storeId != null ? `Store #${storeId}` : (wh.items || '-'))}
-                                        </strong>
-                                    </div>
-                                    <div>
-                                        <span style={{ fontSize: 11, color: '#9ca3af', display: 'block' }}>Tenant ID</span>
-                                        <strong style={{ fontSize: 14, color: '#10b981' }}>
-                                            {tenantId !== undefined && tenantId !== null ? `#${tenantId}` : (wh.value || '-')}
-                                        </strong>
-                                    </div>
-                                    <div>
-                                        <span style={{ fontSize: 11, color: '#9ca3af', display: 'block' }}>Created At</span>
-                                        <span style={{ fontSize: 12, color: '#374151', fontWeight: 600 }}>
-                                            {wh.created_at ? new Date(wh.created_at).toLocaleDateString() : '-'}
-                                        </span>
-                                    </div>
-                                    <div>
-                                        <span style={{ fontSize: 11, color: '#9ca3af', display: 'block' }}>Updated At</span>
-                                        <span style={{ fontSize: 12, color: '#374151', fontWeight: 600 }}>
-                                            {wh.updated_at ? new Date(wh.updated_at).toLocaleDateString() : (wh.created_at ? new Date(wh.created_at).toLocaleDateString() : '-')}
-                                        </span>
-                                    </div>
-                                </div>
-                                <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid #f3f4f6', display: 'flex', gap: 8 }}>
-                                    <button
-                                        type="button"
-                                        onClick={() => handleViewWarehouse(wh.id)}
-                                        style={{
-                                            flex: 1,
-                                            background: '#f8fafc',
-                                            color: '#4f46e5',
-                                            border: '1px solid #e0e7ff',
-                                            padding: '7px 12px',
-                                            borderRadius: 8,
-                                            fontSize: 12.5,
-                                            fontWeight: 600,
-                                            cursor: 'pointer',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            gap: 6
-                                        }}
-                                    >
-                                        View Details
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => handleRequestDelete(wh)}
-                                        disabled={deletingId !== null}
-                                        title={`Delete Warehouse #${wh.id}`}
-                                        style={{
-                                            background: '#fef2f2',
-                                            color: '#dc2626',
-                                            border: '1px solid #fee2e2',
-                                            padding: '7px 12px',
-                                            borderRadius: 8,
-                                            fontSize: 12.5,
-                                            fontWeight: 600,
-                                            cursor: deletingId !== null ? 'not-allowed' : 'pointer',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            gap: 6,
-                                            opacity: deletingId === wh.id ? 0.6 : (deletingId !== null ? 0.4 : 1)
-                                        }}
-                                    >
-                                        <BsTrash size={14} />
-                                        {deletingId === wh.id ? 'Deleting...' : 'Delete'}
-                                    </button>
-                                </div>
-                            </div>
-                        );
-                    })}
-                </div>
-            )}
+                            );
+                        })}
+                    </div>
+                )}
+                
+                {/* Pagination for grid view */}
+                {viewMode !== "table" && !loading && filteredWarehouses.length > 0 && (
+                    <Pagination
+                        page={page}
+                        totalPages={totalPages}
+                        totalItems={effectiveTotalItems}
+                        pageSize={pageSize}
+                        onPageChange={(newPage) => {
+                            setPage(newPage);
+                            fetchWarehouses({ page: newPage });
+                        }}
+                        onPageSizeChange={(newSize) => {
+                            setPageSize(newSize);
+                            setPage(1);
+                            fetchWarehouses({ page: 1, pageSize: newSize });
+                        }}
+                        pageSizeOptions={[8, 10, 20, 50, 100]}
+                        itemLabel={effectiveTotalItems === 1 ? 'warehouse' : 'warehouses'}
+                    />
+                )}
+            </>
+        )}
 
             {/* Warehouse Details Modal (GET /api/v1/warehouses/{id}) */}
             {selectedWarehouseId && (
@@ -1195,11 +3200,8 @@ export const WarehousesPage = () => {
                                 </div>
                                 <div>
                                     <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
-                                        Warehouse Details #{selectedWarehouseId}
+                                        Warehouse Details
                                     </h3>
-                                    <span style={{ fontSize: 12, color: '#6b7280' }}>
-                                        GET /api/v1/warehouses/{selectedWarehouseId}
-                                    </span>
                                 </div>
                             </div>
                             <button
@@ -1214,7 +3216,7 @@ export const WarehousesPage = () => {
                                     padding: '4px 8px'
                                 }}
                             >
-                                ✕
+                                <BsX size={20} />
                             </button>
                         </div>
 
@@ -1271,16 +3273,22 @@ export const WarehousesPage = () => {
                             ) : selectedWarehouse ? (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                        <span style={{
-                                            fontSize: 12,
-                                            fontWeight: 700,
-                                            color: '#6366f1',
-                                            background: '#eef2ff',
-                                            padding: '3px 10px',
-                                            borderRadius: 6
-                                        }}>
-                                            {selectedWarehouse.code || `WH-${selectedWarehouse.id}`}
-                                        </span>
+                                        {(() => {
+                                            const rawModalCode = selectedWarehouse.code ?? selectedWarehouse.warehouse_code ?? selectedWarehouse.warehouseCode;
+                                            const modalCode = (rawModalCode && String(rawModalCode).trim() !== "") ? String(rawModalCode).trim() : "Ã¢â‚¬â€";
+                                            return (
+                                                <span style={{
+                                                    fontSize: 12,
+                                                    fontWeight: 700,
+                                                    color: modalCode !== "Ã¢â‚¬â€" ? '#6366f1' : '#9ca3af',
+                                                    background: modalCode !== "Ã¢â‚¬â€" ? '#eef2ff' : '#f3f4f6',
+                                                    padding: '3px 10px',
+                                                    borderRadius: 6
+                                                }}>
+                                                    {modalCode}
+                                                </span>
+                                            );
+                                        })()}
                                         <span style={{
                                             fontSize: 11.5,
                                             fontWeight: 700,
@@ -1295,7 +3303,7 @@ export const WarehousesPage = () => {
 
                                     <div style={{ background: '#f8fafc', padding: '14px 16px', borderRadius: 10, border: '1px solid #f1f5f9' }}>
                                         <h4 style={{ margin: '0 0 4px 0', fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
-                                            {selectedWarehouse.name}
+                                            {selectedWarehouse.warehouse_name || selectedWarehouse.name || `Warehouse #${selectedWarehouse.id}`}
                                         </h4>
                                         <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>
                                             {selectedWarehouse.address || 'Address not specified'}
@@ -1304,8 +3312,13 @@ export const WarehousesPage = () => {
 
                                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                                         <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 14px' }}>
-                                            <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Warehouse ID</span>
-                                            <strong style={{ fontSize: 14, color: '#0f172a' }}>#{selectedWarehouse.id}</strong>
+                                            <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Warehouse Code</span>
+                                            <strong style={{ fontSize: 14, color: '#4f46e5' }}>
+                                                {(() => {
+                                                    const rawModalCode = selectedWarehouse.code ?? selectedWarehouse.warehouse_code ?? selectedWarehouse.warehouseCode;
+                                                    return (rawModalCode && String(rawModalCode).trim() !== "") ? String(rawModalCode).trim() : "Ã¢â‚¬â€";
+                                                })()}
+                                            </strong>
                                         </div>
                                         <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 14px' }}>
                                             <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Tenant ID</span>
@@ -1337,6 +3350,115 @@ export const WarehousesPage = () => {
                                         </div>
                                     </div>
 
+                                    {/* Warehouse Stock Section */}
+                                    <div style={{ marginTop: 22, borderTop: '1px solid #e5e7eb', paddingTop: 18 }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+                                            <div>
+                                                <h5 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#111827', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                    <BsBoxSeam size={15} color="#0284c7" /> Warehouse Stock
+                                                </h5>
+                                            </div>
+                                        </div>
+
+                                        {warehouseStockLoading ? (
+                                            <div style={{ padding: '18px 14px', textAlign: 'center', background: '#f8fafc', borderRadius: 8, color: '#64748b', fontSize: 13 }}>
+                                                Loading warehouse stock...
+                                            </div>
+                                        ) : warehouseStockError ? (
+                                            <div style={{ padding: '12px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#b91c1c', fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                                                <span>{warehouseStockError}</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => fetchStockForWarehouse(selectedWarehouseId, 1)}
+                                                    style={{ background: '#fff', border: '1px solid #fca5a5', color: '#b91c1c', borderRadius: 6, padding: '4px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                                                >
+                                                    Retry
+                                                </button>
+                                            </div>
+                                        ) : warehouseStockData ? (
+                                            <>
+                                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10, marginBottom: 12 }}>
+                                                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
+                                                        <span style={{ fontSize: 10.5, color: '#64748b', display: 'block' }}>Warehouse</span>
+                                                        <strong style={{ fontSize: 12.5, color: '#0f172a' }}>{warehouseStockData.warehouse_name || selectedWarehouse.warehouse_name || '—'}</strong>
+                                                    </div>
+                                                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
+                                                        <span style={{ fontSize: 10.5, color: '#64748b', display: 'block' }}>Store</span>
+                                                        <strong style={{ fontSize: 12.5, color: '#0f172a' }}>{warehouseStockData.store_name || selectedWarehouse.store_name || '—'}</strong>
+                                                    </div>
+                                                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
+                                                        <span style={{ fontSize: 10.5, color: '#64748b', display: 'block' }}>Total Items</span>
+                                                        <strong style={{ fontSize: 13, color: '#2563eb' }}>{warehouseStockData.total_items ?? 0}</strong>
+                                                    </div>
+                                                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
+                                                        <span style={{ fontSize: 10.5, color: '#64748b', display: 'block' }}>Total Qty</span>
+                                                        <strong style={{ fontSize: 13, color: '#0f172a' }}>{formatWarehouseStockUnits(warehouseStockData.total_quantity ?? 0)}</strong>
+                                                    </div>
+                                                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
+                                                        <span style={{ fontSize: 10.5, color: '#64748b', display: 'block' }}>Total Stock Value</span>
+                                                        <strong style={{ fontSize: 13, color: '#059669' }}>{formatWarehouseStockValue(warehouseStockData.total_stock_value ?? 0)}</strong>
+                                                    </div>
+                                                </div>
+
+                                                {(!Array.isArray(warehouseStockData.data) || warehouseStockData.data.length === 0) ? (
+                                                    <div style={{ padding: '18px 14px', textAlign: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, color: '#64748b', fontSize: 13 }}>
+                                                        No stock items found in this warehouse.
+                                                    </div>
+                                                ) : (
+                                                    <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflowX: 'auto', maxHeight: 260, overflowY: 'auto' }}>
+                                                        <table style={{ width: '100%', minWidth: 820, borderCollapse: 'collapse', fontSize: 12, textAlign: 'left' }}>
+                                                            <thead>
+                                                                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569' }}>Product</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569' }}>SKU</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569' }}>Category</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Qty</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Cost Price</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Unit Cost</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Selling Price</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Total Value</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Stock Value</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Min Stock</th>
+                                                                    <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569' }}>Status</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody>
+                                                                {warehouseStockData.data.map((stItem, sIdx) => (
+                                                                    <tr key={stItem.product_id ?? sIdx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                                                        <td style={{ padding: '8px 10px', fontWeight: 600, color: '#0f172a' }}>{stItem.product_name || '—'}</td>
+                                                                        <td style={{ padding: '8px 10px', color: '#475569', fontFamily: 'monospace' }}>{stItem.sku || '—'}</td>
+                                                                        <td style={{ padding: '8px 10px', color: '#475569' }}>{stItem.category_name || '—'}</td>
+                                                                        <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 600, color: '#0f172a' }}>{stItem.quantity ?? 0}</td>
+                                                                        <td style={{ padding: '8px 10px', textAlign: 'right', color: '#475569' }}>{formatWarehouseStockValue(stItem.cost_price ?? 0)}</td>
+                                                                        <td style={{ padding: '8px 10px', textAlign: 'right', color: '#475569' }}>{formatWarehouseStockValue(stItem.unit_cost ?? 0)}</td>
+                                                                        <td style={{ padding: '8px 10px', textAlign: 'right', color: '#0f172a' }}>{formatWarehouseStockValue(stItem.selling_price ?? 0)}</td>
+                                                                        <td style={{ padding: '8px 10px', textAlign: 'right', color: '#2563eb', fontWeight: 600 }}>{formatWarehouseStockValue(stItem.total_value ?? 0)}</td>
+                                                                        <td style={{ padding: '8px 10px', textAlign: 'right', color: '#059669', fontWeight: 600 }}>{formatWarehouseStockValue(stItem.stock_value ?? 0)}</td>
+                                                                        <td style={{ padding: '8px 10px', textAlign: 'right', color: '#64748b' }}>{stItem.min_stock_level ?? 0}</td>
+                                                                        <td style={{ padding: '8px 10px' }}>
+                                                                            <span style={{
+                                                                                display: 'inline-block',
+                                                                                padding: '2px 7px',
+                                                                                borderRadius: 9999,
+                                                                                fontSize: 11,
+                                                                                fontWeight: 600,
+                                                                                background: stItem.is_low_stock ? '#fffbeb' : '#ecfdf5',
+                                                                                color: stItem.is_low_stock ? '#b45309' : '#047857',
+                                                                                border: stItem.is_low_stock ? '1px solid #fde68a' : '1px solid #a7f3d0'
+                                                                            }}>
+                                                                                {stItem.is_low_stock ? 'Low Stock' : 'Normal'}
+                                                                            </span>
+                                                                        </td>
+                                                                    </tr>
+                                                                ))}
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                )}
+                                            </>
+                                        ) : null}
+                                    </div>
+
                                     {/* Warehouse Transfers Section */}
                                     <div style={{ marginTop: 22, borderTop: '1px solid #e5e7eb', paddingTop: 18 }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
@@ -1344,9 +3466,11 @@ export const WarehousesPage = () => {
                                                 <h5 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#111827', display: 'flex', alignItems: 'center', gap: 6 }}>
                                                     <BsArrowLeftRight size={15} color="#6366f1" /> Warehouse Transfers
                                                 </h5>
-                                                <span style={{ fontSize: 11.5, color: '#6b7280' }}>
-                                                    GET /api/v1/warehouses/{selectedWarehouseId}/transfers?limit=50
-                                                </span>
+                                                {warehouseTransfersMeta && (
+                                                    <span style={{ fontSize: 11.5, color: '#6b7280' }}>
+                                                        {warehouseTransfersMeta.warehouse_name || selectedWarehouse.warehouse_name || selectedWarehouse.name || ''} (Total: {warehouseTransfersMeta.total_transfers ?? warehouseTransfers.length})
+                                                    </span>
+                                                )}
                                             </div>
                                             <button
                                                 type="button"
@@ -1443,31 +3567,51 @@ export const WarehousesPage = () => {
                                                     </thead>
                                                     <tbody>
                                                         {warehouseTransfers.map((tr, idx) => {
-                                                            const trNum = tr.transfer_number || tr.transferNumber || tr.code || tr.reference || (tr.id ? `#${tr.id}` : '—');
-                                                            const trType = tr.transfer_type || tr.transferType || tr.type || 'Warehouse Transfer';
+                                                            const trNum = tr.transfer_number || tr.transferNumber || tr.code || tr.reference || (tr.transfer_id || tr.id ? `#${tr.transfer_id ?? tr.id}` : '—');
+                                                            const rawType = String(tr.transfer_type || tr.transferType || tr.type || '').toLowerCase();
+                                                            const trTypeLabel = rawType === 'inbound'
+                                                                ? 'Inbound (Stock received)'
+                                                                : rawType === 'outbound'
+                                                                    ? 'Outbound (Stock sent)'
+                                                                    : (tr.transfer_type || tr.transferType || tr.type || 'Warehouse Transfer');
                                                             const srcStore = tr.source_store_name || tr.sourceStoreName || tr.source_store?.name || (tr.source_store_id != null ? `Store #${tr.source_store_id}` : (tr.from_location_name || tr.from || '—'));
                                                             const dstStore = tr.destination_store_name || tr.destinationStoreName || tr.destination_store?.name || (tr.destination_store_id != null ? `Store #${tr.destination_store_id}` : (tr.to_location_name || tr.to || '—'));
                                                             const status = tr.status || 'Pending';
+                                                            const statusLower = status.toLowerCase();
+                                                            const statusBg = statusLower.includes('received') || statusLower.includes('complete')
+                                                                ? '#ecfdf5'
+                                                                : statusLower.includes('dispatched') || statusLower.includes('transit')
+                                                                    ? '#eff6ff'
+                                                                    : statusLower.includes('reject') || statusLower.includes('cancel')
+                                                                        ? '#fef2f2'
+                                                                        : '#fffbeb';
+                                                            const statusColor = statusLower.includes('received') || statusLower.includes('complete')
+                                                                ? '#059669'
+                                                                : statusLower.includes('dispatched') || statusLower.includes('transit')
+                                                                    ? '#2563eb'
+                                                                    : statusLower.includes('reject') || statusLower.includes('cancel')
+                                                                        ? '#dc2626'
+                                                                        : '#d97706';
                                                             const itemCount = tr.item_count ?? tr.items_count ?? tr.total_items ?? tr.items?.length ?? tr.quantity ?? 0;
-                                                            const createdDate = tr.created_at ? new Date(tr.created_at).toLocaleDateString() : (tr.date || '—');
+                                                            const createdDate = tr.created_at ? new Date(tr.created_at).toLocaleString() : (tr.date || '—');
 
                                                             return (
-                                                                <tr key={tr.id || idx} style={{ borderBottom: '1px solid #f3f4f6' }}>
+                                                                <tr key={tr.transfer_id || tr.id || idx} style={{ borderBottom: '1px solid #f3f4f6' }}>
                                                                     <td style={{ padding: '8px 12px', fontWeight: 700, color: '#6366f1' }}>{trNum}</td>
-                                                                    <td style={{ padding: '8px 12px', color: '#374151' }}>{trType}</td>
+                                                                    <td style={{ padding: '8px 12px', color: '#374151', fontWeight: 500 }} title={rawType === 'inbound' ? 'Stock received into the warehouse' : rawType === 'outbound' ? 'Stock sent from the warehouse' : ''}>{trTypeLabel}</td>
                                                                     <td style={{ padding: '8px 12px', color: '#374151' }}>{srcStore}</td>
                                                                     <td style={{ padding: '8px 12px', color: '#374151' }}>{dstStore}</td>
                                                                     <td style={{ padding: '8px 12px' }}>
                                                                         <span style={{
                                                                             padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700,
-                                                                            background: status.toLowerCase().includes('complete') || status.toLowerCase().includes('received') ? '#ecfdf5' : (status.toLowerCase().includes('transit') ? '#eff6ff' : '#fffbeb'),
-                                                                            color: status.toLowerCase().includes('complete') || status.toLowerCase().includes('received') ? '#059669' : (status.toLowerCase().includes('transit') ? '#2563eb' : '#d97706')
+                                                                            background: statusBg,
+                                                                            color: statusColor
                                                                         }}>
                                                                             {status}
                                                                         </span>
                                                                     </td>
                                                                     <td style={{ padding: '8px 12px', fontWeight: 600 }}>{itemCount}</td>
-                                                                    <td style={{ padding: '8px 12px', color: '#6b7280' }}>{createdDate}</td>
+                                                                    <td style={{ padding: '8px 12px', color: '#6b7280', whiteSpace: 'nowrap' }}>{createdDate}</td>
                                                                 </tr>
                                                             );
                                                         })}
@@ -1490,28 +3634,49 @@ export const WarehousesPage = () => {
                             gap: 12
                         }}>
                             {selectedWarehouse && (
-                                <button
-                                    type="button"
-                                    onClick={() => handleRequestDelete(selectedWarehouse)}
-                                    disabled={deletingId !== null}
-                                    style={{
-                                        background: '#fef2f2',
-                                        color: '#dc2626',
-                                        border: '1px solid #fee2e2',
-                                        padding: '8px 16px',
-                                        borderRadius: 8,
-                                        fontSize: 13,
-                                        fontWeight: 600,
-                                        cursor: deletingId !== null ? 'not-allowed' : 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                        opacity: deletingId === selectedWarehouse.id ? 0.6 : (deletingId !== null ? 0.4 : 1)
-                                    }}
-                                >
-                                    <BsTrash size={14} />
-                                    {deletingId === selectedWarehouse.id ? 'Deleting...' : 'Delete Warehouse'}
-                                </button>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleOpenEditModal(selectedWarehouse)}
+                                        style={{
+                                            background: '#f8fafc',
+                                            color: '#334155',
+                                            border: '1px solid #cbd5e1',
+                                            padding: '8px 16px',
+                                            borderRadius: 8,
+                                            fontSize: 13,
+                                            fontWeight: 600,
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 6
+                                        }}
+                                    >
+                                        <BsPencilFill size={13} /> Edit Warehouse
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleRequestDelete(selectedWarehouse)}
+                                        disabled={deletingId !== null}
+                                        style={{
+                                            background: '#fef2f2',
+                                            color: '#dc2626',
+                                            border: '1px solid #fee2e2',
+                                            padding: '8px 16px',
+                                            borderRadius: 8,
+                                            fontSize: 13,
+                                            fontWeight: 600,
+                                            cursor: deletingId !== null ? 'not-allowed' : 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 6,
+                                            opacity: deletingId === selectedWarehouse.id ? 0.6 : (deletingId !== null ? 0.4 : 1)
+                                        }}
+                                    >
+                                        <BsTrashFill size={13} />
+                                        {deletingId === selectedWarehouse.id ? 'Deleting...' : 'Delete Warehouse'}
+                                    </button>
+                                </div>
                             )}
                             <button
                                 onClick={handleCloseModal}
@@ -1554,7 +3719,10 @@ export const WarehousesPage = () => {
                         background: '#ffffff',
                         borderRadius: 14,
                         width: '100%',
-                        maxWidth: 480,
+                        maxWidth: blockingProducts.length > 0 || blockingLoading ? 820 : 520,
+                        maxHeight: '90vh',
+                        display: 'flex',
+                        flexDirection: 'column',
                         boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.15), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',
                         border: '1px solid #e5e7eb',
                         overflow: 'hidden'
@@ -1584,9 +3752,6 @@ export const WarehousesPage = () => {
                                     <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#991b1b' }}>
                                         Confirm Warehouse Deletion
                                     </h3>
-                                    <span style={{ fontSize: 11.5, color: '#b91c1c' }}>
-                                        DELETE /api/v1/warehouses/{warehouseToDelete.id}
-                                    </span>
                                 </div>
                             </div>
                             <button
@@ -1603,26 +3768,215 @@ export const WarehousesPage = () => {
                                     padding: '4px 6px'
                                 }}
                             >
-                                ✕
+                                Ã¢Å“â€¢
                             </button>
                         </div>
 
-                        <div style={{ padding: '22px 24px' }}>
+                        <div style={{ padding: '22px 24px', overflowY: 'auto', flex: 1 }}>
                             <p style={{ margin: '0 0 14px 0', fontSize: 14, color: '#1f2937', lineHeight: 1.5 }}>
                                 Are you sure you want to delete warehouse <strong>{warehouseToDelete.name || `Warehouse #${warehouseToDelete.id}`}</strong> (ID: #{warehouseToDelete.id})?
                             </p>
 
-                            <div style={{
-                                background: '#fffbeb',
-                                border: '1px solid #fef3c7',
-                                borderRadius: 8,
-                                padding: '12px 14px',
-                                fontSize: 12.5,
-                                color: '#92400e',
-                                lineHeight: 1.45
-                            }}>
-                                <strong>Active Stock Restriction:</strong> The backend prevents deleting any warehouse that contains active stock (HTTP 409 Conflict). If stock exists, all inventory items must be transferred or cleared prior to deletion.
-                            </div>
+                            {blockingLoading && (
+                                <div style={{
+                                    background: '#f8fafc',
+                                    border: '1px solid #e2e8f0',
+                                    borderRadius: 8,
+                                    padding: '14px 16px',
+                                    fontSize: 13,
+                                    color: '#475569',
+                                    marginBottom: 14
+                                }}>
+                                    Checking warehouse inventory for active stock...
+                                </div>
+                            )}
+
+                            {!blockingLoading && blockingError && (
+                                <div style={{
+                                    background: '#fef2f2',
+                                    border: '1px solid #fecaca',
+                                    borderRadius: 8,
+                                    padding: '12px 14px',
+                                    fontSize: 12.5,
+                                    color: '#b91c1c',
+                                    marginBottom: 14,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: 10
+                                }}>
+                                    <span>{blockingError}</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => loadBlockingProducts(warehouseToDelete)}
+                                        style={{
+                                            background: '#ffffff',
+                                            border: '1px solid #fca5a5',
+                                            color: '#b91c1c',
+                                            borderRadius: 6,
+                                            padding: '4px 10px',
+                                            fontSize: 12,
+                                            fontWeight: 600,
+                                            cursor: 'pointer'
+                                        }}
+                                    >
+                                        Retry
+                                    </button>
+                                </div>
+                            )}
+
+                            {!blockingLoading && !blockingError && blockingProducts.length > 0 && (
+                                <div style={{ marginTop: 4 }}>
+                                    <div style={{
+                                        background: '#fef2f2',
+                                        border: '1px solid #fecaca',
+                                        borderRadius: 8,
+                                        padding: '12px 14px',
+                                        fontSize: 13,
+                                        color: '#991b1b',
+                                        lineHeight: 1.45,
+                                        marginBottom: 12
+                                    }}>
+                                        <strong>
+                                            Deletion Blocked: {blockingProducts.length} product{blockingProducts.length === 1 ? '' : 's'} have active stock stored in this warehouse.
+                                        </strong>
+                                        <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 4 }}>
+                                            All inventory items listed below must be transferred or cleared before this warehouse can be deleted.
+                                        </div>
+                                    </div>
+
+                                    <div style={{
+                                        border: '1px solid #e2e8f0',
+                                        borderRadius: 10,
+                                        overflowX: 'auto',
+                                        overflowY: 'auto',
+                                        maxHeight: 300
+                                    }}>
+                                        <table style={{ width: '100%', minWidth: 660, borderCollapse: 'collapse', fontSize: 12.5, textAlign: 'left' }}>
+                                            <thead>
+                                                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                                    <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>Product ID</th>
+                                                    <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569' }}>Product Name</th>
+                                                    <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>SKU</th>
+                                                    <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>Product Status</th>
+                                                    <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', textAlign: 'right', whiteSpace: 'nowrap' }}>Available Stock Qty</th>
+                                                    <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>Stock Status</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {blockingProducts.map((bp) => (
+                                                    <tr key={bp.productId} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                                        <td style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600 }}>#{bp.productId}</td>
+                                                        <td style={{ padding: '10px 12px', color: '#0f172a', fontWeight: 600 }}>{bp.productName}</td>
+                                                        <td style={{ padding: '10px 12px', color: '#475569', fontFamily: 'monospace' }}>{bp.sku}</td>
+                                                        <td style={{ padding: '10px 12px' }}>
+                                                            <span style={{
+                                                                display: 'inline-block',
+                                                                padding: '2px 8px',
+                                                                borderRadius: 9999,
+                                                                fontSize: 11.5,
+                                                                fontWeight: 600,
+                                                                background: bp.productStatus === 'Active' ? '#ecfdf5' : '#f1f5f9',
+                                                                color: bp.productStatus === 'Active' ? '#047857' : '#64748b',
+                                                                border: bp.productStatus === 'Active' ? '1px solid #a7f3d0' : '1px solid #cbd5e1'
+                                                            }}>
+                                                                {bp.productStatus}
+                                                            </span>
+                                                        </td>
+                                                        <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 700, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
+                                                            {bp.availableStock}
+                                                        </td>
+                                                        <td style={{ padding: '10px 12px' }}>
+                                                            <span style={{
+                                                                display: 'inline-block',
+                                                                padding: '2px 8px',
+                                                                borderRadius: 9999,
+                                                                fontSize: 11.5,
+                                                                fontWeight: 600,
+                                                                background: bp.stockStatus === 'In Stock' ? '#eff6ff' : '#fffbeb',
+                                                                color: bp.stockStatus === 'In Stock' ? '#1d4ed8' : '#b45309',
+                                                                border: bp.stockStatus === 'In Stock' ? '1px solid #bfdbfe' : '1px solid #fde68a'
+                                                            }}>
+                                                                {bp.stockStatus}
+                                                            </span>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+
+                                    <div style={{ marginTop: 14, padding: '12px 14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10 }}>
+                                        <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a', marginBottom: 8 }}>
+                                            Transfer Stock to Another Store / Warehouse
+                                        </div>
+                                        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                                            <select
+                                                value={transferTargetStoreId}
+                                                onChange={(e) => {
+                                                    setTransferTargetStoreId(e.target.value);
+                                                    setTransferStockError(null);
+                                                }}
+                                                disabled={transferringStock}
+                                                style={{ flex: 1, minWidth: 220, height: 36, padding: '0 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
+                                            >
+                                                <option value="">-- Select Destination Store --</option>
+                                                {(() => {
+                                                    const sourceStoreId = Number(warehouseToDelete?.store_id ?? warehouseToDelete?.storeId);
+                                                    const storeList = (availableStores && availableStores.length > 0)
+                                                        ? availableStores
+                                                        : Array.from(
+                                                            new Map(
+                                                                (rawWarehouses || [])
+                                                                    .map((w) => {
+                                                                        const sid = Number(w?.store_id ?? w?.storeId);
+                                                                        return sid > 0 ? [sid, { id: sid, name: w?.store_name || w?.storeName || `Store #${sid}` }] : null;
+                                                                    })
+                                                                    .filter(Boolean)
+                                                            ).values()
+                                                        );
+                                                    return storeList
+                                                        .filter((st) => Number(st?.id) !== sourceStoreId)
+                                                        .map((st) => (
+                                                            <option key={st.id} value={String(st.id)}>
+                                                                {st.name || st.store_name || `Store #${st.id}`} (ID: {st.id})
+                                                            </option>
+                                                        ));
+                                                })()}
+                                            </select>
+                                            <button
+                                                type="button"
+                                                onClick={handleTransferBlockingStock}
+                                                disabled={transferringStock || !transferTargetStoreId}
+                                                style={{ height: 36, padding: '0 14px', borderRadius: 8, border: 'none', background: transferringStock || !transferTargetStoreId ? '#93c5fd' : '#2563eb', color: '#fff', fontSize: 12.5, fontWeight: 600, cursor: transferringStock || !transferTargetStoreId ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                                            >
+                                                <BsArrowLeftRight size={13} />
+                                                {transferringStock ? 'Transferring...' : 'Transfer All Stock'}
+                                            </button>
+                                        </div>
+                                        {transferStockError && (
+                                            <div style={{ marginTop: 8, fontSize: 12, color: '#b91c1c', fontWeight: 500 }}>{transferStockError}</div>
+                                        )}
+                                        {transferStockSuccess && (
+                                            <div style={{ marginTop: 8, fontSize: 12, color: '#047857', fontWeight: 500 }}>{transferStockSuccess}</div>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
+                            {!blockingLoading && !blockingError && blockingProducts.length === 0 && (
+                                <div style={{
+                                    background: '#ecfdf5',
+                                    border: '1px solid #a7f3d0',
+                                    borderRadius: 8,
+                                    padding: '12px 14px',
+                                    fontSize: 12.5,
+                                    color: '#065f46',
+                                    lineHeight: 1.45
+                                }}>
+                                    <strong>Ready to Delete:</strong> No products with active stock were found in this warehouse. You can proceed with deletion.
+                                </div>
+                            )}
 
                             {modalError && (
                                 <div style={{
@@ -1676,7 +4030,8 @@ export const WarehousesPage = () => {
                             <button
                                 type="button"
                                 onClick={handleConfirmDelete}
-                                disabled={deletingId !== null}
+                                disabled={deletingId !== null || blockingLoading || blockingProducts.length > 0}
+                                title={blockingProducts.length > 0 ? 'Transfer or clear active stock before deleting' : 'Confirm warehouse deletion'}
                                 style={{
                                     background: '#dc2626',
                                     color: '#ffffff',
@@ -1685,11 +4040,11 @@ export const WarehousesPage = () => {
                                     borderRadius: 8,
                                     fontSize: 13,
                                     fontWeight: 600,
-                                    cursor: deletingId !== null ? 'not-allowed' : 'pointer',
+                                    cursor: (deletingId !== null || blockingLoading || blockingProducts.length > 0) ? 'not-allowed' : 'pointer',
                                     display: 'flex',
                                     alignItems: 'center',
                                     gap: 6,
-                                    opacity: deletingId !== null ? 0.7 : 1
+                                    opacity: (deletingId !== null || blockingLoading || blockingProducts.length > 0) ? 0.5 : 1
                                 }}
                             >
                                 <BsTrash size={14} />
@@ -1699,13 +4054,702 @@ export const WarehousesPage = () => {
                     </div>
                 </div>
             )}
-        </ModuleContainer>
+
+            {/* ADD WAREHOUSE MODAL */}
+            {isAddModalOpen && (
+                <div
+                    style={{
+                        position: 'fixed',
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        backgroundColor: 'rgba(15, 23, 42, 0.65)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        zIndex: 10000,
+                        padding: 20,
+                        backdropFilter: 'blur(3px)'
+                    }}
+                    onClick={(e) => {
+                        if (e.target === e.currentTarget && !isSubmittingWarehouse) {
+                            handleCloseAddModal();
+                        }
+                    }}
+                >
+                    <div
+                        style={{
+                            background: '#ffffff',
+                            borderRadius: 14,
+                            width: '100%',
+                            maxWidth: 540,
+                            maxHeight: '90vh',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.15), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',
+                            border: '1px solid #e5e7eb',
+                            overflow: 'hidden'
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        {/* Modal Header */}
+                        <div style={{
+                            padding: '18px 24px',
+                            borderBottom: '1px solid #e5e7eb',
+                            background: '#fafafa',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between'
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                <div style={{
+                                    width: 36,
+                                    height: 36,
+                                    borderRadius: 8,
+                                    background: '#eef2ff',
+                                    color: '#6366f1',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center'
+                                }}>
+                                    <BsBuildings size={18} />
+                                </div>
+                                <div>
+                                    <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
+                                        Add New Warehouse
+                                    </h3>
+                                    <span style={{ fontSize: 12, color: '#6b7280' }}>
+                                        Register a new stock location or central depot
+                                    </span>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={handleCloseAddModal}
+                                disabled={isSubmittingWarehouse}
+                                style={{
+                                    background: 'transparent',
+                                    border: 'none',
+                                    fontSize: 20,
+                                    lineHeight: 1,
+                                    cursor: isSubmittingWarehouse ? 'not-allowed' : 'pointer',
+                                    color: '#9ca3af',
+                                    padding: '4px 8px'
+                                }}
+                                title="Close"
+                            >
+                                Ã¢Å“â€¢
+                            </button>
+                        </div>
+
+                        {/* Modal Body / Form */}
+                        <form onSubmit={handleCreateWarehouse} style={{ display: 'flex', flexDirection: 'column' }}>
+                            <div style={{ padding: '24px', overflowY: 'auto', maxHeight: 'calc(90vh - 140px)' }}>
+                                {/* Error Alert */}
+                                {addFormError && (
+                                    <div style={{
+                                        marginBottom: 18,
+                                        background: '#fef2f2',
+                                        border: '1px solid #fee2e2',
+                                        borderRadius: 8,
+                                        padding: '12px 14px',
+                                        color: '#b91c1c',
+                                        fontSize: 12.5,
+                                        display: 'flex',
+                                        alignItems: 'flex-start',
+                                        gap: 8
+                                    }}>
+                                        <BsExclamationTriangle size={16} style={{ marginTop: 2, flexShrink: 0 }} />
+                                        <div style={{ flex: 1 }}>{addFormError}</div>
+                                    </div>
+                                )}
+
+                                {/* Success Alert */}
+                                {addFormSuccess && (
+                                    <div style={{
+                                        marginBottom: 18,
+                                        background: '#ecfdf5',
+                                        border: '1px solid #a7f3d0',
+                                        borderRadius: 8,
+                                        padding: '12px 14px',
+                                        color: '#065f46',
+                                        fontSize: 12.5,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 8
+                                    }}>
+                                        <BsCheckCircle size={16} style={{ flexShrink: 0 }} />
+                                        <div>{addFormSuccess}</div>
+                                    </div>
+                                )}
+
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                                    {/* Warehouse Name */}
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
+                                            Warehouse Name <span style={{ color: '#ef4444' }}>*</span>
+                                        </label>
+                                        <input
+                                            type="text"
+                                            placeholder="e.g. Central Distribution Depot"
+                                            value={addFormData.name}
+                                            onChange={(e) => {
+                                                setAddFormData(prev => ({ ...prev, name: e.target.value }));
+                                                if (validationErrors.name) {
+                                                    setValidationErrors(prev => ({ ...prev, name: null }));
+                                                }
+                                            }}
+                                            style={{
+                                                width: '100%',
+                                                padding: '9px 12px',
+                                                border: `1px solid ${validationErrors.name ? '#ef4444' : '#d1d5db'}`,
+                                                borderRadius: 8,
+                                                fontSize: 13.5,
+                                                outline: 'none',
+                                                boxSizing: 'border-box'
+                                            }}
+                                            disabled={isSubmittingWarehouse}
+                                            required
+                                        />
+                                        {validationErrors.name && (
+                                            <span style={{ display: 'block', fontSize: 12, color: '#ef4444', marginTop: 4 }}>
+                                                {validationErrors.name}
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    {/* Warehouse Code */}
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
+                                            Warehouse Code <span style={{ color: '#ef4444' }}>*</span>
+                                        </label>
+                                        <input
+                                            type="text"
+                                            placeholder="e.g. WH-MUM-01"
+                                            value={addFormData.code}
+                                            onChange={(e) => {
+                                                setAddFormData(prev => ({ ...prev, code: e.target.value.toUpperCase() }));
+                                                if (validationErrors.code) {
+                                                    setValidationErrors(prev => ({ ...prev, code: null }));
+                                                }
+                                            }}
+                                            style={{
+                                                width: '100%',
+                                                padding: '9px 12px',
+                                                border: `1px solid ${validationErrors.code ? '#ef4444' : '#d1d5db'}`,
+                                                borderRadius: 8,
+                                                fontSize: 13.5,
+                                                fontFamily: 'monospace',
+                                                outline: 'none',
+                                                boxSizing: 'border-box'
+                                            }}
+                                            disabled={isSubmittingWarehouse}
+                                            required
+                                        />
+                                        {validationErrors.code && (
+                                            <span style={{ display: 'block', fontSize: 12, color: '#ef4444', marginTop: 4 }}>
+                                                {validationErrors.code}
+                                            </span>
+                                        )}
+                                        <span style={{ display: 'block', fontSize: 11.5, color: '#6b7280', marginTop: 3 }}>
+                                            Unique identifier (2-50 characters). Must include letters (e.g. WH-001 or WH01; cannot contain only numbers)
+                                        </span>
+                                    </div>
+
+                                    {/* Associated Store */}
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
+                                            Associated Store <span style={{ fontSize: 11, fontWeight: 400, color: '#6b7280' }}>(Optional)</span>
+                                        </label>
+                                        <select
+                                            value={addFormData.store_id}
+                                            onChange={(e) => setAddFormData(prev => ({ ...prev, store_id: e.target.value }))}
+                                            style={{
+                                                width: '100%',
+                                                padding: '9px 12px',
+                                                border: '1px solid #d1d5db',
+                                                borderRadius: 8,
+                                                fontSize: 13.5,
+                                                outline: 'none',
+                                                background: '#fff',
+                                                cursor: 'pointer',
+                                                boxSizing: 'border-box'
+                                            }}
+                                            disabled={isSubmittingWarehouse || loadingStores}
+                                        >
+                                            <option value="">-- None (Central / Independent Depot) --</option>
+                                            {availableStores.map(st => (
+                                                <option key={st.id} value={st.id}>
+                                                    {st.name || st.store_name || "Store"}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <span style={{ display: 'block', fontSize: 11.5, color: '#6b7280', marginTop: 3 }}>
+                                            Link to a specific retail branch store or keep unlinked for central warehouse
+                                        </span>
+                                    </div>
+
+                                    {/* Location / Address */}
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
+                                            Address / Location Details <span style={{ fontSize: 11, fontWeight: 400, color: '#6b7280' }}>(Optional)</span>
+                                        </label>
+                                        <textarea
+                                            rows={3}
+                                            placeholder="Enter warehouse physical address, city, or location details..."
+                                            value={addFormData.address}
+                                            onChange={(e) => {
+                                                setAddFormData(prev => ({ ...prev, address: e.target.value }));
+                                                if (validationErrors.address) {
+                                                    setValidationErrors(prev => ({ ...prev, address: null }));
+                                                }
+                                            }}
+                                            style={{
+                                                width: '100%',
+                                                padding: '9px 12px',
+                                                border: `1px solid ${validationErrors.address ? '#ef4444' : '#d1d5db'}`,
+                                                borderRadius: 8,
+                                                fontSize: 13.5,
+                                                outline: 'none',
+                                                resize: 'vertical',
+                                                fontFamily: 'inherit',
+                                                boxSizing: 'border-box'
+                                            }}
+                                            disabled={isSubmittingWarehouse}
+                                        />
+                                        {validationErrors.address && (
+                                            <span style={{ display: 'block', fontSize: 12, color: '#ef4444', marginTop: 4 }}>
+                                                {validationErrors.address}
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Modal Footer */}
+                            <div style={{
+                                padding: '16px 24px',
+                                borderTop: '1px solid #e5e7eb',
+                                background: '#fafafa',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'flex-end',
+                                gap: 10
+                            }}>
+                                <button
+                                    type="button"
+                                    onClick={handleCloseAddModal}
+                                    disabled={isSubmittingWarehouse}
+                                    style={{
+                                        background: '#f3f4f6',
+                                        color: '#374151',
+                                        border: '1px solid #d1d5db',
+                                        padding: '9px 18px',
+                                        borderRadius: 8,
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        cursor: isSubmittingWarehouse ? 'not-allowed' : 'pointer'
+                                    }}
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isSubmittingWarehouse}
+                                    style={{
+                                        background: isSubmittingWarehouse ? '#818cf8' : '#6366f1',
+                                        color: '#ffffff',
+                                        border: 'none',
+                                        padding: '9px 20px',
+                                        borderRadius: 8,
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        cursor: isSubmittingWarehouse ? 'not-allowed' : 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        boxShadow: '0 1px 2px rgba(99, 102, 241, 0.2)'
+                                    }}
+                                >
+                                    {isSubmittingWarehouse ? (
+                                        <>
+                                            <span style={{
+                                                display: 'inline-block',
+                                                width: 14,
+                                                height: 14,
+                                                border: '2px solid #ffffff',
+                                                borderTopColor: 'transparent',
+                                                borderRadius: '50%',
+                                                animation: 'spin 1s linear infinite'
+                                            }} />
+                                            <span>Saving...</span>
+                                        </>
+                                    ) : (
+                                        <span>Save Warehouse</span>
+                                    )}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {/* EDIT WAREHOUSE MODAL (PATCH /api/v1/warehouses/{id}) */}
+            {isEditModalOpen && editingWarehouse && (
+                <div
+                    style={{
+                        position: 'fixed',
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        backgroundColor: 'rgba(15, 23, 42, 0.65)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        zIndex: 10000,
+                        padding: 20,
+                        backdropFilter: 'blur(3px)'
+                    }}
+                    onClick={(e) => {
+                        if (e.target === e.currentTarget && !isSubmittingEdit) {
+                            handleCloseEditModal();
+                        }
+                    }}
+                >
+                    <div
+                        style={{
+                            background: '#ffffff',
+                            borderRadius: 14,
+                            width: '100%',
+                            maxWidth: 540,
+                            maxHeight: '90vh',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.15), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',
+                            border: '1px solid #e5e7eb',
+                            overflow: 'hidden'
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        {/* Modal Header */}
+                        <div style={{
+                            padding: '18px 24px',
+                            borderBottom: '1px solid #e5e7eb',
+                            background: '#fafafa',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between'
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                <div style={{
+                                    width: 36,
+                                    height: 36,
+                                    borderRadius: 8,
+                                    background: '#eef2ff',
+                                    color: '#6366f1',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center'
+                                }}>
+                                    <BsPencilFill size={16} />
+                                </div>
+                                <div>
+                                    <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
+                                        Edit Warehouse
+                                    </h3>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Modal Body / Form */}
+                        <form onSubmit={handleUpdateWarehouse} style={{ display: 'flex', flexDirection: 'column' }}>
+                            <div style={{ padding: '24px', overflowY: 'auto', maxHeight: 'calc(90vh - 140px)' }}>
+                                {/* Error Alert */}
+                                {editFormError && (
+                                    <div style={{
+                                        marginBottom: 18,
+                                        background: '#fef2f2',
+                                        border: '1px solid #fee2e2',
+                                        borderRadius: 8,
+                                        padding: '12px 14px',
+                                        color: '#b91c1c',
+                                        fontSize: 12.5,
+                                        display: 'flex',
+                                        alignItems: 'flex-start',
+                                        gap: 8
+                                    }}>
+                                        <BsExclamationTriangle size={16} style={{ marginTop: 2, flexShrink: 0 }} />
+                                        <div style={{ flex: 1 }}>{editFormError}</div>
+                                    </div>
+                                )}
+
+                                {/* Success Alert */}
+                                {editFormSuccess && (
+                                    <div style={{
+                                        marginBottom: 18,
+                                        background: '#ecfdf5',
+                                        border: '1px solid #a7f3d0',
+                                        borderRadius: 8,
+                                        padding: '12px 14px',
+                                        color: '#065f46',
+                                        fontSize: 12.5,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 8
+                                    }}>
+                                        <BsCheckCircle size={16} style={{ flexShrink: 0 }} />
+                                        <div>{editFormSuccess}</div>
+                                    </div>
+                                )}
+
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                                    {/* Warehouse Name */}
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
+                                            Warehouse Name <span style={{ color: '#ef4444' }}>*</span>
+                                        </label>
+                                        <input
+                                            type="text"
+                                            placeholder="e.g. Central Distribution Depot"
+                                            value={editFormData.name}
+                                            onChange={(e) => {
+                                                setEditFormData(prev => ({ ...prev, name: e.target.value }));
+                                                if (editValidationErrors.name) {
+                                                    setEditValidationErrors(prev => ({ ...prev, name: null }));
+                                                }
+                                            }}
+                                            style={{
+                                                width: '100%',
+                                                padding: '9px 12px',
+                                                border: `1px solid ${editValidationErrors.name ? '#ef4444' : '#d1d5db'}`,
+                                                borderRadius: 8,
+                                                fontSize: 13.5,
+                                                outline: 'none',
+                                                boxSizing: 'border-box'
+                                            }}
+                                            disabled={isSubmittingEdit}
+                                            required
+                                        />
+                                        {editValidationErrors.name && (
+                                            <span style={{ display: 'block', fontSize: 12, color: '#ef4444', marginTop: 4 }}>
+                                                {editValidationErrors.name}
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    {/* Warehouse Code */}
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
+                                            Warehouse Code <span style={{ color: '#ef4444' }}>*</span>
+                                        </label>
+                                        <input
+                                            type="text"
+                                            placeholder="e.g. WH-MUM-01"
+                                            value={editFormData.code}
+                                            onChange={(e) => {
+                                                setEditFormData(prev => ({ ...prev, code: e.target.value.toUpperCase() }));
+                                                if (editValidationErrors.code) {
+                                                    setEditValidationErrors(prev => ({ ...prev, code: null }));
+                                                }
+                                            }}
+                                            style={{
+                                                width: '100%',
+                                                padding: '9px 12px',
+                                                border: `1px solid ${editValidationErrors.code ? '#ef4444' : '#d1d5db'}`,
+                                                borderRadius: 8,
+                                                fontSize: 13.5,
+                                                fontFamily: 'monospace',
+                                                outline: 'none',
+                                                boxSizing: 'border-box'
+                                            }}
+                                            disabled={isSubmittingEdit}
+                                            required
+                                        />
+                                        {editValidationErrors.code && (
+                                            <span style={{ display: 'block', fontSize: 12, color: '#ef4444', marginTop: 4 }}>
+                                                {editValidationErrors.code}
+                                            </span>
+                                        )}
+                                        <span style={{ display: 'block', fontSize: 11.5, color: '#6b7280', marginTop: 3 }}>
+                                            Unique identifier (2-50 characters). Must include letters (e.g. WH-001 or WH01; cannot contain only numbers)
+                                        </span>
+                                    </div>
+
+                                    {/* Associated Store */}
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
+                                            Associated Store <span style={{ fontSize: 11, fontWeight: 400, color: '#6b7280' }}>(Optional)</span>
+                                        </label>
+                                        <select
+                                            value={editFormData.store_id || ""}
+                                            onChange={(e) => setEditFormData(prev => ({ ...prev, store_id: e.target.value }))}
+                                            style={{
+                                                width: '100%',
+                                                padding: '9px 12px',
+                                                border: '1px solid #d1d5db',
+                                                borderRadius: 8,
+                                                fontSize: 13.5,
+                                                outline: 'none',
+                                                background: '#fff',
+                                                cursor: 'pointer',
+                                                boxSizing: 'border-box'
+                                            }}
+                                            disabled={isSubmittingEdit || loadingStores}
+                                        >
+                                            <option value="">-- None (Central / Independent Depot) --</option>
+                                            {availableStores.map(st => (
+                                                <option key={st.id} value={st.id}>
+                                                    {st.name || st.store_name || "Store"}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <span style={{ display: 'block', fontSize: 11.5, color: '#6b7280', marginTop: 3 }}>
+                                            Link to a specific retail branch store or keep unlinked for central warehouse
+                                        </span>
+                                    </div>
+
+                                    {/* Operational Status */}
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
+                                            Operational Status
+                                        </label>
+                                        <select
+                                            value={editFormData.is_active ? "active" : "inactive"}
+                                            onChange={(e) => setEditFormData(prev => ({ ...prev, is_active: e.target.value === "active" }))}
+                                            style={{
+                                                width: '100%',
+                                                padding: '9px 12px',
+                                                border: '1px solid #d1d5db',
+                                                borderRadius: 8,
+                                                fontSize: 13.5,
+                                                outline: 'none',
+                                                background: '#fff',
+                                                cursor: 'pointer',
+                                                boxSizing: 'border-box'
+                                            }}
+                                            disabled={isSubmittingEdit}
+                                        >
+                                            <option value="active">Active (Ready for Inward & Dispatch)</option>
+                                            <option value="inactive">Inactive (Operations Paused)</option>
+                                        </select>
+                                    </div>
+
+                                    {/* Location / Address */}
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
+                                            Address / Location Details <span style={{ fontSize: 11, fontWeight: 400, color: '#6b7280' }}>(Optional)</span>
+                                        </label>
+                                        <textarea
+                                            rows={3}
+                                            placeholder="Enter warehouse physical address, city, or location details..."
+                                            value={editFormData.address}
+                                            onChange={(e) => {
+                                                setEditFormData(prev => ({ ...prev, address: e.target.value }));
+                                                if (editValidationErrors.address) {
+                                                    setEditValidationErrors(prev => ({ ...prev, address: null }));
+                                                }
+                                            }}
+                                            style={{
+                                                width: '100%',
+                                                padding: '9px 12px',
+                                                border: `1px solid ${editValidationErrors.address ? '#ef4444' : '#d1d5db'}`,
+                                                borderRadius: 8,
+                                                fontSize: 13.5,
+                                                outline: 'none',
+                                                resize: 'vertical',
+                                                fontFamily: 'inherit',
+                                                boxSizing: 'border-box'
+                                            }}
+                                            disabled={isSubmittingEdit}
+                                        />
+                                        {editValidationErrors.address && (
+                                            <span style={{ display: 'block', fontSize: 12, color: '#ef4444', marginTop: 4 }}>
+                                                {editValidationErrors.address}
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Modal Footer */}
+                            <div style={{
+                                padding: '16px 24px',
+                                borderTop: '1px solid #e5e7eb',
+                                background: '#fafafa',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'flex-end',
+                                gap: 10
+                            }}>
+                                <button
+                                    type="button"
+                                    onClick={handleCloseEditModal}
+                                    disabled={isSubmittingEdit}
+                                    style={{
+                                        background: '#f3f4f6',
+                                        color: '#374151',
+                                        border: '1px solid #d1d5db',
+                                        padding: '9px 18px',
+                                        borderRadius: 8,
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        cursor: isSubmittingEdit ? 'not-allowed' : 'pointer'
+                                    }}
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isSubmittingEdit}
+                                    style={{
+                                        background: isSubmittingEdit ? '#818cf8' : '#4f46e5',
+                                        color: '#ffffff',
+                                        border: 'none',
+                                        padding: '9px 20px',
+                                        borderRadius: 8,
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        cursor: isSubmittingEdit ? 'not-allowed' : 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        boxShadow: '0 1px 2px rgba(79, 70, 229, 0.2)'
+                                    }}
+                                >
+                                    {isSubmittingEdit ? (
+                                        <>
+                                            <span style={{
+                                                display: 'inline-block',
+                                                width: 14,
+                                                height: 14,
+                                                border: '2px solid #ffffff',
+                                                borderTopColor: 'transparent',
+                                                borderRadius: '50%',
+                                                animation: 'spin 1s linear infinite'
+                                            }} />
+                                            <span>Saving...</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <BsPencilFill size={13} />
+                                            <span>Save Changes</span>
+                                        </>
+                                    )}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+        </PageContainer>
     );
 };
 
-/* ─────────────────────────────────────────────────────────────
+/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
    6. INVENTORY: GRN (Goods Received Note)
-───────────────────────────────────────────────────────────── */
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
 export const GRNPage = () => {
     const [grns, setGrns] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -1719,11 +4763,14 @@ export const GRNPage = () => {
     const [filterStatus, setFilterStatus] = useState('');
     const [search, setSearch] = useState('');
 
+    // Pagination State
+    const [currentPage, setCurrentPage] = useState(1);
+    const [pageSize, setPageSize] = useState(10);
+
     // GRN Dashboard Statistics (strictly from GET /api/v1/grn/stats)
     const [stats, setStats] = useState(null);
     const [statsLoading, setStatsLoading] = useState(true);
     const [statsError, setStatsError] = useState(null);
-    const [showRecentGrns, setShowRecentGrns] = useState(true);
     const statsRequestIdRef = useRef(0);
 
     // Metadata for creating GRN and filtering
@@ -1777,6 +4824,8 @@ export const GRNPage = () => {
     const [isPrintSlipModalOpen, setIsPrintSlipModalOpen] = useState(false);
     const [printSlipHtml, setPrintSlipHtml] = useState('');
     const [printSlipGrn, setPrintSlipGrn] = useState(null);
+    const [previewingPdfGrnId, setPreviewingPdfGrnId] = useState(null);
+    const [downloadingCsvSlipGrnId, setDownloadingCsvSlipGrnId] = useState(null);
     const printSlipIframeRef = useRef(null);
 
     // Delete GRN State (strictly DELETE /api/v1/grn/{grn_id})
@@ -1795,6 +4844,24 @@ export const GRNPage = () => {
     const [qcError, setQcError] = useState(null);
     const [qcSuccess, setQcSuccess] = useState(null);
 
+    // Edit GRN Modal State (strictly PUT /api/v1/grn/{grn_id})
+    const [isEditGrnModalOpen, setIsEditGrnModalOpen] = useState(false);
+    const [editingGrn, setEditingGrn] = useState(null);
+    const [editGrnLoadingItems, setEditGrnLoadingItems] = useState(false);
+    const [editGrnSubmitting, setEditGrnSubmitting] = useState(false);
+    const [editGrnError, setEditGrnError] = useState(null);
+    const [editGrnSuccess, setEditGrnSuccess] = useState(null);
+    const [editGrnForm, setEditGrnForm] = useState({
+        invoice_number: '',
+        invoice_date: '',
+        vehicle_number: '',
+        transporter_name: '',
+        warehouse_id: '',
+        store_id: '',
+        remarks: ''
+    });
+    const [editGrnItems, setEditGrnItems] = useState([]);
+
     // Receive GRN State (strictly POST /api/v1/grn/{grn_id}/receive)
     const [receivingGrnId, setReceivingGrnId] = useState(null);
     const [receiveGrnError, setReceiveGrnError] = useState(null);
@@ -1808,11 +4875,18 @@ export const GRNPage = () => {
     const [rejectGrnSuccess, setRejectGrnSuccess] = useState(null);
 
     const formatGrnDate = (val, withTime = false) => {
-        if (!val) return '—';
+        if (!val) return 'Ã¢â‚¬â€';
         try {
+            const raw = String(val).trim();
+            if (!withTime && /^\d{4}-\d{2}-\d{2}/.test(raw)) {
+                const [y, m, day] = raw.slice(0, 10).split('-');
+                return `${day}/${m}/${y}`;
+            }
             const d = new Date(val);
-            if (isNaN(d.getTime())) return String(val);
-            return withTime ? d.toLocaleString() : d.toLocaleDateString();
+            if (isNaN(d.getTime())) return raw;
+            return withTime
+                ? d.toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+                : d.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' });
         } catch {
             return String(val);
         }
@@ -1850,7 +4924,7 @@ export const GRNPage = () => {
             let data;
             if (hasValidNumericId) {
                 // Preferred: Use numericId to call getGRNById(grn.id)
-                data = await getGRNById(numericId);
+                data = await getGRNDetails(numericId);
             } else {
                 // Fallback: When record.id is missing but record.grn_number exists
                 data = await getGRNByNumber(grnNum);
@@ -1945,6 +5019,7 @@ export const GRNPage = () => {
                 }
                 setHistoryError(message);
                 setHistoryData(null);
+                notificationService.error(message);
             }
         } finally {
             if (requestId === historyRequestIdRef.current) {
@@ -2093,7 +5168,7 @@ export const GRNPage = () => {
                 params.status = filterStatus;
             }
 
-            const response = await exportGRNs(params);
+            const response = await exportGRN(params);
 
             // Extract filename from response headers
             const contentDisposition = response.headers?.['content-disposition'] || response.headers?.['Content-Disposition'];
@@ -2101,10 +5176,12 @@ export const GRNPage = () => {
 
             // Trigger direct browser download
             downloadCsvBlob(response.data, filename);
+            notificationService.success(`Exported ${filename} successfully.`);
         } catch (err) {
             console.error('GRN CSV Export Error:', err);
             const errorMsg = await parseExportError(err);
             setExportError(errorMsg);
+            notificationService.error(errorMsg);
         } finally {
             setExportLoading(false);
         }
@@ -2329,6 +5406,10 @@ export const GRNPage = () => {
                         background: #f1f5f9;
                         font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
                     }
+                    /* Remove / hide internal preview action bar in preview since actions are in the modal header */
+                    .action-bar, .action-buttons, .action-title, .no-print {
+                        display: none !important;
+                    }
                     /* Prevent unintended navigation via unauthenticated relative links */
                     a[href^="/api/"], a[href^="http://"], a[href^="https://"], .action-bar a:not([onclick*="print"]) {
                         pointer-events: none !important;
@@ -2338,7 +5419,7 @@ export const GRNPage = () => {
                     }
                 }
                 @media print {
-                    .action-bar, .actions, .no-print {
+                    .action-bar, .actions, .action-buttons, .action-title, .no-print {
                         display: none !important;
                     }
                     body {
@@ -2350,14 +5431,17 @@ export const GRNPage = () => {
             </style>
         `;
 
-        if (rawHtml.includes('</head>')) {
-            return rawHtml.replace('</head>', `${helperCss}</head>`);
+        // Strip internal action bar element if present in rawHtml
+        let cleanedHtml = rawHtml.replace(/<div[^>]*class=["'][^"']*action-bar[^"']*["'][\s\S]*?<\/div>\s*<\/div>/i, '');
+
+        if (cleanedHtml.includes('</head>')) {
+            return cleanedHtml.replace('</head>', `${helperCss}</head>`);
         }
-        return `${helperCss}${rawHtml}`;
+        return `${helperCss}${cleanedHtml}`;
     };
 
     /**
-     * Fetch & Open Print Slip Preview
+     * Fetch & Print GRN Slip in a new browser tab/window
      * Calls GET /api/v1/grn/{grn_id}/print-slip via getGRNPrintSlip(grnId)
      */
     const handleOpenPrintSlip = async (record) => {
@@ -2365,17 +5449,38 @@ export const GRNPage = () => {
 
         const grnId = record.id ?? record.grn_id;
         if (grnId === undefined || grnId === null || String(grnId).trim() === '') {
-            setPrintSlipError('Invalid GRN ID. Cannot load print slip.');
+            const msg = 'Invalid GRN ID. Cannot load print slip.';
+            setPrintSlipError(msg);
+            notificationService.error(msg);
             return;
         }
 
         const numericId = Number(grnId);
         if (!Number.isSafeInteger(numericId) || numericId <= 0) {
-            setPrintSlipError('Invalid GRN ID. Cannot load print slip.');
+            const msg = 'Invalid GRN ID. Cannot load print slip.';
+            setPrintSlipError(msg);
+            notificationService.error(msg);
             return;
         }
 
         if (fetchingSlipGrnId === numericId) return;
+
+        // Open the new browser window synchronously in the click handler to avoid popup blockers
+        const printWindow = window.open('', '_blank');
+        if (!printWindow) {
+            const popupMsg = 'Popup blocked by browser. Please allow popups to view and print the GRN slip.';
+            setPrintSlipError(popupMsg);
+            notificationService.error(popupMsg);
+            return;
+        }
+
+        try {
+            printWindow.document.open();
+            printWindow.document.write('<p style="font-family:system-ui,-apple-system,sans-serif;padding:24px;color:#334155;">Loading GRN print slip...</p>');
+            printWindow.document.close();
+        } catch {
+            // Ignore if browser restricts writing placeholder before response
+        }
 
         setFetchingSlipGrnId(numericId);
         setPrintSlipError(null);
@@ -2386,13 +5491,38 @@ export const GRNPage = () => {
                 throw new Error('Received empty print slip document from server.');
             }
 
-            setPrintSlipHtml(html);
-            setPrintSlipGrn(record);
-            setIsPrintSlipModalOpen(true);
+            printWindow.document.open();
+            printWindow.document.write(html);
+            printWindow.document.close();
+
+            const triggerPrint = () => {
+                try {
+                    if (!printWindow.closed) {
+                        printWindow.focus();
+                        printWindow.print();
+                    }
+                } catch (printErr) {
+                    console.warn('Unable to trigger print dialog automatically:', printErr);
+                }
+            };
+
+            if (printWindow.document.readyState === 'complete') {
+                setTimeout(triggerPrint, 250);
+            } else {
+                printWindow.addEventListener('load', () => setTimeout(triggerPrint, 150), { once: true });
+            }
         } catch (err) {
             console.error('GRN Print Slip Error:', err);
+            try {
+                if (!printWindow.closed) {
+                    printWindow.close();
+                }
+            } catch {
+                // Ignore window close errors
+            }
             const errorMsg = parsePrintSlipError(err);
             setPrintSlipError(errorMsg);
+            notificationService.error(errorMsg);
         } finally {
             setFetchingSlipGrnId(null);
         }
@@ -2435,6 +5565,105 @@ export const GRNPage = () => {
         }
     };
 
+    /**
+     * Preview GRN PDF in a new window/tab:
+     * Calls GET /api/v1/grn/{grn_id}/download-pdf?format=pdf&mode=preview via previewGRNPdf(numericId)
+     */
+    const handlePreviewPdf = async (record) => {
+        if (!record) return;
+
+        const grnId = record.id ?? record.grn_id;
+        if (grnId === undefined || grnId === null || String(grnId).trim() === '') {
+            setPrintSlipError('Invalid GRN ID. Cannot preview PDF.');
+            return;
+        }
+
+        const numericId = Number(grnId);
+        if (!Number.isSafeInteger(numericId) || numericId <= 0) {
+            setPrintSlipError('Invalid GRN ID. Cannot preview PDF.');
+            return;
+        }
+
+        if (previewingPdfGrnId === numericId) return;
+
+        setPreviewingPdfGrnId(numericId);
+        setPrintSlipError(null);
+
+        try {
+            const response = await previewGRNPdf(numericId);
+
+            if (!response?.data || (response.data instanceof Blob && response.data.size === 0)) {
+                throw new Error('Received empty PDF response from server.');
+            }
+
+            const blob = response.data instanceof Blob
+                ? response.data
+                : new Blob([response.data], { type: 'application/pdf' });
+
+            const blobUrl = window.URL.createObjectURL(blob);
+            const newWindow = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+            if (!newWindow) {
+                setPrintSlipError('Popup blocked by browser. Please allow popups to preview PDF.');
+            }
+            setTimeout(() => {
+                window.URL.revokeObjectURL(blobUrl);
+            }, 60000);
+        } catch (err) {
+            console.error('GRN PDF Preview Error:', err);
+            const errorMsg = await parsePdfDownloadError(err);
+            setPrintSlipError(errorMsg || 'Unable to preview GRN PDF.');
+        } finally {
+            setPreviewingPdfGrnId(null);
+        }
+    };
+
+    /**
+     * Export / Download GRN CSV:
+     * Calls GET /api/v1/grn/{grn_id}/download-pdf?format=csv&mode=download via downloadGRNCsv(numericId)
+     */
+    const handleSlipDownloadCsv = async (record) => {
+        if (!record) return;
+
+        const grnId = record.id ?? record.grn_id;
+        if (grnId === undefined || grnId === null || String(grnId).trim() === '') {
+            setPrintSlipError('Invalid GRN ID. Cannot export CSV.');
+            return;
+        }
+
+        const numericId = Number(grnId);
+        if (!Number.isSafeInteger(numericId) || numericId <= 0) {
+            setPrintSlipError('Invalid GRN ID. Cannot export CSV.');
+            return;
+        }
+
+        if (downloadingCsvSlipGrnId === numericId) return;
+
+        setDownloadingCsvSlipGrnId(numericId);
+        setPrintSlipError(null);
+
+        try {
+            const response = await downloadGRNCsv(numericId);
+
+            if (!response?.data || (response.data instanceof Blob && response.data.size === 0)) {
+                throw new Error('Received empty CSV response from server.');
+            }
+
+            const grnNumber = record.grn_number || record.grnNumber;
+            const fallbackFilename = grnNumber ? `${grnNumber}.csv` : `GRN-${numericId}.csv`;
+
+            const contentDisposition = response.headers?.['content-disposition'] || response.headers?.['Content-Disposition'];
+            const filename = extractFilename(contentDisposition, fallbackFilename);
+
+            downloadCsvBlob(response.data, filename);
+        } catch (err) {
+            console.error('GRN CSV Download Error:', err);
+            const errorMsg = await parseExportError(err);
+            setPrintSlipError(errorMsg || 'Unable to export GRN CSV.');
+        } finally {
+            setDownloadingCsvSlipGrnId(null);
+        }
+    };
+
     const isGrnReceived = (statusStr) => {
         const s = String(statusStr || '').toLowerCase().trim();
         return s === 'received';
@@ -2458,14 +5687,18 @@ export const GRNPage = () => {
 
     const isGrnQcEligible = (statusStr) => {
         const s = String(statusStr || '').toLowerCase().trim();
-        if (s === 'received' || s === 'rejected') {
-            return false;
-        }
-        return true;
+        return s === 'pending';
     };
 
     const handleOpenQcModal = async (record) => {
         if (!record) return;
+        const currentStatus = String(record.status ?? record.grn_status ?? '').trim().toLowerCase();
+        if (currentStatus !== 'pending') {
+            const msg = "Quality inspection can only be performed on pending GRNs.";
+            setQcError(msg);
+            notificationService.error(msg);
+            return;
+        }
         setQcError(null);
         setQcRemarks('');
         setQcGrn(record);
@@ -2490,7 +5723,7 @@ export const GRNPage = () => {
         }
 
         const mapped = itemsList.map(item => {
-            const itemId = item.id;
+            const itemId = item.grn_item_id ?? item.id;
             const ordQty = Number(item.ordered_quantity ?? item.quantity ?? 0);
             const recQty = Number(item.received_quantity ?? ordQty);
             const accQty = item.accepted_quantity != null ? Number(item.accepted_quantity) : recQty;
@@ -2559,9 +5792,15 @@ export const GRNPage = () => {
         if (!qcGrn) return;
         if (qcSubmitting) return;
 
-        const grnId = Number(qcGrn.id);
+        const grnId = Number(qcGrn.id ?? qcGrn.grn_id);
         if (!Number.isSafeInteger(grnId) || grnId <= 0) {
             setQcError("Invalid GRN ID.");
+            return;
+        }
+
+        const currentStatus = qcGrn.status ?? qcGrn.grn_status;
+        if (!isGrnQcEligible(currentStatus)) {
+            setQcError("Quality inspection can only be performed on pending GRNs.");
             return;
         }
 
@@ -2593,13 +5832,18 @@ export const GRNPage = () => {
                 return;
             }
 
-            if (rec > 0 && (acc + rej) > rec) {
-                setQcError(`For "${pLabel}", accepted (${acc}) + rejected (${rej}) exceeds received quantity (${rec}).`);
+            if (rec > 0 && (acc + rej) !== rec) {
+                setQcError(`For "${pLabel}", accepted (${acc}) + rejected (${rej}) must equal received quantity (${rec}).`);
                 return;
             }
 
             if (rej > 0 && (!it.damage_reason || !it.damage_reason.trim())) {
                 setQcError(`Damage / rejection reason is required for "${pLabel}" when rejected quantity is greater than 0.`);
+                return;
+            }
+
+            if (it.batch_number && /^(string|test|sample|placeholder|n\/a|na)$/i.test(String(it.batch_number).trim())) {
+                setQcError(`Batch number for "${pLabel}" cannot be a generic placeholder value.`);
                 return;
             }
 
@@ -2616,7 +5860,7 @@ export const GRNPage = () => {
 
         const payload = {
             items: qcItems.map(it => ({
-                item_id: Number(it.item_id),
+                grn_item_id: Number(it.item_id),
                 accepted_quantity: Number(it.accepted_quantity) || 0,
                 rejected_quantity: Number(it.rejected_quantity) || 0,
                 damage_reason: it.damage_reason && it.damage_reason.trim() ? it.damage_reason.trim().slice(0, 255) : null,
@@ -2624,16 +5868,16 @@ export const GRNPage = () => {
                 expiry_date: it.expiry_date && it.expiry_date.trim() ? it.expiry_date.trim() : null,
                 remarks: it.remarks && it.remarks.trim() ? it.remarks.trim().slice(0, 500) : null,
             })),
-            remarks: qcRemarks && qcRemarks.trim() ? qcRemarks.trim().slice(0, 1000) : null
         };
 
         setQcSubmitting(true);
 
         try {
-            const updatedGrn = await qualityCheckGRN(grnId, payload);
+            const updatedGrn = await performGRNQualityCheck(grnId, payload);
             const grnNum = updatedGrn?.grn_number || qcGrn.grn_number || `GRN-${grnId}`;
             const successMsg = `Quality Check submitted successfully for ${grnNum}!`;
             setQcSuccess(successMsg);
+            notificationService.success(successMsg);
 
             setIsQcModalOpen(false);
             setQcGrn(null);
@@ -2655,6 +5899,7 @@ export const GRNPage = () => {
         } catch (err) {
             console.error('Quality Check error:', err);
 
+            let errMsg = "Failed to submit Quality Check.";
             if (err?.response?.status === 422) {
                 const detail = err?.response?.data?.detail;
                 if (Array.isArray(detail)) {
@@ -2662,37 +5907,284 @@ export const GRNPage = () => {
                         const field = d.loc ? d.loc.slice(-2).join(' -> ') : 'field';
                         return `${field}: ${d.msg}`;
                     }).join(', ');
-                    setQcError(`Validation Error: ${validationMessages}`);
+                    errMsg = `Validation Error: ${validationMessages}`;
                 } else if (typeof detail === 'object' && detail?.message) {
-                    setQcError(detail.message);
+                    errMsg = detail.message;
                 } else {
-                    setQcError(typeof detail === 'string' ? detail : "Validation error from server.");
+                    errMsg = typeof detail === 'string' ? detail : "Validation error from server.";
                 }
             } else if (err?.response?.status === 409) {
-                const conflictMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail || "Quality Check cannot be performed in the current GRN status.";
-                setQcError(typeof conflictMsg === 'string' ? conflictMsg : JSON.stringify(conflictMsg));
+                const conflictMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail || "Quality inspection can only be performed on pending GRNs";
+                errMsg = typeof conflictMsg === 'string' ? conflictMsg : JSON.stringify(conflictMsg);
             } else if (err?.response?.status === 400) {
                 const badMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail || "Bad Request during Quality Check submission.";
-                setQcError(typeof badMsg === 'string' ? badMsg : JSON.stringify(badMsg));
+                errMsg = typeof badMsg === 'string' ? badMsg : JSON.stringify(badMsg);
             } else if (err?.response?.status === 401) {
-                setQcError("Session expired or unauthorized. Please re-login.");
+                errMsg = "Session expired or unauthorized. Please re-login.";
             } else if (err?.response?.status === 403) {
-                setQcError("You do not have permission to perform Quality Check on this GRN.");
+                errMsg = "You do not have permission to perform Quality Check on this GRN.";
             } else if (err?.response?.status === 404) {
-                setQcError("GRN record or item not found.");
+                errMsg = "GRN record or item not found.";
             } else if (err?.response?.status === 500) {
-                setQcError("Internal server error while processing Quality Check. Please try again.");
+                errMsg = "Internal server error while processing Quality Check. Please try again.";
             } else if (err?.response?.data?.message) {
-                setQcError(err.response.data.message);
+                errMsg = err.response.data.message;
             } else if (err?.response?.data?.detail?.message) {
-                setQcError(err.response.data.detail.message);
+                errMsg = err.response.data.detail.message;
             } else if (err?.message) {
-                setQcError(err.message);
-            } else {
-                setQcError("Failed to submit Quality Check.");
+                errMsg = err.message;
             }
+            setQcError(errMsg);
+            notificationService.error(errMsg);
         } finally {
             setQcSubmitting(false);
+        }
+    };
+
+    /**
+     * Open Edit GRN Modal (only for non-received GRNs)
+     */
+    const handleOpenEditGrnModal = async (record) => {
+        if (!record) return;
+        const currentStatus = record.status ?? record.grn_status;
+        if (isGrnReceived(currentStatus)) {
+            const msg = "Cannot update a GRN that has already been received";
+            setEditGrnError(msg);
+            notificationService.error(msg);
+            return;
+        }
+
+        const rawId = record.id ?? record.grn_id;
+        const numericId = Number(rawId);
+        if (!Number.isSafeInteger(numericId) || numericId <= 0) {
+            notificationService.error("Invalid GRN ID.");
+            return;
+        }
+
+        setEditGrnError(null);
+        setEditingGrn(record);
+        setEditGrnForm({
+            invoice_number: record.invoice_number || '',
+            invoice_date: record.invoice_date ? String(record.invoice_date).split('T')[0] : '',
+            vehicle_number: record.vehicle_number || '',
+            transporter_name: record.transporter_name || '',
+            warehouse_id: record.warehouse_id != null ? String(record.warehouse_id) : '',
+            store_id: record.store_id != null ? String(record.store_id) : '',
+            remarks: record.remarks || ''
+        });
+        setIsEditGrnModalOpen(true);
+
+        let resolvedRecord = record;
+        let itemsList = Array.isArray(record.items) ? record.items : [];
+        if (itemsList.length === 0) {
+            setEditGrnLoadingItems(true);
+            try {
+                const fullGrn = await getGRNById(numericId);
+                const fullData = fullGrn?.data && typeof fullGrn.data === 'object' && !Array.isArray(fullGrn.data) ? fullGrn.data : fullGrn;
+                if (fullData) {
+                    resolvedRecord = { ...record, ...fullData };
+                    setEditingGrn(resolvedRecord);
+                    setEditGrnForm({
+                        invoice_number: resolvedRecord.invoice_number || '',
+                        invoice_date: resolvedRecord.invoice_date ? String(resolvedRecord.invoice_date).split('T')[0] : '',
+                        vehicle_number: resolvedRecord.vehicle_number || '',
+                        transporter_name: resolvedRecord.transporter_name || '',
+                        warehouse_id: resolvedRecord.warehouse_id != null ? String(resolvedRecord.warehouse_id) : '',
+                        store_id: resolvedRecord.store_id != null ? String(resolvedRecord.store_id) : '',
+                        remarks: resolvedRecord.remarks || ''
+                    });
+                    itemsList = Array.isArray(resolvedRecord.items) ? resolvedRecord.items : [];
+                }
+            } catch (err) {
+                console.warn('Failed to load full GRN details for edit:', err);
+            } finally {
+                setEditGrnLoadingItems(false);
+            }
+        }
+
+        setEditGrnItems(itemsList.map(item => ({
+            grn_item_id: item.grn_item_id ?? item.id,
+            product_name: item.product_name || `Product #${item.product_id || item.id}`,
+            product_sku: item.product_sku || '',
+            ordered_quantity: Number(item.ordered_quantity ?? item.quantity ?? 0),
+            received_quantity: item.received_quantity != null ? Number(item.received_quantity) : 0,
+            accepted_quantity: item.accepted_quantity != null ? Number(item.accepted_quantity) : 0,
+            rejected_quantity: item.rejected_quantity != null ? Number(item.rejected_quantity) : 0,
+            damage_reason: item.damage_reason || '',
+            unit_cost: item.unit_cost != null ? String(item.unit_cost) : '',
+            batch_number: item.batch_number || '',
+            expiry_date: item.expiry_date ? String(item.expiry_date).split('T')[0] : '',
+            remarks: item.remarks || ''
+        })));
+    };
+
+    const handleCloseEditGrnModal = () => {
+        if (editGrnSubmitting) return;
+        setIsEditGrnModalOpen(false);
+        setEditingGrn(null);
+        setEditGrnError(null);
+        setEditGrnItems([]);
+    };
+
+    const handleEditGrnItemChange = (index, field, value) => {
+        setEditGrnItems(prev => prev.map((it, idx) => idx === index ? { ...it, [field]: value } : it));
+    };
+
+    /**
+     * Submit GRN Update
+     * Strictly calls PUT /api/v1/grn/{grn_id} via updateGRN(grnId, payload)
+     */
+    const handleSubmitEditGrn = async (e) => {
+        if (e && typeof e.preventDefault === 'function') e.preventDefault();
+        if (!editingGrn || editGrnSubmitting) return;
+
+        const grnId = Number(editingGrn.id ?? editingGrn.grn_id);
+        if (!Number.isSafeInteger(grnId) || grnId <= 0) {
+            setEditGrnError("Invalid GRN ID.");
+            return;
+        }
+
+        if (isGrnReceived(editingGrn.status ?? editingGrn.grn_status)) {
+            const msg = "Cannot update a GRN that has already been received";
+            setEditGrnError(msg);
+            notificationService.error(msg);
+            return;
+        }
+
+        const todayStr = new Date().toISOString().split('T')[0];
+
+        // Validate warehouse_id & store_id if entered
+        if (editGrnForm.warehouse_id !== '' && (!Number.isSafeInteger(Number(editGrnForm.warehouse_id)) || Number(editGrnForm.warehouse_id) <= 0)) {
+            setEditGrnError("Warehouse ID must be a positive integer.");
+            return;
+        }
+        if (editGrnForm.store_id !== '' && (!Number.isSafeInteger(Number(editGrnForm.store_id)) || Number(editGrnForm.store_id) <= 0)) {
+            setEditGrnError("Store ID must be a positive integer.");
+            return;
+        }
+
+        // Validate items against GRNItemUpdate schema
+        for (const it of editGrnItems) {
+            const pLabel = it.product_name || `Item #${it.grn_item_id}`;
+            if (!Number.isSafeInteger(Number(it.grn_item_id)) || Number(it.grn_item_id) <= 0) {
+                setEditGrnError(`Line item "${pLabel}" has an invalid grn_item_id.`);
+                return;
+            }
+            const rec = Number(it.received_quantity);
+            const acc = Number(it.accepted_quantity);
+            const rej = Number(it.rejected_quantity);
+            if (!Number.isInteger(rec) || rec < 0) {
+                setEditGrnError(`Received quantity for "${pLabel}" must be a non-negative integer.`);
+                return;
+            }
+            if (!Number.isInteger(acc) || acc < 0) {
+                setEditGrnError(`Accepted quantity for "${pLabel}" must be a non-negative integer.`);
+                return;
+            }
+            if (!Number.isInteger(rej) || rej < 0) {
+                setEditGrnError(`Rejected quantity for "${pLabel}" must be a non-negative integer.`);
+                return;
+            }
+            if (acc + rej > rec) {
+                setEditGrnError(`For "${pLabel}", accepted (${acc}) + rejected (${rej}) cannot exceed received (${rec}).`);
+                return;
+            }
+            if (it.unit_cost !== '' && (isNaN(Number(it.unit_cost)) || Number(it.unit_cost) < 0)) {
+                setEditGrnError(`Unit cost for "${pLabel}" must be a non-negative number.`);
+                return;
+            }
+            if (it.expiry_date && String(it.expiry_date).trim() !== '' && String(it.expiry_date).trim() < todayStr) {
+                setEditGrnError(`Expiry date for "${pLabel}" cannot be in the past.`);
+                return;
+            }
+        }
+
+        const payload = {
+            invoice_number: editGrnForm.invoice_number.trim() ? editGrnForm.invoice_number.trim().slice(0, 100) : null,
+            invoice_date: editGrnForm.invoice_date.trim() ? editGrnForm.invoice_date.trim() : null,
+            vehicle_number: editGrnForm.vehicle_number.trim() ? editGrnForm.vehicle_number.trim().slice(0, 50) : null,
+            transporter_name: editGrnForm.transporter_name.trim() ? editGrnForm.transporter_name.trim().slice(0, 100) : null,
+            warehouse_id: editGrnForm.warehouse_id !== '' ? Number(editGrnForm.warehouse_id) : null,
+            store_id: editGrnForm.store_id !== '' ? Number(editGrnForm.store_id) : null,
+            remarks: editGrnForm.remarks.trim() ? editGrnForm.remarks.trim().slice(0, 1000) : null,
+            items: editGrnItems.length > 0 ? editGrnItems.map(it => ({
+                grn_item_id: Number(it.grn_item_id),
+                received_quantity: Number(it.received_quantity),
+                accepted_quantity: Number(it.accepted_quantity),
+                rejected_quantity: Number(it.rejected_quantity),
+                damage_reason: it.damage_reason.trim() ? it.damage_reason.trim().slice(0, 255) : null,
+                unit_cost: it.unit_cost !== '' ? Number(it.unit_cost) : null,
+                batch_number: it.batch_number.trim() ? it.batch_number.trim().slice(0, 100) : null,
+                expiry_date: it.expiry_date.trim() ? it.expiry_date.trim() : null,
+                remarks: it.remarks.trim() ? it.remarks.trim().slice(0, 500) : null
+            })) : null
+        };
+
+        setEditGrnSubmitting(true);
+        setEditGrnError(null);
+
+        try {
+            const updatedGrn = await updateGRN(grnId, payload);
+            const resolvedGrn = updatedGrn?.data && typeof updatedGrn.data === 'object' && !Array.isArray(updatedGrn.data) ? updatedGrn.data : updatedGrn;
+            const grnNum = resolvedGrn?.grn_number || editingGrn.grn_number || `GRN-${grnId}`;
+            const successMsg = `GRN ${grnNum} updated successfully.`;
+            setEditGrnSuccess(successMsg);
+            notificationService.success(successMsg);
+
+            setIsEditGrnModalOpen(false);
+            setEditingGrn(null);
+            setEditGrnItems([]);
+
+            if (selectedGrn && String(selectedGrn.id ?? selectedGrn.grn_id) === String(grnId)) {
+                setSelectedGrn(prev => ({ ...prev, ...(resolvedGrn && typeof resolvedGrn === 'object' ? resolvedGrn : {}) }));
+            }
+
+            await Promise.allSettled([
+                fetchGrnData(),
+                fetchGrnStats()
+            ]);
+
+            setTimeout(() => {
+                setEditGrnSuccess(prev => prev === successMsg ? null : prev);
+            }, 5000);
+        } catch (err) {
+            console.error('Update GRN error:', err);
+            let errMsg = "Failed to update GRN.";
+            if (err?.response?.status === 409) {
+                const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
+                errMsg = (typeof backendMsg === 'string' && backendMsg.trim())
+                    ? backendMsg
+                    : "Cannot update a GRN that has already been received";
+            } else if (err?.response?.status === 422) {
+                const detail = err?.response?.data?.detail;
+                if (Array.isArray(detail)) {
+                    errMsg = `Validation Error: ${detail.map(d => `${d.loc ? d.loc.slice(-2).join(' -> ') : 'field'}: ${d.msg}`).join(', ')}`;
+                } else if (typeof detail === 'object' && detail?.message) {
+                    errMsg = detail.message;
+                } else if (typeof detail === 'string' && detail.trim()) {
+                    errMsg = detail;
+                } else {
+                    errMsg = "Validation error from server.";
+                }
+            } else if (err?.response?.status === 401) {
+                errMsg = "Session expired or unauthorized. Please re-login.";
+            } else if (err?.response?.status === 403) {
+                errMsg = "You do not have permission to update this GRN.";
+            } else if (err?.response?.status === 404) {
+                errMsg = "GRN record not found.";
+            } else if (err?.response?.status === 500) {
+                errMsg = "Internal server error while updating GRN. Please try again.";
+            } else if (err?.response?.data?.message) {
+                errMsg = err.response.data.message;
+            } else if (err?.response?.data?.detail?.message) {
+                errMsg = err.response.data.detail.message;
+            } else if (err?.message) {
+                errMsg = err.message;
+            }
+            setEditGrnError(errMsg);
+            notificationService.error(errMsg);
+        } finally {
+            setEditGrnSubmitting(false);
         }
     };
 
@@ -2721,9 +6213,13 @@ export const GRNPage = () => {
         if (!isGrnReceiveEligible(record.status)) {
             console.warn('[GRN Receive Button] Record is not eligible for receive:', record);
             if (isGrnReceived(record.status)) {
-                setReceiveGrnError("GRN has already been received and inventory updated");
+                const msg = "This GRN has already been received and inventory has been updated.";
+                setReceiveGrnError(msg);
+                notificationService.info(msg);
             } else {
-                setReceiveGrnError("Cannot receive a rejected GRN into inventory.");
+                const msg = "Cannot receive a rejected GRN into inventory.";
+                setReceiveGrnError(msg);
+                notificationService.error(msg);
             }
             return;
         }
@@ -2731,6 +6227,12 @@ export const GRNPage = () => {
         // Prevent duplicate API requests while receiving
         if (receivingGrnId) {
             console.warn('[GRN Receive Button] Receive API request already in progress for ID:', receivingGrnId);
+            return;
+        }
+
+        const grnLabel = record.grn_number || `GRN-${grnId}`;
+        const confirmed = window.confirm(`Are you sure you want to receive ${grnLabel} into inventory? This will update stock quantities.`);
+        if (!confirmed) {
             return;
         }
 
@@ -2786,6 +6288,7 @@ export const GRNPage = () => {
             // Display "GRN received successfully."
             const successMsg = "GRN received successfully.";
             setReceiveGrnSuccess(successMsg);
+            notificationService.success(successMsg);
 
             // Optimistically update the GRN status to received in main list
             setGrns(prev => prev.map(item => {
@@ -2865,6 +6368,7 @@ export const GRNPage = () => {
                     (typeof err?.response?.data?.detail === 'string' ? err?.response?.data?.detail : null) ||
                     "GRN has already been received and inventory updated";
                 setReceiveGrnError(backendMsg);
+                notificationService.error(backendMsg);
 
                 // Refresh GRN listing, stats, and detail to reflect current backend status
                 await Promise.allSettled([
@@ -2890,22 +6394,26 @@ export const GRNPage = () => {
                     (typeof resData?.error === 'string' && resData.error.trim()) ||
                     "Validation error: Expiry date cannot be in the past or invalid item data.";
                 setReceiveGrnError(backendMsg);
-            } else if (err?.response?.status === 401) {
-                setReceiveGrnError("Session expired or unauthorized. Please re-login.");
-            } else if (err?.response?.status === 403) {
-                setReceiveGrnError("You do not have permission to receive this GRN into inventory.");
-            } else if (err?.response?.status === 404) {
-                setReceiveGrnError("GRN record not found.");
-            } else if (err?.response?.status === 500) {
-                setReceiveGrnError("Internal server error while receiving GRN. Please try again later.");
-            } else if (err?.response?.data?.message) {
-                setReceiveGrnError(err.response.data.message);
-            } else if (err?.response?.data?.detail?.message) {
-                setReceiveGrnError(err.response.data.detail.message);
-            } else if (err?.message) {
-                setReceiveGrnError(err.message);
+                notificationService.error(backendMsg);
             } else {
-                setReceiveGrnError("Network error or failed to receive GRN.");
+                let errMsg = "Network error or failed to receive GRN.";
+                if (err?.response?.status === 401) {
+                    errMsg = "Session expired or unauthorized. Please re-login.";
+                } else if (err?.response?.status === 403) {
+                    errMsg = "You do not have permission to receive this GRN into inventory.";
+                } else if (err?.response?.status === 404) {
+                    errMsg = "GRN record not found.";
+                } else if (err?.response?.status === 500) {
+                    errMsg = "Internal server error while receiving GRN. Please try again later.";
+                } else if (err?.response?.data?.message) {
+                    errMsg = err.response.data.message;
+                } else if (err?.response?.data?.detail?.message) {
+                    errMsg = err.response.data.detail.message;
+                } else if (err?.message) {
+                    errMsg = err.message;
+                }
+                setReceiveGrnError(errMsg);
+                notificationService.error(errMsg);
             }
         } finally {
             setReceivingGrnId(null);
@@ -2945,6 +6453,8 @@ export const GRNPage = () => {
             const response = await deleteGRN(id);
             const successMsg = response?.message || `GRN #${grnToDelete.grn_number || id} deleted successfully.`;
             setDeleteGrnSuccess(successMsg);
+            notificationService.success(successMsg);
+            setGrns((prev) => prev.filter((g) => String(g.id ?? g.grn_id) !== String(id)));
             setGrnToDelete(null);
 
             // If the deleted record was open in detail modal, close it
@@ -2972,35 +6482,39 @@ export const GRNPage = () => {
                     ? backendMsg
                     : "Cannot delete a GRN that has already been received into inventory";
                 setDeleteGrnError(conflictMsg);
-            } else if (err?.response?.status === 400) {
-                const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
-                setDeleteGrnError(typeof backendMsg === 'string' ? backendMsg : 'Bad Request: unable to delete GRN.');
-            } else if (err?.response?.status === 401) {
-                setDeleteGrnError("Session expired or unauthorized. Please re-login.");
-            } else if (err?.response?.status === 403) {
-                const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
-                setDeleteGrnError(typeof backendMsg === 'string' ? backendMsg : "You do not have permission to delete this GRN.");
-            } else if (err?.response?.status === 404) {
-                setDeleteGrnError("GRN record not found.");
-            } else if (err?.response?.status === 422) {
-                const detail = err?.response?.data?.detail;
-                if (Array.isArray(detail)) {
-                    setDeleteGrnError(`Validation error: ${detail.map(d => `${d.loc ? d.loc.slice(-1)[0] : 'field'}: ${d.msg}`).join(', ')}`);
-                } else if (typeof detail === 'object' && detail?.message) {
-                    setDeleteGrnError(detail.message);
-                } else {
-                    setDeleteGrnError(typeof detail === 'string' ? detail : "Validation error from server.");
-                }
-            } else if (err?.response?.status === 500) {
-                setDeleteGrnError("Internal server error while deleting GRN. Please try again later.");
-            } else if (err?.response?.data?.message) {
-                setDeleteGrnError(err.response.data.message);
-            } else if (err?.response?.data?.detail?.message) {
-                setDeleteGrnError(err.response.data.detail.message);
-            } else if (err?.message) {
-                setDeleteGrnError(err.message);
+                notificationService.error(conflictMsg);
             } else {
-                setDeleteGrnError("Network error or failed to delete GRN record.");
+                let errMsg = "Network error or failed to delete GRN record.";
+                if (err?.response?.status === 400) {
+                    const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
+                    errMsg = typeof backendMsg === 'string' ? backendMsg : 'Bad Request: unable to delete GRN.';
+                } else if (err?.response?.status === 401) {
+                    errMsg = "Session expired or unauthorized. Please re-login.";
+                } else if (err?.response?.status === 403) {
+                    const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
+                    errMsg = typeof backendMsg === 'string' ? backendMsg : "You do not have permission to delete this GRN.";
+                } else if (err?.response?.status === 404) {
+                    errMsg = "GRN record not found.";
+                } else if (err?.response?.status === 422) {
+                    const detail = err?.response?.data?.detail;
+                    if (Array.isArray(detail)) {
+                        errMsg = `Validation error: ${detail.map(d => `${d.loc ? d.loc.slice(-1)[0] : 'field'}: ${d.msg}`).join(', ')}`;
+                    } else if (typeof detail === 'object' && detail?.message) {
+                        errMsg = detail.message;
+                    } else {
+                        errMsg = typeof detail === 'string' ? detail : "Validation error from server.";
+                    }
+                } else if (err?.response?.status === 500) {
+                    errMsg = "Internal server error while deleting GRN. Please try again later.";
+                } else if (err?.response?.data?.message) {
+                    errMsg = err.response.data.message;
+                } else if (err?.response?.data?.detail?.message) {
+                    errMsg = err.response.data.detail.message;
+                } else if (err?.message) {
+                    errMsg = err.message;
+                }
+                setDeleteGrnError(errMsg);
+                notificationService.error(errMsg);
             }
         } finally {
             setDeletingGrnId(null);
@@ -3036,8 +6550,8 @@ export const GRNPage = () => {
         }
 
         const trimmedReason = String(rejectReason || '').trim();
-        if (!trimmedReason) {
-            setRejectGrnError("Rejection reason is required. Please provide a valid reason.");
+        if (!trimmedReason || trimmedReason.length < 3) {
+            setRejectGrnError("Rejection reason is required (minimum 3 characters).");
             return;
         }
 
@@ -3050,6 +6564,7 @@ export const GRNPage = () => {
             const response = await grnService.reject(id, trimmedReason);
             const successMsg = response?.message || "GRN rejected successfully.";
             setRejectGrnSuccess(successMsg);
+            notificationService.success(successMsg);
             setGrnToReject(null);
             setRejectReason('');
 
@@ -3130,6 +6645,7 @@ export const GRNPage = () => {
                     ? backendMsg
                     : "Cannot reject a GRN that has already been received into inventory";
                 setRejectGrnError(conflictMsg);
+                notificationService.error(conflictMsg);
 
                 // Refresh GRN listing to synchronize status
                 await Promise.allSettled([
@@ -3160,26 +6676,30 @@ export const GRNPage = () => {
                     validationMsg = "Validation error: Rejection reason is missing or invalid.";
                 }
                 setRejectGrnError(validationMsg);
-            } else if (err?.response?.status === 400) {
-                const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
-                setRejectGrnError(typeof backendMsg === 'string' ? backendMsg : 'Bad Request: unable to reject GRN.');
-            } else if (err?.response?.status === 401) {
-                setRejectGrnError("Session expired or unauthorized. Please re-login.");
-            } else if (err?.response?.status === 403) {
-                const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
-                setRejectGrnError(typeof backendMsg === 'string' ? backendMsg : "You do not have permission to reject this GRN.");
-            } else if (err?.response?.status === 404) {
-                setRejectGrnError("GRN record not found.");
-            } else if (err?.response?.status === 500) {
-                setRejectGrnError("Internal server error while rejecting GRN. Please try again later.");
-            } else if (err?.response?.data?.message) {
-                setRejectGrnError(err.response.data.message);
-            } else if (err?.response?.data?.detail?.message) {
-                setRejectGrnError(err.response.data.detail.message);
-            } else if (err?.message) {
-                setRejectGrnError(err.message);
+                notificationService.error(validationMsg);
             } else {
-                setRejectGrnError("Network error or failed to reject GRN record.");
+                let errMsg = "Network error or failed to reject GRN record.";
+                if (err?.response?.status === 400) {
+                    const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
+                    errMsg = typeof backendMsg === 'string' ? backendMsg : 'Bad Request: unable to reject GRN.';
+                } else if (err?.response?.status === 401) {
+                    errMsg = "Session expired or unauthorized. Please re-login.";
+                } else if (err?.response?.status === 403) {
+                    const backendMsg = err?.response?.data?.message || err?.response?.data?.detail?.message || err?.response?.data?.detail;
+                    errMsg = typeof backendMsg === 'string' ? backendMsg : "You do not have permission to reject this GRN.";
+                } else if (err?.response?.status === 404) {
+                    errMsg = "GRN record not found.";
+                } else if (err?.response?.status === 500) {
+                    errMsg = "Internal server error while rejecting GRN. Please try again later.";
+                } else if (err?.response?.data?.message) {
+                    errMsg = err.response.data.message;
+                } else if (err?.response?.data?.detail?.message) {
+                    errMsg = err.response.data.detail.message;
+                } else if (err?.message) {
+                    errMsg = err.message;
+                }
+                setRejectGrnError(errMsg);
+                notificationService.error(errMsg);
             }
         } finally {
             setRejectingGrnId(null);
@@ -3207,7 +6727,10 @@ export const GRNPage = () => {
             const currentStatus = overrides.status !== undefined ? overrides.status : filterStatus;
             const currentSearch = overrides.search !== undefined ? overrides.search : search;
 
-            const queryParams = {};
+            const queryParams = {
+                page: overrides.page !== undefined ? overrides.page : 1,
+                page_size: overrides.page_size !== undefined ? overrides.page_size : 100,
+            };
             if (currentPo && currentPo !== 'all') {
                 queryParams.purchase_order_id = Number(currentPo) || currentPo;
             }
@@ -3227,7 +6750,7 @@ export const GRNPage = () => {
                 queryParams.search = String(currentSearch).trim();
             }
 
-            const res = await getGRNs(queryParams);
+            const res = await getGRNList(queryParams);
             console.log("GET /api/v1/grn Raw Response:", res);
             const list = Array.isArray(res)
                 ? res
@@ -3258,10 +6781,14 @@ export const GRNPage = () => {
         setStatsLoading(true);
         setStatsError(null);
         try {
-            const data = await getGRNStats();
-            console.log("GET /api/v1/grn/stats Raw Response:", data);
+            const data = await getGRNStats(1);
+            console.log("GET /api/v1/grn/stats?store_id=1 Raw Response:", data);
+            const resolvedStats =
+                data?.data && typeof data.data === 'object' && !Array.isArray(data.data) && data.total_grns === undefined
+                    ? data.data
+                    : data;
             if (requestId === statsRequestIdRef.current) {
-                setStats(data && typeof data === 'object' ? data : {});
+                setStats(resolvedStats && typeof resolvedStats === 'object' ? resolvedStats : {});
             }
         } catch (err) {
             console.error('Failed to load GRN stats from GET /api/v1/grn/stats:', err);
@@ -3321,11 +6848,16 @@ export const GRNPage = () => {
         }
     }, []);
 
+    const hasFetchedInitialRef = useRef(false);
+
     useEffect(() => {
+        if (hasFetchedInitialRef.current) return;
+        hasFetchedInitialRef.current = true;
         fetchGrnData();
         fetchGrnStats();
         fetchMetadata();
-    }, [fetchGrnData, fetchGrnStats, fetchMetadata]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const handleCloseCreateModal = () => {
         if (isSubmitting) return;
@@ -3677,11 +7209,13 @@ export const GRNPage = () => {
         else if (key === 'supplier_id') setFilterSupplierId(value);
         else if (key === 'status') setFilterStatus(value);
 
+        setCurrentPage(1);
         fetchGrnData({ [key]: value });
     };
 
     const handleSearchSubmit = (e) => {
         if (e && e.preventDefault) e.preventDefault();
+        setCurrentPage(1);
         fetchGrnData({ search });
     };
 
@@ -3697,6 +7231,7 @@ export const GRNPage = () => {
         setFilterSupplierId('');
         setFilterStatus('');
         setSearch('');
+        setCurrentPage(1);
         fetchGrnData({
             purchase_order_id: '',
             warehouse_id: '',
@@ -3706,6 +7241,64 @@ export const GRNPage = () => {
             search: ''
         });
         fetchGrnStats();
+    };
+
+    // Pagination calculations
+    const totalPages = Math.max(1, Math.ceil(grns.length / pageSize));
+
+    useEffect(() => {
+        if (currentPage > totalPages && totalPages > 0) {
+            setCurrentPage(totalPages);
+        }
+    }, [currentPage, totalPages]);
+
+    const filteredGrns = useMemo(() => {
+        if (!Array.isArray(grns)) return [];
+        const q = (search || '').trim().toLowerCase();
+        if (!q) return grns;
+        return grns.filter((row) => {
+            const fields = [
+                row.grn_number,
+                row.purchase_order_number,
+                row.invoice_number,
+                row.supplier_name,
+                row.supplier?.name,
+                row.warehouse_name,
+                row.warehouse?.name,
+                row.store_name,
+                row.store?.name,
+                row.supplier_phone,
+                row.supplier?.phone,
+                row.supplier?.contact_number,
+                row.contact_number,
+                row.phone,
+                row.supplier_email,
+                row.supplier?.email,
+                row.email,
+                row.status,
+                row.grn_status,
+            ];
+            return fields.some((f) => f != null && String(f).toLowerCase().includes(q));
+        });
+    }, [grns, search]);
+
+    const paginatedGrns = useMemo(() => {
+        const startIndex = (currentPage - 1) * pageSize;
+        return filteredGrns.slice(startIndex, startIndex + pageSize);
+    }, [filteredGrns, currentPage, pageSize]);
+
+    const getPageNumbers = () => {
+        const total = totalPages;
+        if (total <= 7) {
+            return Array.from({ length: total }, (_, i) => i + 1);
+        }
+        if (currentPage <= 4) {
+            return [1, 2, 3, 4, 5, '...', total];
+        }
+        if (currentPage >= total - 3) {
+            return [1, '...', total - 4, total - 3, total - 2, total - 1, total];
+        }
+        return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', total];
     };
 
     const hasActiveFilters = Boolean(
@@ -3732,67 +7325,716 @@ export const GRNPage = () => {
 
     const renderStatusBadge = (statusStr) => {
         const s = String(statusStr || '').toLowerCase();
-        let bg = '#eff6ff';
-        let color = '#2563eb';
+        let variant = 'success';
+        let dot = '#10b981';
         let label = statusStr || 'Pending';
 
         if (s === 'received') {
-            bg = '#ecfdf5';
-            color = '#059669';
+            variant = 'success';
+            dot = '#10b981';
             label = 'Received';
         } else if (s === 'rejected' || s.includes('damage') || s.includes('discrepancy')) {
-            bg = '#fef2f2';
-            color = '#dc2626';
+            variant = 'danger';
+            dot = '#ef4444';
             label = 'Rejected';
         } else if (s === 'pending' || s === 'draft') {
-            bg = '#fffbeb';
-            color = '#d97706';
+            variant = 'warning';
+            dot = '#f59e0b';
             label = 'Pending';
         }
 
         return (
-            <span style={{
-                padding: '3px 10px', borderRadius: 12, fontSize: 11.5, fontWeight: 700,
-                background: bg, color: color, textTransform: 'capitalize', display: 'inline-block'
-            }}>
-                {label}
-            </span>
+            <StatusBadge
+                variant={variant}
+                label={
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <span style={{ width: 6, height: 6, borderRadius: '50%', background: dot }} />
+                        <span>{label}</span>
+                    </span>
+                }
+            />
         );
     };
 
+    const GrnStatCard = ({ label, value, sub, icon, iconBg, iconColor }) => (
+        <div className="grn-stat-card" style={{
+            background: '#ffffff',
+            borderRadius: 12,
+            padding: '18px 20px',
+            border: '1px solid #e2e8f0',
+            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.02)',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            boxSizing: 'border-box'
+        }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                <span style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    color: '#64748b',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.06em'
+                }}>
+                    {label}
+                </span>
+                <div style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    background: iconBg,
+                    color: iconColor,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0
+                }}>
+                    {icon}
+                </div>
+            </div>
+            <div>
+                <div style={{
+                    fontSize: 26,
+                    fontWeight: 800,
+                    color: '#0f172a',
+                    lineHeight: 1.15,
+                    letterSpacing: '-0.02em',
+                    marginBottom: 5,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis'
+                }}>
+                    {value}
+                </div>
+                {sub && (
+                    <div style={{
+                        fontSize: 11.5,
+                        fontWeight: 500,
+                        color: '#64748b',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis'
+                    }}>
+                        {sub}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+
     return (
-        <ModuleContainer
-            title="Goods Received Notes (GRN)"
-            subtitle="Inspect, inward physical shipments against purchase orders, and verify batch/expiry dates"
-            icon={<BsTruck />}
+        <div className="grn-page-root" style={{ width: '100%', minHeight: '100%' }}>
+            <style>{`
+                /* GRN Page Full-Width & Dashboard Layout Alignment */
+                .grn-page-root {
+                    width: 100%;
+                    max-width: 100%;
+                    margin: 0;
+                    padding: 0;
+                    box-sizing: border-box;
+                }
+                .grn-page-root .grn-search-input-container {
+                    position: relative;
+                    display: flex;
+                    align-items: center;
+                    width: 320px;
+                    max-width: 100%;
+                }
+                .grn-page-root .grn-search-input-wrap {
+                    width: 100%;
+                }
+                .grn-page-root .grn-search-input-wrap .search-input-field {
+                    height: 38px;
+                    padding-right: 32px;
+                    font-size: 13px;
+                }
+                .grn-page-root .grn-table-container {
+                    max-height: 600px;
+                    overflow-x: auto;
+                    overflow-y: auto;
+                    border-radius: 10px;
+                    border: 1px solid #e2e8f0;
+                }
+                .grn-page-root .grn-table thead th {
+                    position: sticky;
+                    top: 0;
+                    background: #fafafa;
+                    z-index: 2;
+                }
+
+                /* Page-level and table custom scrollbars */
+                main:has(.grn-page-root)::-webkit-scrollbar,
+                .grn-page-root .grn-table-container::-webkit-scrollbar {
+                    width: 8px !important;
+                    height: 8px !important;
+                }
+                main:has(.grn-page-root)::-webkit-scrollbar-track,
+                .grn-page-root .grn-table-container::-webkit-scrollbar-track {
+                    background: #f1f5f9 !important;
+                    border-radius: 4px;
+                }
+                main:has(.grn-page-root)::-webkit-scrollbar-thumb,
+                .grn-page-root .grn-table-container::-webkit-scrollbar-thumb {
+                    background: #cbd5e1 !important;
+                    border-radius: 4px;
+                }
+                main:has(.grn-page-root)::-webkit-scrollbar-thumb:hover,
+                .grn-page-root .grn-table-container::-webkit-scrollbar-thumb:hover {
+                    background: #94a3b8 !important;
+                }
+
+                /* Responsive stat cards grid */
+                .grn-page-root .grn-stat-cards {
+                    display: grid !important;
+                    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)) !important;
+                    gap: 16px !important;
+                    margin-bottom: 24px !important;
+                }
+                @media (max-width: 640px) {
+                    .grn-page-root .grn-stat-cards {
+                        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)) !important;
+                        gap: 12px !important;
+                    }
+                }
+
+                /* Modern Stat Card Hover Micro-interactions */
+                .grn-page-root .grn-stat-card {
+                    transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.2s ease !important;
+                }
+                .grn-page-root .grn-stat-card:hover {
+                    transform: translateY(-2px) !important;
+                    box-shadow: 0 8px 24px -4px rgba(15, 23, 42, 0.08) !important;
+                    border-color: #cbd5e1 !important;
+                }
+
+                /* Professional SaaS Search Bar & Filters Styling */
+                .grn-page-root .grn-toolbar-container {
+                    padding: 14px 18px !important;
+                    border-bottom: 1px solid #e2e8f0 !important;
+                    background: #ffffff !important;
+                    display: flex !important;
+                    flex-direction: column !important;
+                    gap: 13px !important;
+                }
+
+                .grn-page-root .grn-search-input {
+                    width: 100% !important;
+                    height: 36px !important;
+                    padding: 0 30px 0 34px !important;
+                    border: 1.5px solid #cbd5e1 !important;
+                    border-radius: 8px !important;
+                    font-size: 13px !important;
+                    font-weight: 500 !important;
+                    background: #f8fafc !important;
+                    color: #0f172a !important;
+                    outline: none !important;
+                    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
+                    box-sizing: border-box !important;
+                }
+                .grn-page-root .grn-search-input::placeholder {
+                    color: #64748b !important;
+                    opacity: 1 !important;
+                    font-weight: 400 !important;
+                }
+                .grn-page-root .grn-search-input:hover {
+                    border-color: #94a3b8 !important;
+                    background: #ffffff !important;
+                }
+                .grn-page-root .grn-search-input:focus {
+                    background: #ffffff !important;
+                    border-color: #6366f1 !important;
+                    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.16) !important;
+                }
+
+                /* Filters Grid */
+                .grn-page-root .grn-filters-grid {
+                    display: grid !important;
+                    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+                    gap: 12px !important;
+                    padding-top: 13px !important;
+                    border-top: 1px solid #f1f5f9 !important;
+                }
+                @media (max-width: 1100px) {
+                    .grn-page-root .grn-filters-grid {
+                        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+                    }
+                }
+                @media (max-width: 680px) {
+                    .grn-page-root .grn-filters-grid {
+                        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+                    }
+                }
+                @media (max-width: 480px) {
+                    .grn-page-root .grn-filters-grid {
+                        grid-template-columns: 1fr !important;
+                    }
+                }
+
+                .grn-page-root .grn-filter-item {
+                    display: flex !important;
+                    flex-direction: column !important;
+                    gap: 4px !important;
+                    min-width: 0 !important;
+                }
+                .grn-page-root .grn-filter-label {
+                    display: inline-flex !important;
+                    align-items: center !important;
+                    gap: 5px !important;
+                    font-size: 11px !important;
+                    font-weight: 700 !important;
+                    color: #475569 !important;
+                    letter-spacing: 0.05em !important;
+                    text-transform: uppercase !important;
+                    margin-bottom: 2px !important;
+                    white-space: nowrap !important;
+                    overflow: hidden !important;
+                    text-overflow: ellipsis !important;
+                }
+                .grn-page-root .grn-filter-select-wrapper {
+                    position: relative !important;
+                    width: 100% !important;
+                }
+                .grn-page-root .grn-filter-select {
+                    width: 100% !important;
+                    height: 36px !important;
+                    padding: 0 28px 0 10px !important;
+                    border: 1.5px solid #cbd5e1 !important;
+                    border-radius: 8px !important;
+                    font-size: 12.5px !important;
+                    font-weight: 500 !important;
+                    background: #ffffff !important;
+                    color: #0f172a !important;
+                    outline: none !important;
+                    cursor: pointer !important;
+                    appearance: none !important;
+                    -webkit-appearance: none !important;
+                    -moz-appearance: none !important;
+                    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
+                    box-sizing: border-box !important;
+                    text-overflow: ellipsis !important;
+                    white-space: nowrap !important;
+                }
+                .grn-page-root .grn-filter-select:hover {
+                    border-color: #94a3b8 !important;
+                    background: #f8fafc !important;
+                }
+                .grn-page-root .grn-filter-select:focus {
+                    background: #ffffff !important;
+                    border-color: #6366f1 !important;
+                    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.16) !important;
+                }
+                .grn-page-root .grn-filter-select.is-active {
+                    background: #eef2ff !important;
+                    border-color: #6366f1 !important;
+                    color: #3730a3 !important;
+                    font-weight: 600 !important;
+                }
+                .grn-page-root .grn-filter-select-icon {
+                    position: absolute !important;
+                    right: 10px !important;
+                    top: 50% !important;
+                    transform: translateY(-50%) !important;
+                    pointer-events: none !important;
+                    color: #64748b !important;
+                    transition: transform 0.2s ease, color 0.2s ease !important;
+                }
+                .grn-page-root .grn-filter-select-wrapper:hover .grn-filter-select-icon {
+                    color: #0f172a !important;
+                }
+
+                .grn-page-root .grn-clear-btn {
+                    display: inline-flex !important;
+                    align-items: center !important;
+                    gap: 5px !important;
+                    padding: 6px 12px !important;
+                    height: 36px !important;
+                    background: #fee2e2 !important;
+                    color: #b91c1c !important;
+                    border: 1.5px solid #fca5a5 !important;
+                    border-radius: 8px !important;
+                    font-size: 12px !important;
+                    font-weight: 600 !important;
+                    cursor: pointer !important;
+                    transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1) !important;
+                    box-sizing: border-box !important;
+                }
+                .grn-page-root .grn-clear-btn:hover {
+                    background: #dc2626 !important;
+                    color: #ffffff !important;
+                    border-color: #b91c1c !important;
+                    box-shadow: 0 4px 10px rgba(220, 38, 38, 0.25) !important;
+                    transform: translateY(-1px) !important;
+                }
+
+                /* Modern Table Row Hover */
+                .grn-page-root .grn-table tbody tr {
+                    transition: background-color 0.15s ease;
+                }
+                .grn-page-root .grn-table tbody tr:hover {
+                    background-color: #f8fafc !important;
+                }
+                /* GRN Action Buttons & Rich Tooltips */
+                .grn-page-root .grn-actions-row {
+                    display: inline-flex !important;
+                    align-items: center !important;
+                    justify-content: center !important;
+                    gap: 6px !important;
+                    flex-wrap: nowrap !important;
+                    position: relative !important;
+                    z-index: 2 !important;
+                }
+                .grn-page-root .grn-action-btn {
+                    position: relative !important;
+                    width: 32px !important;
+                    height: 32px !important;
+                    min-width: 32px !important;
+                    padding: 0 !important;
+                    border-radius: 8px !important;
+                    display: inline-flex !important;
+                    align-items: center !important;
+                    justify-content: center !important;
+                    cursor: pointer !important;
+                    transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1) !important;
+                    box-sizing: border-box !important;
+                    flex-shrink: 0 !important;
+                    border: 1.5px solid transparent !important;
+                }
+                .grn-page-root .grn-action-btn svg {
+                    width: 15px !important;
+                    height: 15px !important;
+                    flex-shrink: 0 !important;
+                    stroke: currentColor !important;
+                    stroke-width: 0.3px !important;
+                    transition: transform 0.18s cubic-bezier(0.4, 0, 0.2, 1) !important;
+                }
+                .grn-page-root .grn-action-btn:hover:not(:disabled) svg {
+                    transform: scale(1.15) !important;
+                }
+                .grn-page-root .grn-action-btn:active:not(:disabled) {
+                    transform: translateY(0) scale(0.95) !important;
+                }
+                .grn-page-root .grn-action-btn:disabled {
+                    cursor: not-allowed !important;
+                    opacity: 0.9 !important;
+                    box-shadow: none !important;
+                    transform: none !important;
+                    pointer-events: auto !important;
+                }
+                .grn-page-root .grn-action-btn:disabled:hover {
+                    box-shadow: none !important;
+                    transform: none !important;
+                }
+                .grn-page-root .grn-action-btn:disabled svg {
+                    transform: none !important;
+                }
+
+                /* Delicate visual divider between document and workflow actions */
+                .grn-page-root .grn-action-divider {
+                    width: 1.5px !important;
+                    height: 18px !important;
+                    background: #cbd5e1 !important;
+                    margin: 0 2px !important;
+                    flex-shrink: 0 !important;
+                }
+
+                /* Individual Color Themes & High-Contrast Visual Balance */
+                /* 1. View Note: Royal Blue */
+                .grn-page-root .grn-btn-view {
+                    background: #dbeafe !important;
+                    color: #1d4ed8 !important;
+                    border-color: #93c5fd !important;
+                }
+                .grn-page-root .grn-btn-view:hover:not(:disabled) {
+                    background: #1d4ed8 !important;
+                    color: #ffffff !important;
+                    border-color: #1e40af !important;
+                    box-shadow: 0 4px 12px rgba(29, 78, 216, 0.35) !important;
+                    transform: translateY(-2px) !important;
+                }
+                .grn-page-root .grn-btn-view:disabled {
+                    background: #eff6ff !important;
+                    color: #2563eb !important;
+                    border-color: #93c5fd !important;
+                }
+
+                /* 2. History: Slate / Charcoal */
+                .grn-page-root .grn-btn-history {
+                    background: #f1f5f9 !important;
+                    color: #1e293b !important;
+                    border-color: #cbd5e1 !important;
+                }
+                .grn-page-root .grn-btn-history:hover:not(:disabled) {
+                    background: #1e293b !important;
+                    color: #ffffff !important;
+                    border-color: #0f172a !important;
+                    box-shadow: 0 4px 12px rgba(30, 41, 59, 0.35) !important;
+                    transform: translateY(-2px) !important;
+                }
+                .grn-page-root .grn-btn-history:disabled {
+                    background: #f8fafc !important;
+                    color: #475569 !important;
+                    border-color: #cbd5e1 !important;
+                }
+
+                /* 3. PDF: Red / Rose */
+                .grn-page-root .grn-btn-pdf {
+                    background: #fee2e2 !important;
+                    color: #b91c1c !important;
+                    border-color: #fca5a5 !important;
+                }
+                .grn-page-root .grn-btn-pdf:hover:not(:disabled) {
+                    background: #dc2626 !important;
+                    color: #ffffff !important;
+                    border-color: #b91c1c !important;
+                    box-shadow: 0 4px 12px rgba(220, 38, 38, 0.35) !important;
+                    transform: translateY(-2px) !important;
+                }
+                .grn-page-root .grn-btn-pdf:disabled {
+                    background: #fef2f2 !important;
+                    color: #dc2626 !important;
+                    border-color: #fca5a5 !important;
+                }
+
+                /* 4. Print Slip: Teal */
+                .grn-page-root .grn-btn-slip {
+                    background: #ccfbf1 !important;
+                    color: #0f766e !important;
+                    border-color: #5eead4 !important;
+                }
+                .grn-page-root .grn-btn-slip:hover:not(:disabled) {
+                    background: #0f766e !important;
+                    color: #ffffff !important;
+                    border-color: #115e59 !important;
+                    box-shadow: 0 4px 12px rgba(15, 118, 110, 0.35) !important;
+                    transform: translateY(-2px) !important;
+                }
+                .grn-page-root .grn-btn-slip:disabled {
+                    background: #f0fdfa !important;
+                    color: #0d9488 !important;
+                    border-color: #5eead4 !important;
+                }
+
+                /* 5. Quality Check: Professional Blue */
+                .grn-page-root .grn-btn-qc {
+                    background: #dbeafe !important;
+                    color: #1d4ed8 !important;
+                    border-color: #93c5fd !important;
+                }
+                .grn-page-root .grn-btn-qc:hover:not(:disabled) {
+                    background: #1d4ed8 !important;
+                    color: #ffffff !important;
+                    border-color: #1e40af !important;
+                    box-shadow: 0 4px 12px rgba(29, 78, 216, 0.35) !important;
+                    transform: translateY(-2px) !important;
+                }
+                .grn-page-root .grn-btn-qc:disabled {
+                    background: #eff6ff !important;
+                    color: #2563eb !important;
+                    border-color: #93c5fd !important;
+                }
+
+                /* 6. Result: Professional Purple */
+                .grn-page-root .grn-btn-result {
+                    background: #f3e8ff !important;
+                    color: #7c3aed !important;
+                    border-color: #c4b5fd !important;
+                }
+                .grn-page-root .grn-btn-result:hover:not(:disabled) {
+                    background: #7c3aed !important;
+                    color: #ffffff !important;
+                    border-color: #6d28d9 !important;
+                    box-shadow: 0 4px 12px rgba(124, 58, 237, 0.35) !important;
+                    transform: translateY(-2px) !important;
+                }
+                .grn-page-root .grn-btn-result:disabled {
+                    background: #faf5ff !important;
+                    color: #7c3aed !important;
+                    border-color: #c4b5fd !important;
+                }
+
+                /* 7. Received: Professional Green */
+                .grn-page-root .grn-btn-receive {
+                    background: #dcfce7 !important;
+                    color: #15803d !important;
+                    border-color: #86efac !important;
+                }
+                .grn-page-root .grn-btn-receive:hover:not(:disabled) {
+                    background: #16a34a !important;
+                    color: #ffffff !important;
+                    border-color: #15803d !important;
+                    box-shadow: 0 4px 12px rgba(22, 163, 74, 0.35) !important;
+                    transform: translateY(-2px) !important;
+                }
+                .grn-page-root .grn-btn-receive:disabled {
+                    background: #f0fdf4 !important;
+                    color: #16a34a !important;
+                    border-color: #86efac !important;
+                }
+
+                /* 8. Delete: Professional Red */
+                .grn-page-root .grn-btn-delete {
+                    background: #fee2e2 !important;
+                    color: #b91c1c !important;
+                    border-color: #fca5a5 !important;
+                }
+                .grn-page-root .grn-btn-delete:hover:not(:disabled) {
+                    background: #dc2626 !important;
+                    color: #ffffff !important;
+                    border-color: #b91c1c !important;
+                    box-shadow: 0 4px 12px rgba(220, 38, 38, 0.35) !important;
+                    transform: translateY(-2px) !important;
+                }
+                .grn-page-root .grn-btn-delete:disabled {
+                    background: #fef2f2 !important;
+                    color: #dc2626 !important;
+                    border-color: #fca5a5 !important;
+                }
+
+                /* Row hover highlighting & Tooltip Stacking */
+                .grn-page-root table tbody tr:hover {
+                    position: relative;
+                    z-index: 10;
+                }
+                .grn-page-root table tbody tr:hover td {
+                    position: relative;
+                    z-index: 10;
+                }
+                .grn-page-root .grn-action-btn:hover,
+                .grn-page-root .grn-action-btn:focus-visible {
+                    z-index: 99999 !important;
+                }
+
+                /* Custom Rich Tooltip [data-tooltip] */
+                .grn-page-root .grn-action-btn[data-tooltip]::after {
+                    content: attr(data-tooltip);
+                    position: absolute;
+                    bottom: calc(100% + 7px);
+                    left: 50%;
+                    transform: translateX(-50%) translateY(3px);
+                    padding: 6px 10px;
+                    background: #0f172a;
+                    color: #ffffff;
+                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                    font-size: 11px;
+                    font-weight: 600;
+                    line-height: 1.25;
+                    white-space: nowrap;
+                    border-radius: 6px;
+                    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.32);
+                    pointer-events: none;
+                    opacity: 0;
+                    visibility: hidden;
+                    z-index: 999999;
+                    transition: opacity 0.15s ease, visibility 0.15s ease, transform 0.15s ease;
+                }
+
+                .grn-page-root .grn-action-btn[data-tooltip]::before {
+                    content: "";
+                    position: absolute;
+                    bottom: calc(100% + 2px);
+                    left: 50%;
+                    transform: translateX(-50%);
+                    border-width: 5px 5px 0 5px;
+                    border-style: solid;
+                    border-color: #0f172a transparent transparent transparent;
+                    pointer-events: none;
+                    opacity: 0;
+                    visibility: hidden;
+                    z-index: 999999;
+                    transition: opacity 0.15s ease, visibility 0.15s ease;
+                }
+
+                .grn-page-root .grn-action-btn[data-tooltip]:hover::after,
+                .grn-page-root .grn-action-btn[data-tooltip]:hover::before,
+                .grn-page-root .grn-action-btn[data-tooltip]:focus-visible::after,
+                .grn-page-root .grn-action-btn[data-tooltip]:focus-visible::before {
+                    opacity: 1;
+                    visibility: visible;
+                }
+
+                .grn-page-root .grn-action-btn[data-tooltip]:hover::after,
+                .grn-page-root .grn-action-btn[data-tooltip]:focus-visible::after {
+                    transform: translateX(-50%) translateY(0);
+                }
+
+                /* First 2 rows: tooltip opens downward so sticky headers or table top won't clip it */
+                .grn-page-root table tbody tr:nth-child(-n+2) .grn-action-btn[data-tooltip]::after {
+                    bottom: auto;
+                    top: calc(100% + 7px);
+                    transform: translateX(-50%) translateY(-3px);
+                }
+                .grn-page-root table tbody tr:nth-child(-n+2) .grn-action-btn[data-tooltip]:hover::after,
+                .grn-page-root table tbody tr:nth-child(-n+2) .grn-action-btn[data-tooltip]:focus-visible::after {
+                    transform: translateX(-50%) translateY(0);
+                }
+                .grn-page-root table tbody tr:nth-child(-n+2) .grn-action-btn[data-tooltip]::before {
+                    bottom: auto;
+                    top: calc(100% + 2px);
+                    border-width: 0 5px 5px 5px;
+                    border-color: transparent transparent #0f172a transparent;
+                }
+
+                /* Rightmost buttons alignment (prevent right screen clipping) */
+                .grn-page-root .grn-actions-row .grn-action-btn:last-child[data-tooltip]::after,
+                .grn-page-root .grn-actions-row .grn-action-btn:nth-last-child(2)[data-tooltip]::after {
+                    left: auto;
+                    right: 0;
+                    transform: translateY(3px);
+                }
+                .grn-page-root .grn-actions-row .grn-action-btn:last-child[data-tooltip]:hover::after,
+                .grn-page-root .grn-actions-row .grn-action-btn:last-child[data-tooltip]:focus-visible::after,
+                .grn-page-root .grn-actions-row .grn-action-btn:nth-last-child(2)[data-tooltip]:hover::after,
+                .grn-page-root .grn-actions-row .grn-action-btn:nth-last-child(2)[data-tooltip]:focus-visible::after {
+                    transform: translateY(0);
+                }
+                .grn-page-root .grn-actions-row .grn-action-btn:last-child[data-tooltip]::before,
+                .grn-page-root .grn-actions-row .grn-action-btn:nth-last-child(2)[data-tooltip]::before {
+                    left: auto;
+                    right: 11px;
+                    transform: none;
+                }
+
+                .grn-page-root table tbody tr:nth-child(-n+2) .grn-actions-row .grn-action-btn:last-child[data-tooltip]::after,
+                .grn-page-root table tbody tr:nth-child(-n+2) .grn-actions-row .grn-action-btn:nth-last-child(2)[data-tooltip]::after {
+                    left: auto;
+                    right: 0;
+                    transform: translateY(-3px);
+                }
+                .grn-page-root table tbody tr:nth-child(-n+2) .grn-actions-row .grn-action-btn:last-child[data-tooltip]:hover::after,
+                .grn-page-root table tbody tr:nth-child(-n+2) .grn-actions-row .grn-action-btn:last-child[data-tooltip]:focus-visible::after,
+                .grn-page-root table tbody tr:nth-child(-n+2) .grn-actions-row .grn-action-btn:nth-last-child(2)[data-tooltip]:hover::after,
+                .grn-page-root table tbody tr:nth-child(-n+2) .grn-actions-row .grn-action-btn:nth-last-child(2)[data-tooltip]:focus-visible::after {
+                    transform: translateY(0);
+                }
+            `}</style>
+            <ModuleContainer
+                title="Goods Received Notes (GRN)"
+                subtitle="Inspect, inward physical shipments against purchase orders, and verify batch/expiry dates"
+                icon={<BsTruck />}
             actionBtn={
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <>
                     <button
                         type="button"
+                        className="adm-btn-secondary"
                         onClick={handleExportCsv}
                         disabled={exportLoading}
                         title="Export GRN records to CSV"
-                        style={{
-                            background: '#ffffff', color: '#374151', border: '1px solid #d1d5db', padding: '10px 16px',
-                            borderRadius: 8, fontWeight: 600, fontSize: 13.5, cursor: exportLoading ? 'not-allowed' : 'pointer',
-                            display: 'flex', alignItems: 'center', gap: 6,
-                            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)',
-                            opacity: exportLoading ? 0.7 : 1
-                        }}
+                        aria-label="Export GRN records to CSV"
                     >
-                        <BsDownload size={15} /> {exportLoading ? 'Exporting...' : 'Export CSV'}
+                        <BsDownload size={15} />
+                        <span>{exportLoading ? 'Exporting...' : 'Export CSV'}</span>
                     </button>
                     <button
+                        type="button"
+                        className="adm-btn-primary"
                         onClick={handleOpenCreateModal}
-                        style={{
-                            background: '#6366f1', color: '#fff', border: 'none', padding: '10px 18px',
-                            borderRadius: 8, fontWeight: 600, fontSize: 13.5, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6,
-                            boxShadow: '0 2px 4px rgba(99, 102, 241, 0.2)'
-                        }}
+                        title="Create Inward GRN"
+                        aria-label="Create Inward GRN"
                     >
-                        <BsPlus size={18} /> Create Inward GRN
+                        <BsPlus size={18} />
+                        <span>Create Inward GRN</span>
                     </button>
-                </div>
+                </>
             }
         >
             {/* Success Banners */}
@@ -3825,6 +8067,24 @@ export const GRNPage = () => {
                     </div>
                     <button
                         onClick={() => setQcSuccess(null)}
+                        style={{ background: 'transparent', color: '#065f46', border: 'none', cursor: 'pointer', padding: 4 }}
+                    >
+                        <BsX size={18} />
+                    </button>
+                </div>
+            )}
+
+            {editGrnSuccess && (
+                <div style={{
+                    marginBottom: 16, padding: '12px 16px', background: '#ecfdf5', border: '1px solid #a7f3d0',
+                    borderRadius: 8, color: '#065f46', fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+                }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <BsCheckCircle size={16} style={{ color: '#059669' }} />
+                        <span><strong>Updated:</strong> {editGrnSuccess}</span>
+                    </div>
+                    <button
+                        onClick={() => setEditGrnSuccess(null)}
                         style={{ background: 'transparent', color: '#065f46', border: 'none', cursor: 'pointer', padding: 4 }}
                     >
                         <BsX size={18} />
@@ -3959,48 +8219,86 @@ export const GRNPage = () => {
             )}
 
             {/* Stat Cards strictly mapped from GET /api/v1/grn/stats */}
-            <div style={{ display: 'flex', gap: 16, marginBottom: 24, flexWrap: 'wrap' }}>
-                <StatCard
-                    label="Total GRNs"
+            <KpiGrid columns={3} ariaLabel="GRN Summary Indicators">
+                <KpiCard
+                    title="Total GRNs"
                     value={statsLoading ? '...' : String(stats?.total_grns ?? 0)}
-                    sub="Recorded in Retail OS"
-                    color="#6366f1"
+                    subtitle="Recorded in Retail OS"
+                    subtitleColor="#64748b"
+                    icon={<BsTruck />}
+                    accentColor="#6366f1"
+                    valueColor="#4338ca"
+                    loading={statsLoading}
+                    active={!filterStatus || filterStatus === 'all'}
+                    tooltip="Show all GRNs"
+                    onClick={() => handleFilterChange('status', '')}
                 />
-                <StatCard
-                    label="Pending GRNs"
+                <KpiCard
+                    title="Pending GRNs"
                     value={statsLoading ? '...' : String(stats?.pending_grns ?? 0)}
-                    sub="Awaiting inspection"
-                    color="#f59e0b"
+                    subtitle="Awaiting inspection"
+                    subtitleColor="#d97706"
+                    icon={<BsClockHistory />}
+                    accentColor="#f59e0b"
+                    valueColor="#d97706"
+                    loading={statsLoading}
+                    active={filterStatus === 'pending'}
+                    tooltip="Click to filter pending GRNs"
+                    onClick={() => handleFilterChange('status', 'pending')}
                 />
-                <StatCard
-                    label="Received GRNs"
+                <KpiCard
+                    title="Received GRNs"
                     value={statsLoading ? '...' : String(stats?.received_grns ?? 0)}
-                    sub="Inwarded to stock"
-                    color="#10b981"
+                    subtitle="Inwarded to stock"
+                    subtitleColor="#059669"
+                    icon={<BsCheckCircle />}
+                    accentColor="#10b981"
+                    valueColor="#059669"
+                    loading={statsLoading}
+                    active={filterStatus === 'received'}
+                    tooltip="Click to filter received GRNs"
+                    onClick={() => handleFilterChange('status', 'received')}
                 />
-                <StatCard
-                    label="Rejected GRNs"
+                <KpiCard
+                    title="Rejected GRNs"
                     value={statsLoading ? '...' : String(stats?.rejected_grns ?? 0)}
-                    sub="Discrepancies / damages"
-                    color="#ef4444"
+                    subtitle="Discrepancies / damages"
+                    subtitleColor="#e11d48"
+                    icon={<BsXCircle />}
+                    accentColor="#ef4444"
+                    valueColor="#dc2626"
+                    loading={statsLoading}
+                    active={filterStatus === 'rejected'}
+                    tooltip="Click to filter rejected GRNs"
+                    onClick={() => handleFilterChange('status', 'rejected')}
                 />
-                <StatCard
-                    label="Received Today"
+                <KpiCard
+                    title="Received Today"
                     value={statsLoading ? '...' : String(stats?.received_today ?? 0)}
-                    sub="Shipments arrived today"
-                    color="#0ea5e9"
+                    subtitle="Shipments arrived today"
+                    subtitleColor="#0284c7"
+                    icon={<BsCalendarCheck />}
+                    accentColor="#0284c7"
+                    valueColor="#0369a1"
+                    loading={statsLoading}
+                    tooltip="Shipments arrived today"
                 />
-                <StatCard
-                    label="Total Inward Value"
+                <KpiCard
+                    title="Total Inward Value"
                     value={statsLoading ? '...' : (
                         stats?.total_inward_value != null
                             ? `₹${Number(stats.total_inward_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                             : '₹0.00'
                     )}
-                    sub="Cumulative inventory cost"
-                    color="#8b5cf6"
+                    subtitle="Cumulative inventory cost"
+                    subtitleColor="#64748b"
+                    icon={<BsCashStack />}
+                    accentColor="#7c3aed"
+                    valueColor="#6d28d9"
+                    loading={statsLoading}
+                    tooltip="Total inward inventory value"
                 />
-            </div>
+            </KpiGrid>
 
             {/* Error Banners */}
             {error && (
@@ -4056,446 +8354,280 @@ export const GRNPage = () => {
                 </div>
             )}
 
-            {/* Recent GRNs Section from GET /api/v1/grn/stats */}
-            <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', marginBottom: 24, overflow: 'hidden' }}>
-                <div style={{ padding: '14px 20px', borderBottom: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f9fafb' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <BsClockHistory style={{ color: '#6366f1' }} size={16} />
-                        <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#1e293b' }}>Recent GRNs</h3>
-                        <span style={{ fontSize: 11, background: '#e0e7ff', color: '#4338ca', padding: '2px 8px', borderRadius: 10, fontWeight: 600 }}>
-                            {stats?.recent_grns?.length ?? 0} records
-                        </span>
+            {/* Recent GRNs Section (from GET /api/v1/grn/stats?store_id=1) */}
+            <SectionCard
+                title="Recent GRNs"
+                subtitle="Latest goods receipt notes returned by GRN stats"
+                icon={<BsClockHistory />}
+                iconVariant="blue"
+            >
+                {statsLoading ? (
+                    <div style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+                        Loading recent GRNs...
                     </div>
-                    <button
-                        onClick={() => setShowRecentGrns(!showRecentGrns)}
-                        style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: '#6366f1', fontWeight: 600 }}
-                    >
-                        {showRecentGrns ? 'Collapse' : 'Expand'}
-                    </button>
-                </div>
-
-                {showRecentGrns && (
-                    <div>
-                        {statsLoading ? (
-                            <div style={{ padding: '24px 20px', textAlign: 'center', color: '#6b7280', fontSize: 13 }}>
-                                Loading recent GRNs...
-                            </div>
-                        ) : (!stats?.recent_grns || stats.recent_grns.length === 0) ? (
-                            <div style={{ padding: '28px 20px', textAlign: 'center', color: '#6b7280' }}>
-                                <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: '#4b5563' }}>No recent GRN records found</p>
-                            </div>
-                        ) : (
-                            <div style={{ overflowX: 'auto' }}>
-                                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 12.5 }}>
-                                    <thead style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontWeight: 600 }}>
-                                        <tr>
-                                            <th style={{ padding: '10px 14px' }}>GRN #</th>
-                                            <th style={{ padding: '10px 14px' }}>PO Number</th>
-                                            <th style={{ padding: '10px 14px' }}>Supplier</th>
-                                            <th style={{ padding: '10px 14px' }}>Warehouse</th>
-                                            <th style={{ padding: '10px 14px' }}>Store</th>
-                                            <th style={{ padding: '10px 14px' }}>Status</th>
-                                            <th style={{ padding: '10px 14px', textAlign: 'right' }}>Items / Recv</th>
-                                            <th style={{ padding: '10px 14px', textAlign: 'right' }}>Cost Value</th>
-                                            <th style={{ padding: '10px 14px' }}>Received / Created At</th>
-                                            <th style={{ padding: '10px 14px', textAlign: 'right' }}>Action</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {stats.recent_grns.map((rg, idx) => {
-                                            const grnId = rg.id ?? rg.grn_id;
-                                            const grnNum = rg.grn_number || (grnId ? `GRN-${grnId}` : '—');
-                                            const grnStatus = rg.status ?? rg.grn_status ?? '';
-                                            const eligible = isGrnReceiveEligible(grnStatus);
-                                            const isReceiveDisabled = !eligible || Boolean(receivingGrnId);
-
-                                            console.log("GRN Receive Debug:", {
-                                                id: grnId,
-                                                status: grnStatus,
-                                                eligible: eligible,
-                                                receivingGrnId,
-                                                disabled: isReceiveDisabled
-                                            });
-
-                                            const poNum = rg.purchase_order_number || (rg.purchase_order_id ? `PO-${rg.purchase_order_id}` : '—');
-                                            const supName = rg.supplier_name || '—';
-                                            const whName = rg.warehouse_name || '—';
-                                            const stName = rg.store_name || '—';
-                                            const itemsCnt = rg.total_items_count ?? (Array.isArray(rg.items) ? rg.items.length : 0);
-                                            const recvQty = rg.total_received_quantity ?? 0;
-                                            const costVal = rg.total_cost_value != null ? `₹${Number(rg.total_cost_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '₹0.00';
-                                            const dateStr = rg.received_at ? new Date(rg.received_at).toLocaleDateString() : (rg.created_at ? new Date(rg.created_at).toLocaleDateString() : '—');
-
-                                            return (
-                                                <tr key={grnId || idx} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                                                    <td style={{ padding: '10px 14px', fontWeight: 700, color: '#6366f1' }}>
-                                                        {grnNum}
-                                                        <div style={{ fontSize: 10.5, color: '#9ca3af', fontWeight: 400 }}>ID: #{grnId ?? '—'}</div>
-                                                    </td>
-                                                    <td style={{ padding: '10px 14px', color: '#374151' }}>{poNum}</td>
-                                                    <td style={{ padding: '10px 14px', fontWeight: 600 }}>{supName}</td>
-                                                    <td style={{ padding: '10px 14px' }}>{whName}</td>
-                                                    <td style={{ padding: '10px 14px', color: '#6b7280' }}>{stName}</td>
-                                                    <td style={{ padding: '10px 14px' }}>{renderStatusBadge(grnStatus)}</td>
-                                                    <td style={{ padding: '10px 14px', textAlign: 'right' }}>
-                                                        {recvQty} pcs <span style={{ color: '#9ca3af' }}>({itemsCnt} items)</span>
-                                                    </td>
-                                                    <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 600 }}>{costVal}</td>
-                                                    <td style={{ padding: '10px 14px', color: '#6b7280', fontSize: 11.5 }}>{dateStr}</td>
-                                                    <td style={{ padding: '10px 14px', textAlign: 'right', pointerEvents: 'auto', position: 'relative', zIndex: 1 }}>
-                                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, pointerEvents: 'auto', position: 'relative', zIndex: 1 }}>
-                                                            <button
-                                                                type="button"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    handleViewGrn(rg);
-                                                                }}
-                                                                style={{ background: '#f3f4f6', border: 'none', borderRadius: 4, padding: '4px 8px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, pointerEvents: 'auto', position: 'relative', zIndex: 2 }}
-                                                                title={`View Goods Received Note ${grnNum}`}
-                                                            >
-                                                                <BsEye size={11} /> View Note
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    handleViewHistory(rg);
-                                                                }}
-                                                                style={{ background: '#f8fafc', color: '#475569', border: '1px solid #cbd5e1', borderRadius: 4, padding: '4px 8px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, pointerEvents: 'auto', position: 'relative', zIndex: 2 }}
-                                                                title={`View History Timeline for ${grnNum}`}
-                                                            >
-                                                                <BsClockHistory size={11} /> History
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    handleDownloadPdf(rg);
-                                                                }}
-                                                                disabled={downloadingPdfGrnId === grnId}
-                                                                title={`Download PDF for ${grnNum}`}
-                                                                style={{
-                                                                    background: '#f8fafc',
-                                                                    color: '#475569',
-                                                                    border: '1px solid #cbd5e1',
-                                                                    borderRadius: 4,
-                                                                    padding: '4px 8px',
-                                                                    fontSize: 11.5,
-                                                                    fontWeight: 600,
-                                                                    cursor: downloadingPdfGrnId === grnId ? 'not-allowed' : 'pointer',
-                                                                    display: 'inline-flex',
-                                                                    alignItems: 'center',
-                                                                    gap: 4,
-                                                                    pointerEvents: 'auto',
-                                                                    position: 'relative',
-                                                                    zIndex: 2
-                                                                }}
-                                                            >
-                                                                <BsDownload size={11} /> {downloadingPdfGrnId === grnId ? 'Downloading...' : 'PDF'}
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    handleOpenPrintSlip(rg);
-                                                                }}
-                                                                disabled={fetchingSlipGrnId === grnId}
-                                                                title={`Print Slip for ${grnNum}`}
-                                                                style={{
-                                                                    background: '#f8fafc',
-                                                                    color: '#475569',
-                                                                    border: '1px solid #cbd5e1',
-                                                                    borderRadius: 4,
-                                                                    padding: '4px 8px',
-                                                                    fontSize: 11.5,
-                                                                    fontWeight: 600,
-                                                                    cursor: fetchingSlipGrnId === grnId ? 'not-allowed' : 'pointer',
-                                                                    display: 'inline-flex',
-                                                                    alignItems: 'center',
-                                                                    gap: 4,
-                                                                    pointerEvents: 'auto',
-                                                                    position: 'relative',
-                                                                    zIndex: 2
-                                                                }}
-                                                            >
-                                                                <BsPrinter size={11} /> {fetchingSlipGrnId === grnId ? 'Loading...' : 'Print Slip'}
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    handleOpenQcModal(rg);
-                                                                }}
-                                                                disabled={!isGrnQcEligible(grnStatus)}
-                                                                title={!isGrnQcEligible(grnStatus) ? "Quality check can only be performed on pending GRN shipments" : `Perform Quality Check for ${grnNum}`}
-                                                                style={{
-                                                                    background: !isGrnQcEligible(grnStatus) ? '#f8fafc' : '#eff6ff',
-                                                                    color: !isGrnQcEligible(grnStatus) ? '#94a3b8' : '#2563eb',
-                                                                    border: !isGrnQcEligible(grnStatus) ? '1px solid #e2e8f0' : '1px solid #bfdbfe',
-                                                                    borderRadius: 4,
-                                                                    padding: '4px 8px',
-                                                                    fontSize: 11.5,
-                                                                    fontWeight: 600,
-                                                                    cursor: !isGrnQcEligible(grnStatus) ? 'not-allowed' : 'pointer',
-                                                                    display: 'inline-flex',
-                                                                    alignItems: 'center',
-                                                                    gap: 4,
-                                                                    opacity: !isGrnQcEligible(grnStatus) ? 0.6 : 1,
-                                                                    pointerEvents: 'auto',
-                                                                    position: 'relative',
-                                                                    zIndex: 2
-                                                                }}
-                                                            >
-                                                                <BsShieldLock size={11} /> QC
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    console.log('[GRN Receive Button Click] Clicked Receive on Recent GRNs row:', rg);
-                                                                    handleReceiveGrn(rg);
-                                                                }}
-                                                                disabled={isReceiveDisabled}
-                                                                title={!eligible ? (isGrnReceived(grnStatus) ? "This GRN has already been received and inventory has been updated" : "Cannot receive a rejected GRN") : `Receive ${grnNum} into inventory`}
-                                                                style={{
-                                                                    background: !eligible ? '#f8fafc' : '#ecfdf5',
-                                                                    color: !eligible ? '#94a3b8' : '#059669',
-                                                                    border: !eligible ? '1px solid #e2e8f0' : '1px solid #a7f3d0',
-                                                                    borderRadius: 4,
-                                                                    padding: '4px 8px',
-                                                                    fontSize: 11.5,
-                                                                    fontWeight: 600,
-                                                                    cursor: isReceiveDisabled ? 'not-allowed' : 'pointer',
-                                                                    display: 'inline-flex',
-                                                                    alignItems: 'center',
-                                                                    gap: 4,
-                                                                    opacity: !eligible ? 0.6 : 1,
-                                                                    pointerEvents: 'auto',
-                                                                    position: 'relative',
-                                                                    zIndex: 2
-                                                                }}
-                                                            >
-                                                                <BsBoxSeam size={11} /> {receivingGrnId === grnId ? 'Receiving...' : 'Receive'}
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    handleRequestRejectGrn(rg);
-                                                                }}
-                                                                disabled={!isGrnRejectEligible(grnStatus) || Boolean(rejectingGrnId)}
-                                                                title={!isGrnRejectEligible(grnStatus) ? (isGrnReceived(grnStatus) ? "Cannot reject a GRN that has already been received into inventory" : "This GRN has already been rejected") : `Reject ${grnNum}`}
-                                                                style={{
-                                                                    background: !isGrnRejectEligible(grnStatus) ? '#f8fafc' : '#fff1f2',
-                                                                    color: !isGrnRejectEligible(grnStatus) ? '#94a3b8' : '#e11d48',
-                                                                    border: !isGrnRejectEligible(grnStatus) ? '1px solid #e2e8f0' : '1px solid #fecdd3',
-                                                                    borderRadius: 4,
-                                                                    padding: '4px 8px',
-                                                                    fontSize: 11.5,
-                                                                    fontWeight: 600,
-                                                                    cursor: (!isGrnRejectEligible(grnStatus) || Boolean(rejectingGrnId)) ? 'not-allowed' : 'pointer',
-                                                                    display: 'inline-flex',
-                                                                    alignItems: 'center',
-                                                                    gap: 4,
-                                                                    opacity: !isGrnRejectEligible(grnStatus) ? 0.6 : 1,
-                                                                    pointerEvents: 'auto',
-                                                                    position: 'relative',
-                                                                    zIndex: 2
-                                                                }}
-                                                            >
-                                                                <BsXCircle size={11} /> {rejectingGrnId === grnId ? 'Rejecting...' : 'Reject'}
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    handleRequestDeleteGrn(rg);
-                                                                }}
-                                                                disabled={isGrnReceived(rg.status) || deletingGrnId === rg.id}
-                                                                title={isGrnReceived(rg.status) ? "Cannot delete a GRN that has already been received into inventory" : `Delete ${grnNum}`}
-                                                                style={{
-                                                                    background: isGrnReceived(rg.status) ? '#f3f4f6' : '#fef2f2',
-                                                                    color: isGrnReceived(rg.status) ? '#9ca3af' : '#dc2626',
-                                                                    border: isGrnReceived(rg.status) ? '1px solid #e5e7eb' : '1px solid #fecaca',
-                                                                    borderRadius: 4,
-                                                                    padding: '4px 8px',
-                                                                    fontSize: 11.5,
-                                                                    fontWeight: 600,
-                                                                    cursor: (isGrnReceived(rg.status) || deletingGrnId === rg.id) ? 'not-allowed' : 'pointer',
-                                                                    display: 'inline-flex',
-                                                                    alignItems: 'center',
-                                                                    gap: 4,
-                                                                    opacity: isGrnReceived(rg.status) ? 0.6 : 1,
-                                                                    pointerEvents: 'auto',
-                                                                    position: 'relative',
-                                                                    zIndex: 2
-                                                                }}
-                                                            >
-                                                                <BsTrash size={11} /> Delete
-                                                            </button>
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })}
-                                    </tbody>
-                                </table>
-                            </div>
-                        )}
+                ) : statsError ? (
+                    <div style={{ padding: '12px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#dc2626', fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span>{statsError}</span>
+                        <button type="button" onClick={fetchGrnStats} style={{ background: '#dc2626', color: '#fff', border: 'none', padding: '5px 10px', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                            Retry
+                        </button>
+                    </div>
+                ) : !Array.isArray(stats?.recent_grns) || stats.recent_grns.length === 0 ? (
+                    <div style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+                        No recent GRNs found.
+                    </div>
+                ) : (
+                    <div style={{ overflowX: 'auto' }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, textAlign: 'left' }}>
+                            <thead>
+                                <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0', color: '#475569', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>GRN</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>PO</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>Supplier</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>Warehouse</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>Status</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap' }}>Items</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap' }}>Received</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap' }}>Accepted</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap' }}>Rejected</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap' }}>Total Cost</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>Received Date</th>
+                                    <th style={{ padding: '11px 12px', fontWeight: 700, textAlign: 'center', whiteSpace: 'nowrap' }}>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {stats.recent_grns.map((rg, rIdx) => (
+                                    <tr key={rg.id ?? rg.grn_id ?? rIdx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                        <td style={{ padding: '11px 12px', fontWeight: 700, color: '#4f46e5', whiteSpace: 'nowrap' }}>{rg.grn_number || (rg.id ? `GRN-${rg.id}` : '-')}</td>
+                                        <td style={{ padding: '11px 12px', color: '#334155', fontWeight: 600, whiteSpace: 'nowrap' }}>{rg.purchase_order_number || (rg.purchase_order_id ? `PO-${rg.purchase_order_id}` : '-')}</td>
+                                        <td style={{ padding: '11px 12px', color: '#0f172a', fontWeight: 500, whiteSpace: 'nowrap' }}>{rg.supplier_name || '-'}</td>
+                                        <td style={{ padding: '11px 12px', color: '#334155', whiteSpace: 'nowrap' }}>{rg.warehouse_name || '-'}</td>
+                                        <td style={{ padding: '9px 12px' }}>{rg.status ? renderStatusBadge(rg.status) : '-'}</td>
+                                        <td style={{ padding: '9px 12px', textAlign: 'right', color: '#334155' }}>{rg.total_items_count != null ? rg.total_items_count : '-'}</td>
+                                        <td style={{ padding: '9px 12px', textAlign: 'right', color: '#059669', fontWeight: 600 }}>{rg.total_received_quantity != null ? rg.total_received_quantity : '-'}</td>
+                                        <td style={{ padding: '9px 12px', textAlign: 'right', color: '#059669' }}>{rg.total_accepted_quantity != null ? rg.total_accepted_quantity : '-'}</td>
+                                        <td style={{ padding: '9px 12px', textAlign: 'right', color: Number(rg.total_rejected_quantity) > 0 ? '#dc2626' : '#64748b' }}>{rg.total_rejected_quantity != null ? rg.total_rejected_quantity : '-'}</td>
+                                        <td style={{ padding: '9px 12px', textAlign: 'right', fontWeight: 600, color: '#059669' }}>
+                                            {rg.total_cost_value != null ? `₹${Number(rg.total_cost_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-'}
+                                        </td>
+                                        <td style={{ padding: '9px 12px', color: '#64748b' }}>
+                                            {rg.received_at || rg.received_date || rg.created_at ? formatGrnDate(rg.received_at || rg.received_date || rg.created_at) : '-'}
+                                        </td>
+                                        <td style={{ padding: '9px 12px', textAlign: 'center' }}>
+                                            <button
+                                                type="button"
+                                                className="grn-action-btn grn-btn-view"
+                                                onClick={() => handleViewGrn(rg)}
+                                                title="View Details"
+                                                aria-label="View Details"
+                                            >
+                                                <BsEye size={14} />
+                                            </button>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
                     </div>
                 )}
-            </div>
+            </SectionCard>
 
-            {/* Main GRN Table Container */}
-            <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', overflow: 'hidden' }}>
-                {/* Filter Bar with search and supported query parameters */}
-                <div style={{ padding: '16px 20px', borderBottom: '1px solid #e5e7eb', background: '#ffffff', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* Search & Filter Section */}
+            <SectionCard
+                title="Search & Filter GRNs"
+                subtitle="Filter receipts by GRN #, PO reference, warehouse, supplier or status"
+                icon={<BsFunnel />}
+                iconVariant="blue"
+            >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
                         {/* Search Input: query param `search` */}
-                        <form onSubmit={handleSearchSubmit} style={{ display: 'flex', alignItems: 'center', gap: 8, width: 340, maxWidth: '100%' }}>
-                            <div style={{ position: 'relative', width: '100%' }}>
-                                <BsSearch style={{ position: 'absolute', left: 12, top: 11, color: '#9ca3af' }} />
-                                <input
-                                    type="text"
-                                    placeholder="Search by GRN #, invoice, PO #..."
-                                    value={search}
-                                    onChange={e => setSearch(e.target.value)}
-                                    style={{ width: '100%', padding: '8px 30px 8px 36px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, boxSizing: 'border-box' }}
-                                />
-                                {search && (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setSearch('');
-                                            fetchGrnData({ search: '' });
-                                        }}
-                                        style={{ position: 'absolute', right: 8, top: 8, background: 'none', border: 'none', cursor: 'pointer', color: '#9ca3af', padding: 2 }}
-                                    >
-                                        <BsX size={16} />
-                                    </button>
-                                )}
-                            </div>
-                            <button
-                                type="submit"
-                                style={{ background: '#6366f1', color: '#fff', border: 'none', padding: '8px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}
-                            >
-                                Search
-                            </button>
-                        </form>
-
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                            {hasActiveFilters && (
+                        <form onSubmit={handleSearchSubmit} className="grn-search-input-container" style={{ margin: 0, flex: '1 1 320px', maxWidth: 520 }}>
+                            <SearchInput
+                                className="grn-search-input-wrap"
+                                placeholder="Search by name, contact, email, status, GRN #..."
+                                value={search}
+                                onChange={e => setSearch(e.target.value)}
+                                icon={<BsSearch size={14} />}
+                                aria-label="Search GRNs"
+                            />
+                            {search && (
                                 <button
-                                    onClick={handleResetFilters}
-                                    style={{ background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: 8, padding: '7px 12px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                                    type="button"
+                                    onClick={() => {
+                                        setSearch('');
+                                        fetchGrnData({ search: '' });
+                                    }}
+                                    title="Clear search"
+                                    aria-label="Clear search"
+                                    style={{
+                                        position: 'absolute',
+                                        right: 8,
+                                        top: '50%',
+                                        transform: 'translateY(-50%)',
+                                        background: '#e2e8f0',
+                                        border: 'none',
+                                        borderRadius: '50%',
+                                        width: 18,
+                                        height: 18,
+                                        cursor: 'pointer',
+                                        color: '#475569',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        padding: 0,
+                                        transition: 'all 0.15s ease'
+                                    }}
                                 >
-                                    <BsX size={16} /> Clear Filters
+                                    <BsX size={14} />
                                 </button>
                             )}
-                            <span style={{ fontSize: 13, color: '#6b7280', fontWeight: 500 }}>
-                                {loading ? 'Loading...' : `Showing ${grns.length} records`}
-                            </span>
-                            <button
-                                onClick={handleRefreshAll}
-                                title="Refresh GRN list and statistics"
-                                style={{ background: '#f9fafb', border: '1px solid #d1d5db', borderRadius: 8, padding: '7px 12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600, color: '#374151' }}
-                            >
-                                <BsArrowRepeat size={14} /> Refresh
-                            </button>
+                        </form>
+
+                        {/* Active Filters Summary & Clear Filters */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                            {hasActiveFilters && (
+                                <>
+                                    <div style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        padding: '5px 12px',
+                                        background: '#eef2ff',
+                                        color: '#4338ca',
+                                        border: '1px solid #c7d2fe',
+                                        borderRadius: 20,
+                                        fontSize: 12,
+                                        fontWeight: 600
+                                    }}>
+                                        <BsFunnel size={12} />
+                                        <span>Filters Active</span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={handleResetFilters}
+                                        className="adm-btn-secondary"
+                                        title="Reset all filters to default"
+                                    >
+                                        <BsX size={16} /> Reset Filters
+                                    </button>
+                                </>
+                            )}
                         </div>
                     </div>
 
                     {/* Dropdown Filters corresponding to backend query parameters */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, paddingTop: 4 }}>
-                        {/* purchase_order_id */}
-                        <div>
-                            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>Purchase Order</label>
-                            <select
-                                value={filterPoId}
-                                onChange={e => handleFilterChange('purchase_order_id', e.target.value)}
-                                style={{ width: '100%', padding: '6px 10px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 12.5, background: '#fff', outline: 'none' }}
-                            >
-                                <option value="">All Purchase Orders</option>
-                                {purchaseOrders.map(po => (
-                                    <option key={po.id} value={po.id}>
-                                        #{po.po_number || po.id} {po.supplier_name ? `(${po.supplier_name})` : ''}
-                                    </option>
-                                ))}
-                            </select>
+                    <div className="grn-filters-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14 }}>
+                        {/* 1. purchase_order_id */}
+                        <div className="grn-filter-item">
+                            <label className="grn-filter-label">
+                                <BsReceiptCutoff size={11} style={{ color: '#6366f1' }} />
+                                <span>Purchase Order</span>
+                            </label>
+                            <div className="grn-filter-select-wrapper">
+                                <select
+                                    className={`grn-filter-select ${filterPoId && filterPoId !== 'all' ? 'is-active' : ''}`}
+                                    value={filterPoId}
+                                    onChange={e => handleFilterChange('purchase_order_id', e.target.value)}
+                                >
+                                    <option value="">All Purchase Orders</option>
+                                    {purchaseOrders.map(po => (
+                                        <option key={po.id} value={po.id}>
+                                            #{po.po_number || po.id} {po.supplier_name ? `(${po.supplier_name})` : ''}
+                                        </option>
+                                    ))}
+                                </select>
+                                <BsChevronDown size={11} className="grn-filter-select-icon" />
+                            </div>
                         </div>
 
-                        {/* warehouse_id */}
-                        <div>
-                            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>Warehouse</label>
-                            <select
-                                value={filterWarehouseId}
-                                onChange={e => handleFilterChange('warehouse_id', e.target.value)}
-                                style={{ width: '100%', padding: '6px 10px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 12.5, background: '#fff', outline: 'none' }}
-                            >
-                                <option value="">All Warehouses</option>
-                                {warehouses.map(wh => (
-                                    <option key={wh.id} value={wh.id}>{wh.name || `Warehouse #${wh.id}`}</option>
-                                ))}
-                            </select>
+                        {/* 2. warehouse_id */}
+                        <div className="grn-filter-item">
+                            <label className="grn-filter-label">
+                                <BsBuildings size={11} style={{ color: '#0ea5e9' }} />
+                                <span>Warehouse</span>
+                            </label>
+                            <div className="grn-filter-select-wrapper">
+                                <select
+                                    className={`grn-filter-select ${filterWarehouseId && filterWarehouseId !== 'all' ? 'is-active' : ''}`}
+                                    value={filterWarehouseId}
+                                    onChange={e => handleFilterChange('warehouse_id', e.target.value)}
+                                >
+                                    <option value="">All Warehouses</option>
+                                    {warehouses.map(wh => (
+                                        <option key={wh.id} value={wh.id}>{wh.name || `Warehouse #${wh.id}`}</option>
+                                    ))}
+                                </select>
+                                <BsChevronDown size={11} className="grn-filter-select-icon" />
+                            </div>
                         </div>
 
-                        {/* store_id */}
-                        <div>
-                            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>Store</label>
-                            <select
-                                value={filterStoreId}
-                                onChange={e => handleFilterChange('store_id', e.target.value)}
-                                style={{ width: '100%', padding: '6px 10px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 12.5, background: '#fff', outline: 'none' }}
-                            >
-                                <option value="">All Stores</option>
-                                {stores.map(st => (
-                                    <option key={st.id} value={st.id}>{st.name || `Store #${st.id}`}</option>
-                                ))}
-                            </select>
+                        {/* 4. supplier_id */}
+                        <div className="grn-filter-item">
+                            <label className="grn-filter-label">
+                                <BsTruck size={11} style={{ color: '#f59e0b' }} />
+                                <span>Supplier</span>
+                            </label>
+                            <div className="grn-filter-select-wrapper">
+                                <select
+                                    className={`grn-filter-select ${filterSupplierId && filterSupplierId !== 'all' ? 'is-active' : ''}`}
+                                    value={filterSupplierId}
+                                    onChange={e => handleFilterChange('supplier_id', e.target.value)}
+                                >
+                                    <option value="">All Suppliers</option>
+                                    {availableSuppliers.map(sup => (
+                                        <option key={sup.id} value={sup.id}>{sup.name || `Supplier #${sup.id}`}</option>
+                                    ))}
+                                </select>
+                                <BsChevronDown size={11} className="grn-filter-select-icon" />
+                            </div>
                         </div>
 
-                        {/* supplier_id */}
-                        <div>
-                            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>Supplier</label>
-                            <select
-                                value={filterSupplierId}
-                                onChange={e => handleFilterChange('supplier_id', e.target.value)}
-                                style={{ width: '100%', padding: '6px 10px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 12.5, background: '#fff', outline: 'none' }}
-                            >
-                                <option value="">All Suppliers</option>
-                                {availableSuppliers.map(sup => (
-                                    <option key={sup.id} value={sup.id}>{sup.name || `Supplier #${sup.id}`}</option>
-                                ))}
-                            </select>
-                        </div>
-
-                        {/* status: Exact supported backend statuses: pending, received, rejected */}
-                        <div>
-                            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>Status</label>
-                            <select
-                                value={filterStatus}
-                                onChange={e => handleFilterChange('status', e.target.value)}
-                                style={{ width: '100%', padding: '6px 10px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 12.5, background: '#fff', outline: 'none' }}
-                            >
-                                <option value="">All Statuses</option>
-                                <option value="pending">Pending</option>
-                                <option value="received">Received</option>
-                                <option value="rejected">Rejected</option>
-                            </select>
+                        {/* 5. status */}
+                        <div className="grn-filter-item">
+                            <label className="grn-filter-label">
+                                <BsTag size={11} style={{ color: '#8b5cf6' }} />
+                                <span>Status</span>
+                            </label>
+                            <div className="grn-filter-select-wrapper">
+                                <select
+                                    className={`grn-filter-select ${filterStatus && filterStatus !== 'all' ? 'is-active' : ''}`}
+                                    value={filterStatus}
+                                    onChange={e => handleFilterChange('status', e.target.value)}
+                                >
+                                    <option value="">All Statuses</option>
+                                    <option value="pending">Pending</option>
+                                    <option value="received">Received</option>
+                                    <option value="rejected">Rejected</option>
+                                </select>
+                                <BsChevronDown size={11} className="grn-filter-select-icon" />
+                            </div>
                         </div>
                     </div>
                 </div>
+            </SectionCard>
+
+            {/* Main GRN Table Card */}
+            <SectionCard
+                title="Goods Received Notes"
+                subtitle={`Showing ${grns.length} ${grns.length === 1 ? 'GRN record' : 'GRN records'}`}
+                icon={<BsTruck />}
+                iconVariant="blue"
+            >
 
                 {loading ? (
-                    <div style={{ padding: '48px 20px', textAlign: 'center', color: '#6b7280' }}>
-                        <BsClockHistory size={24} style={{ animation: 'spin 1.5s linear infinite', marginBottom: 8, color: '#6366f1' }} />
-                        <p style={{ margin: 0, fontSize: 14 }}>Loading Goods Received Notes from backend...</p>
+                    <div style={{ padding: '60px 20px', textAlign: 'center', color: '#64748b' }}>
+                        <BsClockHistory size={28} style={{ animation: 'spin 1.2s linear infinite', marginBottom: 12, color: '#6366f1' }} />
+                        <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: '#334155' }}>Loading Goods Received Notes...</p>
+                        <p style={{ margin: '4px 0 0 0', fontSize: 12, color: '#94a3b8' }}>Fetching real-time inventory records</p>
                     </div>
                 ) : grns.length === 0 ? (
-                    <div style={{ padding: '48px 20px', textAlign: 'center', color: '#6b7280' }}>
-                        <BsTruck size={36} style={{ color: '#cbd5e1', marginBottom: 12 }} />
-                        <p style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#374151' }}>No GRN records found</p>
-                        <p style={{ margin: '6px 0 16px 0', fontSize: 13, color: '#6b7280' }}>
+                    <div style={{ padding: '56px 20px', textAlign: 'center', color: '#64748b' }}>
+                        <div style={{ width: 56, height: 56, borderRadius: '50%', background: '#f1f5f9', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: 14, color: '#94a3b8' }}>
+                            <BsTruck size={28} />
+                        </div>
+                        <p style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#1e293b' }}>No GRN records found</p>
+                        <p style={{ margin: '6px 0 16px 0', fontSize: 13, color: '#64748b', maxWidth: 420, marginLeft: 'auto', marginRight: 'auto' }}>
                             {hasActiveFilters
                                 ? 'No GRN records match your selected filter criteria. Try adjusting or clearing your filters.'
                                 : 'No Goods Received Notes have been recorded yet.'}
@@ -4504,8 +8636,9 @@ export const GRNPage = () => {
                             <button
                                 onClick={handleResetFilters}
                                 style={{
-                                    background: '#f3f4f6', color: '#374151', border: '1px solid #d1d5db', padding: '8px 16px',
-                                    borderRadius: 6, fontWeight: 600, fontSize: 13, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6
+                                    background: '#f8fafc', color: '#334155', border: '1px solid #d1d5db', padding: '8px 18px',
+                                    borderRadius: 8, fontWeight: 600, fontSize: 13, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
+                                    boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
                                 }}
                             >
                                 <BsX size={16} /> Clear Filters
@@ -4514,8 +8647,9 @@ export const GRNPage = () => {
                             <button
                                 onClick={handleOpenCreateModal}
                                 style={{
-                                    background: '#6366f1', color: '#fff', border: 'none', padding: '8px 16px',
-                                    borderRadius: 6, fontWeight: 600, fontSize: 13, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6
+                                    background: '#6366f1', color: '#fff', border: 'none', padding: '9px 18px',
+                                    borderRadius: 8, fontWeight: 600, fontSize: 13, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
+                                    boxShadow: '0 2px 5px rgba(99, 102, 241, 0.25)'
                                 }}
                             >
                                 <BsPlus size={16} /> Create Inward GRN
@@ -4523,24 +8657,24 @@ export const GRNPage = () => {
                         )}
                     </div>
                 ) : (
-                    <div style={{ overflowX: 'auto' }}>
-                        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
-                            <thead style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontWeight: 600 }}>
+                    <div className="grn-table-container dashboard-table-wrap">
+                        <table className="grn-table dashboard-table" style={{ width: '100%', minWidth: '1120px' }}>
+                            <thead>
                                 <tr>
-                                    <th style={{ padding: '12px 16px' }}>GRN #</th>
-                                    <th style={{ padding: '12px 16px' }}>PO Reference</th>
-                                    <th style={{ padding: '12px 16px' }}>Supplier</th>
-                                    <th style={{ padding: '12px 16px' }}>Warehouse / Store</th>
-                                    <th style={{ padding: '12px 16px' }}>Invoice</th>
-                                    <th style={{ padding: '12px 16px', textAlign: 'right' }}>Items / Quantities</th>
-                                    <th style={{ padding: '12px 16px', textAlign: 'right' }}>Total Value</th>
-                                    <th style={{ padding: '12px 16px' }}>Status</th>
-                                    <th style={{ padding: '12px 16px' }}>Date</th>
-                                    <th style={{ padding: '12px 16px', textAlign: 'right' }}>Actions</th>
+                                    <th>GRN Number</th>
+                                    <th>PO Reference</th>
+                                    <th>Supplier</th>
+                                    <th>Warehouse</th>
+                                    <th>Invoice</th>
+                                    <th style={{ textAlign: 'right' }}>Items / Quantities</th>
+                                    <th style={{ textAlign: 'right' }}>Total Value</th>
+                                    <th style={{ textAlign: 'center' }}>Status</th>
+                                    <th>Date</th>
+                                    <th style={{ textAlign: 'center', minWidth: 335, whiteSpace: 'nowrap' }}>Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {grns.map((row, i) => {
+                                {paginatedGrns.map((row, i) => {
                                     const grnId = row.id ?? row.grn_id;
                                     const grnLabel = row.grn_number || (grnId ? `GRN-${grnId}` : '-');
                                     const grnStatus = row.status ?? row.grn_status ?? '';
@@ -4570,234 +8704,220 @@ export const GRNPage = () => {
                                     const createdAt = row.created_at;
 
                                     return (
-                                        <tr key={grnId || i} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                                            <td style={{ padding: '14px 16px' }}>
-                                                <div style={{ fontWeight: 700, color: '#6366f1' }}>{grnLabel}</div>
-                                                <div style={{ fontSize: 11, color: '#9ca3af' }}>ID: #{grnId ?? '-'}</div>
+                                        <tr key={grnId || i} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                            <td style={{ padding: '14px 16px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                                                <div style={{ fontWeight: 700, color: '#4f46e5', fontSize: 13 }}>{grnLabel}</div>
                                             </td>
-                                            <td style={{ padding: '14px 16px', color: '#374151', fontWeight: 500 }}>
+                                            <td style={{ padding: '14px 16px', color: '#1e293b', fontWeight: 600, fontSize: 13, verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                                                 {poLabel}
                                             </td>
-                                            <td style={{ padding: '14px 16px', fontWeight: 600, color: '#1f2937' }}>
-                                                {supplierName}
+                                            <td style={{ padding: '14px 16px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                                                <div style={{ fontWeight: 600, color: '#0f172a', fontSize: 13 }}>{supplierName}</div>
                                             </td>
-                                            <td style={{ padding: '14px 16px' }}>
-                                                <div style={{ fontWeight: 500 }}>{warehouseName}</div>
-                                                {storeName && <div style={{ fontSize: 11, color: '#6b7280' }}>{storeName}</div>}
+                                            <td style={{ padding: '14px 16px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                                                <div style={{ fontWeight: 600, color: '#1e293b', fontSize: 13 }}>{warehouseName}</div>
                                             </td>
-                                            <td style={{ padding: '14px 16px', color: '#4b5563' }}>
-                                                <div>{invoiceNo}</div>
-                                                {invoiceDate && <div style={{ fontSize: 11, color: '#9ca3af' }}>{invoiceDate}</div>}
+                                            <td style={{ padding: '14px 16px', verticalAlign: 'middle' }}>
+                                                <div style={{ fontWeight: 600, color: '#1e293b', fontSize: 13 }}>{invoiceNo}</div>
+                                                {invoiceDate && <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{invoiceDate}</div>}
                                             </td>
-                                            <td style={{ padding: '14px 16px', textAlign: 'right' }}>
-                                                <div style={{ fontWeight: 700, color: '#111827' }}>
-                                                    {receivedQty} pcs <span style={{ fontSize: 11, color: '#6b7280', fontWeight: 400 }}>({itemsCount} items)</span>
+                                            <td style={{ padding: '14px 16px', textAlign: 'right', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                                                <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 13, whiteSpace: 'nowrap' }}>
+                                                    {itemsCount} {itemsCount === 1 ? 'item' : 'items'} <span style={{ fontSize: 11.5, color: '#64748b', fontWeight: 500 }}>({receivedQty} pcs)</span>
                                                 </div>
-                                                <div style={{ fontSize: 11, color: '#6b7280' }}>
-                                                    <span style={{ color: '#059669' }}>Acc: {acceptedQty}</span>
-                                                    {Number(rejectedQty) > 0 && <span style={{ color: '#dc2626', marginLeft: 6 }}>Rej: {rejectedQty}</span>}
+                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 4, whiteSpace: 'nowrap' }}>
+                                                    <span style={{ fontSize: 11, color: '#15803d', fontWeight: 700, background: '#ecfdf5', padding: '1px 6px', borderRadius: 4 }}>
+                                                        Acc: {acceptedQty}
+                                                    </span>
+                                                    {Number(rejectedQty) > 0 && (
+                                                        <span style={{ fontSize: 11, color: '#b91c1c', fontWeight: 700, background: '#fef2f2', padding: '1px 6px', borderRadius: 4 }}>
+                                                            Rej: {rejectedQty}
+                                                        </span>
+                                                    )}
                                                 </div>
                                             </td>
-                                            <td style={{ padding: '14px 16px', textAlign: 'right', fontWeight: 700, color: '#111827' }}>
+                                            <td style={{ padding: '14px 16px', textAlign: 'right', fontWeight: 700, color: '#0f172a', fontSize: 13.5, verticalAlign: 'middle' }}>
                                                 {totalCostValue ? `₹${Number(totalCostValue).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '₹0.00'}
                                             </td>
-                                            <td style={{ padding: '14px 16px' }}>
-                                                {renderStatusBadge(grnStatus)}
+                                            <td style={{ padding: '14px 16px', textAlign: 'center', verticalAlign: 'middle' }}>
+                                                <div style={{ display: 'flex', justifyContent: 'center' }}>
+                                                    {renderStatusBadge(grnStatus)}
+                                                </div>
                                             </td>
-                                            <td style={{ padding: '14px 16px', color: '#4b5563', fontSize: 12 }}>
-                                                <div>{receivedAt ? new Date(receivedAt).toLocaleDateString() : (createdAt ? new Date(createdAt).toLocaleDateString() : '-')}</div>
-                                                <div style={{ fontSize: 11, color: '#9ca3af' }}>{receivedAt ? 'Received' : (createdAt ? 'Created' : '')}</div>
+                                            <td style={{ padding: '14px 16px', verticalAlign: 'middle' }}>
+                                                <div style={{ color: '#1e293b', fontWeight: 600, fontSize: 12.5 }}>
+                                                    {receivedAt ? formatGrnDate(receivedAt) : (createdAt ? formatGrnDate(createdAt) : '-')}
+                                                </div>
+                                                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                                                    {receivedAt ? 'Received' : (createdAt ? 'Created' : '')}
+                                                </div>
                                             </td>
-                                            <td style={{ padding: '14px 16px', textAlign: 'right', pointerEvents: 'auto', position: 'relative', zIndex: 1 }}>
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, pointerEvents: 'auto', position: 'relative', zIndex: 1 }}>
+                                            <td style={{ padding: '10px 16px', textAlign: 'center', verticalAlign: 'middle', whiteSpace: 'nowrap', minWidth: 335, pointerEvents: 'auto', position: 'relative', zIndex: 1 }}>
+                                                <div className="grn-actions-row" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, flexWrap: 'nowrap', pointerEvents: 'auto', position: 'relative', zIndex: 2 }}>
+                                                    {/* 1. View Note */}
                                                     <button
                                                         type="button"
+                                                        className="grn-action-btn grn-btn-view"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             handleViewGrn(row);
                                                         }}
-                                                        style={{ background: '#f3f4f6', border: 'none', borderRadius: 6, padding: '6px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, pointerEvents: 'auto', position: 'relative', zIndex: 2 }}
-                                                        title={`View Note for ${grnLabel}`}
+                                                        data-tooltip="View Note"
+                                                        title="View Note"
+                                                        aria-label="View Note"
                                                     >
-                                                        <BsEye size={12} /> View Note
+                                                        <BsEye size={15} />
                                                     </button>
+
+                                                    {/* 2. History */}
                                                     <button
                                                         type="button"
+                                                        className="grn-action-btn grn-btn-history"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             handleViewHistory(row);
                                                         }}
-                                                        style={{ background: '#f8fafc', color: '#475569', border: '1px solid #cbd5e1', borderRadius: 6, padding: '6px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, pointerEvents: 'auto', position: 'relative', zIndex: 2 }}
-                                                        title={`View History Timeline for ${grnLabel}`}
+                                                        data-tooltip="History"
+                                                        title="History"
+                                                        aria-label="History"
                                                     >
-                                                        <BsClockHistory size={12} /> History
+                                                        <BsClockHistory size={15} />
                                                     </button>
+
+                                                    {/* 3. PDF */}
                                                     <button
                                                         type="button"
+                                                        className="grn-action-btn grn-btn-pdf"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             handleDownloadPdf(row);
                                                         }}
                                                         disabled={downloadingPdfGrnId === grnId}
-                                                        title={`Download PDF for ${grnLabel}`}
-                                                        style={{
-                                                            background: '#f8fafc',
-                                                            color: '#475569',
-                                                            border: '1px solid #cbd5e1',
-                                                            borderRadius: 6,
-                                                            padding: '6px 12px',
-                                                            fontSize: 12,
-                                                            fontWeight: 600,
-                                                            cursor: downloadingPdfGrnId === grnId ? 'not-allowed' : 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            gap: 4,
-                                                            pointerEvents: 'auto',
-                                                            position: 'relative',
-                                                            zIndex: 2
-                                                        }}
+                                                        data-tooltip={downloadingPdfGrnId === grnId ? "Downloading PDF..." : "PDF"}
+                                                        title={downloadingPdfGrnId === grnId ? "Downloading PDF..." : "PDF"}
+                                                        aria-label="PDF"
                                                     >
-                                                        <BsDownload size={12} /> {downloadingPdfGrnId === grnId ? 'Downloading...' : 'PDF'}
+                                                        {downloadingPdfGrnId === grnId ? (
+                                                            <div style={{ width: 12, height: 12, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+                                                        ) : (
+                                                            <BsFileEarmarkPdf size={15} />
+                                                        )}
                                                     </button>
+
+                                                    {/* 4. Print Slip */}
                                                     <button
                                                         type="button"
+                                                        className="grn-action-btn grn-btn-slip"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             handleOpenPrintSlip(row);
                                                         }}
                                                         disabled={fetchingSlipGrnId === grnId}
-                                                        title={`Print Slip for ${grnLabel}`}
-                                                        style={{
-                                                            background: '#f8fafc',
-                                                            color: '#475569',
-                                                            border: '1px solid #cbd5e1',
-                                                            borderRadius: 6,
-                                                            padding: '6px 12px',
-                                                            fontSize: 12,
-                                                            fontWeight: 600,
-                                                            cursor: fetchingSlipGrnId === grnId ? 'not-allowed' : 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            gap: 4,
-                                                            pointerEvents: 'auto',
-                                                            position: 'relative',
-                                                            zIndex: 2
-                                                        }}
+                                                        data-tooltip={fetchingSlipGrnId === grnId ? "Loading Print Slip..." : "Print Slip"}
+                                                        title={fetchingSlipGrnId === grnId ? "Loading Print Slip..." : "Print Slip"}
+                                                        aria-label="Print Slip"
                                                     >
-                                                        <BsPrinter size={12} /> {fetchingSlipGrnId === grnId ? 'Loading...' : 'Print Slip'}
+                                                        {fetchingSlipGrnId === grnId ? (
+                                                            <div style={{ width: 12, height: 12, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+                                                        ) : (
+                                                            <BsPrinter size={15} />
+                                                        )}
                                                     </button>
+
+                                                    {/* Delicate visual divider between document and workflow actions */}
+                                                    <span className="grn-action-divider" style={{ width: 1.5, height: 18, background: '#cbd5e1', margin: '0 2px', flexShrink: 0 }} />
+
+                                                    {/* 5. Quality Check */}
                                                     <button
                                                         type="button"
+                                                        className="grn-action-btn grn-btn-qc"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             handleOpenQcModal(row);
                                                         }}
                                                         disabled={!isGrnQcEligible(grnStatus)}
-                                                        title={!isGrnQcEligible(grnStatus) ? "Quality check can only be performed on pending GRN shipments" : `Perform Quality Check for ${grnLabel}`}
-                                                        style={{
-                                                            background: !isGrnQcEligible(grnStatus) ? '#f8fafc' : '#eff6ff',
-                                                            color: !isGrnQcEligible(grnStatus) ? '#94a3b8' : '#2563eb',
-                                                            border: !isGrnQcEligible(grnStatus) ? '1px solid #e2e8f0' : '1px solid #bfdbfe',
-                                                            borderRadius: 6,
-                                                            padding: '6px 10px',
-                                                            fontSize: 12,
-                                                            fontWeight: 600,
-                                                            cursor: !isGrnQcEligible(grnStatus) ? 'not-allowed' : 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            gap: 4,
-                                                            opacity: !isGrnQcEligible(grnStatus) ? 0.6 : 1,
-                                                            pointerEvents: 'auto',
-                                                            position: 'relative',
-                                                            zIndex: 2
-                                                        }}
+                                                        data-tooltip="Quality Check"
+                                                        title="Quality Check"
+                                                        aria-label="Quality Check"
                                                     >
-                                                        <BsShieldLock size={12} /> Quality Check
+                                                        <BsShieldCheck size={15} />
                                                     </button>
+
+                                                    {/* 6. Result */}
                                                     <button
                                                         type="button"
+                                                        className="grn-action-btn grn-btn-result"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            handleRequestRejectGrn(row);
+                                                        }}
+                                                        disabled={!isGrnRejectEligible(grnStatus) || Boolean(rejectingGrnId)}
+                                                        data-tooltip={rejectingGrnId === grnId ? "Rejecting..." : "Result"}
+                                                        title={rejectingGrnId === grnId ? "Rejecting..." : "Result"}
+                                                        aria-label="Result"
+                                                    >
+                                                        {rejectingGrnId === grnId ? (
+                                                            <div style={{ width: 12, height: 12, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+                                                        ) : (
+                                                            <BsClipboardData size={15} />
+                                                        )}
+                                                    </button>
+
+                                                    {/* 7. Received */}
+                                                    <button
+                                                        type="button"
+                                                        className="grn-action-btn grn-btn-receive"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             console.log('[GRN Receive Button Click] Clicked Receive on Main GRN table row:', row);
                                                             handleReceiveGrn(row);
                                                         }}
                                                         disabled={isReceiveDisabled}
-                                                        title={!eligible ? (isGrnReceived(grnStatus) ? "This GRN has already been received and inventory has been updated" : "Cannot receive a rejected GRN") : `Receive ${grnLabel} into inventory`}
-                                                        style={{
-                                                            background: !eligible ? '#f8fafc' : '#ecfdf5',
-                                                            color: !eligible ? '#94a3b8' : '#059669',
-                                                            border: !eligible ? '1px solid #e2e8f0' : '1px solid #a7f3d0',
-                                                            borderRadius: 6,
-                                                            padding: '6px 10px',
-                                                            fontSize: 12,
-                                                            fontWeight: 600,
-                                                            cursor: isReceiveDisabled ? 'not-allowed' : 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            gap: 4,
-                                                            opacity: !eligible ? 0.6 : 1,
-                                                            pointerEvents: 'auto',
-                                                            position: 'relative',
-                                                            zIndex: 2
-                                                        }}
+                                                        data-tooltip={receivingGrnId === grnId ? "Receiving..." : "Received"}
+                                                        title={receivingGrnId === grnId ? "Receiving..." : "Received"}
+                                                        aria-label="Received"
                                                     >
-                                                        <BsBoxSeam size={12} /> {receivingGrnId === grnId ? 'Receiving...' : 'Receive'}
+                                                        {receivingGrnId === grnId ? (
+                                                            <div style={{ width: 12, height: 12, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+                                                        ) : (
+                                                            <BsBoxSeam size={15} />
+                                                        )}
                                                     </button>
+
+                                                    {/* Edit GRN */}
                                                     <button
                                                         type="button"
+                                                        className="grn-action-btn"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
-                                                            handleRequestRejectGrn(row);
+                                                            handleOpenEditGrnModal(row);
                                                         }}
-                                                        disabled={!isGrnRejectEligible(grnStatus) || Boolean(rejectingGrnId)}
-                                                        title={!isGrnRejectEligible(grnStatus) ? (isGrnReceived(grnStatus) ? "Cannot reject a GRN that has already been received into inventory" : "This GRN has already been rejected") : `Reject ${grnLabel}`}
-                                                        style={{
-                                                            background: !isGrnRejectEligible(grnStatus) ? '#f8fafc' : '#fff1f2',
-                                                            color: !isGrnRejectEligible(grnStatus) ? '#94a3b8' : '#e11d48',
-                                                            border: !isGrnRejectEligible(grnStatus) ? '1px solid #e2e8f0' : '1px solid #fecdd3',
-                                                            borderRadius: 6,
-                                                            padding: '6px 10px',
-                                                            fontSize: 12,
-                                                            fontWeight: 600,
-                                                            cursor: (!isGrnRejectEligible(grnStatus) || Boolean(rejectingGrnId)) ? 'not-allowed' : 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            gap: 4,
-                                                            opacity: !isGrnRejectEligible(grnStatus) ? 0.6 : 1,
-                                                            pointerEvents: 'auto',
-                                                            position: 'relative',
-                                                            zIndex: 2
-                                                        }}
+                                                        disabled={isGrnReceived(grnStatus) || editGrnSubmitting}
+                                                        data-tooltip={isGrnReceived(grnStatus) ? "Cannot edit received GRN" : "Edit GRN"}
+                                                        title={isGrnReceived(grnStatus) ? "Cannot edit received GRN" : "Edit GRN"}
+                                                        aria-label="Edit GRN"
                                                     >
-                                                        <BsXCircle size={12} /> {rejectingGrnId === grnId ? 'Rejecting...' : 'Reject'}
+                                                        <BsPencilFill size={13} />
                                                     </button>
+
+                                                    {/* 8. Delete */}
                                                     <button
                                                         type="button"
+                                                        className="grn-action-btn grn-btn-delete"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             handleRequestDeleteGrn(row);
                                                         }}
                                                         disabled={isGrnReceived(row.status) || deletingGrnId === row.id}
-                                                        title={isGrnReceived(row.status) ? "Cannot delete a GRN that has already been received into inventory" : `Delete ${grnLabel}`}
-                                                        style={{
-                                                            background: isGrnReceived(row.status) ? '#f3f4f6' : '#fef2f2',
-                                                            color: isGrnReceived(row.status) ? '#9ca3af' : '#dc2626',
-                                                            border: isGrnReceived(row.status) ? '1px solid #e5e7eb' : '1px solid #fecaca',
-                                                            borderRadius: 6,
-                                                            padding: '6px 10px',
-                                                            fontSize: 12,
-                                                            fontWeight: 600,
-                                                            cursor: (isGrnReceived(row.status) || deletingGrnId === row.id) ? 'not-allowed' : 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            gap: 4,
-                                                            opacity: isGrnReceived(row.status) ? 0.6 : 1,
-                                                            pointerEvents: 'auto',
-                                                            position: 'relative',
-                                                            zIndex: 2
-                                                        }}
+                                                        data-tooltip={deletingGrnId === row.id ? "Deleting..." : "Delete"}
+                                                        title={deletingGrnId === row.id ? "Deleting..." : "Delete"}
+                                                        aria-label="Delete"
                                                     >
-                                                        <BsTrash size={12} /> {deletingGrnId === row.id ? 'Deleting...' : 'Delete'}
+                                                        {deletingGrnId === row.id ? (
+                                                            <div style={{ width: 12, height: 12, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+                                                        ) : (
+                                                            <BsTrash size={15} />
+                                                        )}
                                                     </button>
                                                 </div>
                                             </td>
@@ -4808,7 +8928,25 @@ export const GRNPage = () => {
                         </table>
                     </div>
                 )}
-            </div>
+
+                {/* GRN List Pagination Controls */}
+                {!loading && grns.length > 0 && (
+                    <Pagination
+                        className="grn-pagination"
+                        page={currentPage}
+                        totalPages={totalPages}
+                        totalItems={grns.length}
+                        pageSize={pageSize}
+                        onPageChange={setCurrentPage}
+                        onPageSizeChange={(newSize) => {
+                            setPageSize(newSize);
+                            setCurrentPage(1);
+                        }}
+                        pageSizeOptions={[5, 8, 10, 20, 50, 100]}
+                        itemLabel={grns.length === 1 ? 'GRN' : 'GRNs'}
+                    />
+                )}
+            </SectionCard>
 
             {/* CREATE INWARD GRN MODAL */}
             {isCreateModalOpen && (
@@ -4905,7 +9043,9 @@ export const GRNPage = () => {
                                     >
                                         <option value="">-- Select Warehouse --</option>
                                         {warehouses.map(wh => (
-                                            <option key={wh.id} value={wh.id}>{wh.name || `Warehouse #${wh.id}`}</option>
+                                            <option key={wh.id} value={wh.id}>
+                                                {wh.warehouse_name || wh.name || (wh.code ? `${wh.code} - Warehouse` : `Warehouse #${wh.id}`)}
+                                            </option>
                                         ))}
                                     </select>
                                 </div>
@@ -5177,7 +9317,7 @@ export const GRNPage = () => {
                                 <div>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                         <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#1e293b' }}>
-                                            Goods Received Note: {selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : '—')}
+                                            Goods Received Note
                                         </h3>
                                         {detailLoading && (
                                             <span style={{ fontSize: 11, background: '#eff6ff', color: '#2563eb', padding: '2px 8px', borderRadius: 10, display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 600 }}>
@@ -5410,45 +9550,45 @@ export const GRNPage = () => {
 
                                     {/* GRN Overview Attributes Grid */}
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, background: '#f8fafc', padding: 14, borderRadius: 8, border: '1px solid #f1f5f9' }}>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>GRN #</span><strong>{selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : '—')}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>System ID</span><strong>{selectedGrn.id != null ? `#${selectedGrn.id}` : '—'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>GRN #</span><strong>{selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : 'Ã¢â‚¬â€')}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>System ID</span><strong>{selectedGrn.id != null ? `#${selectedGrn.id}` : 'Ã¢â‚¬â€'}</strong></div>
                                         <div>
                                             <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>PO Reference</span>
-                                            <strong>{selectedGrn.purchase_order_number || (selectedGrn.purchase_order_id ? `PO-${selectedGrn.purchase_order_id}` : '—')}</strong>
+                                            <strong>{selectedGrn.purchase_order_number || (selectedGrn.purchase_order_id ? `PO-${selectedGrn.purchase_order_id}` : 'Ã¢â‚¬â€')}</strong>
                                             {selectedGrn.purchase_order_id != null && <span style={{ fontSize: 10.5, color: '#94a3b8', display: 'block' }}>ID: #{selectedGrn.purchase_order_id}</span>}
                                         </div>
                                         <div>
                                             <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Supplier</span>
-                                            <strong>{selectedGrn.supplier_name || selectedGrn.supplier?.name || '—'}</strong>
+                                            <strong>{selectedGrn.supplier_name || selectedGrn.supplier?.name || 'Ã¢â‚¬â€'}</strong>
                                             {selectedGrn.supplier_id != null && <span style={{ fontSize: 10.5, color: '#94a3b8', display: 'block' }}>ID: #{selectedGrn.supplier_id}</span>}
                                         </div>
                                         <div>
                                             <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Warehouse</span>
-                                            <strong>{selectedGrn.warehouse_name || selectedGrn.warehouse?.name || (selectedGrn.warehouse_id ? `WH #${selectedGrn.warehouse_id}` : '—')}</strong>
+                                            <strong>{selectedGrn.warehouse_name || selectedGrn.warehouse?.name || (selectedGrn.warehouse_id ? `WH #${selectedGrn.warehouse_id}` : 'Ã¢â‚¬â€')}</strong>
                                             {selectedGrn.warehouse_id != null && <span style={{ fontSize: 10.5, color: '#94a3b8', display: 'block' }}>ID: #{selectedGrn.warehouse_id}</span>}
                                         </div>
                                         <div>
                                             <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Store</span>
-                                            <strong>{selectedGrn.store_name || selectedGrn.store?.name || (selectedGrn.store_id ? `Store #${selectedGrn.store_id}` : '—')}</strong>
+                                            <strong>{selectedGrn.store_name || selectedGrn.store?.name || (selectedGrn.store_id ? `Store #${selectedGrn.store_id}` : 'Ã¢â‚¬â€')}</strong>
                                             {selectedGrn.store_id != null && <span style={{ fontSize: 10.5, color: '#94a3b8', display: 'block' }}>ID: #{selectedGrn.store_id}</span>}
                                         </div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Status</span><div>{renderStatusBadge(selectedGrn.status)}</div></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Invoice Number</span><strong>{selectedGrn.invoice_number || '—'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Invoice Number</span><strong>{selectedGrn.invoice_number || 'Ã¢â‚¬â€'}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Invoice Date</span><strong>{formatGrnDate(selectedGrn.invoice_date)}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Transporter</span><strong>{selectedGrn.transporter_name || '—'}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Vehicle #</span><strong>{selectedGrn.vehicle_number || '—'}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Created By</span><strong>{selectedGrn.created_by_name || '—'}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received By</span><strong>{selectedGrn.received_by_name || '—'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Transporter</span><strong>{selectedGrn.transporter_name || 'Ã¢â‚¬â€'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Vehicle #</span><strong>{selectedGrn.vehicle_number || 'Ã¢â‚¬â€'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Created By</span><strong>{selectedGrn.created_by_name || 'Ã¢â‚¬â€'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received By</span><strong>{selectedGrn.received_by_name || 'Ã¢â‚¬â€'}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Total Items Count</span><strong>{selectedGrn.total_items_count ?? (Array.isArray(selectedGrn.items) ? selectedGrn.items.length : 0)} items</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Ordered Quantity</span><strong>{selectedGrn.total_ordered_quantity ?? 0} pcs</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received Quantity</span><strong style={{ color: '#059669' }}>{selectedGrn.total_received_quantity ?? 0} pcs</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Accepted Quantity</span><strong style={{ color: '#059669' }}>{selectedGrn.total_accepted_quantity != null ? `${selectedGrn.total_accepted_quantity} pcs` : '—'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Accepted Quantity</span><strong style={{ color: '#059669' }}>{selectedGrn.total_accepted_quantity != null ? `${selectedGrn.total_accepted_quantity} pcs` : 'Ã¢â‚¬â€'}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Rejected Quantity</span><strong style={{ color: Number(selectedGrn.total_rejected_quantity) > 0 ? '#dc2626' : '#64748b' }}>{selectedGrn.total_rejected_quantity ?? 0} pcs</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Total Cost Value</span><strong>{selectedGrn.total_cost_value != null ? `₹${Number(selectedGrn.total_cost_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '₹0.00'}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received At</span><strong>{formatGrnDate(selectedGrn.received_at, true)}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Created At</span><strong>{formatGrnDate(selectedGrn.created_at, true)}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Updated At</span><strong>{formatGrnDate(selectedGrn.updated_at, true)}</strong></div>
-                                        <div style={{ gridColumn: '1 / -1' }}><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Remarks</span><strong>{selectedGrn.remarks || '—'}</strong></div>
+                                        <div style={{ gridColumn: '1 / -1' }}><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Remarks</span><strong>{selectedGrn.remarks || 'Ã¢â‚¬â€'}</strong></div>
                                         {selectedGrn.rejection_reason && (
                                             <div style={{ gridColumn: '1 / -1', background: '#fef2f2', padding: '8px 12px', borderRadius: 6, border: '1px solid #fecaca' }}>
                                                 <span style={{ fontSize: 11, color: '#dc2626', display: 'block', fontWeight: 600 }}>Rejection Reason</span>
@@ -5484,16 +9624,16 @@ export const GRNPage = () => {
                                                     </thead>
                                                     <tbody>
                                                         {selectedGrn.items.map((it, idx) => {
-                                                            const prodName = it.product_name || (it.product_id != null ? `Product #${it.product_id}` : '—');
-                                                            const prodSku = it.product_sku || '—';
-                                                            const ordQty = it.ordered_quantity != null ? String(it.ordered_quantity) : '—';
-                                                            const recQty = it.received_quantity != null ? String(it.received_quantity) : '—';
-                                                            const accQty = it.accepted_quantity != null ? String(it.accepted_quantity) : '—';
+                                                            const prodName = it.product_name || (it.product_id != null ? `Product #${it.product_id}` : 'Ã¢â‚¬â€');
+                                                            const prodSku = it.product_sku || 'Ã¢â‚¬â€';
+                                                            const ordQty = it.ordered_quantity != null ? String(it.ordered_quantity) : 'Ã¢â‚¬â€';
+                                                            const recQty = it.received_quantity != null ? String(it.received_quantity) : 'Ã¢â‚¬â€';
+                                                            const accQty = it.accepted_quantity != null ? String(it.accepted_quantity) : 'Ã¢â‚¬â€';
                                                             const rejQty = it.rejected_quantity != null ? String(it.rejected_quantity) : '0';
-                                                            const costFormatted = it.unit_cost != null ? `₹${Number(it.unit_cost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—';
-                                                            const batchNo = it.batch_number || '—';
+                                                            const costFormatted = it.unit_cost != null ? `₹${Number(it.unit_cost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Ã¢â‚¬â€';
+                                                            const batchNo = it.batch_number || 'Ã¢â‚¬â€';
                                                             const expDate = formatGrnDate(it.expiry_date);
-                                                            const itemRemarks = it.remarks || '—';
+                                                            const itemRemarks = it.remarks || 'Ã¢â‚¬â€';
 
                                                             return (
                                                                 <tr key={it.id || idx} style={{ borderBottom: '1px solid #e2e8f0' }}>
@@ -5579,7 +9719,7 @@ export const GRNPage = () => {
                                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, paddingTop: 6, borderTop: '1px solid #edf2f7' }}>
                                             <div>
                                                 <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>GRN Number</span>
-                                                <strong>{historyData?.grn_number || selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : '—')}</strong>
+                                                <strong>{historyData?.grn_number || selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : 'Ã¢â‚¬â€')}</strong>
                                             </div>
                                             <div>
                                                 <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Current Status</span>
@@ -5590,16 +9730,24 @@ export const GRNPage = () => {
                                                 <strong>{formatGrnDate(historyData?.created_at || selectedGrn.created_at, true)}</strong>
                                             </div>
                                             <div>
-                                                <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received Date</span>
-                                                <strong>{(historyData?.received_at || selectedGrn.received_at) ? formatGrnDate(historyData?.received_at || selectedGrn.received_at, true) : 'Not received yet'}</strong>
+                                                <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received At</span>
+                                                <strong>{(historyData?.received_at || selectedGrn.received_at) ? formatGrnDate(historyData?.received_at || selectedGrn.received_at, true) : 'N/A'}</strong>
+                                            </div>
+                                            <div>
+                                                <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Updated At</span>
+                                                <strong>{(historyData?.updated_at || selectedGrn.updated_at) ? formatGrnDate(historyData?.updated_at || selectedGrn.updated_at, true) : 'N/A'}</strong>
                                             </div>
                                             <div>
                                                 <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Created By</span>
-                                                <strong>{historyData?.created_by_name || selectedGrn.created_by_name || 'System Operator'}</strong>
+                                                <strong>{historyData?.created_by_name || selectedGrn.created_by_name || 'N/A'}</strong>
                                             </div>
                                             <div>
                                                 <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received By</span>
-                                                <strong>{historyData?.received_by_name || selectedGrn.received_by_name || '—'}</strong>
+                                                <strong>{historyData?.received_by_name || selectedGrn.received_by_name || 'N/A'}</strong>
+                                            </div>
+                                            <div>
+                                                <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Rejection Reason</span>
+                                                <strong>{historyData?.rejection_reason || selectedGrn.rejection_reason || 'N/A'}</strong>
                                             </div>
                                         </div>
 
@@ -5858,6 +10006,28 @@ export const GRNPage = () => {
                                     </button>
                                     <button
                                         type="button"
+                                        onClick={() => handleOpenEditGrnModal(selectedGrn)}
+                                        disabled={isGrnReceived(selectedGrn.status ?? selectedGrn.grn_status) || editGrnSubmitting}
+                                        title={isGrnReceived(selectedGrn.status ?? selectedGrn.grn_status) ? "Cannot update a GRN that has already been received" : "Edit GRN Details"}
+                                        style={{
+                                            padding: '8px 16px',
+                                            background: isGrnReceived(selectedGrn.status ?? selectedGrn.grn_status) ? '#f1f5f9' : '#ffffff',
+                                            color: isGrnReceived(selectedGrn.status ?? selectedGrn.grn_status) ? '#94a3b8' : '#334155',
+                                            border: '1px solid #cbd5e1',
+                                            borderRadius: 6,
+                                            fontSize: 13,
+                                            fontWeight: 600,
+                                            cursor: (isGrnReceived(selectedGrn.status ?? selectedGrn.grn_status) || editGrnSubmitting) ? 'not-allowed' : 'pointer',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 6,
+                                            opacity: isGrnReceived(selectedGrn.status ?? selectedGrn.grn_status) ? 0.6 : 1
+                                        }}
+                                    >
+                                        <BsPencilFill size={13} /> Edit GRN
+                                    </button>
+                                    <button
+                                        type="button"
                                         onClick={() => handleOpenQcModal(selectedGrn)}
                                         disabled={!isGrnQcEligible(selectedGrn.status ?? selectedGrn.grn_status)}
                                         title={!isGrnQcEligible(selectedGrn.status ?? selectedGrn.grn_status) ? "Quality check can only be performed on pending GRN records" : "Perform Quality Check"}
@@ -6077,7 +10247,7 @@ export const GRNPage = () => {
                                                             <td style={{ padding: '8px 12px' }}>
                                                                 <div style={{ fontWeight: 600, color: '#1e293b' }}>{it.product_name}</div>
                                                                 <div style={{ fontSize: 10.5, color: '#64748b' }}>
-                                                                    SKU: {it.product_sku || '—'} | <span style={{ color: '#4f46e5' }}>Item ID: #{it.item_id}</span>
+                                                                    SKU: {it.product_sku || '—'}
                                                                 </div>
                                                             </td>
                                                             <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 700, color: '#059669' }}>
@@ -6359,6 +10529,233 @@ export const GRNPage = () => {
                 </div>
             )}
 
+            {/* EDIT GRN MODAL (PUT /api/v1/grn/{grn_id}) */}
+            {isEditGrnModalOpen && editingGrn && (
+                <div style={{
+                    position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+                    backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(3px)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1260, padding: 16
+                }}>
+                    <form
+                        onSubmit={handleSubmitEditGrn}
+                        style={{
+                            background: '#ffffff', borderRadius: 14, width: '100%', maxWidth: 920, maxHeight: '90vh',
+                            display: 'flex', flexDirection: 'column',
+                            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+                            border: '1px solid #e2e8f0', overflow: 'hidden'
+                        }}
+                    >
+                        {/* Header */}
+                        <div style={{
+                            padding: '16px 20px', borderBottom: '1px solid #e2e8f0',
+                            background: '#f8fafc', display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                <div style={{
+                                    width: 36, height: 36, borderRadius: '50%', background: '#eef2ff',
+                                    color: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center'
+                                }}>
+                                    <BsPencilFill size={15} />
+                                </div>
+                                <div>
+                                    <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                                        Edit GRN {editingGrn.grn_number || `#${editingGrn.id ?? editingGrn.grn_id}`}
+                                    </h3>
+                                    <p style={{ margin: 0, fontSize: 12, color: '#64748b' }}>
+                                        Update invoice, transport, warehouse, remarks, and item quantities
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={handleCloseEditGrnModal}
+                                disabled={editGrnSubmitting}
+                                style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', padding: 4 }}
+                            >
+                                <BsX size={22} />
+                            </button>
+                        </div>
+
+                        {/* Body */}
+                        <div style={{ padding: 20, overflowY: 'auto', flex: 1 }}>
+                            {editGrnError && (
+                                <div style={{
+                                    marginBottom: 14, padding: '10px 14px', background: '#fef2f2',
+                                    border: '1px solid #fecaca', borderRadius: 8, color: '#dc2626', fontSize: 13
+                                }}>
+                                    {editGrnError}
+                                </div>
+                            )}
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, marginBottom: 16 }}>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>Invoice Number</label>
+                                    <input
+                                        type="text"
+                                        maxLength={100}
+                                        value={editGrnForm.invoice_number}
+                                        onChange={(e) => setEditGrnForm(prev => ({ ...prev, invoice_number: e.target.value }))}
+                                        placeholder="e.g. INV-2026-001"
+                                        style={{ width: '100%', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>Invoice Date</label>
+                                    <input
+                                        type="date"
+                                        value={editGrnForm.invoice_date}
+                                        onChange={(e) => setEditGrnForm(prev => ({ ...prev, invoice_date: e.target.value }))}
+                                        style={{ width: '100%', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>Vehicle Number</label>
+                                    <input
+                                        type="text"
+                                        maxLength={50}
+                                        value={editGrnForm.vehicle_number}
+                                        onChange={(e) => setEditGrnForm(prev => ({ ...prev, vehicle_number: e.target.value }))}
+                                        placeholder="e.g. MH-12-AB-1234"
+                                        style={{ width: '100%', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>Transporter Name</label>
+                                    <input
+                                        type="text"
+                                        maxLength={100}
+                                        value={editGrnForm.transporter_name}
+                                        onChange={(e) => setEditGrnForm(prev => ({ ...prev, transporter_name: e.target.value }))}
+                                        placeholder="e.g. BlueDart Logistics"
+                                        style={{ width: '100%', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>Warehouse ID</label>
+                                    <input
+                                        type="number"
+                                        min={1}
+                                        value={editGrnForm.warehouse_id}
+                                        onChange={(e) => setEditGrnForm(prev => ({ ...prev, warehouse_id: e.target.value }))}
+                                        placeholder="Warehouse ID"
+                                        style={{ width: '100%', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>Store ID</label>
+                                    <input
+                                        type="number"
+                                        min={1}
+                                        value={editGrnForm.store_id}
+                                        onChange={(e) => setEditGrnForm(prev => ({ ...prev, store_id: e.target.value }))}
+                                        placeholder="Store ID"
+                                        style={{ width: '100%', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }}
+                                    />
+                                </div>
+                            </div>
+
+                            <div style={{ marginBottom: 16 }}>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>Remarks</label>
+                                <textarea
+                                    rows={2}
+                                    maxLength={1000}
+                                    value={editGrnForm.remarks}
+                                    onChange={(e) => setEditGrnForm(prev => ({ ...prev, remarks: e.target.value }))}
+                                    placeholder="Optional GRN remarks"
+                                    style={{ width: '100%', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13, resize: 'vertical' }}
+                                />
+                            </div>
+
+                            {editGrnLoadingItems ? (
+                                <div style={{ padding: 20, textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+                                    Loading GRN items...
+                                </div>
+                            ) : editGrnItems.length > 0 && (
+                                <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflowX: 'auto' }}>
+                                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+                                        <thead>
+                                            <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#475569' }}>
+                                                <th style={{ padding: '8px 10px' }}>Product</th>
+                                                <th style={{ padding: '8px 10px' }}>Received</th>
+                                                <th style={{ padding: '8px 10px' }}>Accepted</th>
+                                                <th style={{ padding: '8px 10px' }}>Rejected</th>
+                                                <th style={{ padding: '8px 10px' }}>Unit Cost</th>
+                                                <th style={{ padding: '8px 10px' }}>Batch</th>
+                                                <th style={{ padding: '8px 10px' }}>Expiry</th>
+                                                <th style={{ padding: '8px 10px' }}>Damage / Remarks</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {editGrnItems.map((it, idx) => (
+                                                <tr key={it.grn_item_id || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                                    <td style={{ padding: '8px 10px', minWidth: 140 }}>
+                                                        <div style={{ fontWeight: 600, color: '#1e293b' }}>{it.product_name}</div>
+                                                        {it.product_sku && <div style={{ fontSize: 11, color: '#64748b' }}>SKU: {it.product_sku}</div>}
+                                                    </td>
+                                                    <td style={{ padding: '8px 10px' }}>
+                                                        <input type="number" min={0} value={it.received_quantity} onChange={(e) => handleEditGrnItemChange(idx, 'received_quantity', e.target.value)} style={{ width: 64, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4 }} />
+                                                    </td>
+                                                    <td style={{ padding: '8px 10px' }}>
+                                                        <input type="number" min={0} value={it.accepted_quantity} onChange={(e) => handleEditGrnItemChange(idx, 'accepted_quantity', e.target.value)} style={{ width: 64, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4 }} />
+                                                    </td>
+                                                    <td style={{ padding: '8px 10px' }}>
+                                                        <input type="number" min={0} value={it.rejected_quantity} onChange={(e) => handleEditGrnItemChange(idx, 'rejected_quantity', e.target.value)} style={{ width: 64, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4 }} />
+                                                    </td>
+                                                    <td style={{ padding: '8px 10px' }}>
+                                                        <input type="number" min={0} step="0.01" value={it.unit_cost} onChange={(e) => handleEditGrnItemChange(idx, 'unit_cost', e.target.value)} style={{ width: 78, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4 }} />
+                                                    </td>
+                                                    <td style={{ padding: '8px 10px' }}>
+                                                        <input type="text" maxLength={100} value={it.batch_number} onChange={(e) => handleEditGrnItemChange(idx, 'batch_number', e.target.value)} style={{ width: 100, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4 }} />
+                                                    </td>
+                                                    <td style={{ padding: '8px 10px' }}>
+                                                        <input type="date" value={it.expiry_date} onChange={(e) => handleEditGrnItemChange(idx, 'expiry_date', e.target.value)} style={{ width: 124, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4 }} />
+                                                    </td>
+                                                    <td style={{ padding: '8px 10px', minWidth: 150 }}>
+                                                        <input type="text" maxLength={255} placeholder="Damage reason" value={it.damage_reason} onChange={(e) => handleEditGrnItemChange(idx, 'damage_reason', e.target.value)} style={{ width: '100%', padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4, marginBottom: 4 }} />
+                                                        <input type="text" maxLength={500} placeholder="Item remarks" value={it.remarks} onChange={(e) => handleEditGrnItemChange(idx, 'remarks', e.target.value)} style={{ width: '100%', padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 4 }} />
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Footer */}
+                        <div style={{
+                            padding: '14px 20px', borderTop: '1px solid #e2e8f0', background: '#f8fafc',
+                            display: 'flex', justifyContent: 'flex-end', gap: 10
+                        }}>
+                            <button
+                                type="button"
+                                onClick={handleCloseEditGrnModal}
+                                disabled={editGrnSubmitting}
+                                style={{
+                                    padding: '8px 16px', background: '#ffffff', border: '1px solid #cbd5e1',
+                                    borderRadius: 6, fontSize: 13, fontWeight: 600, color: '#334155',
+                                    cursor: editGrnSubmitting ? 'not-allowed' : 'pointer'
+                                }}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={editGrnSubmitting || editGrnLoadingItems}
+                                style={{
+                                    padding: '8px 18px', background: editGrnSubmitting ? '#94a3b8' : '#4f46e5',
+                                    border: 'none', borderRadius: 6, fontSize: 13, fontWeight: 600, color: '#ffffff',
+                                    cursor: (editGrnSubmitting || editGrnLoadingItems) ? 'not-allowed' : 'pointer',
+                                    display: 'inline-flex', alignItems: 'center', gap: 6
+                                }}
+                            >
+                                {editGrnSubmitting ? 'Saving...' : 'Save Changes'}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
             {/* REJECT GRN CONFIRMATION MODAL */}
             {grnToReject && (
                 <div style={{
@@ -6605,18 +11002,38 @@ export const GRNPage = () => {
                                         <BsDownload size={14} /> {downloadingPdfGrnId === (printSlipGrn.id ?? printSlipGrn.grn_id) ? 'Downloading...' : 'PDF'}
                                     </button>
                                 )}
-                                <button
-                                    type="button"
-                                    onClick={handleOpenSlipInNewTab}
-                                    style={{
-                                        padding: '8px 12px', background: '#f8fafc', color: '#475569',
-                                        border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 12.5, fontWeight: 600,
-                                        cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6
-                                    }}
-                                    title="Open preview in a separate browser tab"
-                                >
-                                    New Tab
-                                </button>
+                                {printSlipGrn && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handlePreviewPdf(printSlipGrn)}
+                                        disabled={previewingPdfGrnId === (printSlipGrn.id ?? printSlipGrn.grn_id)}
+                                        style={{
+                                            padding: '8px 14px', background: '#f8fafc', color: '#334155',
+                                            border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13, fontWeight: 600,
+                                            cursor: previewingPdfGrnId === (printSlipGrn.id ?? printSlipGrn.grn_id) ? 'not-allowed' : 'pointer',
+                                            display: 'inline-flex', alignItems: 'center', gap: 6
+                                        }}
+                                        title="Preview GRN PDF document in a new window"
+                                    >
+                                        <BsEye size={14} /> {previewingPdfGrnId === (printSlipGrn.id ?? printSlipGrn.grn_id) ? 'Loading...' : 'PDF Preview'}
+                                    </button>
+                                )}
+                                {printSlipGrn && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSlipDownloadCsv(printSlipGrn)}
+                                        disabled={downloadingCsvSlipGrnId === (printSlipGrn.id ?? printSlipGrn.grn_id)}
+                                        style={{
+                                            padding: '8px 14px', background: '#f8fafc', color: '#334155',
+                                            border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13, fontWeight: 600,
+                                            cursor: downloadingCsvSlipGrnId === (printSlipGrn.id ?? printSlipGrn.grn_id) ? 'not-allowed' : 'pointer',
+                                            display: 'inline-flex', alignItems: 'center', gap: 6
+                                        }}
+                                        title="Export GRN as CSV file"
+                                    >
+                                        <BsDownload size={14} /> {downloadingCsvSlipGrnId === (printSlipGrn.id ?? printSlipGrn.grn_id) ? 'Exporting...' : 'CSV'}
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     onClick={() => {
@@ -6634,6 +11051,22 @@ export const GRNPage = () => {
                                 </button>
                             </div>
                         </div>
+
+                        {printSlipError && (
+                            <div style={{
+                                padding: '8px 24px', background: '#fef2f2', borderBottom: '1px solid #fee2e2',
+                                color: '#b91c1c', fontSize: 12.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between'
+                            }}>
+                                <span>{printSlipError}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setPrintSlipError(null)}
+                                    style={{ background: 'transparent', border: 'none', color: '#b91c1c', cursor: 'pointer', fontWeight: 700 }}
+                                >
+                                    ✕
+                                </button>
+                            </div>
+                        )}
 
                         {/* Sandboxed Iframe Container */}
                         <div style={{ flex: 1, padding: 12, background: '#f8fafc', overflow: 'hidden', display: 'flex' }}>
@@ -6677,12 +11110,20 @@ export const GRNPage = () => {
             )}
 
         </ModuleContainer>
+        </div>
     );
 };
 
 /* ─────────────────────────────────────────────────────────────
    7. INVENTORY: Purchase Returns
 ───────────────────────────────────────────────────────────── */
+
+
+/* ─────────────────────────────────────────────────────────────
+   7. INVENTORY: Purchase Returns
+───────────────────────────────────────────────────────────── */
+
+
 export const PurchaseReturnsPage = (props) => <PurchaseOrderReturns {...props} />;
 
 
@@ -6704,8 +11145,12 @@ export const StoreTransfersPage = () => {
     // Inactive store IDs tracked to disable invalid transfer approvals
     const [inactiveStoreIds, setInactiveStoreIds] = useState(new Set());
 
-    // Determine initial store ID dynamically from authorized user context (no hardcoded store_id=1)
+    const { selectedStoreId: globalStoreId } = useStore();
+
+    // Determine initial store ID dynamically from StoreContext or authorized user context
     const [selectedStoreId, setSelectedStoreId] = useState(() => {
+        const ctxStoreId = globalStoreId ?? getSelectedStoreId();
+        if (ctxStoreId && Number(ctxStoreId) > 0) return String(ctxStoreId);
         try {
             const user = JSON.parse(localStorage.getItem("user") || "{}");
             const id = user.store_id || user.storeId || user.store?.id;
@@ -6716,6 +11161,14 @@ export const StoreTransfersPage = () => {
         return "all";
     });
 
+    // Keep Store Transfer page synced with the global top-level Store Selector
+    useEffect(() => {
+        if (globalStoreId && Number(globalStoreId) > 0) {
+            setSelectedStoreId(String(globalStoreId));
+            setPage(1);
+        }
+    }, [globalStoreId]);
+
     // Toggle for Analytics panel (default true / open when summary is loaded)
     const [showAnalytics, setShowAnalytics] = useState(true);
 
@@ -6725,7 +11178,7 @@ export const StoreTransfersPage = () => {
 
     // Pagination State (Client view with skip/limit support)
     const [page, setPage] = useState(1);
-    const pageSize = 10;
+    const [pageSize, setPageSize] = useState(10);
 
     // Expandable item details state: set of expanded transfer IDs
     const [expandedTransferIds, setExpandedTransferIds] = useState(new Set());
@@ -6762,12 +11215,25 @@ export const StoreTransfersPage = () => {
             }
         } catch (err) {
             console.error(`Failed to fetch store transfer #${transferId} details:`, err);
-            const msg =
+            const status = err?.response?.status;
+            const rawDetail = err?.response?.data?.detail;
+            const arrayDetail = Array.isArray(rawDetail)
+                ? rawDetail.map((d) => d?.msg || (typeof d === "string" ? d : JSON.stringify(d))).filter(Boolean).join("; ")
+                : null;
+            let msg =
                 err?.response?.data?.message ||
                 err?.response?.data?.detail?.message ||
-                (typeof err?.response?.data?.detail === "string" ? err.response.data.detail : null) ||
+                (typeof rawDetail === "string" ? rawDetail : null) ||
+                arrayDetail ||
                 err?.message ||
                 "Failed to load store transfer details";
+            if (!err?.response) {
+                msg = "Network error: Unable to load transfer details. Please check your connection.";
+            } else if (status === 401) {
+                msg = "Unauthorized (401): Invalid or expired token. Please log in again.";
+            } else if (status === 422) {
+                msg = `Validation error (422): ${msg}`;
+            }
             setDetailsError(msg);
         } finally {
             setDetailsLoading(false);
@@ -6883,8 +11349,24 @@ export const StoreTransfersPage = () => {
         try {
             const result = await approveStoreTransfer(trId);
             console.log("APPROVE RESULT =>", result);
+            const updatedStatus = result?.status || result?.data?.status || "Approved";
+            setTransfers((prev) =>
+                Array.isArray(prev)
+                    ? prev.map((t) =>
+                          t.id === trId
+                              ? {
+                                    ...t,
+                                    ...(result && typeof result === "object" ? result : {}),
+                                    status: updatedStatus,
+                                }
+                              : t
+                      )
+                    : prev
+            );
             setConfirmApproveTransfer(null);
-            setApproveSuccessMsg(`Store Transfer ${trNum} approved successfully!`);
+            const successText = `Store Transfer ${trNum} approved successfully!`;
+            setApproveSuccessMsg(successText);
+            notificationService.success(successText);
 
             // Refresh list and summary after successful approval
             fetchTransfers();
@@ -6943,6 +11425,7 @@ export const StoreTransfersPage = () => {
                 backendDetail: rawMsg,
                 status: status || 400
             });
+            notificationService.error(userFriendlyMsg);
             setConfirmApproveTransfer(null);
         } finally {
             setApprovingTransferId(null);
@@ -6961,6 +11444,31 @@ export const StoreTransfersPage = () => {
 
     const handleRequestReject = (transfer) => {
         if (!transfer || rejectingTransferId || approvingTransferId) return;
+        const trId = Number(transfer.id);
+        if (!Number.isSafeInteger(trId) || trId <= 0) {
+            const msg = "Invalid transfer ID. Store transfer ID must be a positive integer.";
+            setRejectError({
+                transferId: transfer.id,
+                transferNumber: transfer.transfer_number || "",
+                message: msg,
+                status: 400,
+            });
+            notificationService.error(msg);
+            return;
+        }
+        const normalized = normalizeStatus(transfer.status);
+        if (normalized !== "pending") {
+            const trNum = transfer.transfer_number || `#${trId}`;
+            const msg = `Cannot reject transfer ${trNum}: Only pending transfers can be rejected (current status is "${transfer.status || "Unknown"}").`;
+            setRejectError({
+                transferId: trId,
+                transferNumber: trNum,
+                message: msg,
+                status: 400,
+            });
+            notificationService.error(msg);
+            return;
+        }
         setRejectError(null);
         setRejectReasonError("");
         setRejectionReason("");
@@ -6975,7 +11483,11 @@ export const StoreTransfersPage = () => {
         }
 
         const transfer = confirmRejectTransfer;
-        const trId = transfer.id;
+        const trId = Number(transfer.id);
+        if (!Number.isSafeInteger(trId) || trId <= 0) {
+            setRejectReasonError("Invalid transfer ID.");
+            return;
+        }
         const trNum = transfer.transfer_number || `#${trId}`;
 
         isRejectingRef.current = true;
@@ -6986,9 +11498,25 @@ export const StoreTransfersPage = () => {
         try {
             const result = await rejectStoreTransfer(trId, rejectionReason);
             console.log("REJECT RESULT =>", result);
+            const updatedStatus = result?.status || result?.data?.status || "Rejected";
+            setTransfers((prev) =>
+                Array.isArray(prev)
+                    ? prev.map((t) =>
+                          t.id === trId
+                              ? {
+                                    ...t,
+                                    ...(result && typeof result === "object" ? result : {}),
+                                    status: updatedStatus,
+                                }
+                              : t
+                      )
+                    : prev
+            );
             setConfirmRejectTransfer(null);
             setRejectionReason("");
-            setRejectSuccessMsg(`Store Transfer ${trNum} rejected successfully!`);
+            const successText = `Store Transfer ${trNum} rejected successfully!`;
+            setRejectSuccessMsg(successText);
+            notificationService.success(successText);
 
             // Refresh list and summary after successful rejection
             fetchTransfers();
@@ -7002,28 +11530,36 @@ export const StoreTransfersPage = () => {
             console.error(`Rejection failed for transfer #${trId}:`, err);
             const status = err?.response?.status;
             const data = err?.response?.data;
+            const arrayDetail = Array.isArray(data?.detail)
+                ? data.detail.map((d) => d?.msg || (typeof d === "string" ? d : JSON.stringify(d))).filter(Boolean).join("; ")
+                : null;
             const rawMsg =
                 data?.message ||
                 data?.detail?.message ||
                 (typeof data?.detail === "string" ? data.detail : null) ||
+                arrayDetail ||
                 err?.message ||
                 "Failed to reject store transfer";
 
             let userFriendlyMsg = rawMsg;
             const lowerMsg = String(rawMsg || '').toLowerCase();
 
-            if (lowerMsg.includes("only pending transfers can be rejected") || (status === 400 && lowerMsg.includes("pending"))) {
-                userFriendlyMsg = "Cannot reject this transfer because it is no longer in Pending status. Please refresh the transfer details.";
+            if (!err?.response) {
+                userFriendlyMsg = "Network error: Unable to reject store transfer. Please check your connection.";
+            } else if (lowerMsg.includes("only pending transfers can be rejected") || (status === 400 && lowerMsg.includes("pending"))) {
+                userFriendlyMsg = "Only pending transfers can be rejected.";
             } else if (status === 400) {
                 userFriendlyMsg = `Rejection validation failed: ${rawMsg}`;
-            } else if (status === 401 || status === 403) {
-                userFriendlyMsg = "Authentication or permission error: You are not authorized to reject store transfers.";
+            } else if (status === 401) {
+                userFriendlyMsg = "Unauthorized (401): Invalid or expired token. Please log in again.";
+            } else if (status === 403) {
+                userFriendlyMsg = "Permission denied (403): You are not authorized to reject store transfers.";
             } else if (status === 404) {
                 userFriendlyMsg = `Store transfer #${trId} not found on the server.`;
             } else if (status === 409) {
                 userFriendlyMsg = `Conflict: ${rawMsg}`;
             } else if (status === 422) {
-                userFriendlyMsg = `Validation error: ${rawMsg}`;
+                userFriendlyMsg = `Validation error (422): ${rawMsg}`;
             }
 
             setRejectError({
@@ -7033,6 +11569,7 @@ export const StoreTransfersPage = () => {
                 backendDetail: rawMsg,
                 status: status || 400
             });
+            notificationService.error(userFriendlyMsg);
             setConfirmRejectTransfer(null);
             setRejectionReason("");
         } finally {
@@ -7509,10 +12046,11 @@ export const StoreTransfersPage = () => {
             if (Number.isNaN(d.getTime())) return String(dateStr);
             return d.toLocaleString("en-IN", {
                 year: "numeric",
-                month: "short",
-                day: "numeric",
+                month: "2-digit",
+                day: "2-digit",
                 hour: "2-digit",
                 minute: "2-digit",
+                hour12: true,
             });
         } catch {
             return String(dateStr);
@@ -7573,14 +12111,21 @@ export const StoreTransfersPage = () => {
         } catch (err) {
             console.error("Failed to fetch store transfers:", err);
             const status = err?.response?.status;
+            const rawDetail = err?.response?.data?.detail;
+            const arrayDetail = Array.isArray(rawDetail)
+                ? rawDetail.map((d) => d?.msg || (typeof d === "string" ? d : JSON.stringify(d))).filter(Boolean).join("; ")
+                : null;
             let errorDetail =
                 err?.response?.data?.message ||
                 err?.response?.data?.detail?.message ||
-                (typeof err?.response?.data?.detail === "string" ? err.response.data.detail : null) ||
+                (typeof rawDetail === "string" ? rawDetail : null) ||
+                arrayDetail ||
                 err?.message ||
                 "Failed to load store transfers";
 
-            if (status === 401 || status === 403) {
+            if (!err?.response) {
+                errorDetail = "Network error: Unable to load store transfers. Please check your connection.";
+            } else if (status === 401 || status === 403) {
                 errorDetail = "Authentication error: Please log in to view store transfers.";
             } else if (status === 422) {
                 errorDetail = `Validation error: ${errorDetail}`;
@@ -7718,35 +12263,32 @@ export const StoreTransfersPage = () => {
         setPage(1);
     }, [searchTerm, statusFilter, selectedStoreId]);
 
+    // Ensure page stays within totalPages bounds
+    useEffect(() => {
+        if (page > totalPages && totalPages > 0) {
+            setPage(totalPages);
+        }
+    }, [page, totalPages]);
+
     return (
-        <ModuleContainer
-            title="Inter-Store Stock Transfers"
+        <div className="store-transfers-page-root" style={{ width: '100%', minHeight: '100%' }}>
+            <ModuleContainer
+            title="Store Transfer"
             subtitle="Transfer products between retail outlets, generate gate passes and track in-transit stock"
             icon={<BsArrowLeftRight />}
             actionBtn={
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <button
-                        onClick={handleRefresh}
-                        disabled={loading}
-                        title="Refresh Transfers & Summary Analytics"
-                        style={{
-                            background: '#f3f4f6', color: '#374151', border: '1px solid #d1d5db', padding: '10px 14px',
-                            borderRadius: 8, fontWeight: 600, fontSize: 13.5, cursor: loading ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: 6
-                        }}
-                    >
-                        <BsArrowRepeat size={16} /> {loading ? "Refreshing..." : "Refresh"}
-                    </button>
+                <>
                     <button
                         type="button"
                         onClick={() => setIsCreateModalOpen(true)}
-                        style={{
-                            background: '#6366f1', color: '#fff', border: 'none', padding: '10px 18px',
-                            borderRadius: 8, fontWeight: 600, fontSize: 13.5, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6
-                        }}
+                        title="Request Stock Transfer"
+                        aria-label="Request Stock Transfer"
+                        className="adm-btn-primary"
                     >
-                        <BsPlus size={18} /> Request Stock Transfer
+                        <BsPlus size={18} />
+                        <span>Request Stock Transfer</span>
                     </button>
-                </div>
+                </>
             }
         >
             {/* Create Success Banner */}
@@ -8179,213 +12721,234 @@ export const StoreTransfersPage = () => {
                 </div>
             )}
 
-            {/* Authoritative Summary Cards */}
-            <div style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                gap: 16,
-                marginBottom: 24
-            }}>
-                <StatCard
-                    label="Total Transfers"
-                    value={loading && !summary ? "..." : `${totalTransfersVal} Transfers`}
-                    sub={totalUnitsVal != null ? `${Number(totalUnitsVal).toLocaleString('en-IN')} units transferred` : (selectedStoreId === "all" ? "Company-wide transfers" : `Store #${selectedStoreId} volume`)}
-                    color="#6366f1"
+
+
+            {/* Summary KPI Cards */}
+            <KpiGrid columns={6} ariaLabel="Store Transfer Summary Indicators">
+                <KpiCard
+                    title="Total Transfers"
+                    value={loading && safeTransfers.length === 0 ? '...' : safeTransfers.length.toLocaleString('en-IN')}
+                    subtitle="All store transfers"
+                    subtitleColor="#64748b"
+                    icon={<BsArrowLeftRight />}
+                    accentColor="#6366f1"
+                    valueColor="#4338ca"
+                    loading={loading && safeTransfers.length === 0}
+                    active={statusFilter === 'all'}
+                    tooltip="Show all transfers"
+                    onClick={() => {
+                        setStatusFilter('all');
+                        setPage(1);
+                    }}
                 />
-                <StatCard
-                    label="Pending Transfers"
-                    value={loading && !summary ? "..." : `${pendingTransfersVal} Transfers`}
-                    sub="Awaiting dispatch or check-in"
-                    color="#f59e0b"
+                <KpiCard
+                    title="Pending"
+                    value={loading && safeTransfers.length === 0 ? '...' : pendingTransfersVal.toLocaleString('en-IN')}
+                    subtitle="Awaiting approval"
+                    subtitleColor="#d97706"
+                    icon={<BsClockHistory />}
+                    accentColor="#f59e0b"
+                    valueColor="#d97706"
+                    loading={loading && safeTransfers.length === 0}
+                    active={statusFilter === 'Pending'}
+                    tooltip="Click to filter pending transfers"
+                    onClick={() => {
+                        setStatusFilter('Pending');
+                        setPage(1);
+                    }}
                 />
-                <StatCard
-                    label="Received Transfers"
-                    value={loading && !summary ? "..." : `${receivedTransfersVal} Transfers`}
-                    sub="Successfully received"
-                    color="#10b981"
+                <KpiCard
+                    title="Approved"
+                    value={loading && safeTransfers.length === 0 ? '...' : approvedTransfersVal.toLocaleString('en-IN')}
+                    subtitle="Ready to dispatch"
+                    subtitleColor="#2563eb"
+                    icon={<BsCheckCircle />}
+                    accentColor="#2563eb"
+                    valueColor="#1d4ed8"
+                    loading={loading && safeTransfers.length === 0}
+                    active={statusFilter === 'Approved'}
+                    tooltip="Click to filter approved transfers"
+                    onClick={() => {
+                        setStatusFilter('Approved');
+                        setPage(1);
+                    }}
                 />
-                <StatCard
-                    label="Rejected Transfers"
-                    value={loading && !summary ? "..." : `${rejectedTransfersVal} Transfers`}
-                    sub="Declined or cancelled"
-                    color="#ef4444"
+                <KpiCard
+                    title="Dispatched"
+                    value={loading && safeTransfers.length === 0 ? '...' : dispatchedTransfersVal.toLocaleString('en-IN')}
+                    subtitle="In transit"
+                    subtitleColor="#7c3aed"
+                    icon={<BsTruck />}
+                    accentColor="#7c3aed"
+                    valueColor="#6d28d9"
+                    loading={loading && safeTransfers.length === 0}
+                    active={statusFilter === 'Dispatched'}
+                    tooltip="Click to filter dispatched transfers"
+                    onClick={() => {
+                        setStatusFilter('Dispatched');
+                        setPage(1);
+                    }}
                 />
-                {summary && (inTransitTransfersVal + approvedTransfersVal + dispatchedTransfersVal) > 0 && (
-                    <StatCard
-                        label="In Transit / Active"
-                        value={`${inTransitTransfersVal + approvedTransfersVal + dispatchedTransfersVal} Transfers`}
-                        sub={`In Transit: ${inTransitTransfersVal} • Dispatched: ${dispatchedTransfersVal} • Approved: ${approvedTransfersVal}`}
-                        color="#8b5cf6"
-                    />
-                )}
-            </div>
+                <KpiCard
+                    title="Received"
+                    value={loading && safeTransfers.length === 0 ? '...' : receivedTransfersVal.toLocaleString('en-IN')}
+                    subtitle="Completed transfers"
+                    subtitleColor="#059669"
+                    icon={<BsBoxSeam />}
+                    accentColor="#10b981"
+                    valueColor="#059669"
+                    loading={loading && safeTransfers.length === 0}
+                    active={statusFilter === 'Received'}
+                    tooltip="Click to filter received transfers"
+                    onClick={() => {
+                        setStatusFilter('Received');
+                        setPage(1);
+                    }}
+                />
+                <KpiCard
+                    title="Rejected"
+                    value={loading && safeTransfers.length === 0 ? '...' : rejectedTransfersVal.toLocaleString('en-IN')}
+                    subtitle="Declined requests"
+                    subtitleColor="#dc2626"
+                    icon={<BsXCircle />}
+                    accentColor="#ef4444"
+                    valueColor="#dc2626"
+                    loading={loading && safeTransfers.length === 0}
+                    active={statusFilter === 'Rejected'}
+                    tooltip="Click to filter rejected transfers"
+                    onClick={() => {
+                        setStatusFilter('Rejected');
+                        setPage(1);
+                    }}
+                />
+            </KpiGrid>
 
             {/* Store Transfer Analytics & Insights (from GET /api/v1/store-transfers/summary) */}
             {summary && (
-                <div style={{
-                    background: '#fff',
-                    borderRadius: 12,
-                    border: '1px solid #e5e7eb',
-                    padding: '16px 20px',
-                    marginBottom: 20,
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.03)'
-                }}>
+                <div className="st-analytics-panel">
                     <div
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            marginBottom: showAnalytics ? 16 : 0,
-                            cursor: 'pointer'
-                        }}
+                        className="st-analytics-panel-header"
                         onClick={() => setShowAnalytics(!showAnalytics)}
                     >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <div className="st-analytics-title-group">
                             <span style={{ fontSize: 18, color: '#6366f1' }}>📊</span>
                             <div>
-                                <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 700, color: '#111827' }}>
+                                <h3 className="st-analytics-main-title">
                                     Transfer Analytics & Insights
                                 </h3>
-                                <p style={{ margin: '2px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                    Route volume, top products, and recent activity from GET /api/v1/store-transfers/summary
+                                <p className="st-analytics-sub-title">
+                                    Route volume, top transferred products, and recent transfer activity
                                 </p>
                             </div>
                         </div>
                         <button
                             type="button"
-                            style={{
-                                background: '#f3f4f6',
-                                border: '1px solid #d1d5db',
-                                borderRadius: 6,
-                                padding: '4px 10px',
-                                fontSize: 12,
-                                fontWeight: 600,
-                                color: '#374151',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 4
-                            }}
+                            className="st-analytics-toggle-btn"
                         >
                             {showAnalytics ? <>Collapse Insights <BsChevronUp size={12} /></> : <>Expand Insights <BsChevronDown size={12} /></>}
                         </button>
                     </div>
 
                     {showAnalytics && (
-                        <div style={{
-                            display: 'grid',
-                            gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
-                            gap: 16
-                        }}>
-                            {/* 1. Top Store Routes (Source & Destination) */}
-                            <div style={{ background: '#f9fafb', borderRadius: 10, border: '1px solid #e5e7eb', padding: 14 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, borderBottom: '1px solid #e5e7eb', paddingBottom: 8 }}>
-                                    <BsShop style={{ color: '#6366f1' }} />
-                                    <span style={{ fontSize: 13, fontWeight: 700, color: '#1f2937' }}>
-                                        Top Store Routes
+                        <div className="st-analytics-grid-4">
+                            {/* 1. Top Source Stores */}
+                            <div className="st-analytics-card">
+                                <div className="st-analytics-card-header">
+                                    <BsShop style={{ color: '#6366f1' }} size={14} />
+                                    <span className="st-analytics-card-title">
+                                        Top Source Stores
                                     </span>
                                 </div>
-
-                                {/* Top Source Stores */}
-                                <div style={{ marginBottom: 12 }}>
-                                    <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', marginBottom: 6 }}>
-                                        Top Source Stores
+                                {Array.isArray(summary.top_source_stores) && summary.top_source_stores.length > 0 ? (
+                                    <div className="st-analytics-list">
+                                        {summary.top_source_stores.slice(0, 5).map((st, i) => (
+                                            <div key={st.store_id || i} className="st-analytics-row">
+                                                <span className="st-analytics-store-name" title={st.store_name}>
+                                                    {st.store_name}
+                                                </span>
+                                                <span className="st-analytics-badge-source">
+                                                    {st.transfer_count} transfers
+                                                </span>
+                                            </div>
+                                        ))}
                                     </div>
-                                    {Array.isArray(summary.top_source_stores) && summary.top_source_stores.length > 0 ? (
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                                            {summary.top_source_stores.map((st, i) => (
-                                                <div key={st.store_id || i} style={{
-                                                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                                                    background: '#fff', padding: '6px 10px', borderRadius: 6, border: '1px solid #e5e7eb', fontSize: 12.5
-                                                }}>
-                                                    <span style={{ fontWeight: 600, color: '#1e293b' }}>{st.store_name}</span>
-                                                    <span style={{ background: '#e0e7ff', color: '#4338ca', padding: '2px 8px', borderRadius: 10, fontWeight: 700, fontSize: 11.5 }}>
-                                                        {st.transfer_count} transfers
-                                                    </span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    ) : (
-                                        <div style={{ fontSize: 12, color: '#9ca3af', fontStyle: 'italic' }}>No source store data</div>
-                                    )}
-                                </div>
-
-                                {/* Top Destination Stores */}
-                                <div>
-                                    <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', marginBottom: 6 }}>
-                                        Top Destination Stores
-                                    </div>
-                                    {Array.isArray(summary.top_destination_stores) && summary.top_destination_stores.length > 0 ? (
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                                            {summary.top_destination_stores.map((st, i) => (
-                                                <div key={st.store_id || i} style={{
-                                                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                                                    background: '#fff', padding: '6px 10px', borderRadius: 6, border: '1px solid #e5e7eb', fontSize: 12.5
-                                                }}>
-                                                    <span style={{ fontWeight: 600, color: '#1e293b' }}>{st.store_name}</span>
-                                                    <span style={{ background: '#dcfce7', color: '#15803d', padding: '2px 8px', borderRadius: 10, fontWeight: 700, fontSize: 11.5 }}>
-                                                        {st.transfer_count} transfers
-                                                    </span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    ) : (
-                                        <div style={{ fontSize: 12, color: '#9ca3af', fontStyle: 'italic' }}>No destination store data</div>
-                                    )}
-                                </div>
+                                ) : (
+                                    <div className="st-analytics-empty">No source store data</div>
+                                )}
                             </div>
 
-                            {/* 2. Top Transferred Products */}
-                            <div style={{ background: '#f9fafb', borderRadius: 10, border: '1px solid #e5e7eb', padding: 14 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, borderBottom: '1px solid #e5e7eb', paddingBottom: 8 }}>
-                                    <BsBoxSeam style={{ color: '#0ea5e9' }} />
-                                    <span style={{ fontSize: 13, fontWeight: 700, color: '#1f2937' }}>
+                            {/* 2. Top Destination Stores */}
+                            <div className="st-analytics-card">
+                                <div className="st-analytics-card-header">
+                                    <BsShop style={{ color: '#10b981' }} size={14} />
+                                    <span className="st-analytics-card-title">
+                                        Top Destination Stores
+                                    </span>
+                                </div>
+                                {Array.isArray(summary.top_destination_stores) && summary.top_destination_stores.length > 0 ? (
+                                    <div className="st-analytics-list">
+                                        {summary.top_destination_stores.slice(0, 5).map((st, i) => (
+                                            <div key={st.store_id || i} className="st-analytics-row">
+                                                <span className="st-analytics-store-name" title={st.store_name}>
+                                                    {st.store_name}
+                                                </span>
+                                                <span className="st-analytics-badge-dest">
+                                                    {st.transfer_count} transfers
+                                                </span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div className="st-analytics-empty">No destination store data</div>
+                                )}
+                            </div>
+
+                            {/* 3. Top Transferred Products */}
+                            <div className="st-analytics-card">
+                                <div className="st-analytics-card-header">
+                                    <BsBoxSeam style={{ color: '#0ea5e9' }} size={14} />
+                                    <span className="st-analytics-card-title">
                                         Top Transferred Products
                                     </span>
                                 </div>
-
                                 {Array.isArray(summary.top_transferred_products) && summary.top_transferred_products.length > 0 ? (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                                        {summary.top_transferred_products.map((p, i) => (
-                                            <div key={p.product_id || i} style={{
-                                                background: '#fff', borderRadius: 6, border: '1px solid #e5e7eb',
-                                                padding: '7px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between'
-                                            }}>
-                                                <div style={{ minWidth: 0, flex: 1, paddingRight: 8 }}>
-                                                    <div style={{ fontWeight: 600, fontSize: 12.5, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                    <div className="st-analytics-list">
+                                        {summary.top_transferred_products.slice(0, 5).map((p, i) => (
+                                            <div key={p.product_id || i} className="st-analytics-row">
+                                                <div className="st-analytics-prod-info">
+                                                    <div className="st-analytics-prod-name" title={p.product_name}>
                                                         {p.product_name}
                                                     </div>
-                                                    <div style={{ fontSize: 11, color: '#64748b' }}>
+                                                    <div className="st-analytics-prod-sku">
                                                         {p.sku ? `SKU: ${p.sku}` : `ID: #${p.product_id}`}
                                                     </div>
                                                 </div>
-                                                <div style={{ textAlign: 'right' }}>
-                                                    <div style={{ fontWeight: 700, fontSize: 13, color: '#0284c7' }}>
+                                                <div className="st-analytics-prod-qty">
+                                                    <span className="st-analytics-qty-num">
                                                         {Number(p.total_quantity || 0).toLocaleString('en-IN')}
-                                                    </div>
-                                                    <div style={{ fontSize: 10.5, color: '#64748b' }}>units</div>
+                                                    </span>
+                                                    <span className="st-analytics-qty-unit">units</span>
                                                 </div>
                                             </div>
                                         ))}
                                     </div>
                                 ) : (
-                                    <div style={{ fontSize: 12, color: '#9ca3af', fontStyle: 'italic', padding: '12px 0', textAlign: 'center' }}>
+                                    <div className="st-analytics-empty">
                                         No product transfer metrics available
                                     </div>
                                 )}
                             </div>
 
-                            {/* 3. Recent Transfers Snapshot */}
-                            <div style={{ background: '#f9fafb', borderRadius: 10, border: '1px solid #e5e7eb', padding: 14 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, borderBottom: '1px solid #e5e7eb', paddingBottom: 8 }}>
-                                    <BsClockHistory style={{ color: '#f59e0b' }} />
-                                    <span style={{ fontSize: 13, fontWeight: 700, color: '#1f2937' }}>
+                            {/* 4. Recent Activity Snapshot */}
+                            <div className="st-analytics-card">
+                                <div className="st-analytics-card-header">
+                                    <BsClockHistory style={{ color: '#f59e0b' }} size={14} />
+                                    <span className="st-analytics-card-title">
                                         Recent Activity Snapshot
                                     </span>
                                 </div>
-
                                 {Array.isArray(summary.recent_transfers) && summary.recent_transfers.length > 0 ? (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                    <div className="st-analytics-list">
                                         {summary.recent_transfers.slice(0, 5).map((rt, i) => {
                                             const stNorm = normalizeStatus(rt.status);
                                             let badgeBg = '#fef3c7';
@@ -8396,26 +12959,31 @@ export const StoreTransfersPage = () => {
                                             } else if (stNorm === 'rejected') {
                                                 badgeBg = '#fee2e2';
                                                 badgeColor = '#b91c1c';
+                                            } else if (stNorm === 'approved' || stNorm === 'dispatched') {
+                                                badgeBg = '#e0e7ff';
+                                                badgeColor = '#4338ca';
                                             }
                                             return (
-                                                <div key={rt.id || i} style={{
-                                                    background: '#fff', borderRadius: 6, border: '1px solid #e5e7eb',
-                                                    padding: '7px 10px', fontSize: 12
-                                                }}>
-                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 3 }}>
-                                                        <span style={{ fontWeight: 700, color: '#4f46e5' }}>
+                                                <div key={rt.id || i} className="st-analytics-activity-row">
+                                                    <div className="st-analytics-activity-head">
+                                                        <span className="st-analytics-activity-tr">
                                                             {rt.transfer_number || `#${rt.id}`}
                                                         </span>
-                                                        <span style={{ background: badgeBg, color: badgeColor, padding: '2px 6px', borderRadius: 8, fontSize: 10.5, fontWeight: 700 }}>
+                                                        <span
+                                                            className="st-analytics-activity-status"
+                                                            style={{ background: badgeBg, color: badgeColor }}
+                                                        >
                                                             {rt.status || 'Pending'}
                                                         </span>
                                                     </div>
-                                                    <div style={{ color: '#475569', fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 4 }}>
-                                                        <span>{rt.source_store_name || 'Source'}</span>
-                                                        <span>→</span>
-                                                        <span style={{ fontWeight: 600, color: '#047857' }}>{rt.destination_store_name || 'Destination'}</span>
+                                                    <div className="st-analytics-activity-route">
+                                                        <span className="st-truncate-text">{rt.source_store_name || 'Source'}</span>
+                                                        <span style={{ color: '#94a3b8', flexShrink: 0 }}>→</span>
+                                                        <span className="st-truncate-text" style={{ fontWeight: 600, color: '#047857' }}>
+                                                            {rt.destination_store_name || 'Destination'}
+                                                        </span>
                                                     </div>
-                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 3, fontSize: 10.5, color: '#94a3b8' }}>
+                                                    <div className="st-analytics-activity-meta">
                                                         <span>{rt.total_items} item{rt.total_items === 1 ? '' : 's'}</span>
                                                         <span>{formatDateTime(rt.created_at)}</span>
                                                     </div>
@@ -8424,7 +12992,7 @@ export const StoreTransfersPage = () => {
                                         })}
                                     </div>
                                 ) : (
-                                    <div style={{ fontSize: 12, color: '#9ca3af', fontStyle: 'italic', padding: '12px 0', textAlign: 'center' }}>
+                                    <div className="st-analytics-empty">
                                         No recent transfer snapshots found
                                     </div>
                                 )}
@@ -8435,85 +13003,55 @@ export const StoreTransfersPage = () => {
             )}
 
             {/* Search, Store Selector & Status Filter Toolbar */}
-            <div style={{
-                background: '#fff',
-                borderRadius: 12,
-                border: '1px solid #e5e7eb',
-                padding: '14px 18px',
-                marginBottom: 20,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 12
-            }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', flex: 1 }}>
+            <SectionCard
+                title="Search & Filter Transfers"
+                subtitle="Search by transfer #, store, product, SKU, or approver and filter by store or status"
+                icon={<BsFilter />}
+                iconVariant="blue"
+            >
+                <div className="st-toolbar-controls">
                     {/* Search Input */}
-                    <div style={{ position: 'relative', minWidth: 260, flex: 1 }}>
-                        <BsSearch size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#9ca3af' }} />
-                        <input
-                            type="text"
-                            placeholder="Search by transfer #, store, product, SKU, or approver..."
+                    <div className="st-search-input-container">
+                        <SearchInput
+                            className="st-search-input-wrap"
+                            placeholder="Search transfer #, store, product, SKU..."
                             value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
-                            style={{
-                                width: '100%',
-                                padding: '8px 12px 8px 34px',
-                                borderRadius: 8,
-                                border: '1px solid #d1d5db',
-                                fontSize: 13,
-                                outline: 'none'
+                            onChange={(e) => {
+                                setSearchTerm(e.target.value);
+                                setPage(1);
                             }}
+                            icon={<BsSearch size={14} />}
+                            aria-label="Search store transfers"
                         />
-                    </div>
-
-                    {/* Store Selector (Dynamic from stores list, no hardcoded store_id=1) */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <label style={{ fontSize: 12.5, fontWeight: 600, color: '#4b5563', display: 'flex', alignItems: 'center', gap: 4 }}>
-                            <BsShop size={14} /> Store:
-                        </label>
-                        <select
-                            value={selectedStoreId}
-                            onChange={(e) => setSelectedStoreId(e.target.value)}
-                            style={{
-                                padding: '8px 12px',
-                                borderRadius: 8,
-                                border: '1px solid #d1d5db',
-                                fontSize: 13,
-                                color: '#111827',
-                                background: '#fff',
-                                outline: 'none',
-                                cursor: 'pointer',
-                                minWidth: 160
-                            }}
-                        >
-                            <option value="all">All Stores (Company-wide)</option>
-                            {Array.isArray(stores) && stores.map((st) => (
-                                <option key={st.id} value={String(st.id)}>
-                                    {st.name || st.store_name || `Store #${st.id}`}
-                                </option>
-                            ))}
-                        </select>
+                        {searchTerm && (
+                            <button
+                                type="button"
+                                className="st-search-clear-btn"
+                                onClick={() => {
+                                    setSearchTerm('');
+                                    setPage(1);
+                                }}
+                                title="Clear search"
+                                aria-label="Clear search"
+                            >
+                                <BsX size={14} />
+                            </button>
+                        )}
                     </div>
 
                     {/* Status Filter */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <label style={{ fontSize: 12.5, fontWeight: 600, color: '#4b5563', display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <div className="st-filter-group">
+                        <label className="st-filter-label" htmlFor="st-status-filter">
                             <BsFilter size={15} /> Status:
                         </label>
                         <select
+                            id="st-status-filter"
                             value={statusFilter}
-                            onChange={(e) => setStatusFilter(e.target.value)}
-                            style={{
-                                padding: '8px 12px',
-                                borderRadius: 8,
-                                border: '1px solid #d1d5db',
-                                fontSize: 13,
-                                color: '#111827',
-                                background: '#fff',
-                                outline: 'none',
-                                cursor: 'pointer'
+                            onChange={(e) => {
+                                setStatusFilter(e.target.value);
+                                setPage(1);
                             }}
+                            className="st-filter-select"
                         >
                             <option value="all">All Status ({safeTransfers.length})</option>
                             <option value="Pending">Pending ({pendingTransfersVal})</option>
@@ -8523,54 +13061,58 @@ export const StoreTransfersPage = () => {
                             <option value="Rejected">Rejected ({rejectedTransfersVal})</option>
                         </select>
                     </div>
-                </div>
 
-                <span style={{ fontSize: 12, color: '#6b7280' }}>
-                    GET /api/v1/store-transfers?skip=0&limit=100
-                </span>
-            </div>
+                    {(searchTerm || statusFilter !== 'all') && (
+                        <button
+                            type="button"
+                            className="adm-btn-secondary st-reset-btn"
+                            onClick={() => {
+                                setSearchTerm('');
+                                setStatusFilter('all');
+                                setPage(1);
+                            }}
+                            title="Reset all filters"
+                        >
+                            <BsArrowRepeat size={13} />
+                            <span>Reset</span>
+                        </button>
+                    )}
+                </div>
+            </SectionCard>
 
             {/* Store Transfers Table Container */}
-            <div style={{
-                background: '#fff',
-                borderRadius: 12,
-                border: '1px solid #e5e7eb',
-                boxShadow: '0 1px 3px rgba(0, 0, 0, 0.04)',
-                overflow: 'hidden'
-            }}>
-                <div
-                    className="store-transfers-table-container custom-scrollbar"
-                    style={{
-                        overflowX: 'auto',
-                        overflowY: 'auto',
-                        maxHeight: '680px',
-                        position: 'relative'
-                    }}
-                >
-                    <table style={{
-                        width: '100%',
-                        minWidth: '1440px',
-                        borderCollapse: 'separate',
-                        borderSpacing: 0,
-                        textAlign: 'left',
-                        fontSize: 13
-                    }}>
-                        <thead style={{
-                            background: '#f9fafb',
-                            color: '#4b5563',
-                            fontWeight: 600
-                        }}>
-                            <tr>
-                                <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', padding: '12px 16px', minWidth: 150, whiteSpace: 'nowrap' }}>Transfer Number</th>
-                                <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', padding: '12px 16px', minWidth: 140 }}>Source Store</th>
-                                <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', padding: '12px 16px', minWidth: 140 }}>Destination Store</th>
-                                <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', padding: '12px 16px', minWidth: 200 }}>Product Details</th>
-                                <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', padding: '12px 16px', textAlign: 'center', minWidth: 100, whiteSpace: 'nowrap' }}>Total Items</th>
-                                <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', padding: '12px 16px', textAlign: 'right', minWidth: 110, whiteSpace: 'nowrap' }}>Quantity</th>
-                                <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', padding: '12px 16px', minWidth: 130 }}>Status</th>
-                                <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', padding: '12px 16px', minWidth: 150, whiteSpace: 'nowrap' }}>Created Date</th>
-                                <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', padding: '12px 16px', minWidth: 140 }}>Approved By</th>
-                                <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', padding: '12px 16px', textAlign: 'center', minWidth: 320, whiteSpace: 'nowrap' }}>Actions</th>
+            <SectionCard
+                title="Store Transfer Directory"
+                subtitle={`Showing ${filteredTransfers.length} ${filteredTransfers.length === 1 ? 'transfer' : 'transfers'}`}
+                icon={<BsArrowLeftRight />}
+                iconVariant="blue"
+            >
+                <div className="store-transfers-table-container dashboard-table-wrap custom-scrollbar">
+                    <table className="store-transfers-table dashboard-table">
+                        <colgroup>
+                            <col className="st-col-tr-num" style={{ width: '14%' }} />
+                            <col className="st-col-src-store" style={{ width: '11%' }} />
+                            <col className="st-col-dst-store" style={{ width: '12%' }} />
+                            <col className="st-col-product" style={{ width: '14%' }} />
+                            <col className="st-col-items" style={{ width: '6%' }} />
+                            <col className="st-col-qty" style={{ width: '8%' }} />
+                            <col className="st-col-status" style={{ width: '9%' }} />
+                            <col className="st-col-date" style={{ width: '10%' }} />
+                            <col className="st-col-approver" style={{ width: '8%' }} />
+                            <col className="st-col-actions" style={{ width: '8%' }} />
+                        </colgroup>
+                        <thead className="st-thead">
+                            <tr className="st-thead-row">
+                                <th className="st-th st-col-tr-num">Transfer Number</th>
+                                <th className="st-th st-col-src-store">Source Store</th>
+                                <th className="st-th st-col-dst-store">Destination Store</th>
+                                <th className="st-th st-col-product">Product Details</th>
+                                <th className="st-th st-col-items st-th-center">Total Items</th>
+                                <th className="st-th st-col-qty st-th-center">Quantity</th>
+                                <th className="st-th st-col-status st-th-center">Status</th>
+                                <th className="st-th st-col-date st-th-center">Created Date &amp; Time</th>
+                                <th className="st-th st-col-approver">Approved By</th>
+                                <th className="st-th st-col-actions st-th-center">Actions</th>
                             </tr>
                         </thead>
                     <tbody>
@@ -8614,7 +13156,7 @@ export const StoreTransfersPage = () => {
                             </tr>
                         ) : paginatedTransfers.length === 0 ? (
                             <tr>
-                                <td colSpan="10" style={{ textAlign: 'center', padding: '36px 16px', color: '#6b7280', fontSize: 14 }}>
+                                <td colSpan="10" style={{ textAlign: 'center', padding: '36px 16px', color: '#6b7280', fontSize: 13.5 }}>
                                     {searchTerm || statusFilter !== "all"
                                         ? "No store transfers found matching your filters."
                                         : "No store transfers found."}
@@ -8643,89 +13185,25 @@ export const StoreTransfersPage = () => {
                                 const approvedBy = tr.approved_by_name || '—';
                                 const isExpanded = expandedTransferIds.has(trId);
 
-                                // Determine exact badge styling without altering status values
-                                let badgeStyle = {
-                                    padding: '3px 10px',
-                                    borderRadius: 12,
-                                    fontSize: 11.5,
-                                    fontWeight: 700,
-                                    display: 'inline-block',
-                                    background: '#fef3c7',
-                                    color: '#b45309',
-                                    border: '1px solid #fde68a'
-                                };
-
-                                if (statusNorm === 'received') {
-                                    badgeStyle = {
-                                        padding: '3px 10px',
-                                        borderRadius: 12,
-                                        fontSize: 11.5,
-                                        fontWeight: 700,
-                                        display: 'inline-block',
-                                        background: '#d1fae5',
-                                        color: '#047857',
-                                        border: '1px solid #a7f3d0'
-                                    };
-                                } else if (statusNorm === 'rejected') {
-                                    badgeStyle = {
-                                        padding: '3px 10px',
-                                        borderRadius: 12,
-                                        fontSize: 11.5,
-                                        fontWeight: 700,
-                                        display: 'inline-block',
-                                        background: '#fee2e2',
-                                        color: '#b91c1c',
-                                        border: '1px solid #fecaca'
-                                    };
-                                } else if (statusNorm === 'approved') {
-                                    badgeStyle = {
-                                        padding: '3px 10px',
-                                        borderRadius: 12,
-                                        fontSize: 11.5,
-                                        fontWeight: 700,
-                                        display: 'inline-block',
-                                        background: '#eff6ff',
-                                        color: '#1d4ed8',
-                                        border: '1px solid #bfdbfe'
-                                    };
-                                } else if (statusNorm === 'dispatched' || statusNorm === 'in-transit') {
-                                    badgeStyle = {
-                                        padding: '3px 10px',
-                                        borderRadius: 12,
-                                        fontSize: 11.5,
-                                        fontWeight: 700,
-                                        display: 'inline-block',
-                                        background: '#f3e8ff',
-                                        color: '#7e22ce',
-                                        border: '1px solid #e9d5ff'
-                                    };
-                                }
-
                                 return (
                                     <React.Fragment key={trId || trNum}>
-                                        <tr style={{ borderBottom: isExpanded ? 'none' : '1px solid #f3f4f6', background: isExpanded ? '#fafafa' : '#fff' }}>
+                                        <tr className="st-tbody-row" style={{ borderBottom: isExpanded ? 'none' : '1px solid #f1f5f9', background: isExpanded ? '#fafafa' : '#fff' }}>
                                             {/* Transfer Number */}
-                                            <td style={{ padding: '12px 16px' }}>
-                                                <div style={{ fontWeight: 700, color: '#6366f1' }}>{trNum}</div>
-                                                {trId && <div style={{ fontSize: 11, color: '#9ca3af' }}>ID: #{trId}</div>}
+                                            <td className="st-col-tr-num">
+                                                <div className="st-tr-num-wrap">
+                                                    <span className="st-code-badge">{trNum}</span>
+                                                </div>
                                             </td>
 
                                             {/* Source Store */}
-                                            <td style={{ padding: '12px 16px', fontWeight: 500, color: '#1f2937' }}>
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                                    <span>{srcStore}</span>
+                                            <td className="st-col-src-store">
+                                                <div className="st-store-cell">
+                                                    <BsShop className="st-store-icon st-icon-src" size={13} />
+                                                    <span className="st-store-name" title={srcStore}>{srcStore}</span>
                                                     {isSrcInactive && (
                                                         <span
+                                                            className="st-inactive-badge"
                                                             title="Source store is inactive or has been deleted"
-                                                            style={{
-                                                                padding: '1px 6px',
-                                                                borderRadius: 4,
-                                                                fontSize: 10.5,
-                                                                fontWeight: 700,
-                                                                background: '#fee2e2',
-                                                                color: '#dc2626',
-                                                                border: '1px solid #fecaca'
-                                                            }}
                                                         >
                                                             Inactive
                                                         </span>
@@ -8734,253 +13212,190 @@ export const StoreTransfersPage = () => {
                                             </td>
 
                                             {/* Destination Store */}
-                                            <td style={{ padding: '12px 16px', fontWeight: 600, color: '#047857' }}>
-                                                {dstStore}
+                                            <td className="st-col-dst-store">
+                                                <div className="st-store-cell">
+                                                    <BsShop className="st-store-icon st-icon-dst" size={13} />
+                                                    <span className="st-store-name" title={dstStore}>{dstStore}</span>
+                                                </div>
                                             </td>
 
                                             {/* Product Details */}
-                                            <td style={{ padding: '12px 16px' }}>
+                                            <td className="st-col-product">
                                                 {itemsArray.length > 0 ? (
-                                                    <div>
-                                                        <div style={{ fontWeight: 600, color: '#0f172a' }}>
+                                                    <div className="st-product-wrap">
+                                                        <span className="st-product-name" title={itemsArray[0].product_name || `Product #${itemsArray[0].product_id}`}>
                                                             {itemsArray[0].product_name || `Product #${itemsArray[0].product_id}`}
-                                                        </div>
-                                                        <div style={{ fontSize: 11, color: '#64748b' }}>
-                                                            {itemsArray[0].sku ? `SKU: ${itemsArray[0].sku}` : ''}
+                                                        </span>
+                                                        <div className="st-product-sub">
+                                                            {itemsArray[0].sku && <span>SKU: {itemsArray[0].sku}</span>}
                                                             {itemsArray.length > 1 && (
-                                                                <span style={{ color: '#6366f1', marginLeft: 4, fontWeight: 500 }}>
-                                                                    (+{itemsArray.length - 1} more item{itemsArray.length > 2 ? 's' : ''})
+                                                                <span className="st-more-items-badge">
+                                                                    +{itemsArray.length - 1} more item{itemsArray.length > 2 ? 's' : ''}
                                                                 </span>
                                                             )}
                                                         </div>
                                                     </div>
                                                 ) : (
-                                                    <span style={{ color: '#9ca3af' }}>—</span>
+                                                    <span className="st-empty-dash">—</span>
                                                 )}
                                             </td>
 
                                             {/* Total Items */}
-                                            <td style={{ padding: '12px 16px', textAlign: 'center', fontWeight: 600, color: '#374151' }}>
-                                                {totalItems}
+                                            <td className="st-col-items st-td-center">
+                                                <span className="st-items-count">{totalItems}</span>
                                             </td>
 
                                             {/* Quantity */}
-                                            <td style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
-                                                {Number(totalQuantity).toLocaleString()}
+                                            <td className="st-col-qty st-td-center">
+                                                <span className="st-quantity-val">{Number(totalQuantity).toLocaleString()}</span>
                                             </td>
 
                                             {/* Status Badge */}
-                                            <td style={{ padding: '12px 16px' }}>
-                                                <span style={badgeStyle}>
-                                                    {statusRaw}
-                                                </span>
+                                            <td className="st-col-status st-td-center">
+                                                <StatusBadge
+                                                    variant={
+                                                        statusNorm === 'received'
+                                                            ? 'success'
+                                                            : statusNorm === 'approved' || statusNorm === 'dispatched'
+                                                            ? 'info'
+                                                            : statusNorm === 'pending'
+                                                            ? 'warning'
+                                                            : statusNorm === 'rejected'
+                                                            ? 'danger'
+                                                            : 'neutral'
+                                                    }
+                                                    label={
+                                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                                            <span className="st-status-dot" />
+                                                            <span>{statusRaw}</span>
+                                                        </span>
+                                                    }
+                                                />
                                             </td>
 
                                             {/* Created Date */}
-                                            <td style={{ padding: '12px 16px', color: '#4b5563', fontSize: 12.5, whiteSpace: 'nowrap' }}>
-                                                {createdDate}
+                                            <td className="st-col-date st-td-center">
+                                                <span className="st-date-text">{createdDate}</span>
                                             </td>
 
                                             {/* Approved By */}
-                                            <td style={{ padding: '12px 16px', color: approvedBy !== '—' ? '#047857' : '#9ca3af', fontWeight: approvedBy !== '—' ? 600 : 400 }}>
-                                                {approvedBy}
+                                            <td className="st-col-approver">
+                                                {approvedBy !== '—' ? (
+                                                    <div className="st-approver-wrap">
+                                                        <BsShieldCheck className="st-approver-icon" size={13} />
+                                                        <span className="st-approver-name" title={approvedBy}>{approvedBy}</span>
+                                                    </div>
+                                                ) : (
+                                                    <span className="st-empty-dash">—</span>
+                                                )}
                                             </td>
 
                                             {/* Transfer Actions */}
-                                            <td style={{ padding: '12px 16px', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
-                                                    {/* Approve button - only visible for Pending transfers */}
-                                                    {normalizeStatus(statusRaw) === 'pending' && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleRequestApprove(tr)}
-                                                            disabled={isSrcInactive || approvingTransferId === trId || rejectingTransferId === trId || dispatchingTransferId === trId || receivingTransferId === trId}
-                                                            title={isSrcInactive ? "Cannot approve this transfer because its source store is inactive or has been deleted." : "Approve this stock transfer"}
-                                                            style={{
-                                                                background: isSrcInactive ? '#f3f4f6' : '#ecfdf5',
-                                                                color: isSrcInactive ? '#9ca3af' : '#059669',
-                                                                border: isSrcInactive ? '1px solid #e5e7eb' : '1px solid #a7f3d0',
-                                                                padding: '5px 9px',
-                                                                borderRadius: 6,
-                                                                fontSize: 12,
-                                                                fontWeight: 600,
-                                                                cursor: (isSrcInactive || approvingTransferId === trId || rejectingTransferId === trId || dispatchingTransferId === trId || receivingTransferId === trId) ? 'not-allowed' : 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                gap: 4
-                                                            }}
-                                                        >
-                                                            <BsCheckCircle size={13} /> {approvingTransferId === trId ? "..." : "Approve"}
-                                                        </button>
-                                                    )}
-                                                    {/* Reject button - only visible for Pending transfers */}
-                                                    {normalizeStatus(statusRaw) === 'pending' && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleRequestReject(tr)}
-                                                            disabled={rejectingTransferId === trId || approvingTransferId === trId || dispatchingTransferId === trId || receivingTransferId === trId}
-                                                            title="Reject this stock transfer"
-                                                            style={{
-                                                                background: '#fef2f2',
-                                                                color: '#dc2626',
-                                                                border: '1px solid #fecaca',
-                                                                padding: '5px 9px',
-                                                                borderRadius: 6,
-                                                                fontSize: 12,
-                                                                fontWeight: 600,
-                                                                cursor: (rejectingTransferId === trId || approvingTransferId === trId || dispatchingTransferId === trId || receivingTransferId === trId) ? 'not-allowed' : 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                gap: 4
-                                                            }}
-                                                        >
-                                                            <BsXCircle size={13} /> {rejectingTransferId === trId ? "..." : "Reject"}
-                                                        </button>
-                                                    )}
-                                                    {/* Dispatch button - only visible for Approved transfers */}
-                                                    {normalizeStatus(statusRaw) === 'approved' && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleRequestDispatch(tr)}
-                                                            disabled={dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId || receivingTransferId === trId}
-                                                            title="Dispatch this approved stock transfer"
-                                                            style={{
-                                                                background: '#eff6ff',
-                                                                color: '#2563eb',
-                                                                border: '1px solid #bfdbfe',
-                                                                padding: '5px 9px',
-                                                                borderRadius: 6,
-                                                                fontSize: 12,
-                                                                fontWeight: 600,
-                                                                cursor: (dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId || receivingTransferId === trId) ? 'not-allowed' : 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                gap: 4
-                                                            }}
-                                                        >
-                                                            <BsTruck size={13} /> {dispatchingTransferId === trId ? "..." : "Dispatch"}
-                                                        </button>
-                                                    )}
-                                                    {/* Receive button - only visible for Dispatched transfers */}
-                                                    {normalizeStatus(statusRaw) === 'dispatched' && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleRequestReceive(tr)}
-                                                            disabled={receivingTransferId === trId || dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId || receivingDiscrepancyTransferId === trId || verifyingDiscrepancyStatusId === trId}
-                                                            title="Receive this dispatched stock transfer"
-                                                            style={{
-                                                                background: '#ecfdf5',
-                                                                color: '#059669',
-                                                                border: '1px solid #a7f3d0',
-                                                                padding: '5px 9px',
-                                                                borderRadius: 6,
-                                                                fontSize: 12,
-                                                                fontWeight: 600,
-                                                                cursor: (receivingTransferId === trId || dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId || receivingDiscrepancyTransferId === trId || verifyingDiscrepancyStatusId === trId) ? 'not-allowed' : 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                gap: 4
-                                                            }}
-                                                        >
-                                                            <BsBoxSeam size={13} /> {receivingTransferId === trId ? "..." : "Receive"}
-                                                        </button>
-                                                    )}
-                                                    {/* Receive With Discrepancy button */}
-                                                    {normalizeStatus(statusRaw) === 'dispatched' ? (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleRequestReceiveWithDiscrepancy(tr)}
-                                                            disabled={receivingDiscrepancyTransferId === trId || verifyingDiscrepancyStatusId === trId || receivingTransferId === trId || dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId}
-                                                            title="Receive this dispatched transfer with discrepancy breakdown (good, damaged, missing)"
-                                                            style={{
-                                                                background: '#fffbeb',
-                                                                color: '#b45309',
-                                                                border: '1px solid #fde68a',
-                                                                padding: '5px 9px',
-                                                                borderRadius: 6,
-                                                                fontSize: 12,
-                                                                fontWeight: 600,
-                                                                cursor: (receivingDiscrepancyTransferId === trId || verifyingDiscrepancyStatusId === trId || receivingTransferId === trId || dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId) ? 'not-allowed' : 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                gap: 4
-                                                            }}
-                                                        >
-                                                            <BsExclamationTriangle size={13} /> {verifyingDiscrepancyStatusId === trId ? "Verifying..." : receivingDiscrepancyTransferId === trId ? "..." : "Discrepancy"}
-                                                        </button>
-                                                    ) : (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleRequestReceiveWithDiscrepancy(tr)}
-                                                            title={
-                                                                normalizeStatus(statusRaw) === 'pending'
-                                                                    ? `Receive with Discrepancy is disabled: transfer is pending approval and dispatch`
-                                                                    : normalizeStatus(statusRaw) === 'approved'
-                                                                    ? `Receive with Discrepancy is disabled: transfer must be dispatched first`
-                                                                    : normalizeStatus(statusRaw) === 'received'
-                                                                    ? `Transfer already received`
-                                                                    : `Receive with Discrepancy is disabled for "${statusRaw}" transfers`
-                                                            }
-                                                            style={{
-                                                                background: '#f9fafb',
-                                                                color: '#9ca3af',
-                                                                border: '1px solid #e5e7eb',
-                                                                padding: '5px 9px',
-                                                                borderRadius: 6,
-                                                                fontSize: 12,
-                                                                fontWeight: 500,
-                                                                cursor: verifyingDiscrepancyStatusId === trId ? 'wait' : 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                gap: 4,
-                                                                opacity: 0.75
-                                                            }}
-                                                        >
-                                                            <BsExclamationTriangle size={13} /> {verifyingDiscrepancyStatusId === trId ? "Verifying..." : "Discrepancy"}
-                                                        </button>
-                                                    )}
+                                            <td className="st-col-actions st-td-center">
+                                                <div className="st-actions-wrapper">
+                                                    {/* 1. View button */}
                                                     <button
                                                         type="button"
+                                                        className="store-transfer-action-btn store-transfer-btn-view"
+                                                        data-tooltip="View Transfer Details"
+                                                        title="View Transfer Details"
+                                                        aria-label="View Transfer Details"
                                                         onClick={() => handleOpenDetailsModal(trId)}
-                                                        title="View full transfer details (GET API)"
-                                                        style={{
-                                                            background: '#eef2ff',
-                                                            color: '#4f46e5',
-                                                            border: '1px solid #c7d2fe',
-                                                            padding: '5px 9px',
-                                                            borderRadius: 6,
-                                                            fontSize: 12,
-                                                            fontWeight: 600,
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            gap: 4
-                                                        }}
                                                     >
-                                                        <BsEye size={13} /> View
+                                                        <BsEye size={14} />
                                                     </button>
+
+                                                    {/* Subtle visual divider before status progression buttons */}
+                                                    <span className="st-action-divider" />
+
+                                                    {/* 2. Status-based Workflow Progression Actions (always visible, disabled when not applicable) */}
+                                                    {/* Approve (Pending transfers) */}
                                                     <button
                                                         type="button"
-                                                        onClick={() => toggleExpandRow(trId)}
-                                                        title={isExpanded ? "Hide items breakdown" : "View items breakdown"}
-                                                        style={{
-                                                            background: isExpanded ? '#f1f5f9' : '#f9fafb',
-                                                            color: '#475569',
-                                                            border: '1px solid #e2e8f0',
-                                                            padding: '5px 9px',
-                                                            borderRadius: 6,
-                                                            fontSize: 12,
-                                                            fontWeight: 600,
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            gap: 4
-                                                        }}
+                                                        className="store-transfer-action-btn store-transfer-btn-approve"
+                                                        onClick={() => handleRequestApprove(tr)}
+                                                        disabled={statusNorm !== 'pending' || isSrcInactive || approvingTransferId === trId || rejectingTransferId === trId || dispatchingTransferId === trId || receivingTransferId === trId}
+                                                        data-tooltip={isSrcInactive ? "Cannot approve: Source store is inactive" : statusNorm !== 'pending' ? `Approve (Only for Pending transfers)` : "Approve Transfer"}
+                                                        title={isSrcInactive ? "Cannot approve this transfer because its source store is inactive or has been deleted." : statusNorm !== 'pending' ? "Only pending transfers can be approved" : "Approve this stock transfer"}
+                                                        aria-label="Approve this stock transfer"
+                                                        style={(statusNorm !== 'pending' || isSrcInactive) ? { opacity: 0.45, cursor: 'not-allowed' } : {}}
                                                     >
-                                                        {isExpanded ? (
-                                                            <>Hide <BsChevronUp size={11} /></>
+                                                        {approvingTransferId === trId ? (
+                                                            <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
                                                         ) : (
-                                                            <>Items <BsChevronDown size={11} /></>
+                                                            <BsCheckCircle size={14} />
+                                                        )}
+                                                    </button>
+
+                                                    {/* Reject (Pending transfers) */}
+                                                    <button
+                                                        type="button"
+                                                        className="store-transfer-action-btn store-transfer-btn-reject"
+                                                        onClick={() => handleRequestReject(tr)}
+                                                        disabled={statusNorm !== 'pending' || rejectingTransferId === trId || approvingTransferId === trId || dispatchingTransferId === trId || receivingTransferId === trId}
+                                                        data-tooltip={statusNorm !== 'pending' ? "Reject (Only for Pending transfers)" : "Reject Transfer"}
+                                                        title={statusNorm !== 'pending' ? "Only pending transfers can be rejected" : "Reject this stock transfer"}
+                                                        aria-label="Reject this stock transfer"
+                                                        style={statusNorm !== 'pending' ? { opacity: 0.45, cursor: 'not-allowed' } : {}}
+                                                    >
+                                                        {rejectingTransferId === trId ? (
+                                                            <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+                                                        ) : (
+                                                            <BsXCircle size={14} />
+                                                        )}
+                                                    </button>
+
+                                                    {/* Dispatch (Approved transfers) */}
+                                                    <button
+                                                        type="button"
+                                                        className="store-transfer-action-btn store-transfer-btn-dispatch"
+                                                        onClick={() => handleRequestDispatch(tr)}
+                                                        disabled={statusNorm !== 'approved' || dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId || receivingTransferId === trId}
+                                                        data-tooltip={statusNorm !== 'approved' ? "Dispatch (Only for Approved transfers)" : "Dispatch Transfer"}
+                                                        title={statusNorm !== 'approved' ? "Only approved transfers can be dispatched" : "Dispatch this approved stock transfer"}
+                                                        aria-label="Dispatch this approved stock transfer"
+                                                        style={statusNorm !== 'approved' ? { opacity: 0.45, cursor: 'not-allowed' } : {}}
+                                                    >
+                                                        {dispatchingTransferId === trId ? (
+                                                            <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+                                                        ) : (
+                                                            <BsTruck size={14} />
+                                                        )}
+                                                    </button>
+
+                                                    {/* Receive (Dispatched transfers) */}
+                                                    <button
+                                                        type="button"
+                                                        className="store-transfer-action-btn store-transfer-btn-receive"
+                                                        onClick={() => handleRequestReceive(tr)}
+                                                        disabled={statusNorm !== 'dispatched' || receivingTransferId === trId || dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId || receivingDiscrepancyTransferId === trId || verifyingDiscrepancyStatusId === trId}
+                                                        data-tooltip={statusNorm !== 'dispatched' ? "Receive (Only for Dispatched transfers)" : "Receive Transfer"}
+                                                        title={statusNorm !== 'dispatched' ? "Only dispatched transfers can be received" : "Receive this dispatched stock transfer"}
+                                                        aria-label="Receive this dispatched stock transfer"
+                                                        style={statusNorm !== 'dispatched' ? { opacity: 0.45, cursor: 'not-allowed' } : {}}
+                                                    >
+                                                        {receivingTransferId === trId ? (
+                                                            <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+                                                        ) : (
+                                                            <BsBoxSeam size={14} />
+                                                        )}
+                                                    </button>
+
+                                                    {/* Receive With Discrepancy (Dispatched transfers) */}
+                                                    <button
+                                                        type="button"
+                                                        className="store-transfer-action-btn store-transfer-btn-discrepancy"
+                                                        onClick={() => handleRequestReceiveWithDiscrepancy(tr)}
+                                                        disabled={statusNorm !== 'dispatched' || receivingDiscrepancyTransferId === trId || verifyingDiscrepancyStatusId === trId || receivingTransferId === trId || dispatchingTransferId === trId || approvingTransferId === trId || rejectingTransferId === trId}
+                                                        data-tooltip={statusNorm !== 'dispatched' ? "Receive with Discrepancy (Only for Dispatched transfers)" : "Receive with Discrepancy"}
+                                                        title={statusNorm !== 'dispatched' ? "Only dispatched transfers can be received with discrepancy" : "Receive this dispatched transfer with discrepancy breakdown (good, damaged, missing)"}
+                                                        aria-label="Receive this dispatched transfer with discrepancy breakdown"
+                                                        style={statusNorm !== 'dispatched' ? { opacity: 0.45, cursor: 'not-allowed' } : {}}
+                                                    >
+                                                        {verifyingDiscrepancyStatusId === trId || receivingDiscrepancyTransferId === trId ? (
+                                                            <span style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+                                                        ) : (
+                                                            <BsExclamationTriangle size={14} />
                                                         )}
                                                     </button>
                                                 </div>
@@ -8991,22 +13406,8 @@ export const StoreTransfersPage = () => {
                                         {isExpanded && (
                                             <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e5e7eb' }}>
                                                 <td colSpan="10" style={{ padding: '14px 20px' }}>
-                                                    <div style={{
-                                                        background: '#fff',
-                                                        borderRadius: 10,
-                                                        border: '1px solid #e2e8f0',
-                                                        padding: 14,
-                                                        boxShadow: '0 1px 3px 0 rgba(0, 0, 0, 0.05)'
-                                                    }}>
-                                                        <div style={{
-                                                            fontSize: 13,
-                                                            fontWeight: 700,
-                                                            color: '#1e293b',
-                                                            marginBottom: 10,
-                                                            display: 'flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'space-between'
-                                                        }}>
+                                                    <div className="st-expandable-card">
+                                                        <div className="st-expandable-header">
                                                             <span>
                                                                 📦 Products in Transfer {trNum}
                                                             </span>
@@ -9017,28 +13418,28 @@ export const StoreTransfersPage = () => {
 
                                                         {itemsArray.length > 0 ? (
                                                             <div className="custom-scrollbar" style={{ overflowX: 'auto' }}>
-                                                                <table style={{ width: '100%', minWidth: '550px', borderCollapse: 'collapse', fontSize: 12.5 }}>
+                                                                <table className="st-sub-table">
                                                                     <thead>
-                                                                        <tr style={{ borderBottom: '1px solid #e2e8f0', color: '#64748b', textAlign: 'left', background: '#f8fafc' }}>
-                                                                            <th style={{ padding: '8px 12px' }}>Product ID</th>
-                                                                            <th style={{ padding: '8px 12px' }}>Product Name</th>
-                                                                            <th style={{ padding: '8px 12px' }}>SKU</th>
-                                                                            <th style={{ padding: '8px 12px', textAlign: 'right' }}>Transfer Quantity</th>
+                                                                        <tr>
+                                                                            <th>Product ID</th>
+                                                                            <th>Product Details</th>
+                                                                            <th>SKU</th>
+                                                                            <th style={{ textAlign: 'right' }}>Quantity</th>
                                                                         </tr>
                                                                     </thead>
                                                                     <tbody>
                                                                         {itemsArray.map((item, idx) => (
-                                                                            <tr key={item.product_id || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                                                                <td style={{ padding: '8px 12px', color: '#6366f1', fontWeight: 600 }}>
+                                                                            <tr key={item.product_id || idx}>
+                                                                                <td style={{ color: '#4f46e5', fontWeight: 600 }}>
                                                                                     #{item.product_id}
                                                                                 </td>
-                                                                                <td style={{ padding: '8px 12px', fontWeight: 500, color: '#0f172a' }}>
+                                                                                <td style={{ fontWeight: 500, color: '#0f172a' }}>
                                                                                     {item.product_name || '—'}
                                                                                 </td>
-                                                                                <td style={{ padding: '8px 12px', color: '#64748b' }}>
+                                                                                <td style={{ color: '#64748b' }}>
                                                                                     {item.sku || '—'}
                                                                                 </td>
-                                                                                <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
+                                                                                <td style={{ textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
                                                                                     {Number(item.quantity).toLocaleString()}
                                                                                 </td>
                                                                             </tr>
@@ -9062,64 +13463,24 @@ export const StoreTransfersPage = () => {
                     </tbody>
                 </table>
                 </div>
-            </div>
 
-            {/* Pagination Toolbar */}
-            {totalPages > 1 && (
-                <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    marginTop: 16,
-                    padding: '8px 4px'
-                }}>
-                    <span style={{ fontSize: 13, color: '#6b7280' }}>
-                        Showing {Math.min(filteredTransfers.length, (page - 1) * pageSize + 1)} to {Math.min(filteredTransfers.length, page * pageSize)} of {filteredTransfers.length} records
-                    </span>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <button
-                            type="button"
-                            disabled={page <= 1}
-                            onClick={() => setPage((p) => Math.max(1, p - 1))}
-                            style={{
-                                background: page <= 1 ? '#f3f4f6' : '#fff',
-                                color: page <= 1 ? '#9ca3af' : '#374151',
-                                border: '1px solid #d1d5db',
-                                padding: '6px 12px',
-                                borderRadius: 6,
-                                fontSize: 12.5,
-                                fontWeight: 600,
-                                cursor: page <= 1 ? 'not-allowed' : 'pointer'
-                            }}
-                        >
-                            Previous
-                        </button>
-
-                        <span style={{ fontSize: 13, fontWeight: 600, color: '#374151' }}>
-                            Page {page} of {totalPages}
-                        </span>
-
-                        <button
-                            type="button"
-                            disabled={page >= totalPages}
-                            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                            style={{
-                                background: page >= totalPages ? '#f3f4f6' : '#fff',
-                                color: page >= totalPages ? '#9ca3af' : '#374151',
-                                border: '1px solid #d1d5db',
-                                padding: '6px 12px',
-                                borderRadius: 6,
-                                fontSize: 12.5,
-                                fontWeight: 600,
-                                cursor: page >= totalPages ? 'not-allowed' : 'pointer'
-                            }}
-                        >
-                            Next
-                        </button>
-                    </div>
-                </div>
-            )}
+                {/* Pagination Toolbar */}
+                {!loading && filteredTransfers.length > 0 && (
+                    <Pagination
+                        page={page}
+                        totalPages={totalPages}
+                        totalItems={filteredTransfers.length}
+                        pageSize={pageSize}
+                        onPageChange={setPage}
+                        onPageSizeChange={(newSize) => {
+                            setPageSize(newSize);
+                            setPage(1);
+                        }}
+                        pageSizeOptions={[8, 10, 20, 50, 100]}
+                        itemLabel={filteredTransfers.length === 1 ? 'record' : 'records'}
+                    />
+                )}
+            </SectionCard>
 
             {/* CREATE STOCK TRANSFER MODAL */}
             <TransferStockModal
@@ -9183,11 +13544,8 @@ export const StoreTransfersPage = () => {
                                 </div>
                                 <div>
                                     <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
-                                        Transfer Details {detailsData?.transfer_number ? `— ${detailsData.transfer_number}` : (selectedDetailsTransferId ? `— #${selectedDetailsTransferId}` : '')}
+                                        Transfer Details
                                     </h3>
-                                    <p style={{ margin: '2px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                        Full record from GET /api/v1/store-transfers/{selectedDetailsTransferId}
-                                    </p>
                                 </div>
                             </div>
                             <button
@@ -9412,7 +13770,7 @@ export const StoreTransfersPage = () => {
                                             <thead>
                                                 <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
                                                     <th style={{ padding: '8px 12px' }}>Product ID</th>
-                                                    <th style={{ padding: '8px 12px' }}>Product Name</th>
+                                                    <th style={{ padding: '8px 12px' }}>Product Details</th>
                                                     <th style={{ padding: '8px 12px' }}>SKU</th>
                                                     {(detailsData.has_discrepancy || detailsData.items?.some(it => it.damaged_quantity > 0 || it.missing_quantity > 0)) ? (
                                                         <>
@@ -9480,21 +13838,13 @@ export const StoreTransfersPage = () => {
                         </div>
 
                         {/* Modal Footer */}
-                        <div style={{
-                            padding: '12px 22px',
-                            background: '#f9fafb',
-                            borderTop: '1px solid #e5e7eb',
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            flexWrap: 'wrap',
-                            gap: 10
-                        }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                        <div className="store-transfers-modal-footer">
+                            <div className="store-transfers-modal-actions-left">
                                 {detailsData && normalizeStatus(detailsData.status) === 'pending' && (
                                     <>
                                         <button
                                             type="button"
+                                            className="store-transfer-modal-btn store-transfer-modal-btn-approve"
                                             disabled={
                                                 (detailsData.source_store_id != null && inactiveStoreIds.has(Number(detailsData.source_store_id))) ||
                                                 approvingTransferId === detailsData.id ||
@@ -9506,51 +13856,23 @@ export const StoreTransfersPage = () => {
                                                     ? "Cannot approve this transfer because its source store is inactive or has been deleted."
                                                     : "Approve this stock transfer"
                                             }
-                                            style={{
-                                                background: detailsData.source_store_id != null && inactiveStoreIds.has(Number(detailsData.source_store_id)) ? '#9ca3af' : '#059669',
-                                                border: 'none',
-                                                color: '#fff',
-                                                padding: '7px 18px',
-                                                borderRadius: 6,
-                                                fontSize: 13,
-                                                fontWeight: 600,
-                                                cursor: (
-                                                    (detailsData.source_store_id != null && inactiveStoreIds.has(Number(detailsData.source_store_id))) ||
-                                                    approvingTransferId === detailsData.id ||
-                                                    rejectingTransferId === detailsData.id
-                                                ) ? 'not-allowed' : 'pointer',
-                                                opacity: (
-                                                    (detailsData.source_store_id != null && inactiveStoreIds.has(Number(detailsData.source_store_id))) ||
-                                                    approvingTransferId === detailsData.id
-                                                ) ? 0.7 : 1,
-                                                display: 'inline-flex',
-                                                alignItems: 'center',
-                                                gap: 6
-                                            }}
+                                            style={
+                                                detailsData.source_store_id != null && inactiveStoreIds.has(Number(detailsData.source_store_id))
+                                                    ? { background: '#9ca3af', borderColor: '#9ca3af', cursor: 'not-allowed' }
+                                                    : {}
+                                            }
                                         >
-                                            <BsCheckCircleFill size={13} />
+                                            <BsCheckCircleFill size={14} />
                                             {approvingTransferId === detailsData.id ? 'Approving...' : 'Approve Transfer'}
                                         </button>
                                         <button
                                             type="button"
+                                            className="store-transfer-modal-btn store-transfer-modal-btn-reject"
                                             disabled={rejectingTransferId === detailsData.id || approvingTransferId === detailsData.id}
                                             onClick={() => handleRequestReject(detailsData)}
-                                            style={{
-                                                background: '#dc2626',
-                                                border: 'none',
-                                                color: '#fff',
-                                                padding: '7px 18px',
-                                                borderRadius: 6,
-                                                fontSize: 13,
-                                                fontWeight: 600,
-                                                cursor: (rejectingTransferId === detailsData.id || approvingTransferId === detailsData.id) ? 'not-allowed' : 'pointer',
-                                                opacity: rejectingTransferId === detailsData.id ? 0.7 : 1,
-                                                display: 'inline-flex',
-                                                alignItems: 'center',
-                                                gap: 6
-                                            }}
+                                            title="Reject this stock transfer"
                                         >
-                                            <BsXCircleFill size={13} />
+                                            <BsXCircleFill size={14} />
                                             {rejectingTransferId === detailsData.id ? 'Rejecting...' : 'Reject Transfer'}
                                         </button>
                                     </>
@@ -9558,22 +13880,10 @@ export const StoreTransfersPage = () => {
                                 {detailsData && normalizeStatus(detailsData.status) === 'approved' && (
                                     <button
                                         type="button"
+                                        className="store-transfer-modal-btn store-transfer-modal-btn-dispatch"
                                         disabled={dispatchingTransferId === detailsData.id}
                                         onClick={() => handleRequestDispatch(detailsData)}
-                                        style={{
-                                            background: '#2563eb',
-                                            border: 'none',
-                                            color: '#fff',
-                                            padding: '7px 18px',
-                                            borderRadius: 6,
-                                            fontSize: 13,
-                                            fontWeight: 600,
-                                            cursor: dispatchingTransferId === detailsData.id ? 'not-allowed' : 'pointer',
-                                            opacity: dispatchingTransferId === detailsData.id ? 0.7 : 1,
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: 6
-                                        }}
+                                        title="Dispatch this approved stock transfer"
                                     >
                                         <BsTruck size={14} />
                                         {dispatchingTransferId === detailsData.id ? 'Dispatching...' : 'Dispatch Transfer'}
@@ -9583,84 +13893,31 @@ export const StoreTransfersPage = () => {
                                     <>
                                         <button
                                             type="button"
+                                            className="store-transfer-modal-btn store-transfer-modal-btn-receive"
                                             disabled={receivingTransferId === detailsData.id || receivingDiscrepancyTransferId === detailsData.id || verifyingDiscrepancyStatusId === detailsData.id}
                                             onClick={() => handleRequestReceive(detailsData)}
-                                            style={{
-                                                background: '#059669',
-                                                border: 'none',
-                                                color: '#fff',
-                                                padding: '7px 18px',
-                                                borderRadius: 6,
-                                                fontSize: 13,
-                                                fontWeight: 600,
-                                                cursor: (receivingTransferId === detailsData.id || receivingDiscrepancyTransferId === detailsData.id || verifyingDiscrepancyStatusId === detailsData.id) ? 'not-allowed' : 'pointer',
-                                                opacity: receivingTransferId === detailsData.id ? 0.7 : 1,
-                                                display: 'inline-flex',
-                                                alignItems: 'center',
-                                                gap: 6
-                                            }}
+                                            title="Receive this dispatched stock transfer"
                                         >
                                             <BsBoxSeam size={14} />
                                             {receivingTransferId === detailsData.id ? 'Receiving...' : 'Receive Transfer'}
                                         </button>
                                         <button
                                             type="button"
+                                            className="store-transfer-modal-btn store-transfer-modal-btn-discrepancy"
                                             disabled={receivingDiscrepancyTransferId === detailsData.id || verifyingDiscrepancyStatusId === detailsData.id || receivingTransferId === detailsData.id}
                                             onClick={() => handleRequestReceiveWithDiscrepancy(detailsData)}
-                                            style={{
-                                                background: '#d97706',
-                                                border: 'none',
-                                                color: '#fff',
-                                                padding: '7px 18px',
-                                                borderRadius: 6,
-                                                fontSize: 13,
-                                                fontWeight: 600,
-                                                cursor: (receivingDiscrepancyTransferId === detailsData.id || verifyingDiscrepancyStatusId === detailsData.id || receivingTransferId === detailsData.id) ? 'not-allowed' : 'pointer',
-                                                opacity: (receivingDiscrepancyTransferId === detailsData.id || verifyingDiscrepancyStatusId === detailsData.id) ? 0.7 : 1,
-                                                display: 'inline-flex',
-                                                alignItems: 'center',
-                                                gap: 6
-                                            }}
+                                            title="Receive transfer with discrepancy recorded (good, damaged, missing)"
                                         >
                                             <BsExclamationTriangle size={14} />
                                             {verifyingDiscrepancyStatusId === detailsData.id ? 'Verifying...' : receivingDiscrepancyTransferId === detailsData.id ? 'Receiving...' : 'Receive with Discrepancy'}
                                         </button>
                                     </>
                                 )}
-                                {detailsData && !['dispatched', 'pending', 'approved'].includes(normalizeStatus(detailsData.status)) && (
-                                    <div style={{
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                        padding: '5px 12px',
-                                        borderRadius: 6,
-                                        background: detailsData.has_discrepancy ? '#fffbeb' : '#f8fafc',
-                                        border: `1px solid ${detailsData.has_discrepancy ? '#fde68a' : '#e2e8f0'}`,
-                                        fontSize: 12,
-                                        color: detailsData.has_discrepancy ? '#b45309' : '#64748b'
-                                    }}>
-                                        <BsExclamationTriangle size={13} color={detailsData.has_discrepancy ? '#d97706' : '#94a3b8'} />
-                                        <span>
-                                            {detailsData.has_discrepancy
-                                                ? "Transfer received with discrepancy recorded"
-                                                : `Receive actions disabled: Transfer status is "${detailsData.status || 'Received'}"`}
-                                        </span>
-                                    </div>
-                                )}
                             </div>
                             <button
                                 type="button"
+                                className="store-transfer-modal-btn store-transfer-modal-btn-close"
                                 onClick={handleCloseDetailsModal}
-                                style={{
-                                    background: '#fff',
-                                    border: '1px solid #d1d5db',
-                                    color: '#374151',
-                                    padding: '7px 18px',
-                                    borderRadius: 6,
-                                    fontSize: 13,
-                                    fontWeight: 600,
-                                    cursor: 'pointer'
-                                }}
                             >
                                 Close
                             </button>
@@ -9757,19 +14014,19 @@ export const StoreTransfersPage = () => {
                                 rowGap: 8,
                                 columnGap: 12
                             }}>
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Transfer #:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Transfer Number:</span>
                                 <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>
                                     {confirmApproveTransfer.transfer_number || `#${confirmApproveTransfer.id}`}
                                 </span>
 
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Source:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Source Store:</span>
                                 <span>{confirmApproveTransfer.source_store_name || confirmApproveTransfer.source_store || `Store #${confirmApproveTransfer.source_store_id || 'N/A'}`}</span>
 
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Destination:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Destination Store:</span>
                                 <span>{confirmApproveTransfer.destination_store_name || confirmApproveTransfer.destination_store || `Store #${confirmApproveTransfer.destination_store_id || 'N/A'}`}</span>
 
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Items:</span>
-                                <span>{confirmApproveTransfer.total_items ?? (confirmApproveTransfer.items?.length ?? 1)} item(s) (Qty: {confirmApproveTransfer.total_quantity ?? '—'})</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Total Items:</span>
+                                <span>{confirmApproveTransfer.total_items ?? (confirmApproveTransfer.items?.length ?? 1)} item(s) (Quantity: {confirmApproveTransfer.total_quantity ?? '—'})</span>
                             </div>
                             <p style={{ margin: '14px 0 0', fontSize: 12, color: '#6b7280' }}>
                                 This action will validate source stock availability and transition this transfer to Approved.
@@ -9923,19 +14180,19 @@ export const StoreTransfersPage = () => {
                                 columnGap: 12,
                                 marginBottom: 16
                             }}>
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Transfer #:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Transfer Number:</span>
                                 <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>
                                     {confirmRejectTransfer.transfer_number || `#${confirmRejectTransfer.id}`}
                                 </span>
 
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Source:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Source Store:</span>
                                 <span>{confirmRejectTransfer.source_store_name || confirmRejectTransfer.source_store || `Store #${confirmRejectTransfer.source_store_id || 'N/A'}`}</span>
 
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Destination:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Destination Store:</span>
                                 <span>{confirmRejectTransfer.destination_store_name || confirmRejectTransfer.destination_store || `Store #${confirmRejectTransfer.destination_store_id || 'N/A'}`}</span>
 
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Items:</span>
-                                <span>{confirmRejectTransfer.total_items ?? (confirmRejectTransfer.items?.length ?? 1)} item(s) (Qty: {confirmRejectTransfer.total_quantity ?? '—'})</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Total Items:</span>
+                                <span>{confirmRejectTransfer.total_items ?? (confirmRejectTransfer.items?.length ?? 1)} item(s) (Quantity: {confirmRejectTransfer.total_quantity ?? '—'})</span>
                             </div>
 
                             {/* Rejection Reason Input */}
@@ -10127,12 +14384,12 @@ export const StoreTransfersPage = () => {
                                 rowGap: 8,
                                 columnGap: 12
                             }}>
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Transfer #:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Transfer Number:</span>
                                 <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>
                                     {confirmDispatchTransfer.transfer_number || `#${confirmDispatchTransfer.id}`}
                                 </span>
 
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Current Status:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Status:</span>
                                 <span>
                                     <span style={{
                                         display: 'inline-block',
@@ -10147,14 +14404,14 @@ export const StoreTransfersPage = () => {
                                     </span>
                                 </span>
 
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Source:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Source Store:</span>
                                 <span>{confirmDispatchTransfer.source_store_name || confirmDispatchTransfer.source_store || `Store #${confirmDispatchTransfer.source_store_id || 'N/A'}`}</span>
 
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Destination:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Destination Store:</span>
                                 <span>{confirmDispatchTransfer.destination_store_name || confirmDispatchTransfer.destination_store || `Store #${confirmDispatchTransfer.destination_store_id || 'N/A'}`}</span>
 
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Items:</span>
-                                <span>{confirmDispatchTransfer.total_items ?? (confirmDispatchTransfer.items?.length ?? 1)} item(s) (Qty: {confirmDispatchTransfer.total_quantity ?? '—'})</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Total Items:</span>
+                                <span>{confirmDispatchTransfer.total_items ?? (confirmDispatchTransfer.items?.length ?? 1)} item(s) (Quantity: {confirmDispatchTransfer.total_quantity ?? '—'})</span>
                             </div>
                         </div>
 
@@ -10300,12 +14557,12 @@ export const StoreTransfersPage = () => {
                                 rowGap: 8,
                                 columnGap: 12
                             }}>
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Transfer #:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Transfer Number:</span>
                                 <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>
                                     {confirmReceiveTransfer.transfer_number || `#${confirmReceiveTransfer.id}`}
                                 </span>
 
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Current Status:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Status:</span>
                                 <span>
                                     <span style={{
                                         display: 'inline-block',
@@ -10320,13 +14577,13 @@ export const StoreTransfersPage = () => {
                                     </span>
                                 </span>
 
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Source:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Source Store:</span>
                                 <span>{confirmReceiveTransfer.source_store_name || confirmReceiveTransfer.source_store || `Store #${confirmReceiveTransfer.source_store_id || 'N/A'}`}</span>
 
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Destination:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Destination Store:</span>
                                 <span>{confirmReceiveTransfer.destination_store_name || confirmReceiveTransfer.destination_store || `Store #${confirmReceiveTransfer.destination_store_id || 'N/A'}`}</span>
 
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Items & Units:</span>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>Total Items & Quantity:</span>
                                 <span>{confirmReceiveTransfer.total_items ?? (confirmReceiveTransfer.items?.length ?? 1)} item(s) | Total: {Number(confirmReceiveTransfer.total_quantity ?? 0).toLocaleString()} units</span>
                             </div>
 
@@ -10345,9 +14602,9 @@ export const StoreTransfersPage = () => {
                                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
                                         <thead>
                                             <tr style={{ background: '#f3f4f6', borderBottom: '1px solid #e5e7eb', textAlign: 'left' }}>
-                                                <th style={{ padding: '6px 10px', color: '#4b5563', fontWeight: 600 }}>Product</th>
+                                                <th style={{ padding: '6px 10px', color: '#4b5563', fontWeight: 600 }}>Product Details</th>
                                                 <th style={{ padding: '6px 10px', color: '#4b5563', fontWeight: 600 }}>SKU</th>
-                                                <th style={{ padding: '6px 10px', color: '#4b5563', fontWeight: 600, textAlign: 'right' }}>Qty</th>
+                                                <th style={{ padding: '6px 10px', color: '#4b5563', fontWeight: 600, textAlign: 'right' }}>Quantity</th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -10524,9 +14781,9 @@ export const StoreTransfersPage = () => {
                             gap: 12
                         }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                                <span><strong>Transfer:</strong> <span style={{ fontFamily: 'monospace', color: '#4f46e5' }}>{discrepancyTransfer.transfer_number || `#${discrepancyTransfer.id}`}</span></span>
-                                <span><strong>From:</strong> {discrepancyTransfer.source_store_name || `Store #${discrepancyTransfer.source_store_id || 'N/A'}`}</span>
-                                <span><strong>To:</strong> {discrepancyTransfer.destination_store_name || `Store #${discrepancyTransfer.destination_store_id || 'N/A'}`}</span>
+                                <span><strong>Transfer Number:</strong> <span style={{ fontFamily: 'monospace', color: '#4f46e5' }}>{discrepancyTransfer.transfer_number || `#${discrepancyTransfer.id}`}</span></span>
+                                <span><strong>Source Store:</strong> {discrepancyTransfer.source_store_name || `Store #${discrepancyTransfer.source_store_id || 'N/A'}`}</span>
+                                <span><strong>Destination Store:</strong> {discrepancyTransfer.destination_store_name || `Store #${discrepancyTransfer.destination_store_id || 'N/A'}`}</span>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                 <span style={{
@@ -10582,12 +14839,12 @@ export const StoreTransfersPage = () => {
                                     <table style={{ width: '100%', minWidth: '780px', borderCollapse: 'collapse', fontSize: 12.5 }}>
                                         <thead>
                                             <tr style={{ background: '#f3f4f6', borderBottom: '1px solid #e5e7eb', color: '#4b5563', textAlign: 'left' }}>
-                                                <th style={{ padding: '8px 10px', minWidth: 160 }}>Product</th>
-                                                <th style={{ padding: '8px 8px', width: 85, textAlign: 'center' }}>Dispatched</th>
-                                                <th style={{ padding: '8px 8px', width: 95, textAlign: 'center' }}>Received (Good)</th>
-                                                <th style={{ padding: '8px 8px', width: 95, textAlign: 'center' }}>Damaged</th>
-                                                <th style={{ padding: '8px 8px', width: 95, textAlign: 'center' }}>Missing</th>
-                                                <th style={{ padding: '8px 8px', width: 80, textAlign: 'center' }}>Accounted</th>
+                                                <th style={{ padding: '8px 10px', minWidth: 160 }}>Product Details</th>
+                                                <th style={{ padding: '8px 8px', width: 95, textAlign: 'center' }}>Dispatched Qty</th>
+                                                <th style={{ padding: '8px 8px', width: 105, textAlign: 'center' }}>Good Qty</th>
+                                                <th style={{ padding: '8px 8px', width: 95, textAlign: 'center' }}>Damaged Qty</th>
+                                                <th style={{ padding: '8px 8px', width: 95, textAlign: 'center' }}>Missing Qty</th>
+                                                <th style={{ padding: '8px 8px', width: 85, textAlign: 'center' }}>Accounted Qty</th>
                                                 <th style={{ padding: '8px 10px', minWidth: 180 }}>Item Remarks</th>
                                             </tr>
                                         </thead>
@@ -10791,10 +15048,10 @@ export const StoreTransfersPage = () => {
                                         justifyContent: 'space-between'
                                     }}>
                                         <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-                                            <span>Dispatched: <strong>{totalDisp}</strong></span>
-                                            <span>Good Received: <strong style={{ color: '#047857' }}>{totalRec}</strong></span>
-                                            <span>Damaged: <strong style={{ color: '#dc2626' }}>{totalDmg}</strong></span>
-                                            <span>Missing: <strong style={{ color: '#d97706' }}>{totalMis}</strong></span>
+                                            <span>Dispatched Quantity: <strong>{totalDisp}</strong></span>
+                                            <span>Good Quantity: <strong style={{ color: '#047857' }}>{totalRec}</strong></span>
+                                            <span>Damaged Quantity: <strong style={{ color: '#dc2626' }}>{totalDmg}</strong></span>
+                                            <span>Missing Quantity: <strong style={{ color: '#d97706' }}>{totalMis}</strong></span>
                                         </div>
                                         <div>
                                             {isAllBalanced ? (
@@ -10899,46 +15156,11 @@ export const StoreTransfersPage = () => {
                 </div>
             )}
         </ModuleContainer>
+        </div>
     );
 };
 
-
-/* ─────────────────────────────────────────────────────────────
-   9. CUSTOMERS: Loyalty
-───────────────────────────────────────────────────────────── */
-export const CustomerLoyaltyPage = () => {
-    return (
-        <ModuleContainer
-            title="Customer Loyalty & Rewards"
-            subtitle="Points calculation, VIP membership tiers (Silver, Gold, Platinum), and points redemption engine"
-            icon={<BsAwardFill />}
-        >
-            <div style={{ display: 'flex', gap: 16, marginBottom: 24, flexWrap: 'wrap' }}>
-                <StatCard label="Active Loyalty Members" value="4,820 Members" sub="+140 this week" color="#6366f1" />
-                <StatCard label="Points In Circulation" value="3,84,000 Pts" sub="Liability: ₹38,400" color="#f59e0b" />
-                <StatCard label="Redeemed (This Month)" value="42,500 Pts" sub="₹4,250 Saved by shoppers" color="#10b981" />
-                <StatCard label="Avg Spend (Members)" value="₹2,450 / bill" sub="3.2x higher than non-members" color="#8b5cf6" />
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, marginBottom: 24 }}>
-                {[
-                    { tier: 'Silver Tier', criteria: 'Spend ₹0 - ₹10,000', rate: '1 pt per ₹100', perks: 'Birthday Special Discount 5%', color: '#94a3b8' },
-                    { tier: 'Gold Tier', criteria: 'Spend ₹10,001 - ₹30,000', rate: '2 pts per ₹100', perks: 'Free Express Delivery + 10% Off', color: '#f59e0b' },
-                    { tier: 'Platinum Tier', criteria: 'Spend ₹30,000+', rate: '3.5 pts per ₹100', perks: 'Dedicated Relationship Manager + VIP Pre-sale', color: '#6366f1' },
-                ].map((tier, i) => (
-                    <div key={i} style={{ background: '#fff', borderRadius: 12, border: `1px solid #e5e7eb`, borderTop: `4px solid ${tier.color}`, padding: 20 }}>
-                        <h4 style={{ fontSize: 16, fontWeight: 800, color: '#111827', margin: 0 }}>{tier.tier}</h4>
-                        <p style={{ fontSize: 12, color: '#6b7280', margin: '4px 0 12px 0' }}>{tier.criteria}</p>
-                        <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, fontSize: 12.5, marginBottom: 8 }}>
-                            <strong>Earn Rate:</strong> {tier.rate}
-                        </div>
-                        <p style={{ fontSize: 12, color: '#374151', margin: 0 }}><strong>Perks:</strong> {tier.perks}</p>
-                    </div>
-                ))}
-            </div>
-        </ModuleContainer>
-    );
-};
+export { CustomerLoyaltyPage } from '../CustomerLoyalty';
 
 /* ─────────────────────────────────────────────────────────────
    10. PEOPLE: Roles & Permissions
@@ -10966,7 +15188,7 @@ export const RolesPermissionsPage = () => {
             if (Array.isArray(storeList) && storeList.length > 0) {
                 setStores(storeList);
             }
-        }).catch(() => {});
+        }).catch(() => { });
         return () => { isMounted = false; };
     }, []);
 
