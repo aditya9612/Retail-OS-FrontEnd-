@@ -125,7 +125,93 @@ export const uploadStorefrontAsset = async ({ asset_type, file, store_id } = {})
     return res?.data?.data ?? res?.data;
 };
 
+const resolveActiveStoreId = () => {
+    try {
+        const storageCandidate =
+            localStorage.getItem('selected_store_id') ||
+            sessionStorage.getItem('selectedStoreId') ||
+            localStorage.getItem('selectedStoreId');
+        if (storageCandidate !== null && String(storageCandidate).trim() !== '') {
+            const parsedStorage = parseInt(storageCandidate, 10);
+            if (!isNaN(parsedStorage) && parsedStorage > 0) {
+                return parsedStorage;
+            }
+        }
+        const savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
+        const userCandidate = savedUser?.store_id ?? savedUser?.storeId ?? savedUser?.store?.id;
+        if (userCandidate !== null && userCandidate !== undefined && String(userCandidate).trim() !== '') {
+            const parsedUserStore = parseInt(userCandidate, 10);
+            if (!isNaN(parsedUserStore) && parsedUserStore > 0) {
+                return parsedUserStore;
+            }
+        }
+    } catch (_) {
+        // ignore storage parse errors
+    }
+    return undefined;
+};
+
+const INITIAL_BRANDING = {
+    storeName: 'Maharashtra Super Mart',
+    tagline: 'Your trusted neighborhood supermarket — now online!',
+    primaryColor: '#1E3A8A',
+    accentColor: '#10B981',
+    theme: 'modern-light',
+    logo: '/uploads/storefront/logo_sample.png',
+    banner: '/uploads/storefront/banner_sample.png',
+    favicon: '/uploads/storefront/favicon_sample.ico',
+};
+
+const INITIAL_SEO = {
+    domain: 'maharashtra-super-mart.mystore.in',
+    customDomain: 'shop.myretailstore.com',
+    metaTitle: 'Maharashtra Super Mart | Best Quality Groceries & Essentials',
+    metaDescription: 'Shop fresh groceries, daily household staples, and packed foods online with same-day doorstep delivery.',
+    keywords: 'online grocery, supermarket, fresh vegetables, daily essentials, retail os shop',
+    urlSlug: 'maharashtra-super-mart',
+    googleAnalytics: 'G-9X7Y8Z1234',
+    facebookPixel: '123456789012345',
+    ogImage: '',
+    sitemapEnabled: true,
+};
+
+const INITIAL_PAGES = {
+    homeEnabled: true,
+    aboutUs: 'Welcome to Maharashtra Super Mart! Established in 2020, we are dedicated to providing premium quality grocery and daily household items at fair wholesale prices.',
+    contactUs: 'Visit our store at Shop 12, Laxmi Road, Pune or call our customer care at +91 98765 43210. Store Timing: 8:00 AM to 10:00 PM.',
+    privacyPolicy: 'Your privacy is paramount. We collect your contact details solely for order processing and delivery. We never sell or share your personal data with third parties.',
+    termsConditions: 'By ordering through our storefront, you agree to our pricing, delivery schedule, and billing policies. All prices are inclusive of applicable GST.',
+    shippingPolicy: 'Orders placed before 4:00 PM are delivered same-day. Free delivery on orders above Rs. 500.',
+    returnPolicy: 'Returns and exchanges are accepted within 48 hours of delivery for damaged, defective, or expired products.',
+    refundPolicy: 'Refunds are processed back to your original payment method or store wallet within 3 business days.',
+};
+
+const INITIAL_CONTACT = {
+    email: 'care@maharashtramart.in',
+    phone: '+91 98765 43210',
+    whatsapp: '+91 98765 43210',
+    address: 'Shop No. 12 & 13, Ground Floor, Laxmi Road, Pune, Maharashtra 411030',
+    instagram: 'https://instagram.com/maharashtramart',
+    facebook: 'https://facebook.com/maharashtramart',
+    twitter: 'https://x.com/maharashtramart',
+    youtube: 'https://youtube.com/@maharashtramart',
+};
+
+const INITIAL_ADVANCED = {
+    reviews: true,
+    showOos: true,
+    guestCheckout: false,
+    wishlist: true,
+    autoSync: true,
+    coupons: true,
+    gstInvoice: true,
+    customCss: '/* Custom storefront styling */',
+    customJs: '// Custom analytics tracking code',
+};
+
 const StoreManagement = () => {
+    const [activeStoreId, setActiveStoreId] = useState(() => resolveActiveStoreId());
+    const getEffectiveStoreId = () => activeStoreId ?? resolveActiveStoreId();
     const [activeTab, setActiveTab] = useState('Branding');
     const [storeActive, setStoreActive] = useState(true);
     const [togglingStatus, setTogglingStatus] = useState(false);
@@ -133,6 +219,15 @@ const StoreManagement = () => {
     const [toggleStatusError, setToggleStatusError] = useState(null);
     const [uploadingAsset, setUploadingAsset] = useState({});
     const [uploadFeedback, setUploadFeedback] = useState(null);
+    const [failedImageUrls, setFailedImageUrls] = useState({});
+    const handlePreviewImgError = (event, rawUrl) => {
+        const img = event.currentTarget;
+        img.onerror = null;
+        const previewUrl = getAssetPreviewUrl(rawUrl);
+        if (previewUrl) {
+            setFailedImageUrls(prev => (prev[previewUrl] ? prev : { ...prev, [previewUrl]: true }));
+        }
+    };
     const [maintenanceMode, setMaintenanceMode] = useState(false);
     const [saved, setSaved] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -180,66 +275,51 @@ const StoreManagement = () => {
     const [publicApiSynced, setPublicApiSynced] = useState(false);
     const [publicApiError, setPublicApiError] = useState(null);
     const [subdomainQuery, setSubdomainQuery] = useState('maharashtra-super-mart');
-    const [storeIdQuery, setStoreIdQuery] = useState('1');
+    const [storeIdQuery, setStoreIdQuery] = useState(() => String(resolveActiveStoreId() ?? ''));
     const attemptedTabsRef = useRef(new Set());
 
-    const [branding, setBranding] = useState({
-        storeName: 'Maharashtra Super Mart',
-        tagline: 'Your trusted neighborhood supermarket — now online!',
-        primaryColor: '#1E3A8A',
-        accentColor: '#10B981',
-        theme: 'modern-light',
-        logo: '/uploads/storefront/logo_sample.png',
-        banner: '/uploads/storefront/banner_sample.png',
-        favicon: '/uploads/storefront/favicon_sample.ico',
-    });
+    const [branding, setBranding] = useState(INITIAL_BRANDING);
 
-    const [seo, setSeo] = useState({
-        domain: 'maharashtra-super-mart.mystore.in',
-        customDomain: 'shop.myretailstore.com',
-        metaTitle: 'Maharashtra Super Mart | Best Quality Groceries & Essentials',
-        metaDescription: 'Shop fresh groceries, daily household staples, and packed foods online with same-day doorstep delivery.',
-        keywords: 'online grocery, supermarket, fresh vegetables, daily essentials, retail os shop',
-        urlSlug: 'maharashtra-super-mart',
-        googleAnalytics: 'G-9X7Y8Z1234',
-        facebookPixel: '123456789012345',
-        ogImage: '',
-        sitemapEnabled: true,
-    });
+    const [seo, setSeo] = useState(INITIAL_SEO);
 
-    const [pages, setPages] = useState({
-        homeEnabled: true,
-        aboutUs: 'Welcome to Maharashtra Super Mart! Established in 2020, we are dedicated to providing premium quality grocery and daily household items at fair wholesale prices.',
-        contactUs: 'Visit our store at Shop 12, Laxmi Road, Pune or call our customer care at +91 98765 43210. Store Timing: 8:00 AM to 10:00 PM.',
-        privacyPolicy: 'Your privacy is paramount. We collect your contact details solely for order processing and delivery. We never sell or share your personal data with third parties.',
-        termsConditions: 'By ordering through our storefront, you agree to our pricing, delivery schedule, and billing policies. All prices are inclusive of applicable GST.',
-        shippingPolicy: 'Orders placed before 4:00 PM are delivered same-day. Free delivery on orders above Rs. 500.',
-        returnPolicy: 'Returns and exchanges are accepted within 48 hours of delivery for damaged, defective, or expired products.',
-        refundPolicy: 'Refunds are processed back to your original payment method or store wallet within 3 business days.',
-    });
+    const [pages, setPages] = useState(INITIAL_PAGES);
 
-    const [contact, setContact] = useState({
-        email: 'care@maharashtramart.in',
-        phone: '+91 98765 43210',
-        whatsapp: '+91 98765 43210',
-        address: 'Shop No. 12 & 13, Ground Floor, Laxmi Road, Pune, Maharashtra 411030',
-        instagram: 'https://instagram.com/maharashtramart',
-        facebook: 'https://facebook.com/maharashtramart',
-        twitter: 'https://x.com/maharashtramart',
-        youtube: 'https://youtube.com/@maharashtramart',
-    });
+    const [contact, setContact] = useState(INITIAL_CONTACT);
 
-    const [advancedSettings, setAdvancedSettings] = useState({
-        reviews: true,
-        showOos: true,
-        guestCheckout: false,
-        wishlist: true,
-        autoSync: true,
-        coupons: true,
-        gstInvoice: true,
-        customCss: '/* Custom storefront styling */',
-        customJs: '// Custom analytics tracking code',
-    });
+    const [advancedSettings, setAdvancedSettings] = useState(INITIAL_ADVANCED);
+
+    // Keep activeStoreId synced with Header store selector changes and cross-tab updates
+    useEffect(() => {
+        const syncActiveStore = () => {
+            const nextStoreId = resolveActiveStoreId();
+            setActiveStoreId(prev => (prev === nextStoreId ? prev : nextStoreId));
+        };
+        const handleDocumentChange = (event) => {
+            const target = event?.target;
+            if (
+                target &&
+                typeof target.matches === 'function' &&
+                (target.matches('select.dashboard-header-select') || target.matches('select[aria-label="Select Store"]'))
+            ) {
+                setTimeout(syncActiveStore, 0);
+            }
+        };
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === 'visible') {
+                syncActiveStore();
+            }
+        };
+        window.addEventListener('storage', syncActiveStore);
+        window.addEventListener('focus', syncActiveStore);
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        document.addEventListener('change', handleDocumentChange);
+        return () => {
+            window.removeEventListener('storage', syncActiveStore);
+            window.removeEventListener('focus', syncActiveStore);
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            document.removeEventListener('change', handleDocumentChange);
+        };
+    }, []);
 
     useEffect(() => {
         document.title = 'Storefront Settings - Retail-OS';
@@ -250,11 +330,7 @@ const StoreManagement = () => {
         setSeoLoading(true);
         setSeoApiError(null);
         try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {}
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
+            const storeId = getEffectiveStoreId();
 
             const data = await getStorefrontSeoDomain({ store_id: storeId });
             if (data && typeof data === 'object') {
@@ -285,11 +361,7 @@ const StoreManagement = () => {
         setPagesLoading(true);
         setPagesApiError(null);
         try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {}
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
+            const storeId = getEffectiveStoreId();
 
             const data = await getStorefrontPages({ store_id: storeId });
             if (data && typeof data === 'object') {
@@ -319,11 +391,7 @@ const StoreManagement = () => {
         setSeoSaveSuccessMsg(null);
         setSeoSaveErrorMsg(null);
         try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {}
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
+            const storeId = getEffectiveStoreId();
 
             const payload = {
                 custom_domain: seo.customDomain || null,
@@ -366,11 +434,7 @@ const StoreManagement = () => {
         setPagesSaveSuccessMsg(null);
         setPagesSaveErrorMsg(null);
         try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {}
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
+            const storeId = getEffectiveStoreId();
 
             const payload = {
                 about_us: pages.aboutUs || '',
@@ -412,11 +476,7 @@ const StoreManagement = () => {
         setContactLoading(true);
         setContactApiError(null);
         try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {}
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
+            const storeId = getEffectiveStoreId();
 
             const data = await getStorefrontContactSocial({ store_id: storeId });
             if (data && typeof data === 'object') {
@@ -447,11 +507,7 @@ const StoreManagement = () => {
         setContactSaveSuccessMsg(null);
         setContactSaveErrorMsg(null);
         try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {}
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
+            const storeId = getEffectiveStoreId();
 
             const payload = {
                 contact_email: contact.email || '',
@@ -498,11 +554,7 @@ const StoreManagement = () => {
         setAdvancedLoading(true);
         setAdvancedApiError(null);
         try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {}
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
+            const storeId = getEffectiveStoreId();
 
             const data = await getStorefrontAdvanced({ store_id: storeId });
             if (data && typeof data === 'object') {
@@ -537,11 +589,7 @@ const StoreManagement = () => {
         setAdvancedSaveSuccessMsg(null);
         setAdvancedSaveErrorMsg(null);
         try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {}
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
+            const storeId = getEffectiveStoreId();
 
             const payload = {
                 enable_product_reviews: Boolean(advancedSettings.reviews),
@@ -589,13 +637,9 @@ const StoreManagement = () => {
         setPublicLoading(true);
         setPublicApiError(null);
         try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {}
             const storeId = customParams.store_id !== undefined
                 ? customParams.store_id
-                : (storeIdQuery || savedUser?.store_id || savedUser?.storeId || 1);
+                : (activeStoreId ?? (storeIdQuery || resolveActiveStoreId()));
             const subdomain = customParams.subdomain !== undefined
                 ? customParams.subdomain
                 : (subdomainQuery || seo.urlSlug || 'maharashtra-super-mart');
@@ -616,16 +660,27 @@ const StoreManagement = () => {
     // Fetch All Store Management Settings (Branding, SEO, Pages, Contact, Advanced) from GET /api/v1/ecommerce/storefront/settings
     useEffect(() => {
         let active = true;
+        const storeId = activeStoreId ?? resolveActiveStoreId();
+        attemptedTabsRef.current = new Set();
+        setApiSynced(false);
+        setSeoApiSynced(false);
+        setPagesApiSynced(false);
+        setContactApiSynced(false);
+        setAdvancedApiSynced(false);
+        setPublicApiSynced(false);
+        setPublicProfile(null);
+        setFailedImageUrls({});
+        setStoreIdQuery(storeId ? String(storeId) : '');
+        setBranding(INITIAL_BRANDING);
+        setSeo(INITIAL_SEO);
+        setPages(INITIAL_PAGES);
+        setContact(INITIAL_CONTACT);
+        setAdvancedSettings(INITIAL_ADVANCED);
+
         const fetchSettings = async () => {
             setLoading(true);
             setApiError(null);
             try {
-                let savedUser = {};
-                try {
-                    savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-                } catch (_) {}
-                const storeId = savedUser?.store_id || savedUser?.storeId || 1;
-
                 const data = await getStorefrontSettings({ store_id: storeId });
                 if (active && data && typeof data === 'object') {
                     if (data.is_online !== undefined) {
@@ -696,6 +751,9 @@ const StoreManagement = () => {
                         customJs: data.custom_js ?? prev.customJs,
                     }));
 
+                    if (data.url_slug) {
+                        setSubdomainQuery(data.url_slug);
+                    }
                     setApiSynced(true);
                     setSeoApiSynced(true);
                     setPagesApiSynced(true);
@@ -714,11 +772,11 @@ const StoreManagement = () => {
 
         fetchSettings();
         return () => { active = false; };
-    }, []);
+    }, [activeStoreId]);
 
     // Lazy-fetch tab data only if not already synced from settings and not yet attempted
     useEffect(() => {
-        if (attemptedTabsRef.current.has(activeTab)) return;
+        if (loading || attemptedTabsRef.current.has(activeTab)) return;
         if (activeTab === 'SEO & Domain' && !seoApiSynced && !seoLoading) {
             attemptedTabsRef.current.add(activeTab);
             fetchSeoDomainData();
@@ -735,7 +793,7 @@ const StoreManagement = () => {
             attemptedTabsRef.current.add(activeTab);
             fetchPublicProfile();
         }
-    }, [activeTab]);
+    }, [activeTab, activeStoreId, loading]);
 
     // Upload Media Asset via POST /api/v1/ecommerce/storefront/upload-asset
     const handleFileUpload = async (assetType, file) => {
@@ -744,11 +802,7 @@ const StoreManagement = () => {
         setUploadFeedback(null);
 
         try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {}
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
+            const storeId = getEffectiveStoreId();
 
             const resData = await uploadStorefrontAsset({
                 asset_type: assetType,
@@ -758,6 +812,15 @@ const StoreManagement = () => {
 
             const newUrl = resData?.url || resData?.logo_url || resData?.banner_url || resData?.favicon_url || resData?.og_image_url;
             if (newUrl) {
+                const resolvedNewUrl = getAssetPreviewUrl(newUrl);
+                if (resolvedNewUrl) {
+                    setFailedImageUrls(prev => {
+                        if (!prev[resolvedNewUrl]) return prev;
+                        const next = { ...prev };
+                        delete next[resolvedNewUrl];
+                        return next;
+                    });
+                }
                 if (assetType === 'logo') {
                     setBranding(prev => ({ ...prev, logo: newUrl }));
                 } else if (assetType === 'banner') {
@@ -793,11 +856,7 @@ const StoreManagement = () => {
         setStoreActive(nextStatus);
 
         try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {}
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
+            const storeId = getEffectiveStoreId();
 
             const resData = await toggleStorefrontStatus(nextStatus, { store_id: storeId });
 
@@ -832,11 +891,7 @@ const StoreManagement = () => {
         setSaveSuccessMsg(null);
         setSaveErrorMsg(null);
         try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {}
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
+            const storeId = getEffectiveStoreId();
 
             const payload = {
                 is_online: Boolean(storeActive),
@@ -1184,16 +1239,13 @@ const StoreManagement = () => {
                                 <div key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16, background: '#f9fafb', padding: 12, borderRadius: 10, border: '1px solid #e5e7eb' }}>
                                     <div className="ec-upload-row" style={{ alignItems: 'center', margin: 0 }}>
                                         <div className="ec-upload-preview" style={{ width: 48, height: 48, borderRadius: 8, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', border: '1px solid #d1d5db', position: 'relative' }}>
-                                            {branding[f.key] ? (
+                                            {branding[f.key] && !failedImageUrls[getAssetPreviewUrl(branding[f.key])] ? (
                                                 <img
+                                                    key={branding[f.key]}
                                                     src={getAssetPreviewUrl(branding[f.key])}
                                                     alt={f.label}
                                                     style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                                                    onError={(e) => {
-                                                        if (e.currentTarget.src !== branding[f.key]) {
-                                                            e.currentTarget.src = branding[f.key];
-                                                        }
-                                                    }}
+                                                    onError={(e) => handlePreviewImgError(e, branding[f.key])}
                                                 />
                                             ) : (
                                                 <BsImage size={22} color="#9ca3af" />
@@ -1448,16 +1500,13 @@ const StoreManagement = () => {
                             <div style={{ marginTop: 12, background: '#f9fafb', padding: 12, borderRadius: 10, border: '1px solid #e5e7eb' }}>
                                 <div className="ec-upload-row" style={{ alignItems: 'center', margin: 0 }}>
                                     <div className="ec-upload-preview" style={{ width: 48, height: 48, borderRadius: 8, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', border: '1px solid #d1d5db' }}>
-                                        {seo.ogImage ? (
+                                        {seo.ogImage && !failedImageUrls[getAssetPreviewUrl(seo.ogImage)] ? (
                                             <img
+                                                key={seo.ogImage}
                                                 src={getAssetPreviewUrl(seo.ogImage)}
                                                 alt="Social Share"
                                                 style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                                                onError={(e) => {
-                                                    if (e.currentTarget.src !== seo.ogImage) {
-                                                        e.currentTarget.src = seo.ogImage;
-                                                    }
-                                                }}
+                                                onError={(e) => handlePreviewImgError(e, seo.ogImage)}
                                             />
                                         ) : (
                                             <BsGlobe size={22} color="#9ca3af" />
@@ -2254,11 +2303,13 @@ const StoreManagement = () => {
                                     width: '100%',
                                     flexWrap: 'wrap'
                                 }}>
-                                    {publicProfile?.logo_url ? (
+                                    {publicProfile?.logo_url && !failedImageUrls[getAssetPreviewUrl(publicProfile.logo_url)] ? (
                                         <img
+                                            key={publicProfile.logo_url}
                                             src={getAssetPreviewUrl(publicProfile.logo_url)}
                                             alt="Store Logo"
                                             style={{ width: 56, height: 56, objectFit: 'contain', borderRadius: 8, background: '#fff', border: '1px solid #e5e7eb' }}
+                                            onError={(e) => handlePreviewImgError(e, publicProfile.logo_url)}
                                         />
                                     ) : (
                                         <div style={{

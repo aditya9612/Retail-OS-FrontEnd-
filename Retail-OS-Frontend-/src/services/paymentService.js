@@ -265,6 +265,7 @@ export const getWebhookLogs = async (params = {}) => {
         if (params.status) cleanParams.status = params.status;
         if (params.event_type) cleanParams.event_type = params.event_type;
         if (params.transaction_id) cleanParams.transaction_id = params.transaction_id;
+        if (params.store_id && Number(params.store_id) > 0) cleanParams.store_id = Number(params.store_id);
         if (params.page) cleanParams.page = Number(params.page);
         if (params.page_size) cleanParams.page_size = Number(params.page_size);
 
@@ -293,9 +294,15 @@ export const getWebhookLogById = async (logId) => {
  * 9. GET /api/v1/payments/payment-gateways - List Payment Gateways
  * @returns {Promise<Array>} Array of PaymentGatewayResponse
  */
-export const getPaymentGateways = async () => {
+export const getPaymentGateways = async (params = {}) => {
     try {
-        const res = await apiClient.get('/payments/payment-gateways');
+        const cleanParams = {};
+        if (params?.store_id && Number(params.store_id) > 0) {
+            cleanParams.store_id = Number(params.store_id);
+        }
+        const res = await apiClient.get('/payments/payment-gateways', {
+            params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
+        });
         return Array.isArray(res.data) ? res.data : (Array.isArray(res.data?.items) ? res.data.items : []);
     } catch (e) {
         handleApiError(e);
@@ -409,10 +416,11 @@ export const createPaymentSplit = async (payload) => {
  * @param {number} [transactionId] - Optional transaction ID filter
  * @returns {Promise<Array>} Array of PaymentSplitResponse
  */
-export const getPaymentSplits = async (transactionId = null) => {
+export const getPaymentSplits = async (transactionId = null, extraParams = {}) => {
     try {
         const params = {};
         if (transactionId && Number(transactionId) > 0) params.transaction_id = Number(transactionId);
+        if (extraParams?.store_id && Number(extraParams.store_id) > 0) params.store_id = Number(extraParams.store_id);
         const res = await apiClient.get('/payments/payment-splits', { params });
         return Array.isArray(res.data) ? res.data : (Array.isArray(res.data?.items) ? res.data.items : []);
     } catch (e) {
@@ -480,6 +488,7 @@ export const getSettlements = async (params = {}) => {
     try {
         const cleanParams = {};
         if (params.gateway_id && Number(params.gateway_id) > 0) cleanParams.gateway_id = Number(params.gateway_id);
+        if (params.store_id && Number(params.store_id) > 0) cleanParams.store_id = Number(params.store_id);
         if (params.status) cleanParams.status = params.status;
         if (params.date_from) cleanParams.date_from = params.date_from;
         if (params.date_to) cleanParams.date_to = params.date_to;

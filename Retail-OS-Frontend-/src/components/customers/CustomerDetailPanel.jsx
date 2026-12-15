@@ -26,6 +26,7 @@ import {
     sendCustomerLedgerPdf,
 } from '../../services/customer';
 import { createPayment, getQrPayload } from '../../services/paymentService';
+import { useStore } from '../../context/StoreContext';
 import { fmt, fmtExact, normalizeApiList, getApiErrorMessage, setStoredCustomerStatus } from './customerHelpers';
 import {
     BsGift, BsWallet2, BsChatText, BsJournalText, BsEnvelope,
@@ -111,6 +112,7 @@ const CustomerDetailPanel = ({
     hideWallet = false,
     allowedTabs,
 }) => {
+    const { selectedStoreId: globalStoreId } = useStore();
     const visibleTabs = allowedTabs && Array.isArray(allowedTabs) && allowedTabs.length > 0
         ? TABS.filter(t => allowedTabs.includes(t))
         : TABS.filter(t => (!hideLoyalty || t !== 'Loyalty') && (!hideWallet || t !== 'Wallet'));
@@ -181,7 +183,7 @@ const CustomerDetailPanel = ({
             communications: null,
             feedbacks: null,
         });
-    }, [customer?.backendId]);
+    }, [customer?.backendId, globalStoreId]);
 
     // Lazy load APIs ONLY when user opens a specific tab
     const fetchTabData = async (tabName, forceRefresh = false) => {
@@ -189,10 +191,21 @@ const CustomerDetailPanel = ({
         if (!forceRefresh && loadedTabs[tabName]) return;
 
         setTabLoading(true);
+        const activeStoreId = Number(globalStoreId);
+        const hasStore = Number.isInteger(activeStoreId) && activeStoreId > 0;
         try {
             if (tabName === 'Orders') {
-                const res = await getCustomerOrders(customer.backendId);
-                setTabData(prev => ({ ...prev, orders: res }));
+                const res = await getCustomerOrders(customer.backendId, hasStore ? { store_id: activeStoreId } : {});
+                let scopedOrders = res;
+                if (hasStore) {
+                    const rawOrders = normalizeApiList(res);
+                    const filteredOrders = rawOrders.filter((o) => {
+                        const sid = o?.store_id ?? o?.storeId;
+                        return sid == null || sid === '' || Number(sid) === activeStoreId;
+                    });
+                    scopedOrders = Array.isArray(res) ? filteredOrders : { ...res, items: filteredOrders, orders: filteredOrders };
+                }
+                setTabData(prev => ({ ...prev, orders: scopedOrders }));
                 setLoadedTabs(prev => ({ ...prev, Orders: true }));
             } else if (tabName === 'Ledger') {
                 const res = await getCustomerLedger(customer.backendId);

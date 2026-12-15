@@ -45,6 +45,8 @@ import {
     createExchangeOrder,
 } from '../../services/returnRefundService.js';
 import { searchInvoices } from '../../services/invoiceService.js';
+import { getOrders } from '../../services/orderService.js';
+import { fetchStoreOrdersAndInvoices } from '../../components/customers/customerHelpers.js';
 import { useStore } from '../../context/StoreContext';
 import {
     formatCompactCurrency,
@@ -291,27 +293,58 @@ export const ReturnsRefundsPage = () => {
             setRefundsList([]);
             setPendingList([]);
 
+            const storeRefsPromise = storeId
+                ? fetchStoreOrdersAndInvoices(storeId, { getOrdersFn: getOrders, searchInvoicesFn: searchInvoices })
+                : Promise.resolve({ storeOrders: [], storeInvoices: [] });
+
             const returnsPromise = getOrderReturns({ limit: 100, ...storeParams }).catch(() => null);
             const refundsPromise = getRefunds({ page_size: 100, ...storeParams }).catch(() => null);
             const pendingPromise = getPendingRefunds(storeParams).catch(() => null);
             const statsPromise = getOrderReturnStats(storeParams).catch(() => null);
 
-            const [returnsRes, refundsRes, pendingRes, statsRes] = await Promise.all([
+            const [returnsRes, refundsRes, pendingRes, statsRes, storeRefs] = await Promise.all([
                 returnsPromise,
                 refundsPromise,
                 pendingPromise,
                 statsPromise,
+                storeRefsPromise,
             ]);
+
+            const storeOrderIds = new Set(
+                (storeRefs?.storeOrders || [])
+                    .map((o) => Number(o?.id ?? o?.order_id))
+                    .filter((id) => Number.isFinite(id) && id > 0)
+            );
+            const storeInvoiceIds = new Set(
+                (storeRefs?.storeInvoices || [])
+                    .map((inv) => Number(inv?.id ?? inv?.invoice_id))
+                    .filter((id) => Number.isFinite(id) && id > 0)
+            );
+
+            const matchesStoreReturn = (r) => {
+                if (!storeId) return true;
+                const sid = r?.store_id ?? r?.storeId;
+                if (sid != null && sid !== '') return Number(sid) === storeId;
+                const oid = Number(r?.order_id ?? r?.orderId);
+                return Number.isFinite(oid) && oid > 0 && storeOrderIds.has(oid);
+            };
+
+            const matchesStoreRefund = (r) => {
+                if (!storeId) return true;
+                const sid = r?.store_id ?? r?.storeId;
+                if (sid != null && sid !== '') return Number(sid) === storeId;
+                const invId = Number(r?.invoice_id ?? r?.invoiceId);
+                if (Number.isFinite(invId) && invId > 0 && storeInvoiceIds.has(invId)) return true;
+                const oid = Number(r?.order_id ?? r?.orderId);
+                return Number.isFinite(oid) && oid > 0 && storeOrderIds.has(oid);
+            };
 
             let mergedReturns = [];
             let retStatus = 'api';
+            let didPruneReturns = false;
             if (returnsRes !== null && Array.isArray(returnsRes)) {
-                mergedReturns = storeId
-                    ? returnsRes.filter((r) => {
-                        const sid = r?.store_id ?? r?.storeId;
-                        return sid == null || Number(sid) === storeId;
-                    })
-                    : returnsRes;
+                mergedReturns = storeId ? returnsRes.filter(matchesStoreReturn) : returnsRes;
+                didPruneReturns = Boolean(storeId && mergedReturns.length !== returnsRes.length);
                 retStatus = 'api';
             } else {
                 // Do not fall back to seed/mock data — show empty for this store
@@ -322,12 +355,7 @@ export const ReturnsRefundsPage = () => {
             let mergedRefunds = [];
             let refStatus = 'api';
             if (refundsRes !== null && Array.isArray(refundsRes)) {
-                mergedRefunds = storeId
-                    ? refundsRes.filter((r) => {
-                        const sid = r?.store_id ?? r?.storeId;
-                        return sid == null || Number(sid) === storeId;
-                    })
-                    : refundsRes;
+                mergedRefunds = storeId ? refundsRes.filter(matchesStoreRefund) : refundsRes;
                 refStatus = 'api';
             } else {
                 refStatus = 'empty';
@@ -338,12 +366,7 @@ export const ReturnsRefundsPage = () => {
 
             let pendingItems = [];
             if (pendingRes !== null && Array.isArray(pendingRes)) {
-                pendingItems = storeId
-                    ? pendingRes.filter((r) => {
-                        const sid = r?.store_id ?? r?.storeId;
-                        return sid == null || Number(sid) === storeId;
-                    })
-                    : pendingRes;
+                pendingItems = storeId ? pendingRes.filter(matchesStoreRefund) : pendingRes;
             } else {
                 pendingItems = mergedRefunds.filter(r => String(r.status).toLowerCase() === 'pending');
             }
@@ -352,7 +375,7 @@ export const ReturnsRefundsPage = () => {
             setRefundsList(mergedRefunds);
             setPendingList(pendingItems);
 
-            if (statsRes && typeof statsRes === 'object' && !Array.isArray(statsRes)) {
+            if (!didPruneReturns && statsRes && typeof statsRes === 'object' && !Array.isArray(statsRes)) {
                 setStats({
                     total_returns: Number(statsRes.total_returns ?? mergedReturns.length) || 0,
                     requested_count: Number(statsRes.requested_count ?? 0) || 0,

@@ -1,9 +1,22 @@
 import apiClient from '../api/axios';
+import { getSelectedStoreId } from '../context/StoreContext';
 
 const CUSTOMER_API_URL = '/api/v1/customers';
 
-export const getCustomers = async () => {
-    const response = await apiClient.get(CUSTOMER_API_URL);
+const withStoreParam = (params = {}) => {
+    const next = { ...(params || {}) };
+    const rawSid = next.store_id ?? getSelectedStoreId();
+    const sid = Number(rawSid);
+    if (Number.isInteger(sid) && sid > 0) {
+        next.store_id = sid;
+    } else {
+        delete next.store_id;
+    }
+    return next;
+};
+
+export const getCustomers = async (params = {}) => {
+    const response = await apiClient.get(CUSTOMER_API_URL, { params: withStoreParam(params) });
     return response.data;
 };
 
@@ -13,7 +26,12 @@ export const getCustomerById = async (customerId) => {
 };
 
 export const createCustomer = async (customerData) => {
-    const response = await apiClient.post(CUSTOMER_API_URL, customerData);
+    const rawSid = customerData?.store_id ?? getSelectedStoreId();
+    const sid = Number(rawSid);
+    const payload = Number.isInteger(sid) && sid > 0
+        ? { ...customerData, store_id: sid }
+        : { ...customerData };
+    const response = await apiClient.post(CUSTOMER_API_URL, payload);
     return response.data;
 };
 
@@ -41,8 +59,8 @@ export const deleteCustomer = async (customerId) => {
     return response.data;
 };
 
-export const getCustomerStats = async () => {
-    const response = await apiClient.get(`${CUSTOMER_API_URL}/stats`);
+export const getCustomerStats = async (params = {}) => {
+    const response = await apiClient.get(`${CUSTOMER_API_URL}/stats`, { params: withStoreParam(params) });
     return response.data;
 };
 
@@ -52,7 +70,7 @@ export const createFeedback = async (data) => {
 };
 
 export const getFeedback = async (params = {}) => {
-    const response = await apiClient.get(`${CUSTOMER_API_URL}/feedback`, { params });
+    const response = await apiClient.get(`${CUSTOMER_API_URL}/feedback`, { params: withStoreParam(params) });
     return response.data;
 };
 
@@ -80,12 +98,12 @@ export const getWalletTransactions = async (customerId, params = {}) => {
 };
 
 export const getBirthdayCustomers = async (params = {}) => {
-    const response = await apiClient.get(`${CUSTOMER_API_URL}/birthdays`, { params });
+    const response = await apiClient.get(`${CUSTOMER_API_URL}/birthdays`, { params: withStoreParam(params) });
     return response.data;
 };
 
 export const getReferrals = async (params = {}) => {
-    const response = await apiClient.get(`${CUSTOMER_API_URL}/referrals`, { params });
+    const response = await apiClient.get(`${CUSTOMER_API_URL}/referrals`, { params: withStoreParam(params) });
     return response.data;
 };
 
@@ -95,7 +113,7 @@ export const createReferral = async (data) => {
 };
 
 export const getCommunications = async (params = {}) => {
-    const response = await apiClient.get(`${CUSTOMER_API_URL}/communications`, { params });
+    const response = await apiClient.get(`${CUSTOMER_API_URL}/communications`, { params: withStoreParam(params) });
     return response.data;
 };
 
@@ -105,14 +123,14 @@ export const createNote = async (data) => {
 };
 
 export const getNotes = async (params = {}) => {
-    const response = await apiClient.get(`${CUSTOMER_API_URL}/notes`, { params });
+    const response = await apiClient.get(`${CUSTOMER_API_URL}/notes`, { params: withStoreParam(params) });
     return response.data;
 };
 
 export const getCustomerOrders = async (customerId, params = {}) => {
     const response = await apiClient.get(
         `${CUSTOMER_API_URL}/${customerId}/orders`,
-        { params }
+        { params: withStoreParam(params) }
     );
     return response.data;
 };
@@ -181,7 +199,7 @@ export const sendCampaign = async (data) => {
 export const getTopCustomers = async (params = {}) => {
     const response = await apiClient.get(
         `${CUSTOMER_API_URL}/customer-analytics/top-customers`,
-        { params }
+        { params: withStoreParam(params) }
     );
     return response.data;
 };
@@ -189,7 +207,7 @@ export const getTopCustomers = async (params = {}) => {
 export const getRetentionReport = async (params = {}) => {
     const response = await apiClient.get(
         `${CUSTOMER_API_URL}/customer-analytics/retention`,
-        { params }
+        { params: withStoreParam(params) }
     );
     return response.data;
 };
@@ -197,7 +215,7 @@ export const getRetentionReport = async (params = {}) => {
 export const getLifetimeValue = async (params = {}) => {
     const response = await apiClient.get(
         `${CUSTOMER_API_URL}/customer-analytics/lifetime-value`,
-        { params }
+        { params: withStoreParam(params) }
     );
     return response.data;
 };
@@ -205,19 +223,20 @@ export const getLifetimeValue = async (params = {}) => {
 export const getLoyaltyReport = async (params = {}) => {
     const response = await apiClient.get(
         `${CUSTOMER_API_URL}/customer-analytics/loyalty-report`,
-        { params }
+        { params: withStoreParam(params) }
     );
     return response.data;
 };
 
-export const exportCustomerDirectory = async ({ status = 'all', format = 'excel' } = {}) => {
+export const exportCustomerDirectory = async ({ status = 'all', format = 'excel', store_id = null } = {}) => {
     const response = await apiClient.get(
         `${CUSTOMER_API_URL}/export-directory`,
         {
-            params: {
+            params: withStoreParam({
                 status: String(status).toLowerCase(),
-                format: String(format).toLowerCase()
-            },
+                format: String(format).toLowerCase(),
+                ...(store_id ? { store_id } : {}),
+            }),
             responseType: 'blob'
         }
     );

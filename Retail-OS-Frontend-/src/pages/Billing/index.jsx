@@ -433,6 +433,11 @@ const Billing = () => {
     const [pendingOrder, setPendingOrder] = useState(null); // { order_id, order_number, payment_id, total_amount, upi_id, payee_name, qr_payload, qr_code_base64 }
     const [pendingOrderLoading, setPendingOrderLoading] = useState(false);
     const [pendingOrderIdempotencyKey, setPendingOrderIdempotencyKey] = useState(null);
+    const pendingOrderRef = useRef(null);
+    const pendingOrderSignatureRef = useRef('');
+    const pendingOrderBaseSigRef = useRef('');
+    const qrDataRef = useRef(null);
+    const qrRequestSeqRef = useRef(0);
     // ── Card Payment & Gateway state (/api/v1/payments/payment-gateways) ───
     const [cardLast4, setCardLast4] = useState('');
     const [cardRrn, setCardRrn] = useState('');
@@ -542,7 +547,11 @@ const Billing = () => {
         try {
             const data = await getHeldCarts({ store_id: selectedStoreId });
             const list = Array.isArray(data) ? data : (data?.items || data?.data || []);
-            setHeldCarts(list);
+            const storeId = Number(selectedStoreId);
+            setHeldCarts(storeId > 0 ? list.filter((h) => {
+                const sid = h?.store_id ?? h?.storeId;
+                return sid == null || Number(sid) === storeId;
+            }) : list);
         } catch (_) {
             setHeldCarts([]);
         } finally {
@@ -863,11 +872,18 @@ const Billing = () => {
         setCompletedSale(null);
         setCashTendered('');
         setTenderChangeResult(null);
+        qrRequestSeqRef.current += 1;
         setPaymentMode('Cash');
+        setPaymentConfirmed(false);
         setQrData(null);
+        qrDataRef.current = null;
+        setQrLoading(false);
         setQrError('');
         setShowQrModal(false);
         setPendingOrder(null);
+        pendingOrderRef.current = null;
+        pendingOrderSignatureRef.current = '';
+        pendingOrderBaseSigRef.current = '';
         setPendingOrderLoading(false);
         setPendingOrderIdempotencyKey(null);
         setCardLast4('');
@@ -937,9 +953,14 @@ const Billing = () => {
                 return;
             }
 
+            qrRequestSeqRef.current += 1;
             setPendingOrder(null);
+            pendingOrderRef.current = null;
+            pendingOrderSignatureRef.current = '';
+            pendingOrderBaseSigRef.current = '';
             setPendingOrderIdempotencyKey(null);
             setQrData(null);
+            qrDataRef.current = null;
 
             try {
                 sessionStorage.setItem(POS_FORCE_EMPTY_CART_KEY, '1');
@@ -1559,29 +1580,35 @@ const Billing = () => {
                 // Restore existing pending UPI order from backend cart response
                 if (data?.pending_order_id) {
                     const poId = Number(data.pending_order_id);
-                    setPendingOrder({
+                    const restoredBase = {
                         order_id: poId,
                         order_number: data.pending_order_number,
                         payment_id: data.payment_id,
-                    });
+                    };
+                    pendingOrderRef.current = restoredBase;
+                    setPendingOrder(restoredBase);
                     // Fetch actual QR data from payments API (backend does not guarantee qr fields in cart)
                     try {
                         const qrRes = await getQrPayload(poId, { mode: 'json' });
                         if (!cancelled && qrRes) {
-                            setPendingOrder(prev => ({
-                                ...prev,
-                                total_amount: qrRes.amount ?? prev?.total_amount,
-                                upi_id: qrRes.upi_id ?? prev?.upi_id,
+                            const updatedPo = {
+                                ...restoredBase,
+                                total_amount: qrRes.amount ?? restoredBase?.total_amount,
+                                upi_id: qrRes.upi_id ?? restoredBase?.upi_id,
                                 qr_payload: qrRes.qr_payload,
                                 qr_code_base64: qrRes.qr_code_base64,
-                            }));
-                            setQrData({
+                            };
+                            const nextQr = {
                                 order_id: poId,
                                 upi_id: qrRes.upi_id,
                                 amount: qrRes.amount,
                                 qr_payload: qrRes.qr_payload,
                                 qr_code_base64: qrRes.qr_code_base64,
-                            });
+                            };
+                            pendingOrderRef.current = updatedPo;
+                            qrDataRef.current = nextQr;
+                            setPendingOrder(updatedPo);
+                            setQrData(nextQr);
                         }
                     } catch (qrErr) {
                         console.warn('[Billing] Failed to restore UPI QR:', qrErr?.message);
@@ -1750,7 +1777,7 @@ const Billing = () => {
 
         // Always try the API
         try {
-            const response = await removeCartItem(id);
+            const response = await removeCartItem(id, selectedStoreId);
             if (response) {
                 setServerCart(response);
                 setOfflineMode(false);
@@ -1766,7 +1793,7 @@ const Billing = () => {
             );
             if (isRealNetworkDrop) setOfflineMode(true);
         }
-    }, [syncCartWithServer]);
+    }, [selectedStoreId, syncCartWithServer]);
 
     const updateQty = useCallback(async (id, delta) => {
         setApiError(''); // Clear error banner on quantity change
@@ -1808,6 +1835,7 @@ const Billing = () => {
                 quantity: newQty,
                 unit_price: item.price,
                 discount: item.discountPerItem ?? 0,
+                store_id: selectedStoreId,
             };
 
             const response = await updateCartItem(payload);
@@ -1826,7 +1854,7 @@ const Billing = () => {
             );
             if (isRealNetworkDrop) setOfflineMode(true);
         }
-    }, [cart, products, removeFromCart, syncCartWithServer, showQtyLimitWarning, showStockWarning]);
+    }, [cart, products, selectedStoreId, removeFromCart, syncCartWithServer, showQtyLimitWarning, showStockWarning]);
 
     const totals = useMemo(() => {
         // Compute subtotal from cart items directly (pure taxable amount, no GST added per item)
@@ -1923,117 +1951,12 @@ const Billing = () => {
         };
     }, [cart, billDiscount, discountType, billGstRate, effectiveBranding?.gstin, customer.gstin, selectedCustomer?.gstin, loyaltyRedeemApplied, loyaltyPointsRedeemed, creditNoteData]);
 
-    // Change Due calculation when cash is tendered (backed by POST /api/v1/billing/tender-change/calculate)
-    const activePayableAmount = totals.netPayable != null ? totals.netPayable : totals.grandTotal;
-
-    const localChangeDue = useMemo(() => {
-        const tendered = parseFloat(cashTendered);
-        if (isNaN(tendered) || tendered <= 0) return 0;
-        return Math.max(0, Math.round((tendered - activePayableAmount) * 100) / 100);
-    }, [cashTendered, activePayableAmount]);
-
-    useEffect(() => {
-        const tendered = parseFloat(cashTendered);
-        if (paymentMode !== 'Cash' || isNaN(tendered) || tendered <= 0 || activePayableAmount <= 0) {
-            setTenderChangeResult(null);
-            return;
-        }
-        let cancelled = false;
-        const timer = setTimeout(async () => {
-            try {
-                const res = await calculateTenderChange({
-                    payable_amount: activePayableAmount,
-                    tendered_amount: tendered,
-                });
-                if (!cancelled && res) {
-                    setTenderChangeResult(res);
-                }
-            } catch (_) {
-                if (!cancelled) setTenderChangeResult(null);
-            }
-        }, 250);
-        return () => {
-            cancelled = true;
-            clearTimeout(timer);
-        };
-    }, [paymentMode, cashTendered, activePayableAmount]);
-
-    const changeDue = useMemo(() => {
-        const tendered = parseFloat(cashTendered);
-        if (
-            tenderChangeResult &&
-            Number(tenderChangeResult.tendered_amount) === tendered &&
-            Number(tenderChangeResult.payable_amount) === Number(activePayableAmount)
-        ) {
-            return Number(tenderChangeResult.change_due ?? localChangeDue) || 0;
-        }
-        return localChangeDue;
-    }, [tenderChangeResult, cashTendered, activePayableAmount, localChangeDue]);
-
-    // Reset the manual payment confirmation whenever the payment mode changes
-    useEffect(() => {
-        setPaymentConfirmed(false);
-        // If switching away from UPI while a pending order exists, cancel it
-        if (paymentMode !== 'UPI' && pendingOrder && pendingOrder.order_id) {
-            failPendingOrder(pendingOrder.order_id, {
-                payment_id: pendingOrder.payment_id,
-                reason: 'Payment method switched away from UPI',
-            }).catch(() => {});
-            setPendingOrder(null);
-            setPendingOrderIdempotencyKey(null);
-            setQrData(null);
-        }
-    }, [paymentMode, pendingOrder]);
-
-    // Payment readiness gate: a sale can only be completed once payment is settled.
-    // - Cash: amount tendered must cover the payable total.
-    // - UPI / Card: cashier must explicitly confirm payment was received (QR/EDC not auto-verified).
-    const isPaymentComplete = useMemo(() => {
-        if (cart.length === 0) return false;
-        const payable = Number(activePayableAmount) || 0;
-        if (payable <= 0) return true;
-        if (paymentMode === 'Cash') {
-            const tendered = Number(cashTendered);
-            return Number.isFinite(tendered) && tendered >= payable;
-        }
-        return paymentConfirmed === true;
-    }, [cart.length, activePayableAmount, paymentMode, cashTendered, paymentConfirmed]);
-
-    // Human-readable hint shown when the sale cannot be completed yet
-    const paymentGateHint = useMemo(() => {
-        if (cart.length === 0) return '';
-        const payable = Number(activePayableAmount) || 0;
-        if (payable <= 0) return '';
-        if (paymentMode === 'Cash') {
-            const tendered = Number(cashTendered);
-            if (!Number.isFinite(tendered) || tendered <= 0) {
-                return `Enter cash tendered to finalize the sale (₹${payable.toFixed(2)} due).`;
-            }
-            if (tendered < payable) {
-                return `Cash tendered is short by ₹${(payable - tendered).toFixed(2)}.`;
-            }
-            return '';
-        }
-        return 'Confirm that payment has been received to finalize the sale.';
-    }, [cart.length, activePayableAmount, paymentMode, cashTendered]);
-
-    // Cash tender suggestions derived from the actual payable total (no hardcoded amounts).
-    // Includes the exact amount plus sensible round-ups (next 100 / 500 / 1000 / 2000).
-    const cashTenderSuggestions = useMemo(() => {
-        const payable = Number(activePayableAmount) || 0;
-        if (payable <= 0) return { exact: 0, roundUps: [] };
-        const exact = Math.ceil(payable);
-        const roundUpTo = (unit) => Math.ceil(payable / unit) * unit;
-        const roundUps = Array.from(new Set(
-            [100, 500, 1000, 2000].map(roundUpTo).filter(v => v > exact)
-        )).sort((a, b) => a - b).slice(0, 4);
-        return { exact, roundUps };
-    }, [activePayableAmount]);
-
     // ── Live Billing Preview (POST /api/v1/billing/preview) ─────────────────
     useEffect(() => {
+        // Clear any stale preview from the previous cart state immediately so
+        // summaryTotals & activePayableAmount never lag behind by 350ms.
+        setBillingPreview(null);
         if (cart.length === 0) {
-            setBillingPreview(null);
             return;
         }
         let cancelled = false;
@@ -2112,6 +2035,193 @@ const Billing = () => {
         };
     }, [billGstRate, billingPreview, loyaltyRedeemApplied, creditNoteData, totals]);
 
+    // Single authoritative final payable amount used across Checkout Bar, Cash Tender, and UPI QR
+    const activePayableAmount = useMemo(() => {
+        const raw = summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal;
+        return Math.max(0, Math.round((Number(raw) || 0) * 100) / 100);
+    }, [summaryTotals.netPayable, summaryTotals.grandTotal]);
+
+    // Canonical signatures to detect any cart, discount, tax, customer, or store changes for UPI QR sync
+    const upiOrderBaseSignature = useMemo(() => {
+        if (!cart || cart.length === 0) return '';
+        return JSON.stringify({
+            storeId: Number(selectedStoreId) || null,
+            upiId: selectedStoreDetails?.upi_id || null,
+            customerId: selectedCustomer?.id || selectedCustomer?.backendId || null,
+            sameState: summaryTotals.sameState !== false,
+            discountAmount: Number(totals.discountAmount || 0).toFixed(2),
+            loyaltyDiscount: Number(totals.loyaltyDiscount || 0).toFixed(2),
+            creditNoteApplied: Number(totals.creditNoteApplied || 0).toFixed(2),
+            couponCode: discountApplied && couponCode.trim() ? couponCode.trim().toUpperCase() : null,
+            billGstRate: billGstRate ?? 'auto',
+            items: cart.map(item => ({
+                id: Number(item.id),
+                variant_id: item.variant_id || null,
+                qty: Number(item.qty) || 1,
+                price: Number(item.price) || 0,
+                discount: Number(item.discountPerItem || 0),
+            })),
+        });
+    }, [
+        cart,
+        selectedStoreId,
+        selectedStoreDetails?.upi_id,
+        selectedCustomer?.id,
+        selectedCustomer?.backendId,
+        summaryTotals.sameState,
+        totals.discountAmount,
+        totals.loyaltyDiscount,
+        totals.creditNoteApplied,
+        discountApplied,
+        couponCode,
+        billGstRate,
+    ]);
+
+    const upiOrderSignature = useMemo(() => {
+        if (!upiOrderBaseSignature) return '';
+        return `${upiOrderBaseSignature}|payable:${Number(activePayableAmount || 0).toFixed(2)}`;
+    }, [upiOrderBaseSignature, activePayableAmount]);
+
+    const isUpiQrSynced = useMemo(() => {
+        const payable = Number(activePayableAmount) || 0;
+        if (payable <= 0) return true;
+        if (qrLoading || pendingOrderLoading || Boolean(qrError)) return false;
+        if (!qrData || !pendingOrder?.order_id) return false;
+        if (pendingOrderSignatureRef.current !== upiOrderSignature) return false;
+        const qrAmt = Number(qrData.amount);
+        return Number.isFinite(qrAmt) && Math.abs(qrAmt - payable) <= 0.01;
+    }, [activePayableAmount, qrLoading, pendingOrderLoading, qrError, qrData, pendingOrder, upiOrderSignature]);
+
+    const localChangeDue = useMemo(() => {
+        const tendered = parseFloat(cashTendered);
+        if (isNaN(tendered) || tendered <= 0) return 0;
+        return Math.max(0, Math.round((tendered - activePayableAmount) * 100) / 100);
+    }, [cashTendered, activePayableAmount]);
+
+    useEffect(() => {
+        const tendered = parseFloat(cashTendered);
+        if (paymentMode !== 'Cash' || isNaN(tendered) || tendered <= 0 || activePayableAmount <= 0) {
+            setTenderChangeResult(null);
+            return;
+        }
+        let cancelled = false;
+        const timer = setTimeout(async () => {
+            try {
+                const res = await calculateTenderChange({
+                    payable_amount: activePayableAmount,
+                    tendered_amount: tendered,
+                });
+                if (!cancelled && res) {
+                    setTenderChangeResult(res);
+                }
+            } catch (_) {
+                if (!cancelled) setTenderChangeResult(null);
+            }
+        }, 250);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [paymentMode, cashTendered, activePayableAmount]);
+
+    const changeDue = useMemo(() => {
+        const tendered = parseFloat(cashTendered);
+        if (
+            tenderChangeResult &&
+            Number(tenderChangeResult.tendered_amount) === tendered &&
+            Number(tenderChangeResult.payable_amount) === Number(activePayableAmount)
+        ) {
+            return Number(tenderChangeResult.change_due ?? localChangeDue) || 0;
+        }
+        return localChangeDue;
+    }, [tenderChangeResult, cashTendered, activePayableAmount, localChangeDue]);
+
+    // Reset the manual payment confirmation whenever the payment mode changes
+    useEffect(() => {
+        setPaymentConfirmed(false);
+        // If switching away from UPI while a pending order exists, cancel it
+        if (paymentMode !== 'UPI') {
+            qrRequestSeqRef.current += 1;
+            const prevPending = pendingOrderRef.current;
+            if (prevPending && prevPending.order_id) {
+                failPendingOrder(prevPending.order_id, {
+                    payment_id: prevPending.payment_id,
+                    reason: 'Payment method switched away from UPI',
+                }).catch(() => {});
+            }
+            pendingOrderRef.current = null;
+            pendingOrderSignatureRef.current = '';
+            pendingOrderBaseSigRef.current = '';
+            setPendingOrder(null);
+            setPendingOrderIdempotencyKey(null);
+            setPendingOrderLoading(false);
+            qrDataRef.current = null;
+            setQrData(null);
+            setQrError('');
+            setQrLoading(false);
+        }
+    }, [paymentMode]);
+
+    // Payment readiness gate: a sale can only be completed once payment is settled.
+    // - Cash: amount tendered must cover the payable total.
+    // - UPI: requires a valid, non-stale QR matching the latest payable amount plus confirmation.
+    // - Card: cashier must explicitly confirm payment was received (EDC not auto-verified).
+    const isPaymentComplete = useMemo(() => {
+        if (cart.length === 0) return false;
+        const payable = Number(activePayableAmount) || 0;
+        if (payable <= 0) return true;
+        if (paymentMode === 'Cash') {
+            const tendered = Number(cashTendered);
+            return Number.isFinite(tendered) && tendered >= payable;
+        }
+        if (paymentMode === 'UPI') {
+            return isUpiQrSynced && paymentConfirmed === true;
+        }
+        return paymentConfirmed === true;
+    }, [cart.length, activePayableAmount, paymentMode, cashTendered, paymentConfirmed, isUpiQrSynced]);
+
+    // Human-readable hint shown when the sale cannot be completed yet
+    const paymentGateHint = useMemo(() => {
+        if (cart.length === 0) return '';
+        const payable = Number(activePayableAmount) || 0;
+        if (payable <= 0) return '';
+        if (paymentMode === 'Cash') {
+            const tendered = Number(cashTendered);
+            if (!Number.isFinite(tendered) || tendered <= 0) {
+                return `Enter cash tendered to finalize the sale (₹${payable.toFixed(2)} due).`;
+            }
+            if (tendered < payable) {
+                return `Cash tendered is short by ₹${(payable - tendered).toFixed(2)}.`;
+            }
+            return '';
+        }
+        if (paymentMode === 'UPI') {
+            if (qrLoading || pendingOrderLoading) {
+                return `Updating UPI QR code for ₹${payable.toFixed(2)}…`;
+            }
+            if (qrError) {
+                return 'UPI QR generation failed. Retry generating the QR code before completing payment.';
+            }
+            if (!isUpiQrSynced) {
+                return 'UPI QR code is refreshing to match the latest cart total.';
+            }
+        }
+        return 'Confirm that payment has been received to finalize the sale.';
+    }, [cart.length, activePayableAmount, paymentMode, cashTendered, qrLoading, pendingOrderLoading, qrError, isUpiQrSynced]);
+
+    // Cash tender suggestions derived from the actual payable total (no hardcoded amounts).
+    // Includes the exact amount plus sensible round-ups (next 100 / 500 / 1000 / 2000).
+    const cashTenderSuggestions = useMemo(() => {
+        const payable = Number(activePayableAmount) || 0;
+        if (payable <= 0) return { exact: 0, roundUps: [] };
+        const exact = Math.ceil(payable);
+        const roundUpTo = (unit) => Math.ceil(payable / unit) * unit;
+        const roundUps = Array.from(new Set(
+            [100, 500, 1000, 2000].map(roundUpTo).filter(v => v > exact)
+        )).sort((a, b) => a - b).slice(0, 4);
+        return { exact, roundUps };
+    }, [activePayableAmount]);
+
     // Receipt preview renders from the completed-sale snapshot (captured from the
     // official invoice record before the form is reset), not live cart/customer
     // state — otherwise it shows an empty ₹0.00 receipt. Live state is only a
@@ -2129,39 +2239,89 @@ const Billing = () => {
 
     // ── Dynamic UPI QR Code fetch handler ──────────────────────────────────
 
-    const fetchUpiQr = useCallback(async () => {
-        if (activePayableAmount <= 0) {
-            setQrData(null);
+    const fetchUpiQr = useCallback(async ({ force = false, signature = upiOrderSignature, baseSignature = upiOrderBaseSignature, payableAmount = activePayableAmount } = {}) => {
+        const cleanPayable = Math.max(0, Math.round((Number(payableAmount) || 0) * 100) / 100);
+        if (!cart.length || !signature || cleanPayable <= 0) {
+            qrRequestSeqRef.current += 1;
+            const prevPending = pendingOrderRef.current;
+            if (prevPending && prevPending.order_id) {
+                failPendingOrder(prevPending.order_id, {
+                    payment_id: prevPending.payment_id,
+                    reason: 'Cart emptied or payable reduced to zero',
+                }).catch(() => {});
+            }
+            pendingOrderRef.current = null;
+            pendingOrderSignatureRef.current = '';
+            pendingOrderBaseSigRef.current = '';
+            qrDataRef.current = null;
             setPendingOrder(null);
+            setPendingOrderIdempotencyKey(null);
+            setQrData(null);
+            setQrError('');
+            setQrLoading(false);
+            setPendingOrderLoading(false);
+            setPaymentConfirmed(false);
             return;
         }
-        // Prevent duplicate pending-order creation
-        if (pendingOrder && pendingOrder.order_id) {
-            setQrData({
-                order_id: pendingOrder.order_id,
-                upi_id: pendingOrder.upi_id,
-                amount: pendingOrder.total_amount,
-                qr_payload: pendingOrder.qr_payload,
-                qr_code_base64: pendingOrder.qr_code_base64,
-            });
+
+        // Reuse existing pending order ONLY if it matches the exact current cart/payable signature
+        const currentPending = pendingOrderRef.current;
+        const currentQr = qrDataRef.current;
+        if (
+            !force &&
+            currentPending?.order_id &&
+            pendingOrderSignatureRef.current === signature &&
+            currentQr &&
+            Math.abs((Number(currentQr.amount) || 0) - cleanPayable) <= 0.01 &&
+            !qrError
+        ) {
             return;
         }
+
+        const requestId = ++qrRequestSeqRef.current;
+
+        // Immediately invalidate any stale QR and payment confirmation while regenerating
+        setPaymentConfirmed(false);
+        qrDataRef.current = null;
+        setQrData(null);
+        setQrError('');
         setPendingOrderLoading(true);
         setQrLoading(true);
-        setQrError('');
+
+        const prevPending = pendingOrderRef.current;
+        pendingOrderRef.current = null;
+        pendingOrderSignatureRef.current = '';
+        pendingOrderBaseSigRef.current = '';
+        setPendingOrder(null);
+
         try {
-            const idempotencyKey = pendingOrderIdempotencyKey || `POS-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            if (!pendingOrderIdempotencyKey) {
-                setPendingOrderIdempotencyKey(idempotencyKey);
+            // Cancel superseded unpaid pending order before creating the updated one
+            if (prevPending && prevPending.order_id) {
+                try {
+                    await failPendingOrder(prevPending.order_id, {
+                        payment_id: prevPending.payment_id,
+                        reason: force ? 'Manual UPI QR regeneration requested' : 'Cart items or payable amount changed',
+                    });
+                } catch (_) {
+                    // Continue cleanly even if already expired/cancelled
+                }
             }
+
+            if (qrRequestSeqRef.current !== requestId) return;
+
+            // Fresh idempotency key per cart snapshot / forced regeneration
+            const idempotencyKey = `POS-${Date.now()}-${requestId}-${Math.random().toString(36).slice(2, 8)}`;
+            setPendingOrderIdempotencyKey(idempotencyKey);
+
+            const totalOrderDiscount = Math.max(0, Number(totals.discountAmount || 0) + Number(totals.loyaltyDiscount || 0));
             const orderRes = await createPendingOrder({
                 store_id: selectedStoreId,
                 customer_id: selectedCustomer?.id || selectedCustomer?.backendId || null,
-                same_state: totals.sameState !== false,
+                same_state: summaryTotals.sameState !== false,
                 payment_method: 'upi',
-                discount_amount: totals.discountAmount || 0,
+                discount_amount: totalOrderDiscount,
                 coupon_code: discountApplied && couponCode.trim() ? couponCode.trim() : null,
-                notes: `POS Billing - ${invoiceNo}`,
+                notes: `POS Billing - ₹${cleanPayable.toFixed(2)}`,
                 upi_id: selectedStoreDetails?.upi_id || undefined,
                 items: cart.map(item => ({
                     product_id: Number(item.id),
@@ -2172,48 +2332,223 @@ const Billing = () => {
                 })),
                 idempotency_key: idempotencyKey,
             });
+
+            // Guard against race conditions: if a newer cart edit happened mid-flight,
+            // clean up this superseded pending order and discard its response.
+            if (qrRequestSeqRef.current !== requestId) {
+                if (orderRes?.order_id) {
+                    failPendingOrder(orderRes.order_id, {
+                        payment_id: orderRes.payment_id,
+                        reason: 'Superseded by newer cart update',
+                    }).catch(() => {});
+                }
+                return;
+            }
+
             if (orderRes && orderRes.order_id) {
+                let finalQrPayload = orderRes.qr_payload;
+                let finalQrBase64 = orderRes.qr_code_base64;
+                let finalUpiId = orderRes.upi_id;
+                let finalQrAmount = orderRes.total_amount != null ? Number(orderRes.total_amount) : cleanPayable;
+
+                // When partial credit note, manual GST override, or missing QR fields occur,
+                // explicitly fetch QR payload for the exact payable amount from /payments/qr/{order_id}.
+                const needsCustomQrAmount =
+                    Math.abs(finalQrAmount - cleanPayable) > 0.01 &&
+                    ((Number(totals.creditNoteApplied || 0) > 0) || billGstRate !== 'auto');
+
+                if (needsCustomQrAmount || (!finalQrPayload && !finalQrBase64)) {
+                    const refreshedQr = await getQrPayload(orderRes.order_id, {
+                        amount: cleanPayable,
+                        upi_id: finalUpiId || selectedStoreDetails?.upi_id || undefined,
+                        mode: 'json',
+                    });
+                    if (qrRequestSeqRef.current !== requestId) {
+                        failPendingOrder(orderRes.order_id, {
+                            payment_id: orderRes.payment_id,
+                            reason: 'Superseded by newer cart update',
+                        }).catch(() => {});
+                        return;
+                    }
+                    if (refreshedQr) {
+                        finalQrPayload = refreshedQr.qr_payload || finalQrPayload;
+                        finalQrBase64 = refreshedQr.qr_code_base64 || finalQrBase64;
+                        finalUpiId = refreshedQr.upi_id || finalUpiId;
+                        if (refreshedQr.amount != null && Number.isFinite(Number(refreshedQr.amount))) {
+                            finalQrAmount = Number(refreshedQr.amount);
+                        }
+                    }
+                }
+
+                // Ensure the QR payload & amount strictly match the current payable total
+                if (Math.abs(finalQrAmount - cleanPayable) > 0.01) {
+                    const syncedQr = await getQrPayload(orderRes.order_id, {
+                        amount: cleanPayable,
+                        upi_id: finalUpiId || selectedStoreDetails?.upi_id || undefined,
+                        mode: 'json',
+                    });
+                    if (qrRequestSeqRef.current !== requestId) {
+                        failPendingOrder(orderRes.order_id, {
+                            payment_id: orderRes.payment_id,
+                            reason: 'Superseded by newer cart update',
+                        }).catch(() => {});
+                        return;
+                    }
+                    if (syncedQr) {
+                        finalQrPayload = syncedQr.qr_payload || finalQrPayload;
+                        finalQrBase64 = syncedQr.qr_code_base64 || finalQrBase64;
+                        finalUpiId = syncedQr.upi_id || finalUpiId;
+                        finalQrAmount = syncedQr.amount != null ? Number(syncedQr.amount) : cleanPayable;
+                    }
+                }
+
+                if (!finalQrPayload && !finalQrBase64) {
+                    throw new Error('Server did not return a valid UPI QR payload.');
+                }
+
                 const po = {
                     order_id: orderRes.order_id,
                     order_number: orderRes.order_number,
                     payment_id: orderRes.payment_id,
                     total_amount: orderRes.total_amount,
-                    upi_id: orderRes.upi_id,
+                    upi_id: finalUpiId,
                     payee_name: orderRes.payee_name,
-                    qr_payload: orderRes.qr_payload,
-                    qr_code_base64: orderRes.qr_code_base64,
+                    qr_payload: finalQrPayload,
+                    qr_code_base64: finalQrBase64,
                     qr_url: orderRes.qr_url,
                 };
-                setPendingOrder(po);
-                setQrData({
+                const nextQr = {
                     order_id: po.order_id,
                     upi_id: po.upi_id,
-                    amount: po.total_amount,
+                    amount: finalQrAmount,
                     qr_payload: po.qr_payload,
                     qr_code_base64: po.qr_code_base64,
-                });
-                setInvoiceNo(po.order_number || invoiceNo);
+                };
+
+                pendingOrderRef.current = po;
+                pendingOrderSignatureRef.current = signature;
+                pendingOrderBaseSigRef.current = baseSignature;
+                qrDataRef.current = nextQr;
+
+                setPendingOrder(po);
+                setQrData(nextQr);
+                setQrError('');
+                if (po.order_number) {
+                    setInvoiceNo(po.order_number);
+                }
             } else {
+                pendingOrderRef.current = null;
+                pendingOrderSignatureRef.current = '';
+                pendingOrderBaseSigRef.current = '';
+                qrDataRef.current = null;
                 setQrData(null);
-                setQrError('Failed to create pending order.');
+                setPendingOrder(null);
+                setQrError('Failed to create pending order for UPI QR.');
             }
         } catch (err) {
-            console.warn('[Billing] Error creating pending order:', err);
+            if (qrRequestSeqRef.current !== requestId) return;
+            console.warn('[Billing] Error generating UPI QR / pending order:', err);
+            pendingOrderRef.current = null;
+            pendingOrderSignatureRef.current = '';
+            pendingOrderBaseSigRef.current = '';
+            qrDataRef.current = null;
             setQrData(null);
-            setQrError(err?.message || 'Failed to create pending order');
+            setQrError(err?.message || 'Failed to generate UPI QR code. Please retry.');
             setPendingOrder(null);
             setPendingOrderIdempotencyKey(null);
+            setPaymentConfirmed(false);
         } finally {
-            setPendingOrderLoading(false);
-            setQrLoading(false);
+            if (qrRequestSeqRef.current === requestId) {
+                setPendingOrderLoading(false);
+                setQrLoading(false);
+            }
         }
-    }, [activePayableAmount, selectedStoreId, selectedCustomer, totals.sameState, totals.discountAmount, discountApplied, couponCode, invoiceNo, cart, selectedStoreDetails, pendingOrder, pendingOrderIdempotencyKey]);
+    }, [
+        upiOrderSignature,
+        upiOrderBaseSignature,
+        activePayableAmount,
+        cart,
+        selectedStoreId,
+        selectedCustomer,
+        summaryTotals.sameState,
+        totals.discountAmount,
+        totals.loyaltyDiscount,
+        totals.creditNoteApplied,
+        billGstRate,
+        discountApplied,
+        couponCode,
+        selectedStoreDetails?.upi_id,
+        qrError,
+    ]);
 
+    // Automatically generate or regenerate UPI QR whenever cart items, qty, discounts,
+    // taxes, customer, or payable total change while UPI payment mode is active.
     useEffect(() => {
-        if (paymentMode === 'UPI' && activePayableAmount > 0) {
-            fetchUpiQr();
+        if (paymentMode !== 'UPI') return;
+
+        if (!upiOrderSignature || activePayableAmount <= 0) {
+            qrRequestSeqRef.current += 1;
+            const prevPending = pendingOrderRef.current;
+            if (prevPending && prevPending.order_id) {
+                failPendingOrder(prevPending.order_id, {
+                    payment_id: prevPending.payment_id,
+                    reason: 'Cart emptied or payable reduced to zero',
+                }).catch(() => {});
+            }
+            pendingOrderRef.current = null;
+            pendingOrderSignatureRef.current = '';
+            pendingOrderBaseSigRef.current = '';
+            qrDataRef.current = null;
+            setPendingOrder(null);
+            setPendingOrderIdempotencyKey(null);
+            setQrData(null);
+            setQrError('');
+            setQrLoading(false);
+            setPendingOrderLoading(false);
+            setPaymentConfirmed(false);
+            return;
         }
-    }, [paymentMode, activePayableAmount, fetchUpiQr]);
+
+        // Already synced to this exact cart & payable signature
+        if (
+            pendingOrderRef.current?.order_id &&
+            pendingOrderSignatureRef.current === upiOrderSignature &&
+            qrDataRef.current
+        ) {
+            return;
+        }
+
+        // If only billingPreview resolved after pendingOrder was already created for the exact
+        // same cart snapshot and the backend total already matches, sync signature cleanly.
+        if (
+            pendingOrderRef.current?.order_id &&
+            pendingOrderBaseSigRef.current === upiOrderBaseSignature &&
+            qrDataRef.current &&
+            Math.abs((Number(qrDataRef.current.amount) || 0) - activePayableAmount) <= 0.01
+        ) {
+            pendingOrderSignatureRef.current = upiOrderSignature;
+            return;
+        }
+
+        // Immediately invalidate stale QR and confirmation so the old amount can never be paid
+        qrRequestSeqRef.current += 1;
+        setPaymentConfirmed(false);
+        qrDataRef.current = null;
+        setQrData(null);
+        setQrError('');
+        setQrLoading(true);
+
+        const debounceMs = pendingOrderRef.current?.order_id || qrDataRef.current ? 380 : 120;
+        const timer = setTimeout(() => {
+            fetchUpiQr({
+                signature: upiOrderSignature,
+                baseSignature: upiOrderBaseSignature,
+                payableAmount: activePayableAmount,
+            });
+        }, debounceMs);
+
+        return () => clearTimeout(timer);
+    }, [paymentMode, upiOrderSignature, upiOrderBaseSignature, activePayableAmount]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Revoke the QR object URL on unmount to avoid memory leaks
     useEffect(() => () => {
@@ -2226,12 +2561,21 @@ const Billing = () => {
     useEffect(() => {
         let mounted = true;
         const loadPaymentGateways = async () => {
+            const storeId = Number(selectedStoreId);
             try {
-                const list = await getPaymentGateways();
-                if (mounted && Array.isArray(list) && list.length > 0) {
-                    setAvailableGateways(list);
-                    const active = list.find(g => g.status === 'ACTIVE') || list[0];
+                const list = await getPaymentGateways(storeId > 0 ? { store_id: storeId } : {});
+                const filtered = Array.isArray(list)
+                    ? list.filter((g) => {
+                        const sid = g?.store_id ?? g?.storeId;
+                        return !storeId || sid == null || Number(sid) === storeId;
+                    })
+                    : [];
+                if (mounted && filtered.length > 0) {
+                    setAvailableGateways(filtered);
+                    const active = filtered.find(g => g.status === 'ACTIVE') || filtered[0];
                     if (active) setSelectedGatewayId(active.id);
+                } else if (mounted) {
+                    setAvailableGateways([]);
                 }
             } catch (err) {
                 console.warn('[Billing] Note loading payment gateways:', err?.message || err);
@@ -2239,7 +2583,7 @@ const Billing = () => {
         };
         loadPaymentGateways();
         return () => { mounted = false; };
-    }, []);
+    }, [selectedStoreId]);
 
     // Numeric keypad press handler
     const handleNumpadPress = (val) => {
@@ -2439,6 +2783,12 @@ const Billing = () => {
 
     const handleCompleteSalePreview = async () => {
         if (cart.length === 0 || saleLoading || previewLoading || !isPaymentComplete) return;
+        if (paymentMode === 'UPI' && activePayableAmount > 0 && !isUpiQrSynced) {
+            setApiError('UPI QR code is out of date or still updating. Please wait for the latest QR before completing.');
+            setPaymentConfirmed(false);
+            fetchUpiQr({ force: true });
+            return;
+        }
         setPreviewLoading(true);
         setApiError('');
 
@@ -2487,11 +2837,22 @@ const Billing = () => {
 
     const handleFinishSale = async () => {
         if (cart.length === 0 || saleLoading || !isPaymentComplete) return;
+        const finalGrandTotal = summaryTotals.grandTotal;
+        const targetPayable = summaryTotals.netPayable != null ? summaryTotals.netPayable : finalGrandTotal;
+        if (paymentMode === 'UPI' && targetPayable > 0) {
+            const activePending = pendingOrderRef.current || pendingOrder;
+            const qrAmt = Number(qrData?.amount ?? activePending?.total_amount ?? 0);
+            const sigMatches = pendingOrderSignatureRef.current === upiOrderSignature;
+            if (qrLoading || pendingOrderLoading || qrError || !activePending?.order_id || !sigMatches || Math.abs(qrAmt - Number(targetPayable)) > 0.01) {
+                setApiError('UPI QR amount does not match the latest payable total. Regenerating QR now — please verify and confirm payment again.');
+                setPaymentConfirmed(false);
+                fetchUpiQr({ force: true });
+                return;
+            }
+        }
         setSaleLoading(true);
         setApiError('');
 
-        const finalGrandTotal = summaryTotals.grandTotal;
-        const targetPayable = summaryTotals.netPayable != null ? summaryTotals.netPayable : finalGrandTotal;
         let tenderVal = paymentMode === 'Cash' && cashTendered ? Number(cashTendered) : targetPayable;
         let changeVal = 0;
         if (paymentMode === 'Cash') {
@@ -2605,8 +2966,9 @@ const Billing = () => {
 
         let serverRes = null;
         try {
-            // If a pending order exists and payment mode is UPI, complete the pending order instead of creating a new invoice
-            if (pendingOrder && pendingOrder.order_id && paymentMode === 'UPI') {
+            // If a pending order exists and payment mode is UPI (full UPI without credit note split),
+            // complete the pending order directly; if credit note split is applied, fail the pending order and create split invoice.
+            if (pendingOrder && pendingOrder.order_id && paymentMode === 'UPI' && creditNoteDeduction <= 0) {
                 serverRes = await completePendingOrder(pendingOrder.order_id, {
                     payment_id: pendingOrder.payment_id,
                     payment_method: 'upi',
@@ -2616,6 +2978,12 @@ const Billing = () => {
                     amount_tendered: Number(tenderVal),
                 });
             } else {
+                if (pendingOrder && pendingOrder.order_id && paymentMode === 'UPI' && creditNoteDeduction > 0) {
+                    await failPendingOrder(pendingOrder.order_id, {
+                        payment_id: pendingOrder.payment_id,
+                        reason: 'Completed via split credit-note + UPI invoice',
+                    }).catch(() => {});
+                }
                 serverRes = await createInvoice(invoicePayload);
             }
         } catch (err) {
@@ -2946,6 +3314,14 @@ const Billing = () => {
 
     const handleReset = async () => {
         setApiError('');
+        qrRequestSeqRef.current += 1;
+        const activePending = pendingOrderRef.current;
+        if (activePending && activePending.order_id) {
+            failPendingOrder(activePending.order_id, {
+                payment_id: activePending.payment_id,
+                reason: 'Cart cleared by cashier',
+            }).catch(() => {});
+        }
         try {
             await clearCart(selectedStoreId);
         } catch (_) { }
@@ -3066,6 +3442,7 @@ const Billing = () => {
         try {
             const isCouponTab = activePromoTab === 'coupon';
             const payload = {
+                store_id: selectedStoreId,
                 discount_type: isCouponTab ? 'coupon' : (discType === 'percentage' ? 'percentage' : 'fixed'),
                 value: Number(discVal) || 0,
                 coupon_code: isCouponTab ? (trimmedCoupon || null) : null,
@@ -4735,34 +5112,34 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                         </div>
                                         <button
                                             type="button"
-                                            onClick={fetchUpiQr}
+                                            onClick={() => fetchUpiQr({ force: true })}
                                             disabled={qrLoading}
                                             style={{
                                                 background: '#f1f5f9', border: '1px solid #cbd5e1',
                                                 borderRadius: 6, padding: '2px 8px', fontSize: 10.5,
-                                                fontWeight: 600, color: '#475569', cursor: 'pointer',
+                                                fontWeight: 600, color: '#475569', cursor: qrLoading ? 'wait' : 'pointer',
                                                 display: 'flex', alignItems: 'center', gap: 4
                                             }}
                                             title="Regenerate QR"
                                         >
                                             <BsArrowCounterclockwise size={11} className={qrLoading ? 'animate-spin' : ''} />
-                                            {qrLoading ? 'Loading…' : 'Regenerate'}
+                                            {qrLoading ? 'Updating…' : 'Regenerate'}
                                         </button>
                                     </div>
 
                                     {/* QR Code Canvas / Base64 Display (click to enlarge) */}
                                     <div
                                         role="button"
-                                        tabIndex={!qrLoading && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload) ? 0 : -1}
+                                        tabIndex={!qrLoading && !qrError && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload) ? 0 : -1}
                                         aria-label="Enlarge UPI QR code"
-                                        title={!qrLoading && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload) ? 'Click to enlarge QR code' : undefined}
+                                        title={!qrLoading && !qrError && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload) ? 'Click to enlarge QR code' : undefined}
                                         onClick={() => {
-                                            if (!qrLoading && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload)) {
+                                            if (!qrLoading && !qrError && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload)) {
                                                 setShowQrModal(true);
                                             }
                                         }}
                                         onKeyDown={(e) => {
-                                            if ((e.key === 'Enter' || e.key === ' ') && !qrLoading && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload)) {
+                                            if ((e.key === 'Enter' || e.key === ' ') && !qrLoading && !qrError && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload)) {
                                                 e.preventDefault();
                                                 setShowQrModal(true);
                                             }
@@ -4771,7 +5148,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                             width: 170,
                                             height: 170,
                                             background: '#fff',
-                                            border: '1px solid #e2e8f0',
+                                            border: `1px solid ${qrError ? '#fca5a5' : '#e2e8f0'}`,
                                             borderRadius: 10,
                                             padding: 8,
                                             display: 'flex',
@@ -4779,12 +5156,34 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                             justifyContent: 'center',
                                             boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
                                             position: 'relative',
-                                            cursor: !qrLoading && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload) ? 'pointer' : 'default',
+                                            cursor: !qrLoading && !qrError && (qrData?.qr_image_url || qrData?.qr_code_base64 || qrData?.qr_payload) ? 'pointer' : 'default',
                                         }}
                                     >
                                         {qrLoading ? (
                                             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-                                                <span style={{ fontSize: 11, color: '#64748b' }}>Generating QR…</span>
+                                                <BsArrowCounterclockwise size={22} color="#4f46e5" className="animate-spin" />
+                                                <span style={{ fontSize: 11, fontWeight: 600, color: '#475569' }}>
+                                                    Updating QR for ₹{activePayableAmount.toFixed(2)}…
+                                                </span>
+                                            </div>
+                                        ) : qrError ? (
+                                            <div style={{ textAlign: 'center', color: '#dc2626', padding: '0 6px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                                                <BsExclamationTriangle size={24} color="#dc2626" />
+                                                <p style={{ margin: 0, fontSize: 10, lineHeight: 1.3 }}>{qrError}</p>
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        fetchUpiQr({ force: true });
+                                                    }}
+                                                    style={{
+                                                        background: '#dc2626', color: '#fff', border: 'none',
+                                                        borderRadius: 6, padding: '4px 10px', fontSize: 10.5,
+                                                        fontWeight: 700, cursor: 'pointer'
+                                                    }}
+                                                >
+                                                    Retry QR
+                                                </button>
                                             </div>
                                         ) : qrData?.qr_image_url ? (
                                             <img
@@ -4805,13 +5204,9 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                                 style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                                                 onError={(e) => {
                                                     e.target.style.display = 'none';
+                                                    setQrError('Unable to load QR image. Click Retry QR.');
                                                 }}
                                             />
-                                        ) : qrError ? (
-                                            <div style={{ textAlign: 'center', color: '#dc2626', padding: '0 6px' }}>
-                                                <BsExclamationTriangle size={28} color="#dc2626" />
-                                                <p style={{ margin: '6px 0 0', fontSize: 10, lineHeight: 1.3 }}>{qrError}</p>
-                                            </div>
                                         ) : (
                                             <div style={{ textAlign: 'center', color: '#94a3b8' }}>
                                                 <BsQrCode size={48} />
@@ -4824,7 +5219,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#475569', marginBottom: 2 }}>
                                             <span>Scan to pay exact:</span>
                                             <span style={{ fontWeight: 800, color: '#059669', fontSize: 13 }}>
-                                                ₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toFixed(2)}
+                                                ₹{(qrData?.amount != null ? Number(qrData.amount) : activePayableAmount).toFixed(2)}
                                             </span>
                                         </div>
                                         <div style={{ fontSize: 10, color: '#64748b', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -4938,17 +5333,20 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                     marginTop: 10, padding: '8px 10px',
                                     background: paymentConfirmed ? '#ecfdf5' : '#fffbeb',
                                     border: `1px solid ${paymentConfirmed ? '#a7f3d0' : '#fde68a'}`,
-                                    borderRadius: 8, cursor: 'pointer',
+                                    borderRadius: 8,
+                                    cursor: (paymentMode === 'UPI' && activePayableAmount > 0 && !isUpiQrSynced) ? 'not-allowed' : 'pointer',
+                                    opacity: (paymentMode === 'UPI' && activePayableAmount > 0 && !isUpiQrSynced) ? 0.65 : 1,
                                     fontSize: 11.5, fontWeight: 600,
                                     color: paymentConfirmed ? '#047857' : '#92400e',
                                 }}>
                                     <input
                                         type="checkbox"
                                         checked={paymentConfirmed}
+                                        disabled={paymentMode === 'UPI' && activePayableAmount > 0 && !isUpiQrSynced}
                                         onChange={e => setPaymentConfirmed(e.target.checked)}
-                                        style={{ width: 15, height: 15, cursor: 'pointer' }}
+                                        style={{ width: 15, height: 15, cursor: (paymentMode === 'UPI' && activePayableAmount > 0 && !isUpiQrSynced) ? 'not-allowed' : 'pointer' }}
                                     />
-                                    I confirm the {paymentMode} payment of ₹{(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal).toFixed(2)} has been received.
+                                    I confirm the {paymentMode} payment of ₹{activePayableAmount.toFixed(2)} has been received.
                                 </label>
                             )}
                             </div>
@@ -5891,14 +6289,33 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
 
                         <div style={{
                             width: 240, height: 240, background: '#fff',
-                            border: '2px solid #e2e8f0', borderRadius: 16, padding: 12,
+                            border: `2px solid ${qrError ? '#fca5a5' : '#e2e8f0'}`, borderRadius: 16, padding: 12,
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                             boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.08)',
                             marginBottom: 16
                         }}>
                             {qrLoading ? (
                                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
-                                    <span style={{ fontSize: 12, color: '#64748b' }}>Generating Dynamic QR…</span>
+                                    <BsArrowCounterclockwise size={28} color="#4f46e5" className="animate-spin" />
+                                    <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>
+                                        Updating Dynamic QR for ₹{activePayableAmount.toFixed(2)}…
+                                    </span>
+                                </div>
+                            ) : qrError ? (
+                                <div style={{ textAlign: 'center', color: '#dc2626', padding: '0 10px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                                    <BsExclamationTriangle size={32} color="#dc2626" />
+                                    <p style={{ margin: 0, fontSize: 11.5, lineHeight: 1.35 }}>{qrError}</p>
+                                    <button
+                                        type="button"
+                                        onClick={() => fetchUpiQr({ force: true })}
+                                        style={{
+                                            background: '#dc2626', color: '#fff', border: 'none',
+                                            borderRadius: 8, padding: '6px 14px', fontSize: 12,
+                                            fontWeight: 700, cursor: 'pointer'
+                                        }}
+                                    >
+                                        Retry QR
+                                    </button>
                                 </div>
                             ) : qrData?.qr_image_url ? (
                                 <img
@@ -5917,6 +6334,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                     src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(qrData.qr_payload)}`}
                                     alt="UPI QR Code"
                                     style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                                    onError={() => setQrError('Unable to load QR image. Please click Retry QR.')}
                                 />
                             ) : (
                                 <BsQrCode size={120} color="#cbd5e1" />
@@ -5926,7 +6344,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                         <div style={{ width: '100%', background: '#f8fafc', padding: '12px 16px', borderRadius: 12, marginBottom: 16 }}>
                             <span style={{ fontSize: 12, color: '#64748b', display: 'block' }}>Amount to Pay</span>
                             <span style={{ fontSize: 26, fontWeight: 900, color: '#059669' }}>
-                                ₹{(totals.netPayable != null ? totals.netPayable : totals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                ₹{(qrData?.amount != null ? Number(qrData.amount) : activePayableAmount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                             <span style={{ fontSize: 11, color: '#475569', display: 'block', marginTop: 4 }}>
                                 Payee: <strong>{qrData?.upi_id || 'Store Merchant'}</strong>
