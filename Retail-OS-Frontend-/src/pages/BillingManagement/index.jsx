@@ -1,5 +1,11 @@
+<<<<<<< HEAD
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+=======
+import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+>>>>>>> c85f8e6 (Made new addition functionality to dashbord and more enhanced it's design)
 import {
     BsFileEarmarkText, BsDownload, BsSearch, BsFilter,
     BsCheckCircleFill, BsHourglassSplit, BsXCircleFill,
@@ -135,22 +141,29 @@ const formatDate = (dateStr) => {
 
 const BillingManagement = () => {
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
     const { selectedStoreId: globalStoreId } = useStore();
     // ── Search & Filter State ──────────────────────────────────────────────
     const [searchTerm, setSearchTerm] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const searchInputRef = useRef(null);
-    const [searchFilters, setSearchFilters] = useState({
+    const [searchFilters, setSearchFilters] = useState(() => ({
         invoice_number: '',
         customer_name: '',
         mobile: '',
         gstin: '',
-        payment_status: 'All',
+        payment_status: searchParams.get('payment_status') || 'All',
         store_id: globalStoreId || '',
+<<<<<<< HEAD
         date_from: '',
         date_to: '',
     });
     const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+=======
+        date_from: searchParams.get('date_from') || '',
+        date_to: searchParams.get('date_to') || '',
+    }));
+>>>>>>> c85f8e6 (Made new addition functionality to dashbord and more enhanced it's design)
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
     const perPage = pageSize;

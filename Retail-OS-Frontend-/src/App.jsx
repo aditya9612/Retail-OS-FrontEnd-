@@ -210,6 +210,7 @@ function App() {
                     hideProgressBar={false}
                     newestOnTop
                     closeOnClick
+                    pauseOnFocusLoss={false}
                     pauseOnHover
                     theme="colored"
                 />

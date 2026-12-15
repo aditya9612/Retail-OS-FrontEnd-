@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import {
     BsSearch, BsPlus, BsDownload, BsPencilFill, BsTrashFill,
     BsChevronLeft, BsChevronRight, BsToggleOn, BsToggleOff, BsImage,
     BsStarFill, BsGrid3X3Gap, BsArrowCounterclockwise, BsEye,
-    BsBoxSeam, BsTagFill, BsClockHistory
+    BsBoxSeam, BsTagFill, BsClockHistory, BsFileEarmarkPdf, BsShieldLockFill
 } from 'react-icons/bs';
 import productService, { normalizeProductListResponse } from "../../services/product";
 import categoryService from "../../services/categoryService";
@@ -11,9 +13,10 @@ import apiClient from "../../api/axios";
 import ProductVariantModal from "./ProductVariantModal";
 import "../../components/Categories/CategoryCards.css";
 import "../../components/Common/PageComponents.css";
-import { PageContainer, PageHeader, KpiGrid, KpiCard } from "../../components/Common/PageComponents";
+import { PageContainer, PageHeader, KpiGrid, KpiCard, Pagination } from "../../components/Common/PageComponents";
 import { resolveProductImage } from "../../utils/productImages";
 import notificationService from "../../utils/notificationService";
+import { resolveProductPermissions } from "../../utils/userHelpers";
 
 export const fetchDatabaseCategories = async () => {
     const mapCategoryRecord = (c) => ({
@@ -1092,8 +1095,8 @@ const buildEditProductInitialState = (product, availableCategories = []) => {
     return {
         ...EMPTY_FORM,
         name: String(product.name ?? ''),
-        sku: String(product.sku ?? ''),
-        hsnCode: String(product.hsn_code ?? product.hsnCode ?? ''),
+        sku: String(product.sku ?? variants.sku ?? ''),
+        hsnCode: String(product.hsn_code ?? product.hsnCode ?? variants.hsn_code ?? variants.hsnCode ?? localMeta.hsnCode ?? ''),
         sellingPrice: product.sellingPrice ?? product.price ?? product.selling_price ?? '',
         mrp: product.mrp ?? product.cost_price ?? product.mrp_price ?? '',
         brand: String(product.brand ?? product.brand_name ?? variants.brand ?? localMeta.brand ?? ''),
@@ -1195,7 +1198,11 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
     const [imageValidationMsg, setImageValidationMsg] = useState('');
     const [generatingBarcode, setGeneratingBarcode] = useState(false);
 
+    const dirtyFieldsRef = useRef(new Set());
+    const prevProductKeyRef = useRef(null);
+
     const resetModalState = useCallback(() => {
+        dirtyFieldsRef.current = new Set();
         setForm(createAddProductInitialState());
         setErrors({});
         setFeaturedConfirm(false);
@@ -1216,22 +1223,38 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
     }, []);
 
     const handleClose = useCallback(() => {
+        prevProductKeyRef.current = null;
         resetModalState();
         onClose();
     }, [resetModalState, onClose]);
 
-    // Synchronize form cleanly when mode, effectiveProduct, or loaded category hierarchy changes
+    // Synchronize form cleanly when switching products without erasing edited values or leaking prior product fields
     useEffect(() => {
+        const nextKey = isNew || !effectiveProduct ? 'add' : `edit:${effectiveProduct.id ?? ''}`;
         if (isNew || !effectiveProduct) {
-            resetModalState();
+            if (prevProductKeyRef.current !== 'add') {
+                prevProductKeyRef.current = 'add';
+                resetModalState();
+            }
+            return;
+        }
+
+        const editInitial = buildEditProductInitialState(effectiveProduct, allCategoryRecords);
+        if (prevProductKeyRef.current !== nextKey) {
+            prevProductKeyRef.current = nextKey;
+            dirtyFieldsRef.current = new Set();
+            setForm(editInitial);
         } else {
-            const editInitial = buildEditProductInitialState(effectiveProduct, allCategoryRecords);
-            setForm(prev => ({
-                ...editInitial,
-                description: prev.description || String(effectiveProduct.description ?? ''),
-                hsnCode: prev.hsnCode || String(effectiveProduct.hsn_code ?? effectiveProduct.hsnCode ?? ''),
-                brand: prev.brand || String(effectiveProduct.brand ?? effectiveProduct.brand_name ?? ''),
-            }));
+            setForm(prev => {
+                const merged = { ...prev };
+                const hydrateKeys = ['name', 'sku', 'brand', 'hsnCode', 'description', 'barcode', 'sellingPrice', 'mrp', 'category', 'category_id', 'subcategory', 'subcategory_id', 'unit', 'gst', 'manufacturingDate', 'expiryDate'];
+                hydrateKeys.forEach((k) => {
+                    if (!dirtyFieldsRef.current.has(k) && (merged[k] === '' || merged[k] === null || merged[k] === undefined) && editInitial[k] !== '' && editInitial[k] !== null && editInitial[k] !== undefined) {
+                        merged[k] = editInitial[k];
+                    }
+                });
+                return merged;
+            });
         }
     }, [isNew, effectiveProduct, allCategoryRecords, resetModalState]);
 
@@ -1416,6 +1439,7 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
     };
 
     const set = (k, v) => {
+        dirtyFieldsRef.current.add(k);
         setForm(f => {
             const nextForm = { ...f, [k]: v };
             if (k === 'expiryDate' && isProductExpired(v)) {
@@ -2975,6 +2999,17 @@ export const getExpiryBadge = (p) => {
 };
 
 const Products = () => {
+    const [productPermissions, setProductPermissions] = useState(() => resolveProductPermissions());
+    useEffect(() => {
+        const syncPerms = () => setProductPermissions(resolveProductPermissions());
+        window.addEventListener('storage', syncPerms);
+        window.addEventListener('retail-os:auth-change', syncPerms);
+        return () => {
+            window.removeEventListener('storage', syncPerms);
+            window.removeEventListener('retail-os:auth-change', syncPerms);
+        };
+    }, []);
+
     const [products, setProducts] = useState([]);
     const [categories, setCategories] = useState([]);
     const [loading, setLoading] = useState(false);
@@ -3149,6 +3184,11 @@ const Products = () => {
         kpiVal = kpiFilter,
         softDelVal = showSoftDeleted,
     } = {}) => {
+        if (!productPermissions.canView) {
+            setProducts([]);
+            setLoading(false);
+            return;
+        }
         if (searchAbortRef.current) {
             searchAbortRef.current.abort();
         }
@@ -3491,6 +3531,14 @@ const Products = () => {
         : filtered.slice(Math.max(0, start - 1), end);
 
     const handleSave = async (payload, id, originalForm, originalProduct) => {
+        if (id && !productPermissions.canEdit) {
+            notificationService.error('Access denied: You do not have permission to edit products.');
+            throw new Error('Forbidden');
+        }
+        if (!id && !productPermissions.canCreate) {
+            notificationService.error('Access denied: You do not have permission to create products.');
+            throw new Error('Forbidden');
+        }
         let savedProduct;
         if (id) {
             const res = await productService.update(id, payload);
@@ -3554,6 +3602,7 @@ const Products = () => {
             saveLocalProductMeta(targetId, targetSku, {
                 featured: Boolean(originalForm.featured),
                 brand: originalForm.brand?.trim() || null,
+                hsnCode: originalForm.hsnCode?.trim() || null,
                 mrp: Number(originalForm.mrp) || 0,
                 manufacturingDate: originalForm.manufacturingDate || null,
                 expiryDate: originalForm.expiryDate || null,
@@ -3610,6 +3659,10 @@ const Products = () => {
 
     const handleOpenEditModal = async (p) => {
         if (!p) return;
+        if (!productPermissions.canEdit) {
+            notificationService.error('Access denied: You do not have permission to edit products.');
+            return;
+        }
         const reqSeq = ++editFetchSeqRef.current;
         setViewProduct(null);
         // Open edit modal immediately with full product details from table record
@@ -3630,6 +3683,10 @@ const Products = () => {
     };
 
     const handleOpenAddModal = () => {
+        if (!productPermissions.canCreate) {
+            notificationService.error('Access denied: You do not have permission to add products.');
+            return;
+        }
         editFetchSeqRef.current += 1;
         setViewProduct(null);
         setSelectedProduct(null);
@@ -3640,6 +3697,10 @@ const Products = () => {
 
     const handleSoftDelete = async (product) => {
         if (!product) return;
+        if (!productPermissions.canDelete) {
+            notificationService.error('Access denied: You do not have permission to delete products.');
+            return;
+        }
         const confirmMsg = `Soft-delete expired product "${product.name}"?\nIt will be safely archived without deleting database records and excluded from the active listing.`;
         if (!window.confirm(confirmMsg)) return;
 
@@ -3711,6 +3772,10 @@ const Products = () => {
 
     const handleRestoreProduct = async (product) => {
         if (!product) return;
+        if (!productPermissions.canDelete && !productPermissions.canEdit) {
+            notificationService.error('Access denied: You do not have permission to restore products.');
+            return;
+        }
         const confirmMsg = `Restore expired product "${product.name}" back to the active products list?`;
         if (!window.confirm(confirmMsg)) return;
 
@@ -3735,6 +3800,10 @@ const Products = () => {
 
     const handleDelete = async (id) => {
         if (deletingId === id) return;
+        if (!productPermissions.canDelete) {
+            notificationService.error('Access denied: You do not have permission to delete products.');
+            return;
+        }
         const prod = products.find(p => p.id === id);
         const prodName = prod?.name || `Product #${id}`;
 
@@ -3766,6 +3835,10 @@ const Products = () => {
 
     const toggleStatus = async (p) => {
         if (togglingId === p.id) return;
+        if (!productPermissions.canEdit) {
+            notificationService.error('Access denied: You do not have permission to change product status.');
+            return;
+        }
         if (p.is_expired || isProductExpired(p)) {
             notificationService.warning('Cannot activate an expired product. Please update the expiry date first.');
             return;
@@ -3870,6 +3943,99 @@ const Products = () => {
             setIsExporting(false);
         }
     };
+
+    const exportPDF = async () => {
+        if (isExporting) return;
+        setIsExporting(true);
+        try {
+            const exportRows = Array.isArray(filtered) ? filtered : [];
+            if (exportRows.length === 0) {
+                notificationService.warning('No products available to export.');
+                return;
+            }
+
+            const now = new Date();
+            const yyyy = now.getFullYear();
+            const mm = String(now.getMonth() + 1).padStart(2, '0');
+            const dd = String(now.getDate()).padStart(2, '0');
+            const filename = `Products_Export_${yyyy}-${mm}-${dd}.pdf`;
+
+            const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+            const pageWidth = doc.internal.pageSize.getWidth();
+            const pageHeight = doc.internal.pageSize.getHeight();
+
+            doc.setFillColor(79, 70, 229);
+            doc.rect(0, 0, pageWidth, 18, 'F');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(14);
+            doc.setTextColor(255, 255, 255);
+            doc.text('Retail OS — Product Master Export', 14, 12);
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(9);
+            doc.setTextColor(71, 85, 105);
+            const metaParts = [`Total Products: ${exportRows.length}`, `Exported On: ${yyyy}-${mm}-${dd}`];
+            if (debouncedSearch.trim()) metaParts.push(`Search: "${debouncedSearch.trim()}"`);
+            if (selectedCategory !== 'All') metaParts.push(`Category: ${selectedCategory}`);
+            if (statusFilter !== 'all') metaParts.push(`Status: ${statusFilter}`);
+            doc.text(metaParts.join('   |   '), 14, 25);
+
+            autoTable(doc, {
+                startY: 29,
+                head: [['#', 'Product Name', 'SKU', 'Category', 'Brand', 'HSN Code', 'MRP (₹)', 'Selling Price (₹)', 'GST', 'Status']],
+                body: exportRows.map((p, idx) => [
+                    idx + 1,
+                    p.name || '—',
+                    p.sku || '—',
+                    p.category || '—',
+                    p.brand || '—',
+                    p.hsn_code || p.hsnCode || '—',
+                    p.mrp != null ? Number(p.mrp).toFixed(2) : '—',
+                    p.selling_price != null ? Number(p.selling_price).toFixed(2) : '—',
+                    p.gst || '—',
+                    p.status_label || (p.status ? 'Active' : 'Inactive'),
+                ]),
+                theme: 'grid',
+                headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontSize: 8.5, fontStyle: 'bold' },
+                bodyStyles: { fontSize: 8, textColor: [30, 41, 59] },
+                alternateRowStyles: { fillColor: [248, 250, 252] },
+                didDrawPage: () => {
+                    const pageCount = doc.internal.getNumberOfPages();
+                    const currPage = doc.internal.getCurrentPageInfo().pageNumber;
+                    doc.setFontSize(8);
+                    doc.setTextColor(148, 163, 184);
+                    doc.text(`Page ${currPage} of ${pageCount}`, pageWidth - 14, pageHeight - 8, { align: 'right' });
+                },
+            });
+
+            doc.save(filename);
+            notificationService.success('Products exported to PDF successfully!');
+        } catch (pdfErr) {
+            console.error('Product PDF export error:', pdfErr);
+            notificationService.error('Failed to export products PDF: ' + (pdfErr?.message || 'Export error'));
+        } finally {
+            setIsExporting(false);
+        }
+    };
+
+    if (!productPermissions.canView) {
+        return (
+            <PageContainer>
+                <PageHeader
+                    title="Product Master"
+                    subtitle="Role-based access control enforced"
+                    icon={<BsBoxSeam />}
+                />
+                <div className="dashboard-card" style={{ padding: '48px 24px', textAlign: 'center' }}>
+                    <BsShieldLockFill size={38} color="#dc2626" style={{ marginBottom: 12 }} />
+                    <h3 style={{ margin: '0 0 8px', color: '#0f172a', fontWeight: 700 }}>Access Denied</h3>
+                    <p style={{ margin: 0, color: '#64748b', fontSize: 13.5 }}>
+                        Your current role does not have permission to view or manage Product Master.
+                    </p>
+                </div>
+            </PageContainer>
+        );
+    }
 
     return (
         <PageContainer>
@@ -4009,23 +4175,39 @@ const Products = () => {
 
                         <button
                             type="button"
-                            className="adm-btn-primary"
-                            onClick={() => setShowVariantModal(true)}
-                            title="Manage product variants"
+                            className="adm-btn-secondary"
+                            onClick={exportPDF}
+                            disabled={isExporting}
+                            title="Export products to PDF"
+                            style={isExporting ? { opacity: 0.7, cursor: 'not-allowed' } : {}}
                         >
-                            <BsGrid3X3Gap size={14} />
-                            Product Variant
+                            <BsFileEarmarkPdf size={14} color="#dc2626" />
+                            Export PDF
                         </button>
 
-                        <button
-                            type="button"
-                            className="adm-btn-primary"
-                            onClick={handleOpenAddModal}
-                            title="Create a new product"
-                        >
-                            <BsPlus size={18} />
-                            Add Product
-                        </button>
+                        {(productPermissions.canCreate || productPermissions.canEdit || productPermissions.canDelete) && (
+                            <button
+                                type="button"
+                                className="adm-btn-primary"
+                                onClick={() => setShowVariantModal(true)}
+                                title="Manage product variants"
+                            >
+                                <BsGrid3X3Gap size={14} />
+                                Product Variant
+                            </button>
+                        )}
+
+                        {productPermissions.canCreate && (
+                            <button
+                                type="button"
+                                className="adm-btn-primary"
+                                onClick={handleOpenAddModal}
+                                title="Create a new product"
+                            >
+                                <BsPlus size={18} />
+                                Add Product
+                            </button>
+                        )}
                     </>
                 }
             />
@@ -4076,11 +4258,10 @@ const Products = () => {
                 width: '100%',
                 boxSizing: 'border-box'
             }}>
-                {/* Search Bar (compact width aligned cleanly with filter controls) */}
+                {/* Search Bar (expands cleanly with filter controls) */}
                 <div style={{
-                    flex: '1.5 1 250px',
-                    maxWidth: 380,
-                    minWidth: 200,
+                    flex: '1 1 300px',
+                    minWidth: 220,
                     display: 'flex',
                     alignItems: 'center',
                     background: '#ffffff',
@@ -4102,7 +4283,7 @@ const Products = () => {
                         style={{
                             border: 'none',
                             outline: 'none',
-                            width: 'auto',
+                            width: '100%',
                             fontSize: 13,
                             color: '#111827',
                             background: 'transparent'
@@ -4135,8 +4316,8 @@ const Products = () => {
 
                 {/* Status Filter Dropdown (immediately to the RIGHT of Search Bar) */}
                 <div style={{
-                    flex: '0 0 155px',
-                    width: 155,
+                    flex: '0 0 175px',
+                    width: 175,
                     display: 'flex',
                     alignItems: 'center',
                     background: '#ffffff',
@@ -4173,8 +4354,8 @@ const Products = () => {
 
                 {/* Category Filter Dropdown */}
                 <div style={{
-                    flex: '0 0 155px',
-                    width: 155,
+                    flex: '0 0 175px',
+                    width: 175,
                     display: 'flex',
                     alignItems: 'center',
                     background: '#ffffff',
@@ -4237,7 +4418,7 @@ const Products = () => {
                     }}
                     title="Toggle view of soft-deleted products"
                 >
-                    Soft Deleted Products ({softDeletedCount})
+                    Soft Deleted Products
                 </button>
             </div>
 
@@ -4782,29 +4963,31 @@ const Products = () => {
                                                             <BsDownload size={13} color="#4f46e5" />
                                                         </button>
                                                     )}
-                                                    <button
-                                                        className="adm-btn-secondary"
-                                                        style={{
-                                                            padding: '0 10px',
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #10b981',
-                                                            background: '#ecfdf5',
-                                                            color: '#059669',
-                                                            fontSize: 12,
-                                                            fontWeight: 600,
-                                                            cursor: deletingId === p.id ? 'wait' : 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            gap: 4
-                                                        }}
-                                                        onClick={() => handleRestoreProduct(p)}
-                                                        disabled={deletingId === p.id}
-                                                        title="Restore expired product to active list"
-                                                    >
-                                                        <BsArrowCounterclockwise size={13} />
-                                                        Restore
-                                                    </button>
+                                                    {(productPermissions.canDelete || productPermissions.canEdit) && (
+                                                        <button
+                                                            className="adm-btn-secondary"
+                                                            style={{
+                                                                padding: '0 10px',
+                                                                height: 28,
+                                                                borderRadius: 6,
+                                                                border: '1px solid #10b981',
+                                                                background: '#ecfdf5',
+                                                                color: '#059669',
+                                                                fontSize: 12,
+                                                                fontWeight: 600,
+                                                                cursor: deletingId === p.id ? 'wait' : 'pointer',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: 4
+                                                            }}
+                                                            onClick={() => handleRestoreProduct(p)}
+                                                            disabled={deletingId === p.id}
+                                                            title="Restore expired product to active list"
+                                                        >
+                                                            <BsArrowCounterclockwise size={13} />
+                                                            Restore
+                                                        </button>
+                                                    )}
                                                 </>
                                             ) : (
                                                 <>
@@ -4828,78 +5011,84 @@ const Products = () => {
                                                         <BsEye size={14} color="#4f46e5" />
                                                     </button>
 
-                                                    <button
-                                                        className="adm-btn-secondary"
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            padding: 0,
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#fff',
-                                                            cursor: p.is_expired ? 'not-allowed' : (togglingId === p.id ? 'wait' : 'pointer'),
-                                                            opacity: p.is_expired ? 0.7 : 1
-                                                        }}
-                                                        onClick={() => toggleStatus(p)}
-                                                        disabled={togglingId === p.id || p.is_expired}
-                                                        title={
-                                                            p.is_expired
-                                                                ? "Expired (Product has expired — Inactive)"
-                                                                : (p.status ? "Active (Click to deactivate)" : "Inactive (Click to activate)")
-                                                        }
-                                                    >
-                                                        {p.is_expired ? (
-                                                            <BsToggleOff size={16} color="#ef4444" />
-                                                        ) : p.status ? (
-                                                            <BsToggleOn size={16} color="#10b981" />
-                                                        ) : (
-                                                            <BsToggleOff size={16} color="#9ca3af" />
-                                                        )}
-                                                    </button>
+                                                    {productPermissions.canEdit && (
+                                                        <button
+                                                            className="adm-btn-secondary"
+                                                            style={{
+                                                                width: 28,
+                                                                height: 28,
+                                                                padding: 0,
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center',
+                                                                borderRadius: 6,
+                                                                border: '1px solid #e5e7eb',
+                                                                background: '#fff',
+                                                                cursor: p.is_expired ? 'not-allowed' : (togglingId === p.id ? 'wait' : 'pointer'),
+                                                                opacity: p.is_expired ? 0.7 : 1
+                                                            }}
+                                                            onClick={() => toggleStatus(p)}
+                                                            disabled={togglingId === p.id || p.is_expired}
+                                                            title={
+                                                                p.is_expired
+                                                                    ? "Expired (Product has expired — Inactive)"
+                                                                    : (p.status ? "Active (Click to deactivate)" : "Inactive (Click to activate)")
+                                                            }
+                                                        >
+                                                            {p.is_expired ? (
+                                                                <BsToggleOff size={16} color="#ef4444" />
+                                                            ) : p.status ? (
+                                                                <BsToggleOn size={16} color="#10b981" />
+                                                            ) : (
+                                                                <BsToggleOff size={16} color="#9ca3af" />
+                                                            )}
+                                                        </button>
+                                                    )}
 
-                                                    <button
-                                                        className="adm-btn-secondary"
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            padding: 0,
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#fff',
-                                                            cursor: 'pointer'
-                                                        }}
-                                                        onClick={() => handleOpenEditModal(p)}
-                                                        title="Edit"
-                                                    >
-                                                        <BsPencilFill size={13} color="#6366f1" />
-                                                    </button>
+                                                    {productPermissions.canEdit && (
+                                                        <button
+                                                            className="adm-btn-secondary"
+                                                            style={{
+                                                                width: 28,
+                                                                height: 28,
+                                                                padding: 0,
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center',
+                                                                borderRadius: 6,
+                                                                border: '1px solid #e5e7eb',
+                                                                background: '#fff',
+                                                                cursor: 'pointer'
+                                                            }}
+                                                            onClick={() => handleOpenEditModal(p)}
+                                                            title="Edit"
+                                                        >
+                                                            <BsPencilFill size={13} color="#6366f1" />
+                                                        </button>
+                                                    )}
 
-                                                    <button
-                                                        className="adm-btn-secondary"
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            padding: 0,
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            borderRadius: 6,
-                                                            border: p.is_expired ? '1px solid #fca5a5' : '1px solid #e5e7eb',
-                                                            background: p.is_expired ? '#fef2f2' : '#fff',
-                                                            cursor: deletingId === p.id ? 'wait' : 'pointer'
-                                                        }}
-                                                        onClick={() => p.is_expired ? handleSoftDelete(p) : handleDelete(p.id)}
-                                                        disabled={deletingId === p.id}
-                                                        title={p.is_expired ? "Soft Delete Expired Product (Archive safely)" : "Delete"}
-                                                    >
-                                                        <BsTrashFill size={13} color="#ef4444" />
-                                                    </button>
+                                                    {productPermissions.canDelete && (
+                                                        <button
+                                                            className="adm-btn-secondary"
+                                                            style={{
+                                                                width: 28,
+                                                                height: 28,
+                                                                padding: 0,
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center',
+                                                                borderRadius: 6,
+                                                                border: p.is_expired ? '1px solid #fca5a5' : '1px solid #e5e7eb',
+                                                                background: p.is_expired ? '#fef2f2' : '#fff',
+                                                                cursor: deletingId === p.id ? 'wait' : 'pointer'
+                                                            }}
+                                                            onClick={() => p.is_expired ? handleSoftDelete(p) : handleDelete(p.id)}
+                                                            disabled={deletingId === p.id}
+                                                            title={p.is_expired ? "Soft Delete Expired Product (Archive safely)" : "Delete"}
+                                                        >
+                                                            <BsTrashFill size={13} color="#ef4444" />
+                                                        </button>
+                                                    )}
                                                 </>
                                             )}
                                         </div>
@@ -4932,119 +5121,19 @@ const Products = () => {
 
                 {/* 6. PAGINATION */}
                 {totalCount > 0 && (
-                    <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '12px 16px',
-                        borderTop: '1px solid #f3f4f6',
-                        flexWrap: 'wrap',
-                        gap: 10
-                    }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-                            <span style={{
-                                fontSize: 12,
-                                color: '#6b7280'
-                            }}>
-                                Showing {start}–{end} of {totalCount}
-                                &nbsp;|&nbsp; Page {page} of {totalPages}
-                            </span>
-
-                            {/* Entries Per Page Dropdown */}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <span style={{ fontSize: 12, color: '#6b7280' }}>Entries per page:</span>
-                                <select
-                                    value={pageSize}
-                                    onChange={(e) => {
-                                        setPageSize(Number(e.target.value));
-                                        setPage(1);
-                                    }}
-                                    style={{
-                                        padding: '3px 8px',
-                                        borderRadius: 6,
-                                        border: '1px solid #d1d5db',
-                                        background: '#fff',
-                                        fontSize: 12,
-                                        color: '#374151',
-                                        cursor: 'pointer',
-                                        outline: 'none',
-                                        fontWeight: 500
-                                    }}
-                                >
-                                    <option value={10}>10</option>
-                                    <option value={20}>20</option>
-                                    <option value={50}>50</option>
-                                    <option value={100}>100</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <div style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            flexWrap: 'wrap'
-                        }}>
-                            <button
-                                className="adm-btn-secondary"
-                                style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: page === 1 ? 'not-allowed' : 'pointer' }}
-                                disabled={page === 1}
-                                onClick={() => setPage(p => p - 1)}
-                            >
-                                <BsChevronLeft size={12} />
-                            </button>
-
-                            {(() => {
-                                const pages = [];
-                                if (totalPages <= 7) {
-                                    for (let i = 1; i <= totalPages; i++) pages.push(i);
-                                } else {
-                                    pages.push(1);
-                                    let left = Math.max(2, page - 1);
-                                    let right = Math.min(totalPages - 1, page + 1);
-                                    if (left > 2) pages.push('...');
-                                    for (let i = left; i <= right; i++) pages.push(i);
-                                    if (right < totalPages - 1) pages.push('...');
-                                    pages.push(totalPages);
-                                }
-                                return pages.map((n, idx) => n === '...' ? (
-                                    <span key={`ellipsis-${idx}`} style={{ padding: '0 4px', color: '#9ca3af', fontSize: 12 }}>…</span>
-                                ) : (
-                                    <button
-                                        key={n}
-                                        onClick={() => setPage(n)}
-                                        style={{
-                                            width: 30,
-                                            height: 30,
-                                            borderRadius: 6,
-                                            border: `1.5px solid ${n === page ? '#6366f1' : '#e5e7eb'
-                                                }`,
-                                            background: n === page
-                                                ? '#eef2ff'
-                                                : '#fff',
-                                            color: n === page
-                                                ? '#6366f1'
-                                                : '#6b7280',
-                                            fontSize: 12,
-                                            fontWeight: 600,
-                                            cursor: 'pointer'
-                                        }}
-                                    >
-                                        {n}
-                                    </button>
-                                ));
-                            })()}
-
-                            <button
-                                className="adm-btn-secondary"
-                                style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: page === totalPages ? 'not-allowed' : 'pointer' }}
-                                disabled={page === totalPages}
-                                onClick={() => setPage(p => p + 1)}
-                            >
-                                <BsChevronRight size={12} />
-                            </button>
-                        </div>
-                    </div>
+                    <Pagination
+                        page={page}
+                        totalPages={totalPages}
+                        totalItems={totalCount}
+                        pageSize={pageSize}
+                        onPageChange={setPage}
+                        onPageSizeChange={(sz) => {
+                            setPageSize(sz);
+                            setPage(1);
+                        }}
+                        pageSizeOptions={[10, 20, 50, 100]}
+                        itemLabel="records"
+                    />
                 )}
             </div>
             {modalMode && (
@@ -5064,10 +5153,10 @@ const Products = () => {
                     product={viewProduct}
                     categories={categories}
                     onClose={() => setViewProduct(null)}
-                    onEdit={(prod) => {
+                    onEdit={productPermissions.canEdit ? ((prod) => {
                         setViewProduct(null);
                         handleOpenEditModal(prod);
-                    }}
+                    }) : undefined}
                 />
             )}
 
@@ -5077,6 +5166,9 @@ const Products = () => {
                     onClose={() => setShowVariantModal(false)}
                     products={products}
                     onRefresh={() => setRefreshTick(t => t + 1)}
+                    canCreate={productPermissions.canCreate}
+                    canEdit={productPermissions.canEdit}
+                    canDelete={productPermissions.canDelete}
                 />
             )}
 

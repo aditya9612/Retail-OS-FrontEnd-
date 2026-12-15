@@ -1,4 +1,9 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+<<<<<<< HEAD
+=======
+import { useSearchParams } from "react-router-dom";
+import { useStore } from "../../context/StoreContext";
+>>>>>>> c85f8e6 (Made new addition functionality to dashbord and more enhanced it's design)
 import { calculateStockStatus, getItemStock, getItemMinStock } from "../../utils/stockStatus";
 
 import InventoryFilters from "../../components/InventoryFilters";
@@ -3178,6 +3183,18 @@ const NearExpiryModal = ({
 ========================================================= */
 
 const Inventory = () => {
+<<<<<<< HEAD
+=======
+    const { selectedStoreId } = useStore();
+    const [searchParams] = useSearchParams();
+    const initialStatusFromUrl = (() => {
+        const s = String(searchParams.get("status") || "").trim().toLowerCase();
+        if (s === "low_stock" || s === "low stock") return "Low Stock";
+        if (s === "out_of_stock" || s === "out of stock") return "Out of Stock";
+        if (s === "expired") return "Expired";
+        return "All";
+    })();
+>>>>>>> c85f8e6 (Made new addition functionality to dashbord and more enhanced it's design)
     const [inventory, setInventory] =
         useState([]);
 
@@ -3203,7 +3220,7 @@ const Inventory = () => {
         useState("All Categories");
 
     const [filterStatus, setFilterStatus] =
-        useState("All");
+        useState(initialStatusFromUrl);
 
     const [filterWarehouse, setFilterWarehouse] =
         useState("All Warehouses");
@@ -5012,6 +5029,10 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
         };
 
         loadInitialData();
+        if (searchParams.get("view") === "near_expiry") {
+            setNearExpiryModalOpen(true);
+            fetchNearExpiry(30, undefined, true);
+        }
     }, []);
 
     /* =====================================================

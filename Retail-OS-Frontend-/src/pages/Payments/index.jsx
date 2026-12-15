@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
     BsCreditCard2Front,
     BsCashStack,
@@ -83,6 +84,7 @@ const fmt = (n) => formatExactCurrency(n);
 
 const Payments = () => {
     const { selectedStoreId: globalStoreId } = useStore();
+    const [searchParams] = useSearchParams();
     // ── Navigation Tabs ──
     // 'ledger': All Payments & History (GET /payments, GET /payments/history, POST /payments, Verify)
     // 'splits': Split Payments (GET & POST /payments/payment-splits)
@@ -106,8 +108,14 @@ const Payments = () => {
 
     // ── Tab 1: Ledger Filters (GET /api/v1/payments & GET /api/v1/payments/history) ──
     const [ledgerMode, setLedgerMode] = useState('live'); // 'live' | 'history'
-    const [ledgerMethodFilter, setLedgerMethodFilter] = useState('all');
-    const [ledgerStatusFilter, setLedgerStatusFilter] = useState('all');
+    const [ledgerMethodFilter, setLedgerMethodFilter] = useState(() => {
+        const m = String(searchParams.get('method') || '').trim().toLowerCase();
+        return ['cash', 'upi', 'card', 'other', 'wallet', 'qr'].includes(m) ? m : 'all';
+    });
+    const [ledgerStatusFilter, setLedgerStatusFilter] = useState(() => {
+        const st = String(searchParams.get('status') || '').trim().toLowerCase();
+        return ['completed', 'pending', 'failed', 'refunded'].includes(st) ? st : 'all';
+    });
     const [ledgerSearch, setLedgerSearch] = useState('');
     const [ledgerPage, setLedgerPage] = useState(1);
     const [ledgerPageSize, setLedgerPageSize] = useState(10);
