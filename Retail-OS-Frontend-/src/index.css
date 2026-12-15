@@ -3429,17 +3429,17 @@ body {
     display: none !important;
   }
 
-  /* 3. Strip layout constraints on ancestor tree to prevent clipping */
-  #root,
-  #root > div,
-  #root > div > div,
-  .dashboard-shell,
-  .dashboard-main-col,
-  .dashboard-container,
-  .page-container,
-  main,
-  .custom-scrollbar,
-  .pos-shell {
+  /* 3. Strip layout constraints on ancestor tree for POS printing without overriding Dashboard Tax Invoice portal isolation */
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) #root,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) #root > div,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) #root > div > div,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) .dashboard-shell,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) .dashboard-main-col,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) .dashboard-container,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) .page-container,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) main,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) .custom-scrollbar,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) .pos-shell {
     display: block !important;
     position: static !important;
     height: auto !important;

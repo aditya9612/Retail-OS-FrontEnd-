@@ -29,9 +29,12 @@ const resolveUrl = (endpoint) => {
  */
 const buildRequestConfig = (config = {}, extra = {}) => {
     const { noCache = false, throwOnError: _throwOnError, headers, params, ...rest } = config || {};
-    const mergedParams = extra.params !== undefined
-        ? { ...(params || {}), ...(extra.params || {}) }
-        : params;
+    const mergedParams =
+        extra.params instanceof URLSearchParams
+            ? extra.params
+            : extra.params !== undefined
+                ? { ...(params || {}), ...(extra.params || {}) }
+                : params;
     const nextConfig = {
         ...rest,
         ...extra,
@@ -616,6 +619,211 @@ export const getDashboardProductsSearch = async (params = {}, config = {}) => {
     });
 };
 
+/**
+ * Fetch Inventory Dashboard operational metrics (total_products, total_stock, total_stock_value, low_stock_items, expired_products, pending_purchase_orders).
+ * Endpoint: GET /api/v1/inventory/dashboard
+ */
+export const getInventoryDashboardSummary = async (storeId = null, config = {}) => {
+    const params = {};
+    if (storeId !== null && storeId !== undefined && storeId !== "" && storeId !== "all") {
+        params.store_id = Number(storeId);
+    }
+    return fetchOptionalGet("/api/v1/inventory/dashboard", {
+        config,
+        params,
+        fallback: null,
+        warnLabel: "Could not fetch inventory dashboard summary",
+    });
+};
+
+/**
+ * Fetch Near Expiry inventory count and items within threshold days.
+ * Endpoint: GET /api/v1/inventory/near-expiry
+ */
+export const getInventoryNearExpirySummary = async ({ days = 30, store_id = null } = {}, config = {}) => {
+    const params = { days: Number(days) || 30 };
+    if (store_id !== null && store_id !== undefined && store_id !== "" && store_id !== "all") {
+        params.store_id = Number(store_id);
+    }
+    return fetchOptionalGet("/api/v1/inventory/near-expiry", {
+        config,
+        params,
+        fallback: null,
+        warnLabel: "Could not fetch near-expiry inventory",
+    });
+};
+
+/**
+ * Fetch Product Catalog Summary (includes low_stock_count, out_of_stock_count, expiring_soon_count, inventory values).
+ * Endpoint: GET /api/v1/products/summary
+ */
+export const getProductsCatalogSummary = async (storeId = null, config = {}) => {
+    const params = {};
+    if (storeId !== null && storeId !== undefined && storeId !== "" && storeId !== "all") {
+        params.store_id = Number(storeId);
+    }
+    return fetchOptionalGet("/api/v1/products/summary", {
+        config,
+        params,
+        fallback: null,
+        warnLabel: "Could not fetch products summary",
+    });
+};
+
+/**
+ * Fetch Store Expenses analytics summary for Operating Expenses.
+ * Endpoint: GET /api/v1/store-expenses/summary
+ */
+export const getStoreExpensesSummary = async ({ store_id = null, start_date, end_date } = {}, config = {}) => {
+    const params = {};
+    if (store_id !== null && store_id !== undefined && store_id !== "" && store_id !== "all") {
+        params.store_id = Number(store_id);
+    }
+    if (start_date) params.start_date = start_date;
+    if (end_date) params.end_date = end_date;
+    return fetchOptionalGet("/api/v1/store-expenses/summary", {
+        config,
+        params,
+        fallback: null,
+        warnLabel: "Could not fetch store expenses summary",
+    });
+};
+
+/**
+ * Fetch Online vs Offline POS revenue comparison for Sales Channels.
+ * Endpoint: GET /api/v1/ecommerce/dashboard/revenue-comparison
+ */
+export const getEcommerceRevenueComparison = async ({ period = "this_year", store_id = null } = {}, config = {}) => {
+    const params = { period: period || "this_year" };
+    if (store_id !== null && store_id !== undefined && store_id !== "" && store_id !== "all") {
+        params.store_id = Number(store_id);
+    }
+    return fetchOptionalGet("/api/v1/ecommerce/dashboard/revenue-comparison", {
+        config,
+        params,
+        fallback: null,
+        warnLabel: "Could not fetch ecommerce revenue comparison",
+        transform: (res) => res?.data ?? res,
+    });
+};
+
+/**
+ * Fetch Purchase Order stats snapshot (global).
+ * Endpoint: GET /api/v1/purchase-orders/stats
+ */
+export const getPurchaseOrderStatsDashboard = async (config = {}) => {
+    return fetchOptionalGet("/api/v1/purchase-orders/stats", {
+        config,
+        fallback: null,
+        warnLabel: "Could not fetch purchase order stats",
+    });
+};
+
+/**
+ * Fetch Purchase Orders list (supports store_id filter for single-store pending PO count).
+ * Endpoint: GET /api/v1/purchase-orders
+ */
+export const getPurchaseOrdersDashboard = async (params = {}, config = {}) => {
+    const cleanParams = {
+        page: Math.max(1, Number(params.page) || 1),
+        page_size: Math.min(Math.max(1, Number(params.page_size) || 100), 100),
+    };
+    if (params.store_id !== null && params.store_id !== undefined && params.store_id !== "" && params.store_id !== "all") {
+        cleanParams.store_id = Number(params.store_id);
+    }
+    if (params.status) cleanParams.status = params.status;
+    return fetchOptionalGet("/api/v1/purchase-orders", {
+        config,
+        params: cleanParams,
+        fallback: [],
+        warnLabel: "Could not fetch purchase orders for dashboard",
+    });
+};
+
+/**
+ * Fetch Order Returns list for Pending Returns alert count.
+ * Endpoint: GET /api/v1/order-returns
+ */
+export const getOrderReturnsDashboard = async ({ skip = 0, limit = 100 } = {}, config = {}) => {
+    return fetchOptionalGet("/api/v1/order-returns", {
+        config,
+        params: { skip, limit },
+        fallback: [],
+        warnLabel: "Could not fetch order returns for dashboard",
+        transform: (data) => (Array.isArray(data) ? data : (data?.items || data?.data || [])),
+    });
+};
+
+/**
+ * Fetch Payment Method Summary report.
+ * Endpoint: GET /api/v1/reports/payment-summary
+ */
+export const getPaymentSummaryDashboard = async ({ start_date, end_date } = {}, config = {}) => {
+    if (!start_date || !end_date) return null;
+    return fetchOptionalGet("/api/v1/reports/payment-summary", {
+        config,
+        params: { start_date, end_date },
+        fallback: null,
+        warnLabel: "Could not fetch payment summary report",
+        transform: (res) => res?.data ?? res,
+    });
+};
+
+/**
+ * Fetch Multi-Store Revenue Comparison for orders_count, AOV & Store Summary reconciliation.
+ * Endpoint: GET /api/v1/multi-store/revenue-comparison
+ */
+export const getMultiStoreRevenueComparison = async ({ start_date, end_date, store_id = null } = {}, config = {}) => {
+    const usp = new URLSearchParams();
+    if (start_date) usp.append("start_date", String(start_date));
+    if (end_date) usp.append("end_date", String(end_date));
+    if (store_id !== null && store_id !== undefined && store_id !== "" && store_id !== "all") {
+        usp.append("store_ids", String(Number(store_id)));
+    }
+    return fetchOptionalGet("/api/v1/multi-store/revenue-comparison", {
+        config,
+        params: usp,
+        fallback: null,
+        warnLabel: "Could not fetch multi-store revenue comparison",
+    });
+};
+
+/**
+ * Fetch Multi-Store Profit Comparison for COGS, operating expenses, gross & net profit reconciliation.
+ * Endpoint: GET /api/v1/multi-store/profit-comparison
+ */
+export const getMultiStoreProfitComparison = async ({ start_date, end_date, store_id = null } = {}, config = {}) => {
+    const usp = new URLSearchParams();
+    if (start_date) usp.append("start_date", String(start_date));
+    if (end_date) usp.append("end_date", String(end_date));
+    if (store_id !== null && store_id !== undefined && store_id !== "" && store_id !== "all") {
+        usp.append("store_ids", String(Number(store_id)));
+    }
+    return fetchOptionalGet("/api/v1/multi-store/profit-comparison", {
+        config,
+        params: usp,
+        fallback: null,
+        warnLabel: "Could not fetch multi-store profit comparison",
+    });
+};
+
+/**
+ * Fetch Multi-Store Inventory Comparison for store-wise low stock & out-of-stock reconciliation.
+ * Endpoint: GET /api/v1/multi-store/inventory-comparison
+ */
+export const getMultiStoreInventoryComparison = async (storeId = null, config = {}) => {
+    const usp = new URLSearchParams();
+    if (storeId !== null && storeId !== undefined && storeId !== "" && storeId !== "all") {
+        usp.append("store_ids", String(Number(storeId)));
+    }
+    return fetchOptionalGet("/api/v1/multi-store/inventory-comparison", {
+        config,
+        params: usp,
+        fallback: null,
+        warnLabel: "Could not fetch multi-store inventory comparison",
+    });
+};
+
 const dashboardService = {
     getDashboard: getDashboardSummary,
     getDashboardSummary,
@@ -643,6 +851,18 @@ const dashboardService = {
     getDashboardProductById,
     getDashboardStoreInventory,
     getDashboardProductsSearch,
+    getInventoryDashboardSummary,
+    getInventoryNearExpirySummary,
+    getProductsCatalogSummary,
+    getStoreExpensesSummary,
+    getEcommerceRevenueComparison,
+    getPurchaseOrderStatsDashboard,
+    getPurchaseOrdersDashboard,
+    getOrderReturnsDashboard,
+    getPaymentSummaryDashboard,
+    getMultiStoreRevenueComparison,
+    getMultiStoreProfitComparison,
+    getMultiStoreInventoryComparison,
 };
 
 export default dashboardService;

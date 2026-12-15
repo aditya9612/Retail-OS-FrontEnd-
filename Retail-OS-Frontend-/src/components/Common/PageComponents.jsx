@@ -357,46 +357,39 @@ export const StatusBadge = ({
 );
 
 /**
- * Pagination — Reusable Dashboard-style pagination bar with optional page-size selector
+ * Pagination — Standardized Admin pagination bar (Left: Rows per page | Center: Showing X–Y of Z records | Right: Prev | active page | Next)
  */
 export const Pagination = ({
-    page,
-    totalPages,
-    totalItems,
-    pageSize,
+    page = 1,
+    totalPages = 1,
+    totalItems = 0,
+    pageSize = 10,
     onPageChange,
     onPageSizeChange,
-    pageSizeOptions = [8, 15, 25, 50],
-    itemLabel = 'items',
+    pageSizeOptions = [10, 20, 50, 100],
+    itemLabel = 'records',
+    disabled = false,
     className = '',
 }) => {
-    const startItem = totalItems === 0 ? 0 : (page - 1) * pageSize + 1;
-    const endItem = Math.min(page * pageSize, totalItems);
-
-    const getPages = () => {
-        if (totalPages <= 5) {
-            return Array.from({ length: totalPages }, (_, i) => i + 1);
-        }
-        if (page <= 3) {
-            return [1, 2, 3, 4, '...', totalPages];
-        }
-        if (page >= totalPages - 2) {
-            return [1, '...', totalPages - 2, totalPages - 1, totalPages];
-        }
-        return [1, '...', page - 1, page, page + 1, '...', totalPages];
-    };
+    const safeTotalItems = Math.max(0, Number(totalItems) || 0);
+    const safePageSize = Math.max(1, Number(pageSize) || 10);
+    const safeTotalPages = Math.max(1, Number(totalPages) || (safeTotalItems > 0 ? Math.ceil(safeTotalItems / safePageSize) : 1));
+    const safePage = Math.min(Math.max(1, Number(page) || 1), safeTotalPages);
+    const startItem = safeTotalItems === 0 ? 0 : (safePage - 1) * safePageSize + 1;
+    const endItem = safeTotalItems === 0 ? 0 : Math.min(safePage * safePageSize, safeTotalItems);
 
     return (
-        <div className={`dashboard-pagination common-pagination ${className}`.trim()}>
+        <div className={`dashboard-pagination common-pagination common-pagination-standardized ${className}`.trim()}>
             <div className="common-pagination-left">
                 {typeof onPageSizeChange === 'function' && (
                     <div className="common-page-size-wrap">
-                        <span className="common-page-size-label">Rows:</span>
+                        <span className="common-page-size-label">Rows per page:</span>
                         <select
                             className="common-page-size-select"
-                            value={pageSize}
+                            value={safePageSize}
+                            disabled={disabled}
                             onChange={(e) => onPageSizeChange(Number(e.target.value))}
-                            aria-label="Select rows per page"
+                            aria-label="Rows per page"
                         >
                             {pageSizeOptions.map((opt) => (
                                 <option key={opt} value={opt}>
@@ -406,58 +399,45 @@ export const Pagination = ({
                         </select>
                     </div>
                 )}
+            </div>
+
+            <div className="common-pagination-center">
                 <span className="dashboard-pagination-info">
-                    Showing <strong>{startItem}–{endItem}</strong> of <strong>{totalItems}</strong> {itemLabel}
-                    {totalPages > 0 && (
-                        <>
-                            {' '}&nbsp;|&nbsp; Page <strong>{page}</strong> of <strong>{totalPages}</strong>
-                        </>
-                    )}
+                    Showing <strong>{startItem}&ndash;{endItem}</strong> of <strong>{safeTotalItems}</strong> {itemLabel}
                 </span>
             </div>
 
-            {totalPages >= 1 && totalItems > 0 && (
-                <div className="dashboard-pagination-controls">
-                    <button
-                        type="button"
-                        className="adm-btn-secondary dashboard-pagination-nav-btn"
-                        disabled={page <= 1}
-                        onClick={() => onPageChange(page - 1)}
-                        aria-label="Previous page"
-                        title="Previous page"
-                    >
-                        Previous
-                    </button>
-                    {getPages().map((p, idx) =>
-                        p === '...' ? (
-                            <span key={`ellipsis-${idx}`} className="common-pagination-ellipsis">
-                                …
-                            </span>
-                        ) : (
-                            <button
-                                key={p}
-                                type="button"
-                                className={`dashboard-pagination-num-btn ${p === page ? 'active' : ''}`}
-                                onClick={() => onPageChange(p)}
-                                aria-label={`Page ${p}`}
-                                aria-current={p === page ? 'page' : undefined}
-                            >
-                                {p}
-                            </button>
-                        )
-                    )}
-                    <button
-                        type="button"
-                        className="adm-btn-secondary dashboard-pagination-nav-btn"
-                        disabled={page >= totalPages}
-                        onClick={() => onPageChange(page + 1)}
-                        aria-label="Next page"
-                        title="Next page"
-                    >
-                        Next
-                    </button>
-                </div>
-            )}
+            <div className="dashboard-pagination-controls common-pagination-right">
+                <button
+                    type="button"
+                    className="adm-btn-secondary dashboard-pagination-nav-btn"
+                    disabled={disabled || safePage <= 1}
+                    onClick={() => typeof onPageChange === 'function' && onPageChange(Math.max(1, safePage - 1))}
+                    aria-label="Previous page"
+                    title="Previous page"
+                >
+                    Prev
+                </button>
+                <button
+                    type="button"
+                    className="dashboard-pagination-num-btn active"
+                    aria-label={`Page ${safePage}`}
+                    aria-current="page"
+                    disabled={disabled}
+                >
+                    {safePage}
+                </button>
+                <button
+                    type="button"
+                    className="adm-btn-secondary dashboard-pagination-nav-btn"
+                    disabled={disabled || safePage >= safeTotalPages || safeTotalItems === 0}
+                    onClick={() => typeof onPageChange === 'function' && onPageChange(Math.min(safeTotalPages, safePage + 1))}
+                    aria-label="Next page"
+                    title="Next page"
+                >
+                    Next
+                </button>
+            </div>
         </div>
     );
 };

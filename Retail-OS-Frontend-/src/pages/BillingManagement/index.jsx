@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
     BsFileEarmarkText, BsDownload, BsSearch, BsFilter,
     BsCheckCircleFill, BsHourglassSplit, BsXCircleFill,
@@ -207,21 +207,22 @@ const PortalListbox = ({ anchorRef, anchorKey, open, children, maxHeight = 260, 
 
 const BillingManagement = () => {
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
     const { selectedStoreId: globalStoreId } = useStore();
     // ── Search & Filter State ──────────────────────────────────────────────
     const [searchTerm, setSearchTerm] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const searchInputRef = useRef(null);
-    const [searchFilters, setSearchFilters] = useState({
+    const [searchFilters, setSearchFilters] = useState(() => ({
         invoice_number: '',
         customer_name: '',
         mobile: '',
         gstin: '',
-        payment_status: 'All',
+        payment_status: searchParams.get('payment_status') || 'All',
         store_id: globalStoreId || '',
-        date_from: '',
-        date_to: '',
-    });
+        date_from: searchParams.get('date_from') || '',
+        date_to: searchParams.get('date_to') || '',
+    }));
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
     const perPage = pageSize;

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
     AreaChart,
     Area,
@@ -258,15 +259,25 @@ const CustomTooltip = ({ active, payload, label }) => {
 /* ── Main Reports Dashboard Component ────────────────────────────────────────── */
 
 const Reports = () => {
+    const [searchParams] = useSearchParams();
     const now = useMemo(() => new Date(), []);
     const defaultStart = useMemo(() => toIsoDate(new Date(now.getFullYear(), now.getMonth(), 1)), [now]);
     const defaultEnd = useMemo(() => toIsoDate(now), [now]);
 
-    const [period, setPeriod] = useState('This Month');
+    const [period, setPeriod] = useState(() => {
+        const p = searchParams.get('period');
+        if (p === 'this_year') return 'This Year';
+        if (p === 'this_month') return 'This Month';
+        if (p === 'last_month') return 'Last Month';
+        return 'This Month';
+    });
     const [customStart, setCustomStart] = useState(defaultStart);
     const [customEnd, setCustomEnd] = useState(defaultEnd);
     const [selectedStoreId, setSelectedStoreId] = useState('');
-    const [activeTab, setActiveTab] = useState('Sales & Revenue');
+    const [activeTab, setActiveTab] = useState(() => {
+        const t = searchParams.get('tab');
+        return REPORT_TABS.includes(t) ? t : 'Sales & Revenue';
+    });
     const [chartStyle, setChartStyle] = useState('area');
 
     const [stores, setStores] = useState([]);

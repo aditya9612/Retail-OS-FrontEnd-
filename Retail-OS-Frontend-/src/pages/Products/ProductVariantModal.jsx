@@ -19,6 +19,8 @@ import {
 } from 'react-icons/bs';
 import productService from '../../services/product';
 import categoryService from '../../services/categoryService';
+import { Pagination } from '../../components/Common/PageComponents';
+import '../../components/Common/PageComponents.css';
 
 // Category-Based Size Charts
 export const CATEGORY_SIZE_CHARTS = {
@@ -140,7 +142,10 @@ export const ProductVariantModal = ({
     isOpen,
     onClose,
     products = [],
-    onRefresh
+    onRefresh,
+    canCreate = true,
+    canEdit = true,
+    canDelete = true
 }) => {
     const [showColumnMenu, setShowColumnMenu] = useState(false);
     const [viewingVariant, setViewingVariant] = useState(null);
@@ -498,11 +503,19 @@ export const ProductVariantModal = ({
     }, [isOpen]);
 
     const handleOpenCreate = (preselectedProductId = null) => {
+        if (!canCreate) {
+            showNotify('error', 'Access denied: you do not have permission to create variants.');
+            return;
+        }
         resetVariantForm(preselectedProductId || '');
         setActiveTab('create');
     };
 
     const handleOpenEdit = async (variant) => {
+        if (!canEdit) {
+            showNotify('error', 'Access denied: you do not have permission to edit variants.');
+            return;
+        }
         setFormSubmitting(true);
         try {
             // Fetch fresh details via GET /api/v1/variants/{id}
@@ -685,6 +698,10 @@ export const ProductVariantModal = ({
     const handleSaveVariant = async (e) => {
         e.preventDefault();
         if (isSubmittingRef.current) return;
+        if (editingVariantId ? !canEdit : !canCreate) {
+            showNotify('error', 'Access denied: you do not have permission to modify variants.');
+            return;
+        }
         if (!validateVariantForm()) return;
 
         // Client-side pre-validation against existing variants
@@ -743,7 +760,12 @@ export const ProductVariantModal = ({
                 }
             });
 
-            if (editingVariantId) {
+            if (editingVariantId !== null && editingVariantId !== undefined && editingVariantId !== '') {
+                const parsedVariantId = Number(editingVariantId);
+                if (!Number.isInteger(parsedVariantId) || parsedVariantId <= 0) {
+                    showNotify('error', 'Invalid variant ID. Please select a valid variant to update.');
+                    return;
+                }
                 // Update variant: PUT /api/v1/variants/{variant_id}
                 // Omit size, color, attributes if empty to avoid 422 reject_none validator!
                 const updatePayload = {
@@ -847,6 +869,11 @@ export const ProductVariantModal = ({
     const [deleting, setDeleting] = useState(false);
 
     const handleConfirmDelete = async () => {
+        if (!canDelete) {
+            showNotify('error', 'Access denied: you do not have permission to delete variants.');
+            setVariantToDelete(null);
+            return;
+        }
         if (!variantToDelete || !variantToDelete.id || deleting) return;
         setDeleting(true);
         try {
@@ -919,6 +946,10 @@ export const ProductVariantModal = ({
     };
 
     const handleOpenMatrix = (preselectedProductId = null) => {
+        if (!canCreate) {
+            showNotify('error', 'Access denied: you do not have permission to generate variants.');
+            return;
+        }
         const targetId = preselectedProductId || filterProduct || '';
         setMatrixProductId(targetId);
         const parent = productMap.get(Number(targetId));
@@ -1169,28 +1200,30 @@ export const ProductVariantModal = ({
                             </span>
                         </button>
 
-                        <button
-                            type="button"
-                            onClick={() => handleOpenCreate()}
-                            style={{
-                                background: 'none',
-                                border: 'none',
-                                borderBottom: activeTab === 'create' ? '2px solid #6366f1' : '2px solid transparent',
-                                color: activeTab === 'create' ? '#6366f1' : '#6b7280',
-                                fontWeight: activeTab === 'create' ? 600 : 500,
-                                fontSize: 13,
-                                padding: '14px 4px',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 6
-                            }}
-                        >
-                            <BsPlus size={16} />
-                            Create Variant
-                        </button>
+                        {canCreate && (
+                            <button
+                                type="button"
+                                onClick={() => handleOpenCreate()}
+                                style={{
+                                    background: 'none',
+                                    border: 'none',
+                                    borderBottom: activeTab === 'create' ? '2px solid #6366f1' : '2px solid transparent',
+                                    color: activeTab === 'create' ? '#6366f1' : '#6b7280',
+                                    fontWeight: activeTab === 'create' ? 600 : 500,
+                                    fontSize: 13,
+                                    padding: '14px 4px',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 6
+                                }}
+                            >
+                                <BsPlus size={16} />
+                                Create Variant
+                            </button>
+                        )}
 
-                        {activeTab === 'edit' && (
+                        {activeTab === 'edit' && canEdit && (
                             <button
                                 type="button"
                                 style={{
@@ -1212,33 +1245,35 @@ export const ProductVariantModal = ({
                             </button>
                         )}
 
-                        <button
-                            type="button"
-                            onClick={() => handleOpenMatrix()}
-                            style={{
-                                background: 'none',
-                                border: 'none',
-                                borderBottom: activeTab === 'matrix' ? '2px solid #6366f1' : '2px solid transparent',
-                                color: activeTab === 'matrix' ? '#6366f1' : '#6b7280',
-                                fontWeight: activeTab === 'matrix' ? 600 : 500,
-                                fontSize: 13,
-                                padding: '14px 4px',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 6
-                            }}
-                        >
-                            <BsGrid3X3Gap size={13} />
-                            Matrix Generator
-                            <span style={{ fontSize: 10, background: '#fef3c7', color: '#b45309', padding: '1px 5px', borderRadius: 8, fontWeight: 700 }}>
-                                Fast
-                            </span>
-                        </button>
+                        {canCreate && (
+                            <button
+                                type="button"
+                                onClick={() => handleOpenMatrix()}
+                                style={{
+                                    background: 'none',
+                                    border: 'none',
+                                    borderBottom: activeTab === 'matrix' ? '2px solid #6366f1' : '2px solid transparent',
+                                    color: activeTab === 'matrix' ? '#6366f1' : '#6b7280',
+                                    fontWeight: activeTab === 'matrix' ? 600 : 500,
+                                    fontSize: 13,
+                                    padding: '14px 4px',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 6
+                                }}
+                            >
+                                <BsGrid3X3Gap size={13} />
+                                Matrix Generator
+                                <span style={{ fontSize: 10, background: '#fef3c7', color: '#b45309', padding: '1px 5px', borderRadius: 8, fontWeight: 700 }}>
+                                    Fast
+                                </span>
+                            </button>
+                        )}
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        {activeTab === 'list' && (
+                        {activeTab === 'list' && (canCreate || canEdit) && (
                             <>
                                 <button
                                     type="button"
@@ -1552,24 +1587,26 @@ export const ProductVariantModal = ({
                                                                 ? 'No variants match the current filters. Try resetting the filters.'
                                                                 : 'Create individual variants or automatically generate a Size × Color matrix.'}
                                                         </p>
-                                                        <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleOpenCreate(filterProduct)}
-                                                                className="adm-btn-primary"
-                                                                style={{ padding: '6px 12px', fontSize: 12 }}
-                                                            >
-                                                                + Add Variant
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleOpenMatrix(filterProduct)}
-                                                                className="adm-btn-secondary"
-                                                                style={{ padding: '6px 12px', fontSize: 12 }}
-                                                            >
-                                                                ⚡ Generate Matrix
-                                                            </button>
-                                                        </div>
+                                                        {canCreate && (
+                                                            <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleOpenCreate(filterProduct)}
+                                                                    className="adm-btn-primary"
+                                                                    style={{ padding: '6px 12px', fontSize: 12 }}
+                                                                >
+                                                                    + Add Variant
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleOpenMatrix(filterProduct)}
+                                                                    className="adm-btn-secondary"
+                                                                    style={{ padding: '6px 12px', fontSize: 12 }}
+                                                                >
+                                                                    ⚡ Generate Matrix
+                                                                </button>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 </td>
                                             </tr>
@@ -1792,48 +1829,52 @@ export const ProductVariantModal = ({
                                                                     <BsEye size={13} />
                                                                 </button>
                                                                 {/* Edit Variant */}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => handleOpenEdit(v)}
-                                                                    title="Edit Variant"
-                                                                    style={{
-                                                                        width: 28,
-                                                                        height: 28,
-                                                                        padding: 0,
-                                                                        display: 'inline-flex',
-                                                                        alignItems: 'center',
-                                                                        justifyContent: 'center',
-                                                                        borderRadius: 6,
-                                                                        border: '1px solid #d1d5db',
-                                                                        background: '#ffffff',
-                                                                        color: '#374151',
-                                                                        cursor: 'pointer'
-                                                                    }}
-                                                                >
-                                                                    <BsPencilFill size={12} />
-                                                                </button>
+                                                                {canEdit && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleOpenEdit(v)}
+                                                                        title="Edit Variant"
+                                                                        style={{
+                                                                            width: 28,
+                                                                            height: 28,
+                                                                            padding: 0,
+                                                                            display: 'inline-flex',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center',
+                                                                            borderRadius: 6,
+                                                                            border: '1px solid #d1d5db',
+                                                                            background: '#ffffff',
+                                                                            color: '#374151',
+                                                                            cursor: 'pointer'
+                                                                        }}
+                                                                    >
+                                                                        <BsPencilFill size={12} />
+                                                                    </button>
+                                                                )}
 
                                                                 {/* Delete / Deactivate Variant */}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => setVariantToDelete(v)}
-                                                                    title="Delete Variant"
-                                                                    style={{
-                                                                        width: 28,
-                                                                        height: 28,
-                                                                        padding: 0,
-                                                                        display: 'inline-flex',
-                                                                        alignItems: 'center',
-                                                                        justifyContent: 'center',
-                                                                        borderRadius: 6,
-                                                                        border: '1px solid #fecaca',
-                                                                        background: '#fff5f5',
-                                                                        color: '#dc2626',
-                                                                        cursor: 'pointer'
-                                                                    }}
-                                                                >
-                                                                    <BsTrashFill size={12} />
-                                                                </button>
+                                                                {canDelete && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setVariantToDelete(v)}
+                                                                        title="Delete Variant"
+                                                                        style={{
+                                                                            width: 28,
+                                                                            height: 28,
+                                                                            padding: 0,
+                                                                            display: 'inline-flex',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center',
+                                                                            borderRadius: 6,
+                                                                            border: '1px solid #fecaca',
+                                                                            background: '#fff5f5',
+                                                                            color: '#dc2626',
+                                                                            cursor: 'pointer'
+                                                                        }}
+                                                                    >
+                                                                        <BsTrashFill size={12} />
+                                                                    </button>
+                                                                )}
                                                             </div>
                                                         </td>
                                                     </tr>
@@ -1844,64 +1885,23 @@ export const ProductVariantModal = ({
                                 </table>
                             </div>
 
-                            {/* Product Master-Style Pagination */}
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, flexWrap: 'wrap', gap: 10 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-                                    <span style={{ fontSize: 12, color: '#6b7280' }}>
-                                        Showing {totalVariants === 0 ? 0 : (page - 1) * pageSize + 1}&ndash;{Math.min(page * pageSize, totalVariants)} of {totalVariants}
-                                        &nbsp;|&nbsp; Page {page} of {totalPages}
-                                    </span>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                        <span style={{ fontSize: 12, color: '#6b7280' }}>Entries per page:</span>
-                                        <select
-                                            value={pageSize}
-                                            onChange={(e) => {
-                                                setPageSize(Number(e.target.value));
-                                                setPage(1);
-                                            }}
-                                            style={{
-                                                padding: '3px 8px',
-                                                borderRadius: 6,
-                                                border: '1px solid #d1d5db',
-                                                background: '#fff',
-                                                fontSize: 12,
-                                                color: '#374151',
-                                                cursor: 'pointer',
-                                                outline: 'none',
-                                                fontWeight: 500
-                                            }}
-                                        >
-                                            <option value={10}>10</option>
-                                            <option value={20}>20</option>
-                                            <option value={50}>50</option>
-                                            <option value={100}>100</option>
-                                        </select>
-                                    </div>
-                                </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                    <button
-                                        type="button"
-                                        disabled={page <= 1}
-                                        onClick={() => setPage(p => Math.max(1, p - 1))}
-                                        className="adm-btn-secondary"
-                                        style={{ padding: '5px 10px', fontSize: 12, opacity: page <= 1 ? 0.5 : 1, cursor: page <= 1 ? 'not-allowed' : 'pointer' }}
-                                    >
-                                        <BsChevronLeft size={10} /> Previous
-                                    </button>
-                                    <span style={{ fontSize: 12, fontWeight: 600, color: '#374151', padding: '0 6px' }}>
-                                        {page}
-                                    </span>
-                                    <button
-                                        type="button"
-                                        disabled={page >= totalPages}
-                                        onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                                        className="adm-btn-secondary"
-                                        style={{ padding: '5px 10px', fontSize: 12, opacity: page >= totalPages ? 0.5 : 1, cursor: page >= totalPages ? 'not-allowed' : 'pointer' }}
-                                    >
-                                        Next <BsChevronRight size={10} />
-                                    </button>
-                                </div>
-                            </div>
+                            {/* Standardized Pagination */}
+                            {totalVariants > 0 && (
+                                <Pagination
+                                    page={page}
+                                    totalPages={totalPages}
+                                    totalItems={totalVariants}
+                                    pageSize={pageSize}
+                                    onPageChange={setPage}
+                                    onPageSizeChange={(sz) => {
+                                        setPageSize(sz);
+                                        setPage(1);
+                                    }}
+                                    pageSizeOptions={[10, 20, 50, 100]}
+                                    disabled={listLoading}
+                                    itemLabel="records"
+                                />
+                            )}
                         </div>
                     )}
 
