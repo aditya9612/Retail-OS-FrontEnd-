@@ -25,6 +25,9 @@ import {
     BsReceipt,
     BsChevronLeft,
     BsChevronRight,
+    BsPlusCircle,
+    BsHourglassSplit,
+    BsEyeFill,
 } from 'react-icons/bs';
 import {
     getOrderReturns,
@@ -37,6 +40,7 @@ import {
     getOrderReturnSlip,
     getRefunds,
     getPendingRefunds,
+    getRefundById,
     createRefund,
     approveRefund,
     rejectRefund,
@@ -48,6 +52,13 @@ import { searchInvoices } from '../../services/invoiceService.js';
 import { getOrders } from '../../services/orderService.js';
 import { fetchStoreOrdersAndInvoices } from '../../components/customers/customerHelpers.js';
 import { useStore } from '../../context/StoreContext';
+import {
+    BillingPageShell,
+    BillingPageHeader,
+    BillingKpiGrid,
+    BillingKpiCard,
+    BillingPagination,
+} from '../../components/BillingGst/BillingGstCommon';
 import {
     formatCompactCurrency,
     formatExactCurrency,
@@ -211,6 +222,7 @@ export const ReturnsRefundsPage = () => {
     const [rejectTarget, setRejectTarget] = useState(null); // { id, type: 'return'|'refund' }
     const [rejectionReason, setRejectionReason] = useState('');
     const [showDetailsModal, setShowDetailsModal] = useState(false);
+    const [detailsType, setDetailsType] = useState('return');
     const [detailsItem, setDetailsItem] = useState(null);
     const [loadingDetails, setLoadingDetails] = useState(false);
     const [backendStatus, setBackendStatus] = useState({ returns: 'checking', refunds: 'checking' });
@@ -262,11 +274,11 @@ export const ReturnsRefundsPage = () => {
                     order_id: invId,
                     customer_id: '1',
                     customer_name: cust || 'Walk-in Customer',
-                    remarks: `Initiated from Invoice #${invNum || invId} (${cust || 'Walk-in Customer'})`,
+                    remarks: `Initiated from Invoice ${invNum || invId} (${cust || 'Walk-in Customer'})`,
                     items: amt && Number(amt) > 0 ? [{ order_item_id: '1', item_name: 'Invoice Item', quantity: 1, unit_price: amt, condition: 'damaged', reason: '' }] : prev.items,
                 }));
                 setShowCreateModal(true);
-                showToast(`Pre-filled Return Request for Invoice #${invNum || invId}`, 'info');
+                showToast(`Pre-filled Return Request for Invoice ${invNum || invId}`, 'info');
             } else {
                 setActiveTab('refunds');
                 setCreateMode('refund');
@@ -274,10 +286,10 @@ export const ReturnsRefundsPage = () => {
                     ...prev,
                     invoice_id: invId,
                     refund_amount: amt || prev.refund_amount,
-                    reason: `Counter refund against Invoice #${invNum || invId} (${cust || 'Walk-in Customer'})`,
+                    reason: `Counter refund against Invoice ${invNum || invId} (${cust || 'Walk-in Customer'})`,
                 }));
                 setShowCreateModal(true);
-                showToast(`Pre-filled Refund Request for Invoice #${invNum || invId}`, 'info');
+                showToast(`Pre-filled Refund Request for Invoice ${invNum || invId}`, 'info');
             }
         }
     }, [searchParams]);
@@ -451,11 +463,11 @@ export const ReturnsRefundsPage = () => {
 
     // ── Manager Actions Handlers ──────────────────────────────────────────────
     const handleApproveReturn = async (returnId) => {
-        if (!window.confirm(`Are you sure you want to approve Return #RET-${returnId}?`)) return;
+        if (!window.confirm(`Are you sure you want to approve Return RET-${returnId}?`)) return;
         setActionLoadingId(`approve-return-${returnId}`);
         try {
             await approveOrderReturn(returnId);
-            showToast(`Return #RET-${returnId} approved successfully!`);
+            showToast(`Return RET-${returnId} approved successfully!`);
             fetchData();
         } catch (err) {
             showToast(err.message || 'Failed to approve return', 'error');
@@ -465,11 +477,11 @@ export const ReturnsRefundsPage = () => {
     };
 
     const handleCompleteReturn = async (returnId) => {
-        if (!window.confirm(`Complete Return #RET-${returnId}? This will restock valid items to active inventory.`)) return;
+        if (!window.confirm(`Complete Return RET-${returnId}? This will restock valid items to active inventory.`)) return;
         setActionLoadingId(`complete-return-${returnId}`);
         try {
             await completeOrderReturn(returnId);
-            showToast(`Return #RET-${returnId} completed and restocked to inventory!`);
+            showToast(`Return RET-${returnId} completed and restocked to inventory!`);
             fetchData();
         } catch (err) {
             showToast(err.message || 'Failed to complete return', 'error');
@@ -479,11 +491,11 @@ export const ReturnsRefundsPage = () => {
     };
 
     const handleApproveRefund = async (refundId) => {
-        if (!window.confirm(`Approve refund request #REF-${refundId}?`)) return;
+        if (!window.confirm(`Approve refund request REF-${refundId}?`)) return;
         setActionLoadingId(`approve-refund-${refundId}`);
         try {
             await approveRefund(refundId);
-            showToast(`Refund #REF-${refundId} approved successfully!`);
+            showToast(`Refund REF-${refundId} approved successfully!`);
             fetchData();
         } catch (err) {
             showToast(err.message || 'Failed to approve refund', 'error');
@@ -505,10 +517,10 @@ export const ReturnsRefundsPage = () => {
         try {
             if (rejectTarget.type === 'return') {
                 await rejectOrderReturn(rejectTarget.id, reason);
-                showToast(`Return #RET-${rejectTarget.id} rejected.`);
+                showToast(`Return RET-${rejectTarget.id} rejected.`);
             } else {
                 await rejectRefund(rejectTarget.id, reason);
-                showToast(`Refund #REF-${rejectTarget.id} rejected.`);
+                showToast(`Refund REF-${rejectTarget.id} rejected.`);
             }
             setShowRejectModal(false);
             fetchData();
@@ -559,8 +571,9 @@ export const ReturnsRefundsPage = () => {
         }
     };
 
-    // ── View Details Handler ──────────────────────────────────────────────────
+    // ── View Details Handlers ─────────────────────────────────────────────────
     const handleViewDetails = async (returnId) => {
+        setDetailsType('return');
         setShowDetailsModal(true);
         setLoadingDetails(true);
         setDetailsItem(null);
@@ -569,6 +582,22 @@ export const ReturnsRefundsPage = () => {
             setDetailsItem(data);
         } catch (err) {
             showToast(err.message || 'Failed to load details', 'error');
+            setShowDetailsModal(false);
+        } finally {
+            setLoadingDetails(false);
+        }
+    };
+
+    const handleViewRefundDetails = async (refundId) => {
+        setDetailsType('refund');
+        setShowDetailsModal(true);
+        setLoadingDetails(true);
+        setDetailsItem(null);
+        try {
+            const data = await getRefundById(refundId);
+            setDetailsItem(data);
+        } catch (err) {
+            showToast(err.message || 'Failed to load refund details', 'error');
             setShowDetailsModal(false);
         } finally {
             setLoadingDetails(false);
@@ -640,7 +669,7 @@ export const ReturnsRefundsPage = () => {
                     return_number: `RET-${Date.now().toString().slice(-6)}`,
                     order_id: rawOrderId,
                     customer_id: rawCustId,
-                    customer_name: returnForm.customer_name || `Customer #${rawCustId}`,
+                    customer_name: returnForm.customer_name || `Customer ${rawCustId}`,
                     reason: finalReason,
                     remarks: returnForm.remarks,
                     return_type: returnForm.return_type,
@@ -779,313 +808,353 @@ export const ReturnsRefundsPage = () => {
         }
     };
 
-    // ── Helper Badges ─────────────────────────────────────────────────────────
+    // ── Helper Formatting & Badges (Matching Invoices Standard) ────────────────
+    const formatDateOnly = (dateStr) => {
+        if (!dateStr) return '—';
+        try {
+            const d = new Date(dateStr);
+            if (isNaN(d.getTime())) return String(dateStr);
+            return d.toLocaleDateString('en-IN', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+            });
+        } catch (_) {
+            return String(dateStr);
+        }
+    };
+
     const renderStatusBadge = (status) => {
         const s = String(status || '').toLowerCase();
-        let bg = '#f3f4f6';
-        let color = '#4b5563';
+        let bg = '#f1f5f9';
+        let color = '#64748b';
         let text = status || 'Pending';
+        let icon = <BsHourglassSplit size={11} />;
 
         if (s.includes('request') || s.includes('pending')) {
-            bg = '#fef3c7';
-            color = '#b45309';
-            text = 'Requested';
+            bg = '#fffbeb';
+            color = '#d97706';
+            text = s.includes('pending') ? 'Pending' : 'Requested';
+            icon = <BsHourglassSplit size={11} />;
         } else if (s.includes('approv')) {
-            bg = '#e0f2fe';
-            color = '#0369a1';
+            bg = '#eff6ff';
+            color = '#2563eb';
             text = 'Approved';
+            icon = <BsCheckCircleFill size={11} />;
         } else if (s.includes('complete')) {
             bg = '#ecfdf5';
-            color = '#047857';
+            color = '#10b981';
             text = 'Completed';
+            icon = <BsCheckCircleFill size={11} />;
         } else if (s.includes('reject')) {
             bg = '#fef2f2';
-            color = '#b91c1c';
+            color = '#ef4444';
             text = 'Rejected';
+            icon = <BsXCircleFill size={11} />;
         }
 
         return (
-            <span style={{
-                padding: '4px 10px',
-                borderRadius: 20,
-                fontSize: 12,
-                fontWeight: 600,
-                background: bg,
-                color,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-            }}>
-                <span style={{ width: 6, height: 6, borderRadius: '50%', background: color }} />
+            <span
+                className="dash-badge"
+                style={{
+                    background: bg,
+                    color,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    fontWeight: 600,
+                    fontSize: 11,
+                    padding: '3px 8px',
+                    borderRadius: 6,
+                }}
+            >
+                {icon}
                 {text}
             </span>
         );
     };
 
     return (
-        <div className="dash-page dash-page--full">
-            {/* ── Toast Alert ──────────────────────────────────────────────────── */}
+        <BillingPageShell>
+            {/* ── Toast Alert (Matching Invoices) ──────────────────────────────── */}
             {toast && (
                 <div style={{
                     position: 'fixed',
                     top: 24,
                     right: 24,
                     zIndex: 9999,
-                    background: toast.type === 'error' ? '#ef4444' : '#10b981',
+                    background: toast.type === 'error' ? '#dc2626' : '#065f46',
                     color: '#fff',
-                    padding: '12px 20px',
-                    borderRadius: 10,
-                    boxShadow: '0 8px 24px rgba(0,0,0,0.18)',
+                    padding: '12px 18px',
+                    borderRadius: 12,
+                    boxShadow: '0 10px 25px rgba(0,0,0,0.2)',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 10,
-                    fontSize: 14,
-                    fontWeight: 500,
+                    fontSize: 13,
+                    fontWeight: 600,
                     animation: 'fadeIn 0.2s ease-in-out',
                 }}>
-                    {toast.type === 'error' ? <BsExclamationCircleFill size={18} /> : <BsCheckCircleFill size={18} />}
+                    {toast.type === 'error' ? <BsXCircleFill size={16} /> : <BsCheckCircleFill size={16} />}
                     <span>{toast.message}</span>
+                    <button
+                        type="button"
+                        onClick={() => setToast(null)}
+                        style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer', padding: 0, marginLeft: 8 }}
+                    >
+                        <BsX size={18} />
+                    </button>
                 </div>
             )}
 
-            {/* ── Page Header ──────────────────────────────────────────────────── */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 0, paddingBottom: 14, borderBottom: '1px solid #e5e7eb' }}>
-                <div>
-                    <h1 style={{ fontSize: 24, fontWeight: 700, color: '#111827', margin: 0, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                        <span style={{ background: '#eef2ff', color: '#6366f1', padding: '8px 12px', borderRadius: 10, display: 'inline-flex' }}>
-                            <BsArrowReturnLeft size={22} />
-                        </span>
-                        Returns & Refunds
-                        {backendStatus.returns === 'api' ? (
-                            <span style={{ fontSize: 11, background: '#ecfdf5', color: '#065f46', border: '1px solid #a7f3d0', padding: '3px 8px', borderRadius: 6, fontWeight: 600 }}>
-                                API Connected
-                            </span>
-                        ) : (
-                            <span style={{ fontSize: 11, background: '#fffbeb', color: '#b45309', border: '1px solid #fde68a', padding: '3px 8px', borderRadius: 6, fontWeight: 600 }}>
-                                Local Storage Buffer (Backend Pending)
-                            </span>
-                        )}
-                    </h1>
-                    <p style={{ margin: '6px 0 0', color: '#6b7280', fontSize: 14 }}>
-                        Customer return requests, inventory restock reversals, and manager refund authorization
-                    </p>
-                </div>
-                <div style={{ display: 'flex', gap: 12 }}>
-                    <button
-                        onClick={() => setShowCreateModal(true)}
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            padding: '10px 18px',
-                            background: '#6366f1',
-                            border: 'none',
-                            borderRadius: 8,
-                            fontSize: 13.5,
-                            fontWeight: 600,
-                            color: '#fff',
-                            cursor: 'pointer',
-                            boxShadow: '0 2px 6px rgba(99, 102, 241, 0.25)',
-                        }}
-                    >
-                        <BsPlus size={18} />
-                        New Return Request
-                    </button>
-                </div>
-            </div>
-
-            {/* ── Top KPI StatCards ────────────────────────────────────────────── */}
-            <div className="adm-kpi-grid">
-                <div className="adm-kpi-card">
-                    <div className="adm-kpi-top">
-                        <div className="adm-kpi-icon" style={{ background: '#eef2ff', color: '#6366f1' }}>
-                            <BsArrowReturnLeft size={18} />
-                        </div>
-                    </div>
-                    <p className="adm-kpi-label">Total Return Requests</p>
-                    <p className="adm-kpi-value">{stats.total_returns}</p>
-                    <p className="adm-kpi-sub" title={formatExactCurrency(stats.total_refund_amount || 0)}>
-                        {formatCompactCurrency(stats.total_refund_amount || 0)} Total Value
-                    </p>
-                </div>
-
-                <div className="adm-kpi-card">
-                    <div className="adm-kpi-top">
-                        <div className="adm-kpi-icon" style={{ background: '#fffbeb', color: '#d97706' }}>
-                            <BsExclamationCircleFill size={18} />
-                        </div>
-                    </div>
-                    <p className="adm-kpi-label">Pending Approval</p>
-                    <p className="adm-kpi-value" style={{ color: '#d97706' }}>{stats.requested_count}</p>
-                    <p className="adm-kpi-sub" style={{ color: '#b45309' }}>
-                        Requires manager authorization
-                    </p>
-                </div>
-
-                <div className="adm-kpi-card">
-                    <div className="adm-kpi-top">
-                        <div className="adm-kpi-icon" style={{ background: '#ecfdf5', color: '#059669' }}>
-                            <BsBoxSeam size={18} />
-                        </div>
-                    </div>
-                    <p className="adm-kpi-label">Completed & Restocked</p>
-                    <p className="adm-kpi-value" style={{ color: '#059669' }}>{stats.completed_count}</p>
-                    <p className="adm-kpi-sub">
-                        Inventory returned to shelf
-                    </p>
-                </div>
-
-                <div className="adm-kpi-card">
-                    <div className="adm-kpi-top">
-                        <div className="adm-kpi-icon" style={{ background: '#f0fdf4', color: '#16a34a' }}>
-                            <BsCurrencyRupee size={18} />
-                        </div>
-                    </div>
-                    <p className="adm-kpi-label">Financial Refunds</p>
-                    <p className="adm-kpi-value">{refundsList.length}</p>
-                    <p className="adm-kpi-sub">
-                        Vouchers & direct payouts
-                    </p>
-                </div>
-            </div>
-
-            {/* ── Main Container ───────────────────────────────────────────────── */}
-            <div style={{ background: '#fff', borderRadius: 14, border: '1px solid #e5e7eb', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
-                {/* ── Tab Switcher Header ──────────────────────────────────────── */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 24px', borderBottom: '1px solid #e5e7eb', background: '#fafafa', flexWrap: 'wrap', gap: 12 }}>
-                    <div style={{ display: 'flex', gap: 8 }}>
+            {/* ── Standardized Header (Matching Invoices) ──────────────────────── */}
+            <BillingPageHeader
+                icon={<BsArrowReturnLeft />}
+                iconBg="linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)"
+                title="Returns & Refunds"
+                subtitle="Customer return requests, inventory restock reversals, and manager refund authorization"
+                actions={
+                    <>
                         <button
-                            onClick={() => setActiveTab('returns')}
-                            style={{
-                                padding: '8px 16px',
-                                borderRadius: 8,
-                                border: 'none',
-                                fontSize: 13.5,
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                                background: activeTab === 'returns' ? '#6366f1' : 'transparent',
-                                color: activeTab === 'returns' ? '#fff' : '#6b7280',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 6,
-                            }}
+                            type="button"
+                            onClick={() => setShowCreateModal(true)}
+                            className="bgst-btn-primary"
                         >
-                            <BsArrowReturnLeft size={14} />
-                            Order Returns & RMAs
-                            <span style={{
-                                background: activeTab === 'returns' ? 'rgba(255,255,255,0.25)' : '#e5e7eb',
-                                color: activeTab === 'returns' ? '#fff' : '#374151',
-                                padding: '1px 7px',
-                                borderRadius: 12,
-                                fontSize: 11.5,
-                            }}>
-                                {returnsList.length}
-                            </span>
+                            <BsPlusCircle size={15} /> New Return Request
                         </button>
+                    </>
+                }
+            />
 
-                        <button
-                            onClick={() => setActiveTab('refunds')}
-                            style={{
-                                padding: '8px 16px',
-                                borderRadius: 8,
-                                border: 'none',
-                                fontSize: 13.5,
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                                background: activeTab === 'refunds' ? '#6366f1' : 'transparent',
-                                color: activeTab === 'refunds' ? '#fff' : '#6b7280',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 6,
-                            }}
-                        >
-                            <BsCurrencyRupee size={14} />
-                            Financial Refunds
-                            <span style={{
-                                background: activeTab === 'refunds' ? 'rgba(255,255,255,0.25)' : '#e5e7eb',
-                                color: activeTab === 'refunds' ? '#fff' : '#374151',
-                                padding: '1px 7px',
-                                borderRadius: 12,
-                                fontSize: 11.5,
-                            }}>
-                                {refundsList.length}
-                            </span>
-                        </button>
+            {/* ── Standardized KPI Summary Cards (Matching Invoices 5-card grid) ── */}
+            <BillingKpiGrid columns={5}>
+                <BillingKpiCard
+                    title="Total Returns"
+                    value={stats.total_returns}
+                    icon={<BsArrowReturnLeft />}
+                    iconBg="#eef2ff"
+                    iconColor="#4f46e5"
+                />
+                <BillingKpiCard
+                    title="Pending Approval"
+                    value={stats.requested_count}
+                    valueColor="#d97706"
+                    icon={<BsHourglassSplit />}
+                    iconBg="#fffbeb"
+                    iconColor="#d97706"
+                />
+                <BillingKpiCard
+                    title="Completed & Restocked"
+                    value={stats.completed_count}
+                    valueColor="#059669"
+                    icon={<BsBoxSeam />}
+                    iconBg="#ecfdf5"
+                    iconColor="#059669"
+                />
+                <BillingKpiCard
+                    title="Financial Refunds"
+                    value={refundsList.length}
+                    valueColor="#4f46e5"
+                    icon={<BsReceipt />}
+                    iconBg="#f5f3ff"
+                    iconColor="#7c3aed"
+                />
+                <BillingKpiCard
+                    title="Total Refund Value"
+                    value={formatCompactCurrency(stats.total_refund_amount || 0)}
+                    tooltip={formatExactCurrency(stats.total_refund_amount || 0)}
+                    icon={<BsCurrencyRupee />}
+                    iconBg="#f0f9ff"
+                    iconColor="#0ea5e9"
+                />
+            </BillingKpiGrid>
 
-                        <button
-                            onClick={() => setActiveTab('pending')}
-                            style={{
-                                padding: '8px 16px',
-                                borderRadius: 8,
-                                border: 'none',
-                                fontSize: 13.5,
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                                background: activeTab === 'pending' ? '#6366f1' : 'transparent',
-                                color: activeTab === 'pending' ? '#fff' : '#6b7280',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 6,
-                            }}
-                        >
-                            <BsExclamationCircleFill size={14} color={activeTab === 'pending' ? '#fff' : '#d97706'} />
-                            Pending Queue
-                            {pendingList.length > 0 && (
-                                <span style={{
-                                    background: '#ef4444',
-                                    color: '#fff',
-                                    padding: '1px 7px',
-                                    borderRadius: 12,
-                                    fontSize: 11.5,
-                                    fontWeight: 700,
-                                }}>
-                                    {pendingList.length}
-                                </span>
-                            )}
-                        </button>
-                    </div>
-
-                    {/* Filter and Search Bar */}
-                    <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                        <div style={{ position: 'relative', width: 280 }}>
-                            <BsSearch style={{ position: 'absolute', left: 12, top: 11, color: '#9ca3af' }} />
-                            <input
-                                type="text"
-                                placeholder={activeTab === 'returns' ? "Search Return #, Order #..." : "Search Invoice #, Customer..."}
-                                value={search}
-                                onChange={(e) => setSearch(e.target.value)}
+            {/* ── Main Table Card (Matching Invoices Card, Toolbar & Tables) ──── */}
+            <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, overflow: 'visible', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+                {/* Tab Bar + Search & Filters Toolbar */}
+                <div style={{ padding: '12px 16px', borderBottom: '1px solid #f3f4f6' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        {/* Tabs */}
+                        <div className="bgst-tab-bar" style={{ marginBottom: 0 }}>
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('returns')}
                                 style={{
-                                    width: '100%',
-                                    padding: '8px 12px 8px 36px',
-                                    border: '1px solid #d1d5db',
-                                    borderRadius: 8,
+                                    padding: '9px 16px',
+                                    border: 'none',
+                                    borderBottom: activeTab === 'returns' ? '2px solid #4f46e5' : '2px solid transparent',
+                                    background: 'transparent',
+                                    color: activeTab === 'returns' ? '#4f46e5' : '#64748b',
                                     fontSize: 13,
-                                    outline: 'none',
-                                }}
-                            />
-                        </div>
-
-                        {activeTab !== 'pending' && (
-                            <select
-                                value={statusFilter}
-                                onChange={(e) => setStatusFilter(e.target.value)}
-                                style={{
-                                    padding: '8px 12px',
-                                    border: '1px solid #d1d5db',
-                                    borderRadius: 8,
-                                    fontSize: 13,
-                                    color: '#374151',
-                                    outline: 'none',
-                                    background: '#fff',
+                                    fontWeight: activeTab === 'returns' ? 700 : 600,
                                     cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 7,
+                                    whiteSpace: 'nowrap',
                                 }}
                             >
-                                <option value="all">All Statuses</option>
-                                <option value="requested">Requested / Pending</option>
-                                <option value="approved">Approved</option>
-                                <option value="completed">Completed</option>
-                                <option value="rejected">Rejected</option>
-                            </select>
+                                <BsArrowReturnLeft size={14} />
+                                Order Returns & RMAs
+                                <span style={{
+                                    background: activeTab === 'returns' ? '#eef2ff' : '#f1f5f9',
+                                    color: activeTab === 'returns' ? '#4f46e5' : '#475569',
+                                    padding: '1px 7px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                }}>
+                                    {returnsList.length}
+                                </span>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('refunds')}
+                                style={{
+                                    padding: '9px 16px',
+                                    border: 'none',
+                                    borderBottom: activeTab === 'refunds' ? '2px solid #4f46e5' : '2px solid transparent',
+                                    background: 'transparent',
+                                    color: activeTab === 'refunds' ? '#4f46e5' : '#64748b',
+                                    fontSize: 13,
+                                    fontWeight: activeTab === 'refunds' ? 700 : 600,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 7,
+                                    whiteSpace: 'nowrap',
+                                }}
+                            >
+                                <BsCurrencyRupee size={14} />
+                                Financial Refunds
+                                <span style={{
+                                    background: activeTab === 'refunds' ? '#eef2ff' : '#f1f5f9',
+                                    color: activeTab === 'refunds' ? '#4f46e5' : '#475569',
+                                    padding: '1px 7px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                }}>
+                                    {refundsList.length}
+                                </span>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('pending')}
+                                style={{
+                                    padding: '9px 16px',
+                                    border: 'none',
+                                    borderBottom: activeTab === 'pending' ? '2px solid #4f46e5' : '2px solid transparent',
+                                    background: 'transparent',
+                                    color: activeTab === 'pending' ? '#4f46e5' : '#64748b',
+                                    fontSize: 13,
+                                    fontWeight: activeTab === 'pending' ? 700 : 600,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 7,
+                                    whiteSpace: 'nowrap',
+                                }}
+                            >
+                                <BsHourglassSplit size={13} color={activeTab === 'pending' ? '#4f46e5' : '#d97706'} />
+                                Pending Queue
+                                {pendingList.length > 0 && (
+                                    <span style={{
+                                        background: '#fef2f2',
+                                        color: '#dc2626',
+                                        padding: '1px 7px',
+                                        borderRadius: 999,
+                                        fontSize: 11,
+                                        fontWeight: 700,
+                                    }}>
+                                        {pendingList.length}
+                                    </span>
+                                )}
+                            </button>
+                        </div>
+
+                        {/* Search & Filter Row */}
+                        {activeTab !== 'pending' && (
+                            <div className="bgst-toolbar-row">
+                                <div className="bgst-search-box">
+                                    <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
+                                        <BsSearch size={14} style={{ position: 'absolute', left: 14, color: '#94a3b8', pointerEvents: 'none' }} />
+                                        <input
+                                            type="text"
+                                            placeholder={activeTab === 'returns' ? 'Search by return number, order ID, or reason…' : 'Search by refund ID, invoice number, or customer name…'}
+                                            value={search}
+                                            onChange={(e) => {
+                                                setSearch(e.target.value);
+                                                setPageReturns(1);
+                                                setPageRefunds(1);
+                                            }}
+                                            style={{
+                                                width: '100%',
+                                                height: 40,
+                                                padding: '0 36px 0 38px',
+                                                borderRadius: 10,
+                                                border: '1px solid #cbd5e1',
+                                                fontSize: 13.5,
+                                                outline: 'none',
+                                                background: '#ffffff',
+                                                color: '#0f172a',
+                                                boxSizing: 'border-box',
+                                            }}
+                                        />
+                                        {Boolean(search) && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setSearch('');
+                                                    setPageReturns(1);
+                                                    setPageRefunds(1);
+                                                }}
+                                                style={{ position: 'absolute', right: 10, background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '0 4px', display: 'flex', alignItems: 'center' }}
+                                                title="Clear search"
+                                            >
+                                                <BsX size={16} />
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div className="bgst-filter-group">
+                                    <select
+                                        className="bgst-filter-select"
+                                        value={statusFilter}
+                                        onChange={(e) => {
+                                            setStatusFilter(e.target.value);
+                                            setPageReturns(1);
+                                            setPageRefunds(1);
+                                        }}
+                                        style={{ minWidth: 165 }}
+                                    >
+                                        <option value="all">All Statuses</option>
+                                        <option value="requested">Requested / Pending</option>
+                                        <option value="approved">Approved</option>
+                                        <option value="completed">Completed</option>
+                                        <option value="rejected">Rejected</option>
+                                    </select>
+
+                                    {(search.trim() || statusFilter !== 'all') && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setSearch('');
+                                                setStatusFilter('all');
+                                                setPageReturns(1);
+                                                setPageRefunds(1);
+                                            }}
+                                            className="bgst-btn-secondary"
+                                            style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
+                                        >
+                                            <BsX size={14} /> Clear Filters
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
                         )}
                     </div>
                 </div>
@@ -1097,9 +1166,8 @@ export const ReturnsRefundsPage = () => {
                             <thead>
                                 <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                                     <th style={{ padding: '9px 8px', width: 55, textAlign: 'center' }}>Sr. No.</th>
-                                    <th style={{ padding: '9px 14px' }}>Return #</th>
-                                    <th style={{ padding: '9px 14px' }}>Order ID</th>
-                                    <th style={{ padding: '9px 14px' }}>Customer ID</th>
+                                    <th style={{ padding: '9px 14px' }}>Return Number</th>
+                                    <th style={{ padding: '9px 14px' }}>Customer</th>
                                     <th style={{ padding: '9px 14px' }}>Reason</th>
                                     <th style={{ padding: '9px 14px' }}>Type</th>
                                     <th style={{ padding: '9px 14px', width: 120, minWidth: 120, maxWidth: 120, textAlign: 'right', whiteSpace: 'nowrap' }}>Refund Value</th>
@@ -1111,18 +1179,36 @@ export const ReturnsRefundsPage = () => {
                             <tbody>
                                 {loading ? (
                                     <tr>
-                                        <td colSpan="10" style={{ padding: '40px', textAlign: 'center', color: '#9ca3af' }}>
-                                            <BsArrowClockwise size={20} className="spin" style={{ marginBottom: 8 }} />
-                                            <div>Loading order returns records...</div>
+                                        <td colSpan={9} style={{ textAlign: 'center', padding: '48px 0', color: '#64748b' }}>
+                                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                                                <BsArrowRepeat size={24} className="spin" color="#4f46e5" />
+                                                <span style={{ fontSize: 14, fontWeight: 600 }}>Fetching return records from server…</span>
+                                            </div>
                                         </td>
                                     </tr>
                                 ) : paginatedReturns.length === 0 ? (
                                     <tr>
-                                        <td colSpan="10" style={{ padding: '48px 18px', textAlign: 'center', color: '#9ca3af' }}>
-                                            <BsArrowReturnLeft size={32} style={{ color: '#d1d5db', marginBottom: 8 }} />
-                                            <div style={{ fontSize: 14, fontWeight: 600, color: '#374151' }}>No return records found</div>
-                                            <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 4 }}>
-                                                {search ? "No returns matched your search criteria." : "Create your first customer return request to track RMA items."}
+                                        <td colSpan={9} style={{ textAlign: 'center', padding: '48px 0', color: '#94a3b8' }}>
+                                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+                                                <BsArrowReturnLeft size={32} color="#cbd5e1" />
+                                                <div>
+                                                    <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#334155' }}>
+                                                        No return records found
+                                                    </p>
+                                                    <p style={{ margin: '4px 0 0', fontSize: 12, color: '#94a3b8' }}>
+                                                        {search || statusFilter !== 'all'
+                                                            ? 'No records matched your search parameters. Try clearing filters.'
+                                                            : 'Create a customer return request to track RMA items.'}
+                                                    </p>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShowCreateModal(true)}
+                                                    className="bgst-btn-primary"
+                                                    style={{ height: 34, fontSize: 12, padding: '0 14px' }}
+                                                >
+                                                    <BsPlusCircle size={13} /> New Return Request
+                                                </button>
                                             </div>
                                         </td>
                                     </tr>
@@ -1137,30 +1223,29 @@ export const ReturnsRefundsPage = () => {
                                             <tr
                                                 key={row.id}
                                                 className="table-row-hover"
-                                                style={{ borderBottom: '1px solid #f3f4f6', transition: 'background 0.15s ease' }}
+                                                style={{ borderBottom: '1px solid #f3f4f6', transition: 'background-color 0.15s ease' }}
                                                 onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
                                                 onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
                                             >
                                                 <td style={{ padding: '9px 8px', textAlign: 'center', color: '#6b7280', fontWeight: 600, fontSize: 12, width: 55 }}>
                                                     {serialNumber}
                                                 </td>
-                                                <td style={{ padding: '9px 14px', fontWeight: 700, color: '#6366f1' }}>
-                                                    {returnNum}
+                                                <td style={{ padding: '9px 14px' }}>
+                                                    <span style={{ fontWeight: 700, color: '#4f46e5', fontSize: 13 }}>
+                                                        {returnNum}
+                                                    </span>
                                                 </td>
-                                                <td style={{ padding: '9px 14px', color: '#374151', fontWeight: 600 }}>
-                                                    #{row.order_id}
+                                                <td style={{ padding: '9px 14px', color: '#1e293b', fontWeight: 600, fontSize: 13 }}>
+                                                    {row.customer_name || (row.customer_id ? `Customer ${row.customer_id}` : 'Walk-in Customer')}
                                                 </td>
-                                                <td style={{ padding: '9px 14px', color: '#4b5563' }}>
-                                                    Customer #{row.customer_id}
-                                                </td>
-                                                <td style={{ padding: '9px 14px', color: '#374151', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={row.reason}>
-                                                    {row.reason}
+                                                <td style={{ padding: '9px 14px', color: '#475569', fontSize: 12.5, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={row.reason}>
+                                                    {row.reason || '—'}
                                                 </td>
                                                 <td style={{ padding: '9px 14px' }}>
-                                                    <span style={{
+                                                    <span className="dash-badge" style={{
                                                         padding: '3px 8px',
                                                         borderRadius: 6,
-                                                        fontSize: 11.5,
+                                                        fontSize: 11,
                                                         fontWeight: 600,
                                                         background: row.return_type === 'exchange' ? '#fdf2f8' : '#eef2ff',
                                                         color: row.return_type === 'exchange' ? '#db2777' : '#4f46e5',
@@ -1171,15 +1256,15 @@ export const ReturnsRefundsPage = () => {
                                                 </td>
                                                 <td
                                                     title={formatExactCurrency(row.refund_amount || row.total_amount || 0)}
-                                                    style={{ padding: '9px 14px', fontWeight: 700, color: '#111827', width: 120, minWidth: 120, maxWidth: 120, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                                    style={{ padding: '9px 14px', fontWeight: 700, color: '#0f172a', fontSize: 13, width: 120, minWidth: 120, maxWidth: 120, ...COMPACT_AMOUNT_CELL_STYLE }}
                                                 >
                                                     {formatCompactCurrency(row.refund_amount || row.total_amount || 0)}
                                                 </td>
                                                 <td style={{ padding: '9px 14px' }}>
                                                     {renderStatusBadge(row.status)}
                                                 </td>
-                                                <td style={{ padding: '9px 14px', color: '#6b7280', fontSize: 12 }}>
-                                                    {row.created_at ? new Date(row.created_at).toLocaleDateString('en-IN') : '—'}
+                                                <td style={{ padding: '9px 14px', color: '#475569', fontSize: 12, whiteSpace: 'nowrap' }}>
+                                                    {formatDateOnly(row.created_at)}
                                                 </td>
                                                 <td style={{ padding: '9px 14px', textAlign: 'center' }}>
                                                     <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
@@ -1265,7 +1350,7 @@ export const ReturnsRefundsPage = () => {
                                                         <button
                                                             type="button"
                                                             onClick={() => handleViewDetails(row.id)}
-                                                            title="View Details"
+                                                            title="View Return Details"
                                                             style={{
                                                                 width: 28,
                                                                 height: 28,
@@ -1282,7 +1367,7 @@ export const ReturnsRefundsPage = () => {
                                                             onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
                                                             onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                         >
-                                                            <BsEye size={13} />
+                                                            <BsEyeFill size={13} />
                                                         </button>
 
                                                         <button
@@ -1295,7 +1380,7 @@ export const ReturnsRefundsPage = () => {
                                                                 borderRadius: 6,
                                                                 border: '1px solid #e5e7eb',
                                                                 background: '#ffffff',
-                                                                color: '#374151',
+                                                                color: '#2563eb',
                                                                 cursor: 'pointer',
                                                                 display: 'inline-flex',
                                                                 alignItems: 'center',
@@ -1316,90 +1401,18 @@ export const ReturnsRefundsPage = () => {
                             </tbody>
                         </table>
 
-                        {/* Pagination Controls for Order Returns */}
-                        <div style={{ padding: '10px 16px', borderTop: '1px solid #f3f4f6', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f9fafb', flexWrap: 'wrap', gap: 10 }}>
-                            <p style={{ fontSize: 12, color: '#6b7280', margin: 0 }}>
-                                Showing <strong>{filteredReturns.length > 0 ? (pageReturns - 1) * pageSizeReturns + 1 : 0}</strong> to <strong>{Math.min(pageReturns * pageSizeReturns, filteredReturns.length)}</strong> of <strong>{filteredReturns.length}</strong> returns
-                            </p>
-
-                            <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-                                {/* Entries per Page Dropdown */}
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 600 }}>Entries per page:</span>
-                                    <select
-                                        className="ec-input"
-                                        value={pageSizeReturns}
-                                        onChange={e => {
-                                            setPageSizeReturns(Number(e.target.value));
-                                            setPageReturns(1);
-                                        }}
-                                        style={{
-                                            height: 32,
-                                            fontSize: 12,
-                                            padding: '0 8px',
-                                            borderRadius: 6,
-                                            background: '#ffffff',
-                                            border: '1px solid #d1d5db',
-                                            cursor: 'pointer',
-                                            fontWeight: 600,
-                                            color: '#374151',
-                                        }}
-                                    >
-                                        <option value={10}>10</option>
-                                        <option value={20}>20</option>
-                                        <option value={50}>50</option>
-                                        <option value={100}>100</option>
-                                    </select>
-                                </div>
-
-                                {/* Navigation Controls: Arrows only */}
-                                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                                    <button
-                                        type="button"
-                                        className="adm-btn-secondary"
-                                        disabled={pageReturns === 1}
-                                        onClick={() => setPageReturns(prev => Math.max(1, prev - 1))}
-                                        title="Previous Page"
-                                        aria-label="Previous Page"
-                                        style={{
-                                            width: 32,
-                                            height: 32,
-                                            padding: 0,
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            borderRadius: 6,
-                                        }}
-                                    >
-                                        <BsChevronLeft size={14} />
-                                    </button>
-
-                                    <span style={{ fontSize: 12, fontWeight: 700, color: '#374151', padding: '0 6px' }}>
-                                        Page {pageReturns} of {totalPagesReturns || 1}
-                                    </span>
-
-                                    <button
-                                        type="button"
-                                        className="adm-btn-secondary"
-                                        disabled={pageReturns >= totalPagesReturns}
-                                        onClick={() => setPageReturns(prev => Math.min(totalPagesReturns, prev + 1))}
-                                        title="Next Page"
-                                        aria-label="Next Page"
-                                        style={{
-                                            width: 32,
-                                            height: 32,
-                                            padding: 0,
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            borderRadius: 6,
-                                        }}
-                                    >
-                                        <BsChevronRight size={14} />
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
+                        {/* Standardized Pagination Controls for Order Returns */}
+                        <BillingPagination
+                            page={pageReturns}
+                            pageSize={pageSizeReturns}
+                            totalCount={filteredReturns.length}
+                            onPageChange={setPageReturns}
+                            onPageSizeChange={(sz) => {
+                                setPageSizeReturns(sz);
+                                setPageReturns(1);
+                            }}
+                            pageSizeOptions={[10, 20, 50, 100]}
+                        />
                     </div>
                 )}
 
@@ -1407,15 +1420,15 @@ export const ReturnsRefundsPage = () => {
                 {activeTab === 'refunds' && (
                     <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
-                            <thead style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                <tr>
+                            <thead>
+                                <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                                     <th style={{ padding: '9px 8px', width: 55, textAlign: 'center' }}>Sr. No.</th>
                                     <th style={{ padding: '9px 14px' }}>Refund ID</th>
-                                    <th style={{ padding: '9px 14px' }}>Invoice #</th>
-                                    <th style={{ padding: '9px 14px' }}>Customer</th>
+                                    <th style={{ padding: '9px 14px' }}>Invoice Number</th>
+                                    <th style={{ padding: '9px 14px' }}>Customer Name</th>
                                     <th style={{ padding: '9px 14px', width: 115, minWidth: 115, maxWidth: 115, textAlign: 'right', whiteSpace: 'nowrap' }}>Amount</th>
                                     <th style={{ padding: '9px 14px' }}>Method</th>
-                                    <th style={{ padding: '9px 14px' }}>Credit Note #</th>
+                                    <th style={{ padding: '9px 14px' }}>Credit Note Number</th>
                                     <th style={{ padding: '9px 14px' }}>Status</th>
                                     <th style={{ padding: '9px 14px' }}>Date</th>
                                     <th style={{ padding: '9px 14px', textAlign: 'center' }}>Actions</th>
@@ -1424,18 +1437,39 @@ export const ReturnsRefundsPage = () => {
                             <tbody>
                                 {loading ? (
                                     <tr>
-                                        <td colSpan="10" style={{ padding: '40px', textAlign: 'center', color: '#9ca3af' }}>
-                                            <BsArrowClockwise size={20} className="spin" style={{ marginBottom: 8 }} />
-                                            <div>Loading financial refunds...</div>
+                                        <td colSpan={10} style={{ textAlign: 'center', padding: '48px 0', color: '#64748b' }}>
+                                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                                                <BsArrowRepeat size={24} className="spin" color="#4f46e5" />
+                                                <span style={{ fontSize: 14, fontWeight: 600 }}>Fetching financial refunds from server…</span>
+                                            </div>
                                         </td>
                                     </tr>
-                                ) : filteredRefunds.length === 0 ? (
+                                ) : paginatedRefunds.length === 0 ? (
                                     <tr>
-                                        <td colSpan="10" style={{ padding: '48px 18px', textAlign: 'center', color: '#9ca3af' }}>
-                                            <BsCurrencyRupee size={32} style={{ color: '#d1d5db', marginBottom: 8 }} />
-                                            <div style={{ fontSize: 14, fontWeight: 600, color: '#374151' }}>No financial refund records found</div>
-                                            <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 4 }}>
-                                                Process customer counter refunds or initiate credit notes.
+                                        <td colSpan={10} style={{ textAlign: 'center', padding: '48px 0', color: '#94a3b8' }}>
+                                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+                                                <BsCurrencyRupee size={32} color="#cbd5e1" />
+                                                <div>
+                                                    <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#334155' }}>
+                                                        No financial refund records found
+                                                    </p>
+                                                    <p style={{ margin: '4px 0 0', fontSize: 12, color: '#94a3b8' }}>
+                                                        {search || statusFilter !== 'all'
+                                                            ? 'No records matched your search parameters. Try clearing filters.'
+                                                            : 'Process counter refunds or issue a refund from a return request.'}
+                                                    </p>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setCreateMode('refund');
+                                                        setShowCreateModal(true);
+                                                    }}
+                                                    className="bgst-btn-primary"
+                                                    style={{ height: 34, fontSize: 12, padding: '0 14px' }}
+                                                >
+                                                    <BsPlusCircle size={13} /> Issue Refund
+                                                </button>
                                             </div>
                                         </td>
                                     </tr>
@@ -1448,52 +1482,77 @@ export const ReturnsRefundsPage = () => {
                                             <tr
                                                 key={row.id}
                                                 className="table-row-hover"
-                                                style={{ borderBottom: '1px solid #f3f4f6', transition: 'background 0.15s ease' }}
+                                                style={{ borderBottom: '1px solid #f3f4f6', transition: 'background-color 0.15s ease' }}
                                                 onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
                                                 onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
                                             >
                                                 <td style={{ padding: '9px 8px', textAlign: 'center', color: '#6b7280', fontWeight: 600, fontSize: 12, width: 55 }}>
                                                     {(pageRefunds - 1) * pageSizeRefunds + idx + 1}
                                                 </td>
-                                                <td style={{ padding: '9px 14px', fontWeight: 700, color: '#6366f1' }}>
-                                                    REF-{row.id}
+                                                <td style={{ padding: '9px 14px' }}>
+                                                    <span style={{ fontWeight: 700, color: '#4f46e5', fontSize: 13 }}>
+                                                        REF-{row.id}
+                                                    </span>
                                                 </td>
-                                                <td style={{ padding: '9px 14px', fontWeight: 600, color: '#374151' }}>
+                                                <td style={{ padding: '9px 14px', fontWeight: 600, color: '#1e293b', fontSize: 13 }}>
                                                     {row.invoice_number || `INV-${row.invoice_id}`}
                                                 </td>
-                                                <td style={{ padding: '9px 14px', color: '#4b5563' }}>
-                                                    {row.customer_name || (row.customer_id ? `Customer #${row.customer_id}` : 'Walk-in Customer')}
+                                                <td style={{ padding: '9px 14px', fontWeight: 600, color: '#1e293b', fontSize: 13 }}>
+                                                    {row.customer_name || (row.customer_id ? `Customer ${row.customer_id}` : 'Walk-in Customer')}
                                                 </td>
                                                 <td
                                                     title={formatExactCurrency(row.refund_amount || 0)}
-                                                    style={{ padding: '9px 14px', fontWeight: 700, color: '#111827', width: 115, minWidth: 115, maxWidth: 115, ...COMPACT_AMOUNT_CELL_STYLE }}
+                                                    style={{ padding: '9px 14px', fontWeight: 700, color: '#0f172a', fontSize: 13, width: 115, minWidth: 115, maxWidth: 115, ...COMPACT_AMOUNT_CELL_STYLE }}
                                                 >
                                                     {formatCompactCurrency(row.refund_amount || 0)}
                                                 </td>
                                                 <td style={{ padding: '9px 14px' }}>
-                                                    <span style={{
+                                                    <span className="dash-badge" style={{
                                                         padding: '3px 8px',
                                                         borderRadius: 6,
-                                                        fontSize: 11.5,
+                                                        fontSize: 11,
                                                         fontWeight: 600,
-                                                        background: '#f3f4f6',
-                                                        color: '#374151',
+                                                        background: '#f1f5f9',
+                                                        color: '#475569',
                                                         textTransform: 'uppercase',
                                                     }}>
                                                         {row.refund_method || 'cash'}
                                                     </span>
                                                 </td>
-                                                <td style={{ padding: '9px 14px', color: '#4f46e5', fontWeight: 600 }}>
+                                                <td style={{ padding: '9px 14px', color: '#4f46e5', fontWeight: 600, fontSize: 12.5 }}>
                                                     {row.credit_note_no || (row.credit_note_id ? `CN-${row.credit_note_id}` : '—')}
                                                 </td>
                                                 <td style={{ padding: '9px 14px' }}>
                                                     {renderStatusBadge(row.status)}
                                                 </td>
-                                                <td style={{ padding: '9px 14px', color: '#6b7280', fontSize: 12 }}>
-                                                    {row.created_at ? new Date(row.created_at).toLocaleDateString('en-IN') : '—'}
+                                                <td style={{ padding: '9px 14px', color: '#475569', fontSize: 12, whiteSpace: 'nowrap' }}>
+                                                    {formatDateOnly(row.created_at)}
                                                 </td>
                                                 <td style={{ padding: '9px 14px', textAlign: 'center' }}>
                                                     <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleViewRefundDetails(row.id)}
+                                                            disabled={isActionLoading}
+                                                            title="View Refund Details"
+                                                            style={{
+                                                                width: 28,
+                                                                height: 28,
+                                                                borderRadius: 6,
+                                                                border: '1px solid #e5e7eb',
+                                                                background: '#ffffff',
+                                                                color: '#4f46e5',
+                                                                cursor: 'pointer',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center',
+                                                                transition: 'all 0.15s ease',
+                                                            }}
+                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                                            onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
+                                                        >
+                                                            <BsEyeFill size={13} />
+                                                        </button>
                                                         {(status === 'pending' || status === 'requested') && (
                                                             <>
                                                                 <button
@@ -1517,7 +1576,7 @@ export const ReturnsRefundsPage = () => {
                                                                     onMouseEnter={e => { e.currentTarget.style.background = '#ecfdf5'; e.currentTarget.style.borderColor = '#10b981'; }}
                                                                     onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                                 >
-                                                                    <BsCheckCircleFill size={14} />
+                                                                    <BsCheckCircleFill size={13} />
                                                                 </button>
                                                                 <button
                                                                     type="button"
@@ -1540,7 +1599,7 @@ export const ReturnsRefundsPage = () => {
                                                                     onMouseEnter={e => { e.currentTarget.style.background = '#fef2f2'; e.currentTarget.style.borderColor = '#ef4444'; }}
                                                                     onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                                 >
-                                                                    <BsXCircleFill size={14} />
+                                                                    <BsXCircleFill size={13} />
                                                                 </button>
                                                             </>
                                                         )}
@@ -1562,10 +1621,10 @@ export const ReturnsRefundsPage = () => {
                                                                 justifyContent: 'center',
                                                                 transition: 'all 0.15s ease',
                                                             }}
-                                                            onMouseEnter={e => { e.currentTarget.style.background = '#eff6ff'; e.currentTarget.style.borderColor = '#bfdbfe'; }}
+                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
                                                             onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                         >
-                                                            <BsFileEarmarkPdf size={14} />
+                                                            <BsFileEarmarkPdf size={13} />
                                                         </button>
                                                         <button
                                                             type="button"
@@ -1578,17 +1637,17 @@ export const ReturnsRefundsPage = () => {
                                                                 borderRadius: 6,
                                                                 border: '1px solid #e5e7eb',
                                                                 background: '#ffffff',
-                                                                color: '#4b5563',
+                                                                color: '#475569',
                                                                 cursor: 'pointer',
                                                                 display: 'inline-flex',
                                                                 alignItems: 'center',
                                                                 justifyContent: 'center',
                                                                 transition: 'all 0.15s ease',
                                                             }}
-                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f3f4f6'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
                                                             onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                         >
-                                                            <BsPrinter size={14} />
+                                                            <BsPrinter size={13} />
                                                         </button>
                                                     </div>
                                                 </td>
@@ -1599,90 +1658,18 @@ export const ReturnsRefundsPage = () => {
                             </tbody>
                         </table>
 
-                        {/* Pagination Controls for Financial Refunds */}
-                        <div style={{ padding: '10px 16px', borderTop: '1px solid #f3f4f6', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f9fafb', flexWrap: 'wrap', gap: 10 }}>
-                            <p style={{ fontSize: 12, color: '#6b7280', margin: 0 }}>
-                                Showing <strong>{filteredRefunds.length > 0 ? (pageRefunds - 1) * pageSizeRefunds + 1 : 0}</strong> to <strong>{Math.min(pageRefunds * pageSizeRefunds, filteredRefunds.length)}</strong> of <strong>{filteredRefunds.length}</strong> records
-                            </p>
-
-                            <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-                                {/* Entries per Page Dropdown */}
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 600 }}>Entries per page:</span>
-                                    <select
-                                        className="ec-input"
-                                        value={pageSizeRefunds}
-                                        onChange={e => {
-                                            setPageSizeRefunds(Number(e.target.value));
-                                            setPageRefunds(1);
-                                        }}
-                                        style={{
-                                            height: 32,
-                                            fontSize: 12,
-                                            padding: '0 8px',
-                                            borderRadius: 6,
-                                            background: '#ffffff',
-                                            border: '1px solid #d1d5db',
-                                            cursor: 'pointer',
-                                            fontWeight: 600,
-                                            color: '#374151',
-                                        }}
-                                    >
-                                        <option value={10}>10</option>
-                                        <option value={20}>20</option>
-                                        <option value={50}>50</option>
-                                        <option value={100}>100</option>
-                                    </select>
-                                </div>
-
-                                {/* Navigation Controls: Arrows only */}
-                                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                                    <button
-                                        type="button"
-                                        className="adm-btn-secondary"
-                                        disabled={pageRefunds === 1}
-                                        onClick={() => setPageRefunds(prev => Math.max(1, prev - 1))}
-                                        title="Previous Page"
-                                        aria-label="Previous Page"
-                                        style={{
-                                            width: 32,
-                                            height: 32,
-                                            padding: 0,
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            borderRadius: 6,
-                                        }}
-                                    >
-                                        <BsChevronLeft size={14} />
-                                    </button>
-
-                                    <span style={{ fontSize: 12, fontWeight: 700, color: '#374151', padding: '0 6px' }}>
-                                        Page {pageRefunds} of {totalPagesRefunds || 1}
-                                    </span>
-
-                                    <button
-                                        type="button"
-                                        className="adm-btn-secondary"
-                                        disabled={pageRefunds >= totalPagesRefunds}
-                                        onClick={() => setPageRefunds(prev => Math.min(totalPagesRefunds, prev + 1))}
-                                        title="Next Page"
-                                        aria-label="Next Page"
-                                        style={{
-                                            width: 32,
-                                            height: 32,
-                                            padding: 0,
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            borderRadius: 6,
-                                        }}
-                                    >
-                                        <BsChevronRight size={14} />
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
+                        {/* Standardized Pagination Controls for Financial Refunds */}
+                        <BillingPagination
+                            page={pageRefunds}
+                            pageSize={pageSizeRefunds}
+                            totalCount={filteredRefunds.length}
+                            onPageChange={setPageRefunds}
+                            onPageSizeChange={(sz) => {
+                                setPageSizeRefunds(sz);
+                                setPageRefunds(1);
+                            }}
+                            pageSizeOptions={[10, 20, 50, 100]}
+                        />
                     </div>
                 )}
 
@@ -1690,16 +1677,16 @@ export const ReturnsRefundsPage = () => {
                 {activeTab === 'pending' && (
                     <div style={{ padding: '24px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
-                            <BsShieldCheck size={20} color="#6366f1" />
-                            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
+                            <BsShieldCheck size={20} color="#4f46e5" />
+                            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
                                 Manager Review & Authorization Queue
                             </h3>
                         </div>
                         {pendingList.length === 0 ? (
-                            <div style={{ padding: '40px 20px', textAlign: 'center', color: '#9ca3af', border: '1px dashed #e5e7eb', borderRadius: 10 }}>
+                            <div style={{ padding: '48px 20px', textAlign: 'center', color: '#94a3b8', border: '1px dashed #e2e8f0', borderRadius: 12 }}>
                                 <BsCheckCircleFill size={32} style={{ color: '#10b981', marginBottom: 8 }} />
-                                <div style={{ fontSize: 14, fontWeight: 600, color: '#111827' }}>All Caught Up!</div>
-                                <div style={{ fontSize: 13, color: '#6b7280', marginTop: 4 }}>
+                                <div style={{ fontSize: 15, fontWeight: 700, color: '#334155' }}>All Caught Up!</div>
+                                <div style={{ fontSize: 12.5, color: '#64748b', marginTop: 4 }}>
                                     There are currently no refund or return requests awaiting manager sign-off.
                                 </div>
                             </div>
@@ -1709,44 +1696,52 @@ export const ReturnsRefundsPage = () => {
                                     <div
                                         key={item.id}
                                         style={{
-                                            border: '1px solid #fcd34d',
+                                            border: '1px solid #fde68a',
                                             borderRadius: 12,
                                             padding: 16,
                                             background: '#fffbeb',
-                                            boxShadow: '0 2px 4px rgba(0,0,0,0.02)',
+                                            boxShadow: '0 2px 6px -1px rgba(15, 23, 42, 0.04)',
                                         }}
                                     >
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                                            <span style={{ fontWeight: 700, color: '#b45309', fontSize: 13 }}>REF-{item.id}</span>
-                                            <span style={{ background: '#fef3c7', color: '#b45309', padding: '2px 8px', borderRadius: 12, fontSize: 11, fontWeight: 700 }}>
-                                                Pending Review
-                                            </span>
+                                            <span style={{ fontWeight: 700, color: '#4f46e5', fontSize: 13 }}>REF-{item.id}</span>
+                                            {renderStatusBadge(item.status || 'pending')}
                                         </div>
-                                        <div style={{ fontSize: 13, color: '#374151', marginBottom: 4 }}>
+                                        <div style={{ fontSize: 13, color: '#1e293b', marginBottom: 4 }}>
                                             <strong>Invoice:</strong> {item.invoice_number || `INV-${item.invoice_id}`}
                                         </div>
-                                        <div style={{ fontSize: 13, color: '#374151', marginBottom: 4 }}>
+                                        <div style={{ fontSize: 13, color: '#1e293b', marginBottom: 4 }}>
                                             <strong>Customer:</strong> {item.customer_name || 'Walk-in Customer'}
                                         </div>
                                         <div
                                             title={formatExactCurrency(item.refund_amount || 0)}
-                                            style={{ fontSize: 16, fontWeight: 700, color: '#111827', margin: '8px 0', whiteSpace: 'nowrap' }}
+                                            style={{ fontSize: 18, fontWeight: 800, color: '#0f172a', margin: '8px 0', whiteSpace: 'nowrap' }}
                                         >
                                             {formatCompactCurrency(item.refund_amount || 0)}
                                         </div>
-                                        <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 12 }}>
+                                        <div style={{ fontSize: 12, color: '#64748b', marginBottom: 12 }}>
                                             {item.reason || 'No remarks provided'}
                                         </div>
                                         <div style={{ display: 'flex', gap: 8 }}>
                                             <button
+                                                type="button"
+                                                onClick={() => handleViewRefundDetails(item.id)}
+                                                title="View Refund Details"
+                                                className="bgst-btn-secondary"
+                                                style={{ height: 34, padding: '0 12px', fontSize: 12, color: '#4f46e5', borderColor: '#c7d2fe' }}
+                                            >
+                                                <BsEyeFill size={13} /> Details
+                                            </button>
+                                            <button
+                                                type="button"
                                                 onClick={() => handleApproveRefund(item.id)}
                                                 style={{
                                                     flex: 1,
-                                                    padding: '8px 12px',
-                                                    background: '#10b981',
+                                                    height: 34,
+                                                    background: '#059669',
                                                     color: '#fff',
                                                     border: 'none',
-                                                    borderRadius: 6,
+                                                    borderRadius: 8,
                                                     fontWeight: 600,
                                                     fontSize: 12.5,
                                                     cursor: 'pointer',
@@ -1755,14 +1750,15 @@ export const ReturnsRefundsPage = () => {
                                                 Approve
                                             </button>
                                             <button
+                                                type="button"
                                                 onClick={() => openRejectModal(item.id, 'refund')}
                                                 style={{
                                                     flex: 1,
-                                                    padding: '8px 12px',
-                                                    background: '#ef4444',
+                                                    height: 34,
+                                                    background: '#dc2626',
                                                     color: '#fff',
                                                     border: 'none',
-                                                    borderRadius: 6,
+                                                    borderRadius: 8,
                                                     fontWeight: 600,
                                                     fontSize: 12.5,
                                                     cursor: 'pointer',
@@ -1890,7 +1886,7 @@ export const ReturnsRefundsPage = () => {
                                                             order_id: selected.id || selected.order_id || 101,
                                                             customer_id: selected.customer_id || 1,
                                                             customer_name: selected.customer_name || selected.customer || 'Customer',
-                                                            remarks: `Return for Invoice #${selected.invoice_number || selected.id} (${selected.customer_name || selected.customer || 'Customer'})`,
+                                                            remarks: `Return for Invoice ${selected.invoice_number || selected.id} (${selected.customer_name || selected.customer || 'Customer'})`,
                                                             items: populatedItems,
                                                         }));
                                                     }
@@ -1900,7 +1896,7 @@ export const ReturnsRefundsPage = () => {
                                                 <option value="">-- Choose an existing invoice --</option>
                                                 {availableInvoices.map((inv, i) => (
                                                     <option key={i} value={inv.id}>
-                                                        #{inv.invoice_number || inv.id} — {inv.customer_name || inv.customer || 'Walk-in'} (₹{Number(inv.total_amount || inv.total || 0).toFixed(2)})
+                                                        {inv.invoice_number || inv.id} — {inv.customer_name || inv.customer || 'Walk-in'} (₹{Number(inv.total_amount || inv.total || 0).toFixed(2)})
                                                     </option>
                                                 ))}
                                             </select>
@@ -1910,7 +1906,7 @@ export const ReturnsRefundsPage = () => {
                                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
                                         <div>
                                             <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                                Order ID / Invoice # <span style={{ color: '#ef4444' }}>*</span>
+                                                Order ID / Invoice Number <span style={{ color: '#ef4444' }}>*</span>
                                             </label>
                                             <input
                                                 type="text"
@@ -2303,7 +2299,7 @@ export const ReturnsRefundsPage = () => {
                     }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
                             <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#111827' }}>
-                                Return Specification
+                                {detailsType === 'refund' ? 'Refund Details' : 'Return Specification'}
                             </h2>
                             <button
                                 onClick={() => setShowDetailsModal(false)}
@@ -2316,7 +2312,123 @@ export const ReturnsRefundsPage = () => {
                         {loadingDetails || !detailsItem ? (
                             <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>
                                 <BsArrowClockwise size={20} className="spin" />
-                                <div style={{ marginTop: 8 }}>Loading return information...</div>
+                                <div style={{ marginTop: 8 }}>
+                                    {detailsType === 'refund' ? 'Loading refund information...' : 'Loading return information...'}
+                                </div>
+                            </div>
+                        ) : detailsType === 'refund' ? (
+                            <div>
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
+                                    <div style={{ background: '#f9fafb', padding: 12, borderRadius: 8 }}>
+                                        <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>REFUND REFERENCE</div>
+                                        <div style={{ fontSize: 14, fontWeight: 700, color: '#4f46e5', marginTop: 2 }}>
+                                            REF-{detailsItem.id}
+                                        </div>
+                                    </div>
+                                    <div style={{ background: '#f9fafb', padding: 12, borderRadius: 8 }}>
+                                        <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>STATUS</div>
+                                        <div style={{ marginTop: 2 }}>{renderStatusBadge(detailsItem.status)}</div>
+                                    </div>
+                                    <div style={{ background: '#f9fafb', padding: 12, borderRadius: 8 }}>
+                                        <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>INVOICE</div>
+                                        <div style={{ fontSize: 13, fontWeight: 600, color: '#111827', marginTop: 2 }}>
+                                            {detailsItem.invoice_number || `INV-${detailsItem.invoice_id}`}
+                                        </div>
+                                    </div>
+                                    <div style={{ background: '#f9fafb', padding: 12, borderRadius: 8 }}>
+                                        <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>REFUND AMOUNT</div>
+                                        <div style={{ fontSize: 14, fontWeight: 700, color: '#111827', marginTop: 2 }}>
+                                            {formatExactCurrency(detailsItem.refund_amount || 0)}
+                                        </div>
+                                    </div>
+                                    <div style={{ background: '#f9fafb', padding: 12, borderRadius: 8 }}>
+                                        <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>REFUND METHOD</div>
+                                        <div style={{ fontSize: 13, fontWeight: 600, color: '#111827', marginTop: 2, textTransform: 'uppercase' }}>
+                                            {detailsItem.refund_method || 'cash'}
+                                        </div>
+                                    </div>
+                                    <div style={{ background: '#f9fafb', padding: 12, borderRadius: 8 }}>
+                                        <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>CUSTOMER</div>
+                                        <div style={{ fontSize: 13, fontWeight: 600, color: '#111827', marginTop: 2 }}>
+                                            {detailsItem.customer_name || (detailsItem.customer_id ? `Customer ${detailsItem.customer_id}` : 'Walk-in Customer')}
+                                        </div>
+                                    </div>
+                                    <div style={{ background: '#f9fafb', padding: 12, borderRadius: 8 }}>
+                                        <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>CREDIT NOTE</div>
+                                        <div style={{ fontSize: 13, fontWeight: 600, color: '#4f46e5', marginTop: 2 }}>
+                                            {detailsItem.credit_note_no || (detailsItem.credit_note_id ? `CN-${detailsItem.credit_note_id}` : '—')}
+                                        </div>
+                                    </div>
+                                    <div style={{ background: '#f9fafb', padding: 12, borderRadius: 8 }}>
+                                        <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>CREATED DATE</div>
+                                        <div style={{ fontSize: 13, fontWeight: 600, color: '#111827', marginTop: 2 }}>
+                                            {detailsItem.created_at ? new Date(detailsItem.created_at).toLocaleString('en-IN') : '—'}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div style={{ marginBottom: 16 }}>
+                                    <div style={{ fontSize: 12, fontWeight: 600, color: '#6b7280', marginBottom: 4 }}>REASON / REMARKS</div>
+                                    <div style={{ fontSize: 13, color: '#111827', background: '#f9fafb', padding: '10px 14px', borderRadius: 8 }}>
+                                        {detailsItem.reason || 'Not specified'}
+                                    </div>
+                                </div>
+
+                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleDownloadRefundPdf(detailsItem.id)}
+                                        style={{
+                                            padding: '8px 14px',
+                                            background: '#eff6ff',
+                                            color: '#2563eb',
+                                            border: '1px solid #bfdbfe',
+                                            borderRadius: 6,
+                                            fontWeight: 600,
+                                            fontSize: 13,
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 6,
+                                        }}
+                                    >
+                                        <BsFileEarmarkPdf size={14} /> Credit Note PDF
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleDownloadRefundThermal(detailsItem.id)}
+                                        style={{
+                                            padding: '8px 14px',
+                                            background: '#eef2ff',
+                                            color: '#4f46e5',
+                                            border: '1px solid #c7d2fe',
+                                            borderRadius: 6,
+                                            fontWeight: 600,
+                                            fontSize: 13,
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 6,
+                                        }}
+                                    >
+                                        <BsPrinter size={14} /> Thermal Slip
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowDetailsModal(false)}
+                                        style={{
+                                            padding: '8px 16px',
+                                            background: '#f3f4f6',
+                                            border: '1px solid #d1d5db',
+                                            borderRadius: 6,
+                                            fontWeight: 600,
+                                            fontSize: 13,
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        Close
+                                    </button>
+                                </div>
                             </div>
                         ) : (
                             <div>
@@ -2334,7 +2446,7 @@ export const ReturnsRefundsPage = () => {
                                     <div style={{ background: '#f9fafb', padding: 12, borderRadius: 8 }}>
                                         <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>ORDER ID</div>
                                         <div style={{ fontSize: 13, fontWeight: 600, color: '#111827', marginTop: 2 }}>
-                                            #{detailsItem.order_id}
+                                            {detailsItem.order_id}
                                         </div>
                                     </div>
                                     <div style={{ background: '#f9fafb', padding: 12, borderRadius: 8 }}>
@@ -2376,7 +2488,7 @@ export const ReturnsRefundsPage = () => {
                                             <tbody>
                                                 {detailsItem.items.map((it, idx) => (
                                                     <tr key={idx} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                                                        <td style={{ padding: '8px 10px', fontWeight: 600 }}>#{it.order_item_id}</td>
+                                                        <td style={{ padding: '8px 10px', fontWeight: 600 }}>{it.order_item_id}</td>
                                                         <td style={{ padding: '8px 10px' }}>{it.quantity}</td>
                                                         <td style={{ padding: '8px 10px', textTransform: 'capitalize' }}>{it.condition || 'good'}</td>
                                                         <td style={{ padding: '8px 10px', color: '#6b7280' }}>{it.reason || '—'}</td>
@@ -2439,7 +2551,7 @@ export const ReturnsRefundsPage = () => {
                     100% { transform: rotate(360deg); }
                 }
             `}</style>
-        </div>
+        </BillingPageShell>
     );
 };
 

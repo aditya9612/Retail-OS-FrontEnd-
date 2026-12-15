@@ -29,6 +29,7 @@ import {
     BsTruckFlatbed,
     BsStarHalf,
     BsArrowReturnRight,
+    BsArrowReturnLeft,
     BsPersonBadge,
     BsShieldLock,
     BsShop,
@@ -60,6 +61,7 @@ export const menuGroups = [
         items: [
             { name: 'POS Billing', icon: <BsCartCheck />, path: '/billing' },
             { name: 'Invoices', icon: <BsFileEarmarkText />, path: '/invoices', aliasPaths: ['/billing-management'] },
+            { name: 'Returns & Refunds', icon: <BsArrowReturnLeft />, path: '/billing/returns' },
             { name: 'Credit Notes', icon: <BsReceiptCutoff />, path: '/billing/credit-notes' },
             { name: 'GST Rates', icon: <BsPercent />, path: '/gst-management' },
             { name: 'Payments', icon: <BsCreditCard2Front />, path: '/billing/payments' },
@@ -156,6 +158,7 @@ export const NO_COLLAPSE_ROUTES = [
     // Billing & GST Module (/billing supports responsive/user collapse)
     '/invoices',
     '/billing-management',
+    '/billing/returns',
     '/orders',
     '/gst-management',
     '/credit-notes',

@@ -91,6 +91,15 @@ const GSTManagement = () => {
         description: '',
         status: true,
     });
+    // Backend GstRateCreate requires hsn_code + gst_rate; track missing fields
+    // so they can be highlighted and errors auto-clear once filled.
+    const [rateMissing, setRateMissing] = useState({});
+    const [bulkMissing, setBulkMissing] = useState(false);
+    const [lookupMissing, setLookupMissing] = useState(false);
+
+    useEffect(() => {
+        if (!showRateModal) setRateMissing({});
+    }, [showRateModal]);
 
     const [showBulkModal, setShowBulkModal] = useState(false); // Bulk Import (POST /api/v1/gst-rates/bulk-import)
     const [bulkRows, setBulkRows] = useState([
@@ -237,10 +246,21 @@ const GSTManagement = () => {
 
     const handleSaveRate = async (e) => {
         e.preventDefault();
-        setErrorMsg('');
         const cleanHsn = String(rateForm.hsn_code || '').trim();
 
-        if (!cleanHsn || cleanHsn.length < 4 || cleanHsn.length > 8) {
+        const missing = {};
+        if (!cleanHsn) missing.hsn_code = true;
+        if (!rateForm.gst_rate || Number.isNaN(parseFloat(rateForm.gst_rate))) missing.gst_rate = true;
+        if (Object.keys(missing).length > 0) {
+            setRateMissing(missing);
+            setErrorMsg('Please fill the required fields');
+            return;
+        }
+        setRateMissing({});
+        setErrorMsg('');
+
+        if (cleanHsn.length < 4 || cleanHsn.length > 8) {
+            setRateMissing({ hsn_code: true });
             setErrorMsg('HSN/SAC Code must be between 4 and 8 digits (e.g. 6109, 8471, or 9983).');
             return;
         }
@@ -332,7 +352,12 @@ const GSTManagement = () => {
     const handleLookup = async (e) => {
         e?.preventDefault();
         const code = lookupHsn.trim();
-        if (!code) return;
+        if (!code) {
+            setLookupMissing(true);
+            setErrorMsg('Please fill the required fields');
+            return;
+        }
+        setLookupMissing(false);
         setLookupLoading(true);
         setLookupResult(null);
         setErrorMsg('');
@@ -368,7 +393,7 @@ const GSTManagement = () => {
         try {
             const updated = await getGstRateById(detailRate.id, st || null);
             if (updated) setDetailRate(updated);
-        } catch (_) {}
+        } catch (_) { }
         finally {
             setDetailLoading(false);
         }
@@ -408,7 +433,8 @@ const GSTManagement = () => {
     const handleSubmitBulkImport = async () => {
         const validItems = bulkRows.filter(r => r.hsn_code && r.hsn_code.trim().length >= 4);
         if (validItems.length === 0) {
-            setErrorMsg('Please enter at least one valid HSN/SAC code (4 to 8 digits).');
+            setBulkMissing(true);
+            setErrorMsg('Please fill the required fields');
             return;
         }
 
@@ -446,7 +472,7 @@ const GSTManagement = () => {
             <BillingPageHeader
                 icon={<BsPercent />}
                 iconBg="linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)"
-                title="GST Rates & Slabs"
+                title="GST Rates"
                 subtitle="GST tax slab definitions and HSN/SAC rate configurations"
                 actions={
                     <>
@@ -736,56 +762,56 @@ const GSTManagement = () => {
                             </div>
                         </div>
 
-                    {/* Bottom Row: Quick Slab Filter Pills */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 2 }}>
-                        <span style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginRight: 4 }}>
-                            Slabs:
-                        </span>
-                        <button
-                            type="button"
-                            onClick={() => { setSelectedSlab('ALL'); setPage(1); }}
-                            style={{
-                                padding: '4px 10px',
-                                borderRadius: 20,
-                                border: '1px solid',
-                                borderColor: selectedSlab === 'ALL' ? '#4f46e5' : '#e2e8f0',
-                                background: selectedSlab === 'ALL' ? '#4f46e5' : '#ffffff',
-                                color: selectedSlab === 'ALL' ? '#ffffff' : '#475569',
-                                fontSize: 11.5,
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                            }}
-                        >
-                            All Slabs
-                        </button>
-                        {STATUTORY_GST_SLABS.map(slab => {
-                            const isSelected = selectedSlab === slab.rate;
-                            return (
-                                <button
-                                    key={slab.rate}
-                                    type="button"
-                                    onClick={() => { setSelectedSlab(slab.rate); setPage(1); }}
-                                    style={{
-                                        padding: '4px 10px',
-                                        borderRadius: 20,
-                                        border: '1px solid',
-                                        borderColor: isSelected ? slab.color : '#e2e8f0',
-                                        background: isSelected ? slab.color : slab.bg,
-                                        color: isSelected ? '#ffffff' : slab.color,
-                                        fontSize: 11.5,
-                                        fontWeight: 600,
-                                        cursor: 'pointer',
-                                    }}
-                                >
-                                    {slab.label}
-                                </button>
-                            );
-                        })}
+                        {/* Bottom Row: Quick Slab Filter Pills */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 2 }}>
+                            <span style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginRight: 4 }}>
+                                Slabs:
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => { setSelectedSlab('ALL'); setPage(1); }}
+                                style={{
+                                    padding: '4px 10px',
+                                    borderRadius: 20,
+                                    border: '1px solid',
+                                    borderColor: selectedSlab === 'ALL' ? '#4f46e5' : '#e2e8f0',
+                                    background: selectedSlab === 'ALL' ? '#4f46e5' : '#ffffff',
+                                    color: selectedSlab === 'ALL' ? '#ffffff' : '#475569',
+                                    fontSize: 11.5,
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                All Slabs
+                            </button>
+                            {STATUTORY_GST_SLABS.map(slab => {
+                                const isSelected = selectedSlab === slab.rate;
+                                return (
+                                    <button
+                                        key={slab.rate}
+                                        type="button"
+                                        onClick={() => { setSelectedSlab(slab.rate); setPage(1); }}
+                                        style={{
+                                            padding: '4px 10px',
+                                            borderRadius: 20,
+                                            border: '1px solid',
+                                            borderColor: isSelected ? slab.color : '#e2e8f0',
+                                            background: isSelected ? slab.color : slab.bg,
+                                            color: isSelected ? '#ffffff' : slab.color,
+                                            fontSize: 11.5,
+                                            fontWeight: 600,
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        {slab.label}
+                                    </button>
+                                );
+                            })}
+                        </div>
                     </div>
                 </div>
-            </div>
 
-            {/* ── GST Rates Data Table ── */}
+                {/* ── GST Rates Data Table ── */}
                 <div style={{ overflowX: 'auto' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
                         <thead>
@@ -1107,7 +1133,7 @@ const GSTManagement = () => {
                         </div>
 
                         {/* Modal Form */}
-                        <form onSubmit={handleSaveRate} style={{ padding: '20px 24px' }}>
+                        <form onSubmit={handleSaveRate} noValidate style={{ padding: '20px 24px' }}>
                             {errorMsg && (
                                 <div style={{ padding: '10px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: 12.5, fontWeight: 600, marginBottom: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
                                     <BsExclamationTriangleFill style={{ color: '#ef4444', flexShrink: 0 }} />
@@ -1148,13 +1174,20 @@ const GSTManagement = () => {
                                         maxLength={8}
                                         placeholder="e.g. 6109 or 8471 (4-8 digits)"
                                         value={rateForm.hsn_code}
-                                        onChange={(e) => setRateForm(prev => ({ ...prev, hsn_code: e.target.value.replace(/[^0-9]/g, '') }))}
-                                        required
+                                        onChange={(e) => {
+                                            const cleaned = e.target.value.replace(/[^0-9]/g, '');
+                                            setRateForm(prev => ({ ...prev, hsn_code: cleaned }));
+                                            if (cleaned.length >= 4) {
+                                                setRateMissing(prev => ({ ...prev, hsn_code: false }));
+                                                setErrorMsg(prev => (prev === 'Please fill the required fields' && rateForm.gst_rate ? '' : prev));
+                                            }
+                                        }}
                                         style={{
                                             width: '100%',
                                             padding: '9px 12px',
                                             borderRadius: 8,
-                                            border: '1.5px solid #cbd5e1',
+                                            border: rateMissing.hsn_code ? '1.5px solid #ef4444' : '1.5px solid #cbd5e1',
+                                            boxShadow: rateMissing.hsn_code ? '0 0 0 1px #ef4444' : 'none',
                                             fontSize: 13.5,
                                             fontWeight: 700,
                                             outline: 'none',
@@ -1172,12 +1205,19 @@ const GSTManagement = () => {
                                 </label>
                                 <select
                                     value={rateForm.gst_rate}
-                                    onChange={(e) => setRateForm(prev => ({ ...prev, gst_rate: e.target.value }))}
+                                    onChange={(e) => {
+                                        setRateForm(prev => ({ ...prev, gst_rate: e.target.value }));
+                                        if (e.target.value) {
+                                            setRateMissing(prev => ({ ...prev, gst_rate: false }));
+                                            setErrorMsg(prev => (prev === 'Please fill the required fields' && String(rateForm.hsn_code || '').trim().length >= 4 ? '' : prev));
+                                        }
+                                    }}
                                     style={{
                                         width: '100%',
                                         padding: '9px 12px',
                                         borderRadius: 8,
-                                        border: '1.5px solid #cbd5e1',
+                                        border: rateMissing.gst_rate ? '1.5px solid #ef4444' : '1.5px solid #cbd5e1',
+                                        boxShadow: rateMissing.gst_rate ? '0 0 0 1px #ef4444' : 'none',
                                         fontSize: 13.5,
                                         fontWeight: 700,
                                         outline: 'none',
@@ -1372,6 +1412,11 @@ const GSTManagement = () => {
 
                         {/* Body */}
                         <div style={{ padding: '18px 24px', overflowY: 'auto', flex: 1 }}>
+                            {bulkMissing && bulkRows.every(r => !String(r.hsn_code || '').trim()) && (
+                                <div style={{ padding: '10px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: 12.5, fontWeight: 600, marginBottom: 12 }}>
+                                    Please fill the required fields
+                                </div>
+                            )}
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                                 <span style={{ fontSize: 12.5, fontWeight: 700, color: '#334155' }}>
                                     Rate Items ({bulkRows.length}/500)
@@ -1417,8 +1462,8 @@ const GSTManagement = () => {
                                 <thead>
                                     <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569' }}>
                                         <th style={{ padding: '8px 10px', width: 90 }}>Type</th>
-                                        <th style={{ padding: '8px 10px', width: 120 }}>HSN/SAC Code</th>
-                                        <th style={{ padding: '8px 10px', width: 120 }}>GST Rate</th>
+                                        <th style={{ padding: '8px 10px', width: 120 }}>HSN/SAC Code <span style={{ color: '#ef4444' }}>*</span></th>
+                                        <th style={{ padding: '8px 10px', width: 120 }}>GST Rate <span style={{ color: '#ef4444' }}>*</span></th>
                                         <th style={{ padding: '8px 10px' }}>Description</th>
                                         <th style={{ padding: '8px 6px', width: 40, textAlign: 'center' }}></th>
                                     </tr>
@@ -1443,7 +1488,7 @@ const GSTManagement = () => {
                                                     placeholder="4-8 digits"
                                                     value={row.hsn_code}
                                                     onChange={(e) => handleBulkRowChange(idx, 'hsn_code', e.target.value.replace(/\D/g, ''))}
-                                                    style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12, fontWeight: 700, boxSizing: 'border-box' }}
+                                                    style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: bulkMissing && !String(row.hsn_code || '').trim() ? '1px solid #ef4444' : '1px solid #cbd5e1', boxShadow: bulkMissing && !String(row.hsn_code || '').trim() ? '0 0 0 1px #ef4444' : 'none', fontSize: 12, fontWeight: 700, boxSizing: 'border-box' }}
                                                 />
                                             </td>
                                             <td style={{ padding: '6px' }}>
@@ -1559,7 +1604,7 @@ const GSTManagement = () => {
                         </div>
 
                         {/* Lookup Form */}
-                        <form onSubmit={handleLookup} style={{ padding: '20px 24px' }}>
+                        <form onSubmit={handleLookup} noValidate style={{ padding: '20px 24px' }}>
                             {errorMsg && (
                                 <div style={{ padding: '10px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: 12.5, fontWeight: 600, marginBottom: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
                                     <BsExclamationTriangleFill style={{ color: '#ef4444', flexShrink: 0 }} />
@@ -1569,15 +1614,20 @@ const GSTManagement = () => {
                             <div className="bgst-grid-lookup" style={{ marginBottom: 14 }}>
                                 <div>
                                     <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                                        HSN/SAC Code
+                                        HSN/SAC Code <span style={{ color: '#ef4444' }}>*</span>
                                     </label>
                                     <input
                                         type="text"
                                         placeholder="e.g. 8471, 6109, 9983"
                                         value={lookupHsn}
-                                        onChange={(e) => setLookupHsn(e.target.value.trim())}
-                                        required
-                                        style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' }}
+                                        onChange={(e) => {
+                                            setLookupHsn(e.target.value.trim());
+                                            if (e.target.value.trim()) {
+                                                setLookupMissing(false);
+                                                setErrorMsg(prev => (prev === 'Please fill the required fields' ? '' : prev));
+                                            }
+                                        }}
+                                        style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: lookupMissing && !lookupHsn.trim() ? '1.5px solid #ef4444' : '1.5px solid #cbd5e1', boxShadow: lookupMissing && !lookupHsn.trim() ? '0 0 0 1px #ef4444' : 'none', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' }}
                                     />
                                 </div>
 

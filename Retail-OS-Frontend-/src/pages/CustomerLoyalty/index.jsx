@@ -31,7 +31,13 @@ import { searchInvoices } from '../../services/invoiceService';
 import { useStore } from '../../context/StoreContext';
 import CustomerDetailPanel from '../../components/customers/CustomerDetailPanel';
 import { EditCustomerModal } from '../Customers';
-import { BillingKpiGrid, BillingKpiCard } from '../../components/BillingGst/BillingGstCommon';
+import {
+    BillingPageShell,
+    BillingPageHeader,
+    BillingKpiGrid,
+    BillingKpiCard,
+    BillingPagination,
+} from '../../components/BillingGst/BillingGstCommon';
 import {
     fmt,
     fmtExact,
@@ -196,7 +202,7 @@ const KpiSkeleton = () => (
 
 const TableRowSkeleton = () => (
     <tr style={{ borderBottom: '1px solid #f3f4f6' }}>
-        {Array.from({ length: 12 }).map((_, i) => (
+        {Array.from({ length: 11 }).map((_, i) => (
             <td key={i} style={{ padding: '12px 14px' }}>
                 <div style={{ height: 16, background: '#f3f4f6', borderRadius: 4, width: '80%' }} />
             </td>
@@ -228,8 +234,7 @@ export const CustomerLoyaltyPage = () => {
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
 
-    // ── Selection & Modals ──
-    const [selectedIds, setSelectedIds] = useState([]);
+    // ── Modals & Actions ──
     const [updatingStatusId, setUpdatingStatusId] = useState(null);
     const [selectedCustomer, setSelectedCustomer] = useState(null);
     const [editingCustomer, setEditingCustomer] = useState(null);
@@ -355,7 +360,6 @@ export const CustomerLoyaltyPage = () => {
         setBirthdayCustomers([]);
         setCustomerInsights({});
         setSelectedCustomer(null);
-        setSelectedIds([]);
         setPage(1);
         loadLoyaltyDashboard();
     }, [loadLoyaltyDashboard]);
@@ -725,25 +729,6 @@ export const CustomerLoyaltyPage = () => {
         setPage(1);
     };
 
-    // Selection Handlers
-    const isAllPageSelected = useMemo(() => {
-        if (paginatedCustomers.length === 0) return false;
-        return paginatedCustomers.every(c => selectedIds.includes(c.backendId || c.id));
-    }, [paginatedCustomers, selectedIds]);
-
-    const handleToggleSelectAllPage = () => {
-        const pageIds = paginatedCustomers.map(c => c.backendId || c.id);
-        if (isAllPageSelected) {
-            setSelectedIds(prev => prev.filter(id => !pageIds.includes(id)));
-        } else {
-            setSelectedIds(prev => Array.from(new Set([...prev, ...pageIds])));
-        }
-    };
-
-    const handleToggleSelectRow = (id) => {
-        setSelectedIds(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
-    };
-
     // ── Identical KPI Values to Customer Directory ──
     const totalCustomers = customerStats?.total ?? customers.length;
     const activeCustomers = customerStats?.active ?? customers.filter(c => c.status === 'Active').length;
@@ -805,7 +790,7 @@ export const CustomerLoyaltyPage = () => {
     };
 
     return (
-        <div className="dash-page dash-page--full" style={{ paddingBottom: 40 }}>
+        <BillingPageShell>
             {/* ── Toast Notification Banner ── */}
             {notification && (
                 <div
@@ -817,20 +802,20 @@ export const CustomerLoyaltyPage = () => {
                         display: 'flex',
                         alignItems: 'center',
                         gap: 12,
-                        padding: '14px 20px',
-                        borderRadius: 10,
-                        boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.15)',
-                        background: notification.type === 'success' ? '#065f46' : '#991b1b',
+                        padding: '12px 18px',
+                        borderRadius: 12,
+                        boxShadow: '0 10px 25px rgba(0, 0, 0, 0.2)',
+                        background: notification.type === 'success' ? '#065f46' : '#dc2626',
                         color: '#ffffff',
-                        fontSize: 14,
+                        fontSize: 13,
                         fontWeight: 600,
                         maxWidth: '460px',
                     }}
                 >
                     {notification.type === 'success' ? (
-                        <BsCheckCircleFill size={18} style={{ color: '#34d399', flexShrink: 0 }} />
+                        <BsCheckCircleFill size={16} style={{ color: '#34d399', flexShrink: 0 }} />
                     ) : (
-                        <BsXCircleFill size={18} style={{ color: '#f87171', flexShrink: 0 }} />
+                        <BsXCircleFill size={16} style={{ color: '#f87171', flexShrink: 0 }} />
                     )}
                     <span style={{ flex: 1 }}>{notification.message}</span>
                     <button
@@ -846,56 +831,48 @@ export const CustomerLoyaltyPage = () => {
                             alignItems: 'center'
                         }}
                     >
-                        <BsX size={20} />
+                        <BsX size={18} />
                     </button>
                 </div>
             )}
 
-            {/* ── Page Header (Matching Customer Directory Exactly) ── */}
-            <div className="adm-page-header" style={{ marginBottom: 20 }}>
-                <div>
-                    <h1 className="adm-page-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <span style={{ background: '#eef2ff', color: '#6366f1', padding: '8px 12px', borderRadius: 10, fontSize: 20 }}>
-                            <BsAwardFill />
-                        </span>
-                        Customer Loyalty & Rewards
-                    </h1>
-                    <p className="adm-page-sub">
-                        Manage reward points, membership tiers, and customer redemptions to build lasting loyalty.
-                    </p>
-                </div>
+            {/* ── Standardized Header (Matching Invoices) ── */}
+            <BillingPageHeader
+                icon={<BsAwardFill />}
+                iconBg="linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)"
+                title="Customer Loyalty & Rewards"
+                subtitle="Manage reward points, membership tiers, and customer redemptions to build lasting loyalty"
+                actions={
+                    <>
+                        <button
+                            type="button"
+                            className="bgst-btn-secondary"
+                            onClick={handleExportCSV}
+                        >
+                            <BsDownload size={14} /> Export Directory
+                        </button>
 
-                <div className="adm-header-actions" style={{ display: 'flex', gap: 10 }}>
-                    <button
-                        type="button"
-                        className="adm-btn-secondary"
-                        onClick={handleExportCSV}
-                    >
-                        <BsDownload size={14} /> Export Directory
-                    </button>
+                        <button
+                            type="button"
+                            className="bgst-btn-secondary"
+                            onClick={() => handleOpenModal('earn')}
+                        >
+                            <BsPlusCircle size={14} /> Earn Points
+                        </button>
 
-                    <button
-                        type="button"
-                        className="adm-btn-secondary"
-                        onClick={() => handleOpenModal('earn')}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                    >
-                        <BsPlusCircle size={14} /> Earn Points
-                    </button>
-
-                    <button
-                        type="button"
-                        className="adm-btn-primary"
-                        onClick={() => handleOpenModal('redeem')}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                    >
-                        <BsGift size={16} /> Redeem Points
-                    </button>
-                </div>
-            </div>
+                        <button
+                            type="button"
+                            className="bgst-btn-primary"
+                            onClick={() => handleOpenModal('redeem')}
+                        >
+                            <BsGift size={15} /> Redeem Points
+                        </button>
+                    </>
+                }
+            />
 
             {/* ── Standardized KPI Summary Cards (Matching Invoice Page Standard) ── */}
-            <BillingKpiGrid style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
+            <BillingKpiGrid columns={4}>
                 {loading ? (
                     <>
                         <KpiSkeleton />
@@ -1309,166 +1286,156 @@ export const CustomerLoyaltyPage = () => {
                 </div>
             )}
 
-            {/* ── Main Customer Loyalty Table Card (Identical Design & Font to Customer Directory) ── */}
+            {/* ── Main Customer Loyalty Table Card (Matching Invoices Toolbar & Card) ── */}
             <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
                 {/* Search & Filter Bar */}
-                <div style={{ padding: '18px 20px', borderBottom: '1px solid #f3f4f6', background: '#ffffff' }}>
-                    {/* Row 1: Search input + Sorter */}
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-                        <div style={{ position: 'relative', width: '100%', maxWidth: 460, flex: '1 1 320px' }}>
-                            <BsSearch style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: '#9ca3af', fontSize: 14 }} />
-                            <input
-                                type="text"
-                                className="ec-input"
-                                placeholder="Search by customer name, email, phone, city or ID..."
-                                value={search}
-                                onChange={e => { setSearch(e.target.value.replace(/^\s+/, '')); setPage(1); }}
-                                style={{ paddingLeft: 38, paddingRight: search ? 34 : 14, width: '100%', height: 40, fontSize: 13, borderRadius: 8 }}
-                            />
-                            {search && (
-                                <button
-                                    type="button"
-                                    onClick={() => { setSearch(''); setPage(1); }}
+                <div style={{ padding: '12px 16px', borderBottom: '1px solid #f3f4f6', background: '#ffffff' }}>
+                    <div className="bgst-toolbar-row" style={{ marginBottom: 10 }}>
+                        <div className="bgst-search-box">
+                            <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
+                                <BsSearch size={14} style={{ position: 'absolute', left: 14, color: '#94a3b8', pointerEvents: 'none' }} />
+                                <input
+                                    type="text"
+                                    placeholder="Search by customer name, email, phone, city or ID…"
+                                    value={search}
+                                    onChange={e => { setSearch(e.target.value.replace(/^\s+/, '')); setPage(1); }}
                                     style={{
-                                        position: 'absolute',
-                                        right: 12,
-                                        top: '50%',
-                                        transform: 'translateY(-50%)',
-                                        background: 'none',
-                                        border: 'none',
-                                        color: '#9ca3af',
-                                        cursor: 'pointer',
-                                        padding: 0,
-                                        fontSize: 14,
-                                        fontWeight: 700,
-                                        lineHeight: 1
+                                        width: '100%',
+                                        height: 40,
+                                        padding: `0 ${search ? '36px' : '14px'} 0 38px`,
+                                        borderRadius: 10,
+                                        border: '1px solid #cbd5e1',
+                                        fontSize: 13.5,
+                                        outline: 'none',
+                                        background: '#ffffff',
+                                        color: '#0f172a',
+                                        boxSizing: 'border-box',
                                     }}
-                                    title="Clear search"
-                                >
-                                    ✕
-                                </button>
-                            )}
+                                />
+                                {search && (
+                                    <button
+                                        type="button"
+                                        onClick={() => { setSearch(''); setPage(1); }}
+                                        style={{
+                                            position: 'absolute',
+                                            right: 12,
+                                            top: '50%',
+                                            transform: 'translateY(-50%)',
+                                            background: 'none',
+                                            border: 'none',
+                                            color: '#94a3b8',
+                                            cursor: 'pointer',
+                                            padding: 0,
+                                            fontSize: 14,
+                                            fontWeight: 700,
+                                            lineHeight: 1
+                                        }}
+                                        title="Clear search"
+                                    >
+                                        ✕
+                                    </button>
+                                )}
+                            </div>
                         </div>
 
-                        {/* Sorter on Row 1 */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 700, whiteSpace: 'nowrap' }}>Sort By:</span>
+                        <div className="bgst-filter-group">
                             <select
-                                className="ec-input"
+                                className="bgst-filter-select"
                                 value={sortBy}
                                 onChange={e => { setSortBy(e.target.value); setPage(1); }}
-                                style={{ height: 40, fontSize: 12.5, padding: '0 12px', minWidth: 185, borderRadius: 8 }}
+                                style={{ minWidth: 185 }}
                             >
-                                <option value="points-desc">Highest Points First</option>
-                                <option value="points-asc">Lowest Points First</option>
-                                <option value="name-asc">Name A–Z</option>
-                                <option value="name-desc">Name Z–A</option>
-                                <option value="spend-desc">Highest Spending</option>
-                                <option value="newest">Newest Customers</option>
+                                <option value="points-desc">Sort: Highest Points</option>
+                                <option value="points-asc">Sort: Lowest Points</option>
+                                <option value="name-asc">Sort: Name A–Z</option>
+                                <option value="name-desc">Sort: Name Z–A</option>
+                                <option value="spend-desc">Sort: Highest Spending</option>
+                                <option value="newest">Sort: Newest Customers</option>
                             </select>
+
+                            {hasActiveFilters && (
+                                <button
+                                    type="button"
+                                    onClick={handleClearFilters}
+                                    className="bgst-btn-secondary"
+                                    style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
+                                    title="Reset all search, sorting and category filters"
+                                >
+                                    Clear Filters
+                                </button>
+                            )}
                         </div>
                     </div>
 
                     {/* Row 2: Filter Dropdowns */}
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
-                        {/* Status Filter */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 600, whiteSpace: 'nowrap' }}>Status:</span>
-                            <select
-                                className="ec-input"
-                                value={filterStatus}
-                                onChange={e => { setFilterStatus(e.target.value); setPage(1); }}
-                                style={{ height: 36, fontSize: 12, padding: '0 10px', borderRadius: 7 }}
-                            >
-                                <option value="All">All Status</option>
-                                <option value="Active">Active</option>
-                                <option value="Inactive">Inactive</option>
-                            </select>
-                        </div>
+                    <div className="bgst-filter-group" style={{ paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
+                        <select
+                            className="bgst-filter-select"
+                            value={filterStatus}
+                            onChange={e => { setFilterStatus(e.target.value); setPage(1); }}
+                            style={{ height: 36, fontSize: 12.5 }}
+                        >
+                            <option value="All">All Status</option>
+                            <option value="Active">Active</option>
+                            <option value="Inactive">Inactive</option>
+                        </select>
 
-                        {/* Segment Filter */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 600, whiteSpace: 'nowrap' }}>Segment:</span>
-                            <select
-                                className="ec-input"
-                                value={filterType}
-                                onChange={e => { setFilterType(e.target.value); setPage(1); }}
-                                style={{ height: 36, fontSize: 12, padding: '0 10px', borderRadius: 7 }}
-                            >
-                                <option value="All">All Segments</option>
-                                <option value="New">New</option>
-                                <option value="Regular">Regular</option>
-                                <option value="VIP">VIP</option>
-                            </select>
-                        </div>
+                        <select
+                            className="bgst-filter-select"
+                            value={filterType}
+                            onChange={e => { setFilterType(e.target.value); setPage(1); }}
+                            style={{ height: 36, fontSize: 12.5 }}
+                        >
+                            <option value="All">All Segments</option>
+                            <option value="New">New</option>
+                            <option value="Regular">Regular</option>
+                            <option value="VIP">VIP</option>
+                        </select>
 
-                        {/* VIP Tier Filter */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 600, whiteSpace: 'nowrap' }}>VIP Tier:</span>
-                            <select
-                                className="ec-input"
-                                value={filterTier}
-                                onChange={e => { setFilterTier(e.target.value); setPage(1); }}
-                                style={{ height: 36, fontSize: 12, padding: '0 10px', borderRadius: 7 }}
-                            >
-                                <option value="All">All Tiers</option>
-                                <option value="Silver">🥈 Silver</option>
-                                <option value="Gold">🥇 Gold</option>
-                                <option value="Platinum">💎 Platinum</option>
-                            </select>
-                        </div>
+                        <select
+                            className="bgst-filter-select"
+                            value={filterTier}
+                            onChange={e => { setFilterTier(e.target.value); setPage(1); }}
+                            style={{ height: 36, fontSize: 12.5 }}
+                        >
+                            <option value="All">All Tiers</option>
+                            <option value="Silver">🥈 Silver</option>
+                            <option value="Gold">🥇 Gold</option>
+                            <option value="Platinum">💎 Platinum</option>
+                        </select>
 
-                        {/* Points Filter */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 600, whiteSpace: 'nowrap' }}>Points:</span>
-                            <select
-                                className="ec-input"
-                                value={filterPoints}
-                                onChange={e => { setFilterPoints(e.target.value); setPage(1); }}
-                                style={{ height: 36, fontSize: 12, padding: '0 10px', borderRadius: 7 }}
-                            >
-                                <option value="All">All Points</option>
-                                <option value="with_points">With Points (&gt; 0)</option>
-                                <option value="zero_points">Zero Points (0 pts)</option>
-                            </select>
-                        </div>
+                        <select
+                            className="bgst-filter-select"
+                            value={filterPoints}
+                            onChange={e => { setFilterPoints(e.target.value); setPage(1); }}
+                            style={{ height: 36, fontSize: 12.5 }}
+                        >
+                            <option value="All">All Points</option>
+                            <option value="with_points">With Points (&gt; 0)</option>
+                            <option value="zero_points">Zero Points (0 pts)</option>
+                        </select>
 
-                        {/* City Filter (populated dynamically from actual customer data) */}
                         {availableCities.length > 0 && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 600, whiteSpace: 'nowrap' }}>City:</span>
-                                <select
-                                    className="ec-input"
-                                    value={filterCity}
-                                    onChange={e => { setFilterCity(e.target.value); setPage(1); }}
-                                    style={{ height: 36, fontSize: 12, padding: '0 10px', borderRadius: 7 }}
-                                >
-                                    <option value="All">All Cities</option>
-                                    {availableCities.map(c => <option key={c} value={c}>{c}</option>)}
-                                </select>
-                            </div>
-                        )}
-
-                        {hasActiveFilters && (
-                            <button
-                                type="button"
-                                onClick={handleClearFilters}
-                                style={{ border: 'none', background: '#fee2e2', color: '#b91c1c', fontSize: 11.5, fontWeight: 700, cursor: 'pointer', padding: '6px 12px', borderRadius: 6, transition: 'all 0.15s ease', marginLeft: 'auto' }}
-                                title="Reset all search, sorting and category filters"
+                            <select
+                                className="bgst-filter-select"
+                                value={filterCity}
+                                onChange={e => { setFilterCity(e.target.value); setPage(1); }}
+                                style={{ height: 36, fontSize: 12.5 }}
                             >
-                                Reset Filters ✕
-                            </button>
+                                <option value="All">All Cities</option>
+                                {availableCities.map(c => <option key={c} value={c}>{c}</option>)}
+                            </select>
                         )}
                     </div>
 
                     {/* Active Filter Chips */}
                     {hasActiveFilters && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 12, paddingTop: 10, borderTop: '1px solid #f8fafc' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
                             <span style={{ fontSize: 11, color: '#6b7280', fontWeight: 700 }}>Active Filters:</span>
                             {search && (
-                                <span style={{ fontSize: 11, background: '#eef2ff', color: '#6366f1', border: '1px solid #c7d2fe', padding: '2px 8px', borderRadius: 12, display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                                <span style={{ fontSize: 11, background: '#eef2ff', color: '#4f46e5', border: '1px solid #c7d2fe', padding: '2px 8px', borderRadius: 12, display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
                                     Search: "{search}"
-                                    <button type="button" onClick={() => setSearch('')} style={{ border: 'none', background: 'transparent', color: '#6366f1', cursor: 'pointer', padding: 0, fontWeight: 800 }}>✕</button>
+                                    <button type="button" onClick={() => setSearch('')} style={{ border: 'none', background: 'transparent', color: '#4f46e5', cursor: 'pointer', padding: 0, fontWeight: 800 }}>✕</button>
                                 </span>
                             )}
                             {filterStatus !== 'All' && (
@@ -1501,13 +1468,6 @@ export const CustomerLoyaltyPage = () => {
                                     <button type="button" onClick={() => setFilterCity('All')} style={{ border: 'none', background: 'transparent', color: '#0ea5e9', cursor: 'pointer', padding: 0, fontWeight: 800 }}>✕</button>
                                 </span>
                             )}
-                            <button
-                                type="button"
-                                onClick={handleClearFilters}
-                                style={{ border: 'none', background: 'transparent', color: '#ef4444', fontSize: 11, fontWeight: 700, cursor: 'pointer', padding: '2px 6px' }}
-                            >
-                                Clear All ✕
-                            </button>
                         </div>
                     )}
                 </div>
@@ -1517,15 +1477,6 @@ export const CustomerLoyaltyPage = () => {
                     <table style={{ width: '100%', minWidth: 1360, borderCollapse: 'separate', borderSpacing: 0, textAlign: 'left', fontSize: 13 }}>
                         <thead>
                             <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 10px', width: 36, minWidth: 36, textAlign: 'center' }}>
-                                    <input
-                                        type="checkbox"
-                                        checked={isAllPageSelected}
-                                        onChange={handleToggleSelectAllPage}
-                                        title="Select all customers on this page"
-                                        style={{ cursor: 'pointer', accentColor: '#6366f1' }}
-                                    />
-                                </th>
                                 <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 8px', width: 55, minWidth: 55, textAlign: 'center' }}>Sr. No.</th>
                                 <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 14px', minWidth: 250, width: 270 }}>Customer Name</th>
                                 <th style={{ position: 'sticky', top: 0, zIndex: 20, background: '#f9fafb', borderBottom: '1px solid #e5e7eb', boxShadow: '0 1px 0 #e5e7eb', padding: '9px 14px', minWidth: 175, whiteSpace: 'nowrap' }}>Segment & Tier</th>
@@ -1550,7 +1501,7 @@ export const CustomerLoyaltyPage = () => {
                                 </>
                             ) : paginatedCustomers.length === 0 ? (
                                 <tr>
-                                    <td colSpan={12} style={{ textAlign: 'center', padding: '40px 20px', color: '#9ca3af' }}>
+                                    <td colSpan={11} style={{ textAlign: 'center', padding: '40px 20px', color: '#9ca3af' }}>
                                         <p style={{ fontSize: 15, fontWeight: 700, color: '#374151', margin: 0 }}>No Customers Found</p>
                                         <p style={{ fontSize: 12.5, marginTop: 4 }}>Try adjusting your search filter or add a new customer.</p>
                                     </td>
@@ -1558,7 +1509,6 @@ export const CustomerLoyaltyPage = () => {
                             ) : (
                                 paginatedCustomers.map((cust, idx) => {
                                     const custId = cust.backendId || cust.id;
-                                    const isRowSelected = selectedIds.includes(custId);
                                     const serialNumber = (page - 1) * pageSize + idx + 1;
                                     const points = Number(cust.loyaltyPoints) || 0;
                                     const rupeeVal = points * POINTS_TO_INR_RATE;
@@ -1570,20 +1520,11 @@ export const CustomerLoyaltyPage = () => {
                                             key={cust.id}
                                             style={{
                                                 borderBottom: '1px solid #f3f4f6',
-                                                background: isRowSelected ? '#f5f3ff' : '#ffffff',
+                                                background: '#ffffff',
                                                 transition: 'background 0.15s ease'
                                             }}
                                             className="table-row-hover"
                                         >
-                                            <td style={{ padding: '9px 10px', width: 36, textAlign: 'center', borderBottom: '1px solid #f3f4f6' }}>
-                                                <input
-                                                    type="checkbox"
-                                                    checked={isRowSelected}
-                                                    onChange={() => handleToggleSelectRow(custId)}
-                                                    style={{ cursor: 'pointer', accentColor: '#6366f1' }}
-                                                />
-                                            </td>
-
                                             <td style={{ padding: '9px 8px', textAlign: 'center', color: '#6b7280', fontWeight: 600, fontSize: 12, width: 55, borderBottom: '1px solid #f3f4f6' }}>
                                                 {serialNumber}
                                             </td>
@@ -1691,14 +1632,9 @@ export const CustomerLoyaltyPage = () => {
                                             {/* Wallet Balance Column */}
                                             <td
                                                 title={fmtExact(cust.credit || cust.wallet_balance || 0)}
-                                                style={{ padding: '9px 14px', width: 130, minWidth: 130, maxWidth: 130, borderBottom: '1px solid #f3f4f6', ...COMPACT_AMOUNT_CELL_STYLE }}
+                                                style={{ padding: '9px 14px', fontWeight: 700, color: '#0f172a', fontSize: 13, width: 130, minWidth: 130, maxWidth: 130, borderBottom: '1px solid #f3f4f6', ...COMPACT_AMOUNT_CELL_STYLE }}
                                             >
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
-                                                    <BsWallet2 size={13} style={{ color: '#6366f1', flexShrink: 0 }} />
-                                                    <span style={{ fontWeight: 700, color: '#111827', fontSize: 13 }}>
-                                                        {fmt(cust.credit || cust.wallet_balance || 0)}
-                                                    </span>
-                                                </div>
+                                                {fmt(cust.credit || cust.wallet_balance || 0)}
                                             </td>
 
                                             {/* Status Badge */}
@@ -1882,90 +1818,18 @@ export const CustomerLoyaltyPage = () => {
                     </table>
                 </div>
 
-                {/* Pagination Controls */}
-                <div style={{ padding: '10px 16px', borderTop: '1px solid #f3f4f6', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f9fafb', flexWrap: 'wrap', gap: 10 }}>
-                    <p style={{ fontSize: 12, color: '#6b7280', margin: 0 }}>
-                        Showing <strong>{filteredCustomers.length > 0 ? (page - 1) * pageSize + 1 : 0}</strong> to <strong>{Math.min(page * pageSize, filteredCustomers.length)}</strong> of <strong>{filteredCustomers.length}</strong> records
-                    </p>
-
-                    <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-                        {/* Entries per Page Dropdown */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 600 }}>Entries per page:</span>
-                            <select
-                                className="ec-input"
-                                value={pageSize}
-                                onChange={e => {
-                                    setPageSize(Number(e.target.value));
-                                    setPage(1);
-                                }}
-                                style={{
-                                    height: 32,
-                                    fontSize: 12,
-                                    padding: '0 8px',
-                                    borderRadius: 6,
-                                    background: '#ffffff',
-                                    border: '1px solid #d1d5db',
-                                    cursor: 'pointer',
-                                    fontWeight: 600,
-                                    color: '#374151',
-                                }}
-                            >
-                                <option value={10}>10</option>
-                                <option value={20}>20</option>
-                                <option value={50}>50</option>
-                                <option value={100}>100</option>
-                            </select>
-                        </div>
-
-                        {/* Navigation Controls: Arrows only */}
-                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                            <button
-                                type="button"
-                                className="adm-btn-secondary"
-                                onClick={() => setPage(p => Math.max(1, p - 1))}
-                                disabled={page === 1}
-                                title="Previous Page"
-                                aria-label="Previous Page"
-                                style={{
-                                    width: 32,
-                                    height: 32,
-                                    padding: 0,
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    borderRadius: 6,
-                                }}
-                            >
-                                <BsChevronLeft size={14} />
-                            </button>
-
-                            <span style={{ fontSize: 12, fontWeight: 700, color: '#374151', padding: '0 6px' }}>
-                                Page {page} of {totalPages}
-                            </span>
-
-                            <button
-                                type="button"
-                                className="adm-btn-secondary"
-                                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                                disabled={page === totalPages}
-                                title="Next Page"
-                                aria-label="Next Page"
-                                style={{
-                                    width: 32,
-                                    height: 32,
-                                    padding: 0,
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    borderRadius: 6,
-                                }}
-                            >
-                                <BsChevronRight size={14} />
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                {/* Standardized Pagination Controls */}
+                <BillingPagination
+                    page={page}
+                    pageSize={pageSize}
+                    totalCount={filteredCustomers.length}
+                    onPageChange={setPage}
+                    onPageSizeChange={(sz) => {
+                        setPageSize(sz);
+                        setPage(1);
+                    }}
+                    pageSizeOptions={[10, 20, 50, 100]}
+                />
             </div>
 
             {/* ── EARN / REDEEM MODAL (Exact Matching ec-modal CSS) ── */}
@@ -2282,7 +2146,7 @@ export const CustomerLoyaltyPage = () => {
                     hideWallet={false}
                 />
             )}
-        </div>
+        </BillingPageShell>
     );
 };
 

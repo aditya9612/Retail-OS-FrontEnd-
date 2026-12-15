@@ -35,7 +35,6 @@ import {
     BsClockHistory,
     BsArrowRepeat,
     BsEyeFill,
-    BsPrinter,
     BsWhatsapp,
     BsThreeDotsVertical,
 } from 'react-icons/bs';
@@ -155,8 +154,6 @@ const Payments = () => {
     const [detailLoading, setDetailLoading] = useState(false);
 
     // Standard Actions & Quick Modals (Matching Invoices Page)
-    const [showReceiptModal, setShowReceiptModal] = useState(false);
-    const [receiptPayment, setReceiptPayment] = useState(null);
     const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
     const [whatsAppPayment, setWhatsAppPayment] = useState(null);
     const [whatsAppPhone, setWhatsAppPhone] = useState('');
@@ -1393,34 +1390,7 @@ const Payments = () => {
                                                                 <BsEyeFill size={13} />
                                                             </button>
 
-                                                            {/* 2. Print / Preview Payment Receipt Slip */}
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    setReceiptPayment(p);
-                                                                    setShowReceiptModal(true);
-                                                                }}
-                                                                style={{
-                                                                    width: 28,
-                                                                    height: 28,
-                                                                    borderRadius: 6,
-                                                                    border: '1px solid #e5e7eb',
-                                                                    background: '#ffffff',
-                                                                    color: '#2563eb',
-                                                                    cursor: 'pointer',
-                                                                    display: 'inline-flex',
-                                                                    alignItems: 'center',
-                                                                    justifyContent: 'center',
-                                                                    transition: 'all 0.15s ease',
-                                                                }}
-                                                                onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                                onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                                title="Print Payment Slip"
-                                                            >
-                                                                <BsPrinter size={13} />
-                                                            </button>
-
-                                                            {/* 3. Send Payment Confirmation via WhatsApp */}
+                                                            {/* 2. Send Payment Confirmation via WhatsApp */}
                                                             <button
                                                                 type="button"
                                                                 onClick={() => {
@@ -2650,71 +2620,6 @@ const Payments = () => {
                     </div>
                 </div>
             )}
-            {/* ========================================================================= */}
-            {/* MODAL: PAYMENT RECEIPT / SLIP (MATCHING INVOICES PRINT ACTION)              */}
-            {/* ========================================================================= */}
-            {showReceiptModal && receiptPayment && (
-                <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: 16 }} onClick={() => setShowReceiptModal(false)}>
-                    <div style={{ background: '#ffffff', borderRadius: 16, width: '100%', maxWidth: 440, overflow: 'hidden', boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)' }} onClick={e => e.stopPropagation()}>
-                        <div style={{ padding: '16px 20px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f8fafc' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <BsPrinter style={{ color: '#4f46e5' }} size={16} />
-                                <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#0f172a' }}>Payment Receipt Slip</h3>
-                            </div>
-                            <button type="button" onClick={() => setShowReceiptModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
-                        </div>
-                        <div style={{ padding: '24px 22px' }}>
-                            <div style={{ border: '1px dashed #cbd5e1', borderRadius: 12, padding: 18, background: '#fafafa', fontFamily: 'monospace' }}>
-                                <div style={{ textAlign: 'center', borderBottom: '1px solid #e2e8f0', paddingBottom: 10, marginBottom: 12 }}>
-                                    <div style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', fontFamily: 'inherit' }}>RETAIL OS STORE</div>
-                                    <div style={{ fontSize: 11, color: '#64748b' }}>OFFICIAL PAYMENT RECEIPT</div>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
-                                    <span style={{ color: '#64748b' }}>Payment ID:</span>
-                                    <span style={{ fontWeight: 700, color: '#0f172a' }}>{receiptPayment.id ?? '—'}</span>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
-                                    <span style={{ color: '#64748b' }}>Order ID:</span>
-                                    <span style={{ fontWeight: 700, color: '#2563eb' }}>{receiptPayment.order_id ?? '—'}</span>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
-                                    <span style={{ color: '#64748b' }}>Date & Time:</span>
-                                    <span style={{ color: '#0f172a' }}>{receiptPayment.created_at ? new Date(receiptPayment.created_at).toLocaleString() : new Date().toLocaleString()}</span>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
-                                    <span style={{ color: '#64748b' }}>Payment Mode:</span>
-                                    <span style={{ fontWeight: 700, textTransform: 'uppercase', color: '#0f172a' }}>{receiptPayment.payment_method}</span>
-                                </div>
-                                {receiptPayment.transaction_id && (
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
-                                        <span style={{ color: '#64748b' }}>Txn Ref:</span>
-                                        <span style={{ color: '#475569', fontSize: 11 }}>{receiptPayment.transaction_id}</span>
-                                    </div>
-                                )}
-                                <div style={{ borderTop: '1px dashed #cbd5e1', paddingTop: 10, marginTop: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                    <span style={{ fontSize: 13, fontWeight: 800, color: '#0f172a' }}>AMOUNT PAID:</span>
-                                    <span style={{ fontSize: 18, fontWeight: 900, color: '#059669' }}>{fmt(receiptPayment.amount)}</span>
-                                </div>
-                                <div style={{ textAlign: 'center', marginTop: 14, paddingTop: 10, borderTop: '1px solid #e2e8f0', fontSize: 11, color: '#94a3b8' }}>
-                                    Status: <strong style={{ color: '#059669' }}>{receiptPayment.status?.toUpperCase() || 'COMPLETED'}</strong> • Thank you!
-                                </div>
-                            </div>
-                        </div>
-                        <div style={{ padding: '14px 22px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end', gap: 10, background: '#f8fafc' }}>
-                            <button type="button" onClick={() => setShowReceiptModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Close</button>
-                            <button
-                                type="button"
-                                onClick={() => window.print()}
-                                className="bgst-btn-primary"
-                                style={{ height: 36, padding: '0 16px', fontSize: 12.5 }}
-                            >
-                                <BsPrinter size={13} /> Print Slip
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
             {/* ========================================================================= */}
             {/* MODAL: WHATSAPP SHARE RECEIPT (MATCHING INVOICES WHATSAPP ACTION)           */}
             {/* ========================================================================= */}

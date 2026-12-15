@@ -33,7 +33,13 @@ import { searchInvoices } from '../../services/invoiceService';
 import { useStore } from '../../context/StoreContext';
 import CustomerDetailPanel from '../../components/customers/CustomerDetailPanel';
 import ExportDirectoryModal from '../../components/customers/ExportDirectoryModal';
-import { BillingKpiGrid, BillingKpiCard } from '../../components/BillingGst/BillingGstCommon';
+import {
+    BillingPageShell,
+    BillingPageHeader,
+    BillingKpiGrid,
+    BillingKpiCard,
+    BillingPagination,
+} from '../../components/BillingGst/BillingGstCommon';
 import {
     fmt,
     fmtExact,
@@ -169,6 +175,7 @@ const AddCustomerModal = ({ onClose, onCreated, storeId }) => {
         birthday: '',
     });
     const [errors, setErrors] = useState({});
+    const [missingFields, setMissingFields] = useState({});
     const [submitting, setSubmitting] = useState(false);
 
     const indianStates = State.getStatesOfCountry('IN');
@@ -176,27 +183,48 @@ const AddCustomerModal = ({ onClose, onCreated, storeId }) => {
 
     const handleChange = (e) => {
         const { name, value } = e.target;
+        let nextForm;
         if (name === 'stateCode') {
             const selectedState = indianStates.find(st => st.isoCode === value);
-            setForm(prev => ({ ...prev, stateCode: value, state: selectedState?.name || '', city: '' }));
-            return;
+            nextForm = { ...form, stateCode: value, state: selectedState?.name || '', city: '' };
+        } else if (name === 'phone') {
+            nextForm = { ...form, phone: value.replace(/\D/g, '').slice(0, 10) };
+        } else {
+            nextForm = { ...form, [name]: value };
         }
-        if (name === 'phone') {
-            setForm(prev => ({ ...prev, phone: value.replace(/\D/g, '').slice(0, 10) }));
-            return;
-        }
-        setForm(prev => ({ ...prev, [name]: value }));
+        setForm(nextForm);
         if (errors[name]) {
             setErrors(prev => { const copy = { ...prev }; delete copy[name]; return copy; });
+        }
+        // Auto-clear highlight/banner once required fields are filled
+        setMissingFields(prev => {
+            const next = { ...prev };
+            if (nextForm.name.trim()) next.name = false;
+            if (nextForm.email.trim()) next.email = false;
+            if (nextForm.phone.trim()) next.phone = false;
+            if (nextForm.state.trim()) next.state = false;
+            if (nextForm.city.trim()) next.city = false;
+            return next;
+        });
+        if (nextForm.name.trim() && nextForm.email.trim() && nextForm.phone.trim() && nextForm.state.trim() && nextForm.city.trim()) {
+            setErrors(prev => ({ ...prev, form: '' }));
         }
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
         if (!form.name.trim() || !form.email.trim() || !form.phone.trim() || !form.state.trim() || !form.city.trim()) {
-            setErrors(prev => ({ ...prev, form: 'Please fill all required fields (*)' }));
+            setMissingFields({
+                name: !form.name.trim(),
+                email: !form.email.trim(),
+                phone: !form.phone.trim(),
+                state: !form.state.trim(),
+                city: !form.city.trim(),
+            });
+            setErrors(prev => ({ ...prev, form: 'Please fill the required fields' }));
             return;
         }
+        setMissingFields({});
 
         const validation = validateCustomerForm({ name: form.name, email: form.email, birthday: form.birthday });
         if (!validation.isValid) {
@@ -244,7 +272,7 @@ const AddCustomerModal = ({ onClose, onCreated, storeId }) => {
                     <button type="button" className="ec-modal-close" onClick={onClose}>✕</button>
                 </div>
 
-                <form onSubmit={handleSubmit} style={{ marginTop: 14 }}>
+                <form onSubmit={handleSubmit} noValidate style={{ marginTop: 14 }}>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                         {errors.form && (
                             <div style={{ gridColumn: '1 / -1', background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', fontSize: 12 }}>
@@ -252,43 +280,43 @@ const AddCustomerModal = ({ onClose, onCreated, storeId }) => {
                             </div>
                         )}
                         <div style={{ gridColumn: '1 / -1' }}>
-                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Customer Name *</label>
-                            <input className="ec-input" type="text" name="name" placeholder="Full Name" value={form.name} onChange={handleChange} required />
+                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Customer Name <span style={{ color: '#ef4444' }}>*</span></label>
+                            <input className="ec-input" type="text" name="name" placeholder="Full Name" value={form.name} onChange={handleChange} style={missingFields.name ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined} />
                             {errors.name && <p style={{ fontSize: 11, color: '#ef4444', marginTop: 3 }}>{errors.name}</p>}
                         </div>
 
                         <div>
-                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Email Address *</label>
-                            <input className="ec-input" type="email" name="email" placeholder="email@example.com" value={form.email} onChange={handleChange} required />
+                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Email Address <span style={{ color: '#ef4444' }}>*</span></label>
+                            <input className="ec-input" type="email" name="email" placeholder="email@example.com" value={form.email} onChange={handleChange} style={missingFields.email ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined} />
                             {errors.email && <p style={{ fontSize: 11, color: '#ef4444', marginTop: 3 }}>{errors.email}</p>}
                         </div>
 
                         <div>
-                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Phone Number *</label>
+                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Phone Number <span style={{ color: '#ef4444' }}>*</span></label>
                             <div style={{ display: 'flex', gap: 6 }}>
                                 <input className="ec-input" type="text" value="+91" disabled style={{ width: 56, textAlign: 'center', background: '#f3f4f6' }} />
-                                <input className="ec-input" type="tel" name="phone" placeholder="10-digit mobile" value={form.phone} onChange={handleChange} maxLength={10} required />
+                                <input className="ec-input" type="tel" name="phone" placeholder="10-digit mobile" value={form.phone} onChange={handleChange} maxLength={10} style={missingFields.phone ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined} />
                             </div>
                         </div>
 
                         <div>
-                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>State *</label>
-                            <select className="ec-input" name="stateCode" value={form.stateCode} onChange={handleChange} required>
+                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>State <span style={{ color: '#ef4444' }}>*</span></label>
+                            <select className="ec-input" name="stateCode" value={form.stateCode} onChange={handleChange} style={missingFields.state ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined}>
                                 <option value="">Select State</option>
                                 {indianStates.map(st => <option key={st.isoCode} value={st.isoCode}>{st.name}</option>)}
                             </select>
                         </div>
 
                         <div>
-                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>City *</label>
-                            <select className="ec-input" name="city" value={form.city} onChange={handleChange} disabled={!form.stateCode} required>
+                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>City <span style={{ color: '#ef4444' }}>*</span></label>
+                            <select className="ec-input" name="city" value={form.city} onChange={handleChange} disabled={!form.stateCode} style={missingFields.city ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined}>
                                 <option value="">{form.stateCode ? 'Select City' : 'Select State First'}</option>
                                 {availableCities.map(c => <option key={c.name} value={c.name}>{c.name}</option>)}
                             </select>
                         </div>
 
                         <div>
-                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Customer Segment *</label>
+                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Customer Segment <span style={{ color: '#ef4444' }}>*</span></label>
                             <select className="ec-input" name="type" value={form.type} onChange={handleChange}>
                                 <option value="regular">Regular</option>
                                 <option value="vip">VIP</option>
@@ -327,15 +355,36 @@ export const EditCustomerModal = ({ customer, onClose, onSaved }) => {
     });
     const [submitting, setSubmitting] = useState(false);
     const [modalError, setModalError] = useState('');
+    const [missingFields, setMissingFields] = useState({});
 
     const handleChange = e => {
         const { name, value } = e.target;
-        setForm(prev => ({ ...prev, [name]: value }));
-        if (modalError) setModalError('');
+        const nextForm = { ...form, [name]: value };
+        setForm(nextForm);
+        if (value && String(value).trim()) {
+            setMissingFields(prev => ({ ...prev, [name]: false }));
+        }
+        const requiredFilled = nextForm.name.trim() && nextForm.email.trim() && nextForm.phone.trim();
+        if (modalError === 'Please fill the required fields') {
+            if (requiredFilled) setModalError('');
+        } else if (modalError) {
+            setModalError('');
+        }
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        const missing = {
+            name: !form.name.trim(),
+            email: !form.email.trim(),
+            phone: !String(form.phone || '').trim(),
+        };
+        if (missing.name || missing.email || missing.phone) {
+            setMissingFields(missing);
+            setModalError('Please fill the required fields');
+            return;
+        }
+        setMissingFields({});
         setSubmitting(true);
         setModalError('');
         try {
@@ -403,7 +452,7 @@ export const EditCustomerModal = ({ customer, onClose, onSaved }) => {
                     <button type="button" className="ec-modal-close" onClick={onClose}>✕</button>
                 </div>
 
-                <form onSubmit={handleSubmit} style={{ marginTop: 14 }}>
+                <form onSubmit={handleSubmit} noValidate style={{ marginTop: 14 }}>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                         {modalError && (
                             <div style={{ gridColumn: '1 / -1', background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', fontSize: 12 }}>
@@ -411,16 +460,16 @@ export const EditCustomerModal = ({ customer, onClose, onSaved }) => {
                             </div>
                         )}
                         <div style={{ gridColumn: '1 / -1' }}>
-                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Name</label>
-                            <input className="ec-input" name="name" value={form.name} onChange={handleChange} required />
+                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Name <span style={{ color: '#ef4444' }}>*</span></label>
+                            <input className="ec-input" name="name" value={form.name} onChange={handleChange} style={missingFields.name ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined} />
                         </div>
                         <div>
-                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Email</label>
-                            <input className="ec-input" type="email" name="email" value={form.email} onChange={handleChange} required />
+                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Email <span style={{ color: '#ef4444' }}>*</span></label>
+                            <input className="ec-input" type="email" name="email" value={form.email} onChange={handleChange} style={missingFields.email ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined} />
                         </div>
                         <div>
-                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Phone</label>
-                            <input className="ec-input" name="phone" value={form.phone} onChange={handleChange} required />
+                            <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Phone <span style={{ color: '#ef4444' }}>*</span></label>
+                            <input className="ec-input" name="phone" value={form.phone} onChange={handleChange} style={missingFields.phone ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined} />
                         </div>
                         <div>
                             <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>City</label>
@@ -484,7 +533,11 @@ const SendCampaignModal = ({ customers = [], preSelectedIds = [], onClose, onCam
         setSelectedCustomerIds(prev => {
             const next = prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id];
             if (errors.customers && next.length > 0) {
-                setErrors(errs => ({ ...errs, customers: '' }));
+                setErrors(errs => ({
+                    ...errs,
+                    customers: '',
+                    form: (communicationType?.trim() && message.trim()) ? '' : errs.form,
+                }));
             }
             return next;
         });
@@ -514,7 +567,11 @@ const SendCampaignModal = ({ customers = [], preSelectedIds = [], onClose, onCam
             setSelectedCustomerIds(prev => {
                 const next = Array.from(new Set([...prev, ...filteredIds]));
                 if (errors.customers && next.length > 0) {
-                    setErrors(errs => ({ ...errs, customers: '' }));
+                    setErrors(errs => ({
+                        ...errs,
+                        customers: '',
+                        form: (communicationType?.trim() && message.trim()) ? '' : errs.form,
+                    }));
                 }
                 return next;
             });
@@ -527,6 +584,9 @@ const SendCampaignModal = ({ customers = [], preSelectedIds = [], onClose, onCam
         if (errors.communicationType && val.trim()) {
             setErrors(errs => ({ ...errs, communicationType: '' }));
         }
+        if (val.trim() && selectedCustomerIds?.length > 0 && message.trim()) {
+            setErrors(errs => ({ ...errs, form: '' }));
+        }
     };
 
     const handleMessageChange = (e) => {
@@ -534,6 +594,9 @@ const SendCampaignModal = ({ customers = [], preSelectedIds = [], onClose, onCam
         setMessage(val);
         if (errors.message && val.trim()) {
             setErrors(errs => ({ ...errs, message: '' }));
+        }
+        if (val.trim() && selectedCustomerIds?.length > 0 && communicationType?.trim()) {
+            setErrors(errs => ({ ...errs, form: '' }));
         }
     };
 
@@ -552,7 +615,7 @@ const SendCampaignModal = ({ customers = [], preSelectedIds = [], onClose, onCam
         }
 
         if (Object.keys(newErrors).length > 0) {
-            setErrors(newErrors);
+            setErrors({ ...newErrors, form: 'Please fill the required fields' });
             return;
         }
 
@@ -592,6 +655,11 @@ const SendCampaignModal = ({ customers = [], preSelectedIds = [], onClose, onCam
 
                 <form onSubmit={handleSubmit} noValidate style={{ marginTop: 14 }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        {errors.form && (
+                            <div style={{ background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', fontSize: 12 }}>
+                                {errors.form}
+                            </div>
+                        )}
                         {errors.submit && (
                             <div style={{ background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', fontSize: 12 }}>
                                 {errors.submit}
@@ -1068,7 +1136,7 @@ const Customers = () => {
     };
 
     return (
-        <div className="dash-page dash-page--full" style={{ paddingBottom: 24 }}>
+        <BillingPageShell>
             {/* ── Toast Notification Banner ── */}
             {notification && (
                 <div
@@ -1080,12 +1148,12 @@ const Customers = () => {
                         display: 'flex',
                         alignItems: 'center',
                         gap: 12,
-                        padding: '14px 20px',
-                        borderRadius: 10,
-                        boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.15)',
-                        background: notification.type === 'success' ? '#065f46' : '#991b1b',
+                        padding: '12px 18px',
+                        borderRadius: 12,
+                        boxShadow: '0 10px 25px rgba(0, 0, 0, 0.2)',
+                        background: notification.type === 'success' ? '#065f46' : '#dc2626',
                         color: '#ffffff',
-                        fontSize: 14,
+                        fontSize: 13,
                         fontWeight: 600,
                         animation: 'fadeIn 0.2s ease',
                     }}
@@ -1101,50 +1169,43 @@ const Customers = () => {
                 </div>
             )}
 
-            {/* Header */}
-            <div className="adm-page-header" style={{ marginBottom: 12 }}>
-                <div>
-                    <h1 className="adm-page-title" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 20 }}>
-                        <span style={{ background: '#eef2ff', color: '#6366f1', padding: '6px 10px', borderRadius: 8, fontSize: 18 }}>
-                            <BsPeopleFill />
-                        </span>
-                        Customers
-                    </h1>
-                    <p className="adm-page-sub" style={{ marginTop: 2 }}>Manage customer relationships, directory profiles, and engagement.</p>
-                </div>
+            {/* ── Standardized Header (Matching Invoices) ── */}
+            <BillingPageHeader
+                icon={<BsPeopleFill />}
+                iconBg="linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)"
+                title="Customers"
+                subtitle="Manage customer relationships, directory profiles, and engagement"
+                actions={
+                    <>
+                        <button
+                            type="button"
+                            className="bgst-btn-secondary"
+                            onClick={() => setShowCampaignModal(true)}
+                        >
+                            <BsChatText size={14} /> Send Campaign
+                        </button>
 
-                <div className="adm-header-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button
-                        type="button"
-                        className="adm-btn-secondary"
-                        onClick={() => setShowCampaignModal(true)}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 12px', fontSize: 12 }}
-                    >
-                        <BsChatText size={14} /> Send Campaign
-                    </button>
+                        <button
+                            type="button"
+                            className="bgst-btn-secondary"
+                            onClick={() => setShowExportModal(true)}
+                        >
+                            <BsDownload size={14} /> Export Directory
+                        </button>
 
-                    <button
-                        type="button"
-                        className="adm-btn-secondary"
-                        onClick={() => setShowExportModal(true)}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 12px', fontSize: 12 }}
-                    >
-                        <BsDownload size={14} /> Export Directory
-                    </button>
-
-                    <button
-                        type="button"
-                        className="adm-btn-primary"
-                        onClick={() => setShowAddModal(true)}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 14px', fontSize: 12 }}
-                    >
-                        <BsPlus size={18} /> Add Customer
-                    </button>
-                </div>
-            </div>
+                        <button
+                            type="button"
+                            className="bgst-btn-primary"
+                            onClick={() => setShowAddModal(true)}
+                        >
+                            <BsPlus size={18} /> Add Customer
+                        </button>
+                    </>
+                }
+            />
 
             {/* KPI Cards Grid (Matching Invoice Page Standard) */}
-            <BillingKpiGrid style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
+            <BillingKpiGrid columns={3}>
                 {loading ? (
                     <>
                         <KpiSkeleton />
@@ -1465,99 +1526,113 @@ const Customers = () => {
 
             {/* Main Customer Table Card */}
             <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-                {/* Search & Filter Bar */}
-                <div style={{ padding: '10px 16px', borderBottom: '1px solid #f3f4f6' }}>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
-                        <div style={{ position: 'relative', width: '100%', maxWidth: 360 }}>
-                            <BsSearch style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#9ca3af', fontSize: 14 }} />
-                            <input
-                                type="text"
-                                className="ec-input"
-                                placeholder="Search by customer name, email, phone or city..."
-                                value={search}
-                                onChange={e => { setSearch(e.target.value.replace(/^\s+/, '')); setPage(1); }}
-                                style={{ paddingLeft: 34, paddingRight: search ? 30 : 12, width: '100%', height: 35 }}
-                            />
-                            {search && (
-                                <button
-                                    type="button"
-                                    onClick={() => { setSearch(''); setPage(1); }}
+                {/* Search & Filter Bar (Matching Invoices Toolbar) */}
+                <div style={{ padding: '12px 16px', borderBottom: '1px solid #f3f4f6' }}>
+                    <div className="bgst-toolbar-row">
+                        <div className="bgst-search-box">
+                            <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
+                                <BsSearch size={14} style={{ position: 'absolute', left: 14, color: '#94a3b8', pointerEvents: 'none' }} />
+                                <input
+                                    type="text"
+                                    placeholder="Search by customer name, email, phone or city…"
+                                    value={search}
+                                    onChange={e => { setSearch(e.target.value.replace(/^\s+/, '')); setPage(1); }}
                                     style={{
-                                        position: 'absolute',
-                                        right: 10,
-                                        top: '50%',
-                                        transform: 'translateY(-50%)',
-                                        background: 'none',
-                                        border: 'none',
-                                        color: '#9ca3af',
-                                        cursor: 'pointer',
-                                        padding: 0,
-                                        fontSize: 14,
-                                        fontWeight: 700,
-                                        lineHeight: 1
+                                        width: '100%',
+                                        height: 40,
+                                        padding: `0 ${search ? '36px' : '14px'} 0 38px`,
+                                        borderRadius: 10,
+                                        border: '1px solid #cbd5e1',
+                                        fontSize: 13.5,
+                                        outline: 'none',
+                                        background: '#ffffff',
+                                        color: '#0f172a',
+                                        boxSizing: 'border-box',
                                     }}
-                                    title="Clear search"
-                                >
-                                    ✕
-                                </button>
-                            )}
+                                />
+                                {search && (
+                                    <button
+                                        type="button"
+                                        onClick={() => { setSearch(''); setPage(1); }}
+                                        style={{
+                                            position: 'absolute',
+                                            right: 10,
+                                            top: '50%',
+                                            transform: 'translateY(-50%)',
+                                            background: 'none',
+                                            border: 'none',
+                                            color: '#94a3b8',
+                                            cursor: 'pointer',
+                                            padding: '0 4px',
+                                            fontSize: 14,
+                                            fontWeight: 700,
+                                            lineHeight: 1
+                                        }}
+                                        title="Clear search"
+                                    >
+                                        ✕
+                                    </button>
+                                )}
+                            </div>
                         </div>
 
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <span style={{ fontSize: 12, color: '#000000', fontWeight: 700 }}>Status:</span>
-                                <select
-                                    className="ec-input"
-                                    value={filterStatus}
-                                    onChange={e => { setFilterStatus(e.target.value); setPage(1); }}
-                                    style={{ height: 35, fontSize: 12, padding: '0 10px' }}
-                                >
-                                    <option value="All">All Status</option>
-                                    <option value="Active">Active</option>
-                                    <option value="Inactive">Inactive</option>
-                                </select>
-                            </div>
+                        <div className="bgst-filter-group">
+                            <select
+                                className="bgst-filter-select"
+                                value={filterStatus}
+                                onChange={e => { setFilterStatus(e.target.value); setPage(1); }}
+                                style={{ minWidth: 130 }}
+                            >
+                                <option value="All">All Status</option>
+                                <option value="Active">Active</option>
+                                <option value="Inactive">Inactive</option>
+                            </select>
 
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <span style={{ fontSize: 12, color: '#000000', fontWeight: 700 }}>Segment:</span>
-                                <select
-                                    className="ec-input"
-                                    value={filterType}
-                                    onChange={e => { setFilterType(e.target.value); setPage(1); }}
-                                    style={{ height: 35, fontSize: 12, padding: '0 10px' }}
-                                >
-                                    <option value="All">All Types</option>
-                                    <option value="Regular">Regular</option>
-                                    <option value="VIP">VIP</option>
-                                    <option value="New">New</option>
-                                </select>
-                            </div>
+                            <select
+                                className="bgst-filter-select"
+                                value={filterType}
+                                onChange={e => { setFilterType(e.target.value); setPage(1); }}
+                                style={{ minWidth: 130 }}
+                            >
+                                <option value="All">All Segments</option>
+                                <option value="Regular">Regular</option>
+                                <option value="VIP">VIP</option>
+                                <option value="New">New</option>
+                            </select>
 
                             {availableCities.length > 0 && (
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                    <span style={{ fontSize: 12, color: '#000000', fontWeight: 700 }}>City:</span>
-                                    <select
-                                        className="ec-input"
-                                        value={filterCity}
-                                        onChange={e => { setFilterCity(e.target.value); setPage(1); }}
-                                        style={{ height: 35, fontSize: 12, padding: '0 10px' }}
-                                    >
-                                        <option value="All">All Cities</option>
-                                        {availableCities.map(c => <option key={c} value={c}>{c}</option>)}
-                                    </select>
-                                </div>
+                                <select
+                                    className="bgst-filter-select"
+                                    value={filterCity}
+                                    onChange={e => { setFilterCity(e.target.value); setPage(1); }}
+                                    style={{ minWidth: 135 }}
+                                >
+                                    <option value="All">All Cities</option>
+                                    {availableCities.map(c => <option key={c} value={c}>{c}</option>)}
+                                </select>
+                            )}
+
+                            {hasActiveFilters && (
+                                <button
+                                    type="button"
+                                    onClick={handleClearFilters}
+                                    className="bgst-btn-secondary"
+                                    style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
+                                >
+                                    Clear Filters
+                                </button>
                             )}
                         </div>
                     </div>
 
-                    {/* Active Filter Chips & Reset Button */}
+                    {/* Active Filter Chips */}
                     {hasActiveFilters && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8, pt: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
                             <span style={{ fontSize: 11, color: '#6b7280', fontWeight: 700 }}>Active Filters:</span>
                             {search && (
-                                <span style={{ fontSize: 11, background: '#eef2ff', color: '#6366f1', border: '1px solid #c7d2fe', padding: '2px 8px', borderRadius: 12, display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                                <span style={{ fontSize: 11, background: '#eef2ff', color: '#4f46e5', border: '1px solid #c7d2fe', padding: '2px 8px', borderRadius: 12, display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
                                     Search: "{search}"
-                                    <button type="button" onClick={() => setSearch('')} style={{ border: 'none', background: 'transparent', color: '#6366f1', cursor: 'pointer', padding: 0, fontWeight: 800 }}>✕</button>
+                                    <button type="button" onClick={() => setSearch('')} style={{ border: 'none', background: 'transparent', color: '#4f46e5', cursor: 'pointer', padding: 0, fontWeight: 800 }}>✕</button>
                                 </span>
                             )}
                             {filterStatus !== 'All' && (
@@ -1578,13 +1653,6 @@ const Customers = () => {
                                     <button type="button" onClick={() => setFilterCity('All')} style={{ border: 'none', background: 'transparent', color: '#0ea5e9', cursor: 'pointer', padding: 0, fontWeight: 800 }}>✕</button>
                                 </span>
                             )}
-                            <button
-                                type="button"
-                                onClick={handleClearFilters}
-                                style={{ border: 'none', background: 'transparent', color: '#ef4444', fontSize: 11, fontWeight: 700, cursor: 'pointer', padding: '2px 6px' }}
-                            >
-                                Clear All ✕
-                            </button>
                         </div>
                     )}
                 </div>
@@ -1784,90 +1852,18 @@ const Customers = () => {
                     </table>
                 </div>
 
-                {/* Pagination Controls */}
-                <div style={{ padding: '10px 16px', borderTop: '1px solid #f3f4f6', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f9fafb', flexWrap: 'wrap', gap: 10 }}>
-                    <p style={{ fontSize: 12, color: '#6b7280', margin: 0 }}>
-                        Showing <strong>{filteredCustomers.length > 0 ? (page - 1) * pageSize + 1 : 0}</strong> to <strong>{Math.min(page * pageSize, filteredCustomers.length)}</strong> of <strong>{filteredCustomers.length}</strong> customers
-                    </p>
-
-                    <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-                        {/* Entries per Page Dropdown */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 600 }}>Entries per page:</span>
-                            <select
-                                className="ec-input"
-                                value={pageSize}
-                                onChange={e => {
-                                    setPageSize(Number(e.target.value));
-                                    setPage(1);
-                                }}
-                                style={{
-                                    height: 32,
-                                    fontSize: 12,
-                                    padding: '0 8px',
-                                    borderRadius: 6,
-                                    background: '#ffffff',
-                                    border: '1px solid #d1d5db',
-                                    cursor: 'pointer',
-                                    fontWeight: 600,
-                                    color: '#374151',
-                                }}
-                            >
-                                <option value={10}>10</option>
-                                <option value={20}>20</option>
-                                <option value={50}>50</option>
-                                <option value={100}>100</option>
-                            </select>
-                        </div>
-
-                        {/* Navigation Controls: Arrows only */}
-                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                            <button
-                                type="button"
-                                className="adm-btn-secondary"
-                                disabled={page === 1}
-                                onClick={() => setPage(prev => Math.max(1, prev - 1))}
-                                title="Previous Page"
-                                aria-label="Previous Page"
-                                style={{
-                                    width: 32,
-                                    height: 32,
-                                    padding: 0,
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    borderRadius: 6,
-                                }}
-                            >
-                                <BsChevronLeft size={14} />
-                            </button>
-
-                            <span style={{ fontSize: 12, fontWeight: 700, color: '#374151', padding: '0 6px' }}>
-                                Page {page} of {totalPages}
-                            </span>
-
-                            <button
-                                type="button"
-                                className="adm-btn-secondary"
-                                disabled={page >= totalPages}
-                                onClick={() => setPage(prev => Math.min(totalPages, prev + 1))}
-                                title="Next Page"
-                                aria-label="Next Page"
-                                style={{
-                                    width: 32,
-                                    height: 32,
-                                    padding: 0,
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    borderRadius: 6,
-                                }}
-                            >
-                                <BsChevronRight size={14} />
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                {/* Standardized Pagination Controls */}
+                <BillingPagination
+                    page={page}
+                    pageSize={pageSize}
+                    totalCount={filteredCustomers.length}
+                    onPageChange={setPage}
+                    onPageSizeChange={(sz) => {
+                        setPageSize(sz);
+                        setPage(1);
+                    }}
+                    pageSizeOptions={[10, 20, 50, 100]}
+                />
             </div>
 
             {/* Floating Bulk Action Bar */}
@@ -1983,7 +1979,7 @@ const Customers = () => {
                     hideWallet={true}
                 />
             )}
-        </div>
+        </BillingPageShell>
     );
 };
 
