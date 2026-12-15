@@ -416,7 +416,7 @@ export const Pagination = ({
                 </span>
             </div>
 
-            {totalPages >= 1 && totalItems > 0 && (
+            {totalPages > 1 && totalItems > 0 && (
                 <div className="dashboard-pagination-controls">
                     <button
                         type="button"

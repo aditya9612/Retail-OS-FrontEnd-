@@ -9,6 +9,7 @@
    ========================================================= */
 main:has(.inv-page) {
     overflow-x: hidden !important;
+    overflow-y: auto !important;
     min-width: 0 !important;
 }
 
@@ -22,7 +23,8 @@ main:has(.inv-page) {
     background: #f8fafc;
     color: #0f172a;
     box-sizing: border-box;
-    overflow-x: hidden !important;
+    overflow-x: clip !important;
+    overflow-y: visible !important;
 }
 
 .inv-page .dashboard-card {
