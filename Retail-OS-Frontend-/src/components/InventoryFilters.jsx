@@ -132,11 +132,22 @@ const InventoryFilters = ({
       {/* =================================================
           SEARCH & FILTERS GRID
       ================================================= */}
-      <div className="filters-row filters-row-middle">
+      <div
+        className="filters-row-top-search"
+        style={{
+          display: "flex",
+          justifyContent: "flex-end",
+          marginBottom: 12,
+          width: "100%",
+        }}
+      >
         {/* =====================
             Search Product / SKU
         ===================== */}
-        <div className="filter-group search-product-group">
+        <div
+          className="filter-group search-product-group"
+          style={{ width: "100%", maxWidth: 340 }}
+        >
           <label htmlFor="inventory-search">
             Search Product / SKU
           </label>
@@ -168,6 +179,9 @@ const InventoryFilters = ({
             )}
           </div>
         </div>
+      </div>
+
+      <div className="filters-row filters-row-middle">
 
         {/* =====================
             Stock Status
