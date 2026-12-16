@@ -101,6 +101,7 @@ const extractMrpFromObject = (obj, depth = 0) => {
 const InventoryTable = ({
   paginated = [],
   stores = [],
+  warehouses = [],
   stockStatus,
   fmt,
   setStockModal,
@@ -240,6 +241,7 @@ const InventoryTable = ({
             <th>Product</th>
             <th>Supplier</th>
             <th>Store</th>
+            <th>Warehouse</th>
             <th>Batch No</th>
             <th>Available Qty</th>
             <th>Reorder Level</th>
@@ -608,6 +610,39 @@ const InventoryTable = ({
                     item.store?.name ||
                     storeNameById.get(String(storeId)) ||
                     "-"}
+                </td>
+
+                {/* =================================================
+                   WAREHOUSE
+                ================================================= */}
+
+                <td style={{ color: "#334155", width: 220, minWidth: 220, maxWidth: 220, overflow: "hidden" }}>
+                  <div style={{ width: 200, maxWidth: 200, whiteSpace: "normal", wordBreak: "break-word", overflowWrap: "anywhere", lineHeight: 1.4 }}>
+                  {(() => {
+                    const direct =
+                      item?.warehouse_name ||
+                      item?.warehouse?.warehouse_name ||
+                      item?.warehouse?.name;
+                    if (direct) return direct;
+                    const whId = Number(item?.warehouse_id ?? item?.warehouseId);
+                    if (Number.isFinite(whId) && whId > 0 && Array.isArray(warehouses)) {
+                      const matchedById = warehouses.find((w) => Number(w?.id ?? w?.warehouse_id) === whId);
+                      if (matchedById) return matchedById.warehouse_name || matchedById.name || "—";
+                    }
+                    const sId = Number(item?.store_id ?? item?.storeId);
+                    if (Number.isFinite(sId) && sId > 0 && Array.isArray(warehouses)) {
+                      const storeWarehouses = warehouses.filter(
+                        (w) => Number(w?.store_id ?? w?.storeId) === sId && (w?.is_active === undefined || w?.is_active === true)
+                      );
+                      const list = storeWarehouses.length > 0
+                        ? storeWarehouses
+                        : warehouses.filter((w) => Number(w?.store_id ?? w?.storeId) === sId);
+                      const names = list.map((w) => w?.warehouse_name || w?.name).filter(Boolean);
+                      if (names.length > 0) return names.join(", ");
+                    }
+                    return "—";
+                  })()}
+                  </div>
                 </td>
 
                 {/* =================================================

@@ -692,8 +692,9 @@ const StaffManagement = () => {
                         />
                     </KpiGrid>
 
-                    {/* Search & Filters Toolbar */}
-                    <div className="staff-toolbar">
+                    {/* Staff Details Card (Toolbar + Table joined like Payment page) */}
+                    <div className="staff-table-card">
+                        <div className="staff-toolbar" style={{ padding: '10px 16px', borderBottom: '1px solid #f3f4f6', marginBottom: 0, borderRadius: 0, border: 'none', boxShadow: 'none' }}>
                         <div className="staff-toolbar-controls">
                             <div className="staff-search-box">
                                 <BsSearch size={14} className="staff-search-icon" />
@@ -760,8 +761,6 @@ const StaffManagement = () => {
                         </div>
                     </div>
 
-                    {/* Staff Details Table */}
-                    <div className="staff-table-card">
                         <div className="staff-table-scroll custom-scrollbar">
                             <table className="staff-table">
                                 <thead>

@@ -223,6 +223,7 @@ const BillingManagement = () => {
         date_from: searchParams.get('date_from') || '',
         date_to: searchParams.get('date_to') || '',
     }));
+    const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
     const perPage = pageSize;
@@ -343,12 +344,15 @@ const BillingManagement = () => {
     const [showCreateModal, setShowCreateModal] = useState(false);
     const [createLoading, setCreateLoading] = useState(false);
     const [createError, setCreateError] = useState('');
+    const [createMissing, setCreateMissing] = useState({});
     const [customerSearchTerm, setCustomerSearchTerm] = useState('');
     const [showQuickAddCustomer, setShowQuickAddCustomer] = useState(false);
     const [quickCustForm, setQuickCustForm] = useState({ name: '', phone: '', address: 'Store Walk-in' });
     const [quickCustLoading, setQuickCustLoading] = useState(false);
     const [quickCustError, setQuickCustError] = useState('');
+    const [quickCustMissing, setQuickCustMissing] = useState({});
     const variantsCacheRef = useRef({});
+    const variantsInFlightRef = useRef({});
     const [variantsByProduct, setVariantsByProduct] = useState({});
     const [loadingVariantsMap, setLoadingVariantsMap] = useState({});
 
@@ -358,25 +362,35 @@ const BillingManagement = () => {
         if (!force && Array.isArray(variantsCacheRef.current[pid])) {
             return variantsCacheRef.current[pid];
         }
-        setLoadingVariantsMap(prev => ({ ...prev, [pid]: true }));
-        try {
-            const res = await productService.getProductVariants(pid);
-            const raw = res?.data ?? res;
-            const list = Array.isArray(raw) ? raw : (raw?.items || raw?.variants || raw?.data || []);
-            const activeList = list.filter(v => v && v.is_active !== false);
-            variantsCacheRef.current[pid] = activeList;
-            setVariantsByProduct(prev => ({ ...prev, [pid]: activeList }));
-            return activeList;
-        } catch (err) {
-            console.warn(`[BillingManagement] Failed to fetch variants for product #${pid}:`, err);
-            if (!variantsCacheRef.current[pid]) {
-                variantsCacheRef.current[pid] = [];
-                setVariantsByProduct(prev => ({ ...prev, [pid]: [] }));
-            }
-            return [];
-        } finally {
-            setLoadingVariantsMap(prev => ({ ...prev, [pid]: false }));
+        // Merge concurrent identical requests (e.g. modal-open handler + effect
+        // both firing with force:true produced duplicate GETs)
+        if (variantsInFlightRef.current[pid]) {
+            return variantsInFlightRef.current[pid];
         }
+        const promise = (async () => {
+            setLoadingVariantsMap(prev => ({ ...prev, [pid]: true }));
+            try {
+                const res = await productService.getProductVariants(pid);
+                const raw = res?.data ?? res;
+                const list = Array.isArray(raw) ? raw : (raw?.items || raw?.variants || raw?.data || []);
+                const activeList = list.filter(v => v && v.is_active !== false);
+                variantsCacheRef.current[pid] = activeList;
+                setVariantsByProduct(prev => ({ ...prev, [pid]: activeList }));
+                return activeList;
+            } catch (err) {
+                console.warn(`[BillingManagement] Failed to fetch variants for product #${pid}:`, err);
+                if (!variantsCacheRef.current[pid]) {
+                    variantsCacheRef.current[pid] = [];
+                    setVariantsByProduct(prev => ({ ...prev, [pid]: [] }));
+                }
+                return [];
+            } finally {
+                setLoadingVariantsMap(prev => ({ ...prev, [pid]: false }));
+                delete variantsInFlightRef.current[pid];
+            }
+        })();
+        variantsInFlightRef.current[pid] = promise;
+        return promise;
     }, []);
 
     const resolveVariantPrice = (variant, product) => {
@@ -419,6 +433,20 @@ const BillingManagement = () => {
         }));
     }, [globalStoreId]);
 
+    // Auto-clear required-field errors on Create Invoice once fields are filled
+    useEffect(() => {
+        if (createError !== 'Please fill the required fields') return;
+        const itemsOk = newInvoiceData.items.length > 0
+            && newInvoiceData.items.every(it => Number(it.product_id) > 0 && Number(it.quantity) >= 1);
+        const paymentsOk = newInvoiceData.payments.length > 0
+            && (newInvoiceData.payments.length === 1 || newInvoiceData.payments.every(p => Number(p.amount) > 0));
+        const storeOk = Number(newInvoiceData.store_id) > 0 || Number(globalStoreId) > 0;
+        if (itemsOk && paymentsOk && storeOk) {
+            setCreateMissing({});
+            setCreateError('');
+        }
+    }, [newInvoiceData, createError, globalStoreId]);
+
     // ── Payment API Integration Modals (/api/v1/payments & /qr/{order_id}) ──
     const [showPayModal, setShowPayModal] = useState(false);
     const [payInvoice, setPayInvoice] = useState(null);
@@ -427,6 +455,7 @@ const BillingManagement = () => {
     const [payTxnId, setPayTxnId] = useState('');
     const [payLoading, setPayLoading] = useState(false);
     const [payError, setPayError] = useState('');
+    const [payMissing, setPayMissing] = useState({});
 
     const [showQrModal, setShowQrModal] = useState(false);
     const [qrInvoice, setQrInvoice] = useState(null);
@@ -1110,6 +1139,37 @@ const BillingManagement = () => {
         }
     };
 
+    // ── Print POS Bill: fetch thermal PDF (mode=pdf) and print it ──────────
+    const handlePrintThermalBill = async () => {
+        if (!thermalInvoice?.id) return;
+        try {
+            const res = await getInvoiceThermal(thermalInvoice.id, {
+                mode: 'pdf',
+                printer_type: thermalPrinterType,
+                is_reprint: isReprintMode,
+            });
+            if (!res?.url) throw new Error('Backend did not return a POS Bill PDF.');
+            const iframe = document.createElement('iframe');
+            iframe.style.display = 'none';
+            iframe.src = res.url;
+            document.body.appendChild(iframe);
+            iframe.onload = () => {
+                try {
+                    iframe.contentWindow?.focus();
+                    iframe.contentWindow?.print();
+                } catch (_) {
+                    window.open(res.url, '_blank');
+                }
+                setTimeout(() => {
+                    iframe.remove();
+                    window.URL.revokeObjectURL(res.url);
+                }, 1000);
+            };
+        } catch (err) {
+            showAlert(err.message || 'Failed to load POS Bill for printing.', 'error');
+        }
+    };
+
     // ── Async Generation Handler (POST /api/v1/invoices/{id}/generate-async) ──
     const [asyncLoadingId, setAsyncLoadingId] = useState(null);
     const [asyncTaskInfo, setAsyncTaskInfo] = useState(null);
@@ -1289,6 +1349,7 @@ const BillingManagement = () => {
                 }
             ]
         });
+        setCreateMissing({});
         setShowCreateModal(true);
         if (prodId) {
             fetchVariantsForProduct(prodId, { force: true });
@@ -1325,15 +1386,30 @@ const BillingManagement = () => {
         const cleanPhone = quickCustForm.phone.replace(/\D/g, '').slice(0, 10);
         const cleanAddress = quickCustForm.address.trim() || 'Store Walk-in';
 
+        const missingQuick = {
+            name: !cleanName,
+            phone: !cleanPhone,
+            address: !cleanAddress,
+        };
+        if (missingQuick.name || missingQuick.phone || missingQuick.address) {
+            setQuickCustMissing(missingQuick);
+            setQuickCustError('Please fill the required fields');
+            return;
+        }
+        setQuickCustMissing({});
+
         if (cleanName.length < 2) {
+            setQuickCustMissing({ name: true });
             setQuickCustError('Customer name must be at least 2 characters.');
             return;
         }
         if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+            setQuickCustMissing({ phone: true });
             setQuickCustError('Enter a valid 10-digit Indian mobile number (starts with 6–9).');
             return;
         }
         if (cleanAddress.length < 3) {
+            setQuickCustMissing({ address: true });
             setQuickCustError('Address must be at least 3 characters.');
             return;
         }
@@ -1473,6 +1549,17 @@ const BillingManagement = () => {
 
     const handleCreateInvoiceSubmit = async (e) => {
         e.preventDefault();
+        const missingItems = newInvoiceData.items.length === 0
+            || newInvoiceData.items.some(it => !(Number(it.product_id) > 0) || !(Number(it.quantity) >= 1));
+        const missingPayments = newInvoiceData.payments.length === 0
+            || (newInvoiceData.payments.length > 1 && newInvoiceData.payments.some(p => !(Number(p.amount) > 0)));
+        const missingStore = !(Number(newInvoiceData.store_id) > 0) && !(Number(globalStoreId) > 0);
+        if (missingItems || missingPayments || missingStore) {
+            setCreateMissing({ items: missingItems, payments: missingPayments, store: missingStore });
+            setCreateError('Please fill the required fields');
+            return;
+        }
+        setCreateMissing({});
         setCreateLoading(true);
         setCreateError('');
         try {
@@ -1518,12 +1605,20 @@ const BillingManagement = () => {
                     payment_mode: mode,
                     amount: Number(p.amount) || 0,
                     transaction_reference: p.transaction_reference ? String(p.transaction_reference).trim() : null,
+                    ...(p.amount_tendered != null && p.amount_tendered !== '' ? { amount_tendered: Number(p.amount_tendered) } : {}),
+                    ...(p.change_due != null && p.change_due !== '' ? { change_due: Number(p.change_due) } : {}),
                 };
             });
 
             // If single payment split, ensure it strictly matches the calculated order total
             if (paymentsPayload.length === 1) {
                 paymentsPayload[0].amount = calculatedOrderTotal;
+                if (paymentsPayload[0].amount_tendered != null) {
+                    if (paymentsPayload[0].amount_tendered < calculatedOrderTotal) {
+                        paymentsPayload[0].amount_tendered = calculatedOrderTotal;
+                    }
+                    paymentsPayload[0].change_due = Math.round((paymentsPayload[0].amount_tendered - calculatedOrderTotal) * 100) / 100;
+                }
             } else {
                 const totalPaid = paymentsPayload.reduce((s, p) => s + p.amount, 0);
                 if (Math.abs(totalPaid - calculatedOrderTotal) > 0.01) {
@@ -1578,6 +1673,7 @@ const BillingManagement = () => {
         setPayAmount(due > 0 ? String(due) : '');
         setPayTxnId('');
         setPayError('');
+        setPayMissing({});
         setShowPayModal(true);
     };
 
@@ -1585,10 +1681,16 @@ const BillingManagement = () => {
         e.preventDefault();
         if (!payInvoice) return;
         const amt = parseFloat(payAmount);
+        if (!String(payAmount || '').trim()) {
+            setPayMissing({ amount: true });
+            setPayError('Please fill the required fields');
+            return;
+        }
         if (!amt || amt <= 0) {
             setPayError('Please enter a valid payment amount greater than 0.');
             return;
         }
+        setPayMissing({});
         setPayLoading(true);
         setPayError('');
         try {
@@ -2524,7 +2626,7 @@ const BillingManagement = () => {
                                                                     onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
                                                                 >
                                                                     <BsSliders size={14} color="#d97706" />
-                                                                    <span>Thermal Receipt Slip (80mm)</span>
+                                                                    <span>POS Bill (Thermal 80mm)</span>
                                                                 </button>
 
                                                                 <button
@@ -2792,7 +2894,7 @@ const BillingManagement = () => {
                         </div>
 
                         {/* Modal Scrollable Form */}
-                        <form onSubmit={handleCreateInvoiceSubmit} style={{ padding: '18px 24px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                        <form onSubmit={handleCreateInvoiceSubmit} noValidate style={{ padding: '18px 24px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 16 }}>
                             {createError && (
                                 <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '10px 14px', borderRadius: 8, color: '#b91c1c', fontSize: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
                                     <BsExclamationTriangleFill size={14} />
@@ -2992,6 +3094,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                                                         address: 'Store Walk-in',
                                                                     });
                                                                     setQuickCustError('');
+                                                                    setQuickCustMissing({});
                                                                     setActiveModalDropdown(null);
                                                                     setShowQuickAddCustomer(true);
                                                                 }}
@@ -3027,16 +3130,23 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                                     type="text"
                                                     placeholder="Customer Name *"
                                                     value={quickCustForm.name}
-                                                    onChange={(e) => setQuickCustForm(prev => ({ ...prev, name: e.target.value }))}
-                                                    style={{ padding: '6px 8px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1', outline: 'none' }}
+                                                    onChange={(e) => {
+                                                        setQuickCustForm(prev => ({ ...prev, name: e.target.value }));
+                                                        if (e.target.value.trim().length >= 2 && /^[6-9]\d{9}$/.test(quickCustForm.phone.replace(/\D/g, '').slice(0, 10)) && quickCustForm.address.trim().length >= 3) setQuickCustError('');
+                                                    }}
+                                                    style={{ padding: '6px 8px', fontSize: 12, borderRadius: 6, border: quickCustMissing.name && quickCustForm.name.trim().length < 2 ? '1px solid #ef4444' : '1px solid #cbd5e1', boxShadow: quickCustMissing.name && quickCustForm.name.trim().length < 2 ? '0 0 0 1px #ef4444' : 'none', outline: 'none' }}
                                                 />
                                                 <input
                                                     type="text"
                                                     placeholder="10-digit Mobile *"
                                                     value={quickCustForm.phone}
                                                     maxLength={10}
-                                                    onChange={(e) => setQuickCustForm(prev => ({ ...prev, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
-                                                    style={{ padding: '6px 8px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1', outline: 'none' }}
+                                                    onChange={(e) => {
+                                                        const cleanedPhone = e.target.value.replace(/\D/g, '').slice(0, 10);
+                                                        setQuickCustForm(prev => ({ ...prev, phone: cleanedPhone }));
+                                                        if (quickCustForm.name.trim().length >= 2 && /^[6-9]\d{9}$/.test(cleanedPhone) && quickCustForm.address.trim().length >= 3) setQuickCustError('');
+                                                    }}
+                                                    style={{ padding: '6px 8px', fontSize: 12, borderRadius: 6, border: quickCustMissing.phone && !/^[6-9]\d{9}$/.test(quickCustForm.phone.replace(/\D/g, '').slice(0, 10)) ? '1px solid #ef4444' : '1px solid #cbd5e1', boxShadow: quickCustMissing.phone && !/^[6-9]\d{9}$/.test(quickCustForm.phone.replace(/\D/g, '').slice(0, 10)) ? '0 0 0 1px #ef4444' : 'none', outline: 'none' }}
                                                 />
                                             </div>
                                             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -3044,8 +3154,11 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                                     type="text"
                                                     placeholder="City / Address *"
                                                     value={quickCustForm.address}
-                                                    onChange={(e) => setQuickCustForm(prev => ({ ...prev, address: e.target.value }))}
-                                                    style={{ flex: 1, padding: '6px 8px', fontSize: 12, borderRadius: 6, border: '1px solid #cbd5e1', outline: 'none' }}
+                                                    onChange={(e) => {
+                                                        setQuickCustForm(prev => ({ ...prev, address: e.target.value }));
+                                                        if (quickCustForm.name.trim().length >= 2 && /^[6-9]\d{9}$/.test(quickCustForm.phone.replace(/\D/g, '').slice(0, 10)) && e.target.value.trim().length >= 3) setQuickCustError('');
+                                                    }}
+                                                    style={{ flex: 1, padding: '6px 8px', fontSize: 12, borderRadius: 6, border: quickCustMissing.address && quickCustForm.address.trim().length < 3 ? '1px solid #ef4444' : '1px solid #cbd5e1', boxShadow: quickCustMissing.address && quickCustForm.address.trim().length < 3 ? '0 0 0 1px #ef4444' : 'none', outline: 'none' }}
                                                 />
                                                 <button
                                                     type="button"
@@ -3073,7 +3186,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                             </div>
 
                             {/* Section 2: Line Items Management */}
-                            <div style={{ border: '1px solid #e2e8f0', borderRadius: 12, padding: 14, background: '#f8fafc' }}>
+                            <div style={{ border: createMissing.items ? '1px solid #ef4444' : '1px solid #e2e8f0', boxShadow: createMissing.items ? '0 0 0 1px #ef4444' : 'none', borderRadius: 12, padding: 14, background: '#f8fafc' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
                                     <div>
                                         <span style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -3137,8 +3250,8 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                 <div className="bgst-lineitems-scroll">
                                 <div className="bgst-lineitems-min">
                                 <div style={{ display: 'grid', gridTemplateColumns: '2.25fr 72px 98px 86px 105px 28px', gap: 8, padding: '4px 8px', fontSize: 11, fontWeight: 600, color: '#64748b' }}>
-                                    <span>Product &amp; Variant *</span>
-                                    <span>Qty *</span>
+                                    <span>Product &amp; Variant <span style={{ color: '#ef4444' }}>*</span></span>
+                                    <span>Qty <span style={{ color: '#ef4444' }}>*</span></span>
                                     <span>Unit Price (₹)</span>
                                     <span>Discount (₹)</span>
                                     <span>Line Total (₹)</span>
@@ -3472,14 +3585,22 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
 
                                                 {/* Quantity */}
                                                 <input
-                                                    type="number"
-                                                    min="1"
-                                                    required
+                                                    type="text"
+                                                    inputMode="numeric"
                                                     value={item.quantity}
                                                     onChange={(e) => {
                                                         const updated = [...newInvoiceData.items];
-                                                        updated[itIdx].quantity = Math.max(1, Number(e.target.value));
+                                                        // Allow empty while typing so the field can be cleared and replaced;
+                                                        // clamping to >= 1 on every keystroke made clearing snap back to 1 (e.g. 1 + "5" became 15)
+                                                        updated[itIdx].quantity = e.target.value === '' ? '' : Math.max(1, Number(e.target.value));
                                                         updateItemsAndAutoSyncPayments(updated);
+                                                    }}
+                                                    onBlur={() => {
+                                                        if (!(Number(item.quantity) >= 1)) {
+                                                            const updated = [...newInvoiceData.items];
+                                                            updated[itIdx].quantity = 1;
+                                                            updateItemsAndAutoSyncPayments(updated);
+                                                        }
                                                     }}
                                                     placeholder="Qty"
                                                     style={{ fontSize: 12, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }}
@@ -3507,9 +3628,8 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
 
                                                 {/* Discount */}
                                                 <input
-                                                    type="number"
-                                                    min="0"
-                                                    step="0.01"
+                                                    type="text"
+                                                    inputMode="decimal"
                                                     value={item.discount}
                                                     onChange={(e) => {
                                                         const updated = [...newInvoiceData.items];
@@ -3552,7 +3672,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                             </div>
 
                             {/* Section 3: Split Payments Management */}
-                            <div style={{ border: '1px solid #e2e8f0', borderRadius: 12, padding: 14, background: '#f8fafc' }}>
+                            <div style={{ border: createMissing.payments ? '1px solid #ef4444' : '1px solid #e2e8f0', boxShadow: createMissing.payments ? '0 0 0 1px #ef4444' : 'none', borderRadius: 12, padding: 14, background: '#f8fafc' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
                                     <div>
                                         <span style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -3599,8 +3719,8 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                 <div className="bgst-lineitems-scroll">
                                 <div className="bgst-lineitems-min">
                                 <div style={{ display: 'grid', gridTemplateColumns: '140px 140px 1fr 36px', gap: 10, padding: '4px 8px', fontSize: 11, fontWeight: 600, color: '#64748b' }}>
-                                    <span>Payment Mode *</span>
-                                    <span>Amount (₹) *</span>
+                                    <span>Payment Mode <span style={{ color: '#ef4444' }}>*</span></span>
+                                    <span>Amount (₹) <span style={{ color: '#ef4444' }}>*</span></span>
                                     <span>Transaction Reference (Optional)</span>
                                     <span></span>
                                 </div>
@@ -3722,10 +3842,8 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                             })()}
 
                                             <input
-                                                type="number"
-                                                min="0.01"
-                                                step="0.01"
-                                                required
+                                                type="text"
+                                                inputMode="decimal"
                                                 value={pay.amount}
                                                 onChange={(e) => {
                                                     const updated = [...newInvoiceData.payments];
@@ -4086,21 +4204,21 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                                 className="adm-btn-secondary"
                                                 style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#d97706', borderColor: '#fcd34d' }}
                                             >
-                                                <BsSliders size={13} /> Thermal Receipt
+                                                <BsSliders size={13} /> POS Bill
                                             </button>
                                             <button
                                                 onClick={() => handleDownload(selectedInvoice.id, 'bill', selectedInvoice.invoice_number)}
                                                 className="adm-btn-secondary"
                                                 style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}
                                             >
-                                                <BsReceiptCutoff size={13} /> POS Bill
+                                                <BsReceiptCutoff size={13} /> Download Bill
                                             </button>
                                             <button
                                                 onClick={() => handleDownload(selectedInvoice.id, 'invoice', selectedInvoice.invoice_number)}
                                                 className="adm-btn-secondary"
                                                 style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, background: '#ecfdf5', color: '#059669', borderColor: '#10b981' }}
                                             >
-                                                <BsDownload size={13} /> Download PDF
+                                                <BsDownload size={13} /> Download Tax PDF
                                             </button>
                                             <button
                                                 onClick={() => openPdfPreviewModal(selectedInvoice, 'invoice')}
@@ -4694,7 +4812,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                         fontSize: 12,
                                     }}
                                 >
-                                    <BsReceiptCutoff size={12} /> Switch to 80mm Thermal Receipt
+                                    <BsReceiptCutoff size={12} /> Switch to POS Bill (80mm Thermal)
                                 </button>
                             </div>
                             <button
@@ -5023,7 +5141,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                 <div>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                         <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
-                                            Thermal Receipt (80mm ESC/POS)
+                                            POS Bill (80mm ESC/POS Thermal)
                                         </h3>
                                         {isReprintMode && (
                                             <span style={{ background: '#fef2f2', color: '#dc2626', fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 4 }}>
@@ -5106,19 +5224,19 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                             {thermalLoading ? (
                                 <div style={{ padding: 48, textAlign: 'center', color: '#64748b' }}>
                                     <BsArrowRepeat size={28} className="spin" color="#d97706" style={{ marginBottom: 8 }} />
-                                    <div style={{ fontSize: 13, fontWeight: 600 }}>Rendering 80mm thermal receipt preview…</div>
+                                    <div style={{ fontSize: 13, fontWeight: 600 }}>Rendering POS Bill (80mm thermal) preview…</div>
                                 </div>
                             ) : thermalPreviewUrl ? (
                                 <div style={{ background: '#fff', padding: 12, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.15)', maxWidth: 380 }}>
                                     <img
                                         src={thermalPreviewUrl}
-                                        alt="Thermal Receipt Preview (80mm)"
+                                        alt="POS Bill Preview (80mm)"
                                         style={{ width: '100%', display: 'block', borderRadius: 4 }}
                                     />
                                 </div>
                             ) : (
                                 <div style={{ padding: 48, textAlign: 'center', color: '#94a3b8' }}>
-                                    Thermal receipt preview could not be generated.
+                                    POS Bill preview could not be generated.
                                 </div>
                             )}
                         </div>
@@ -5154,13 +5272,24 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                     <BsFileEarmarkPdf size={12} /> Download Thermal PDF
                                 </button>
                             </div>
-                            <button
-                                onClick={() => setShowThermalModal(false)}
-                                className="adm-btn-secondary"
-                                style={{ fontSize: 12, padding: '5px 12px' }}
-                            >
-                                Close
-                            </button>
+                            <div style={{ display: 'flex', gap: 8 }}>
+                                <button
+                                    onClick={() => setShowThermalModal(false)}
+                                    className="adm-btn-secondary"
+                                    style={{ fontSize: 12, padding: '5px 12px' }}
+                                >
+                                    Close
+                                </button>
+                                <button
+                                    onClick={handlePrintThermalBill}
+                                    disabled={thermalLoading}
+                                    className="adm-btn-primary"
+                                    style={{ fontSize: 12, padding: '5px 14px', display: 'flex', alignItems: 'center', gap: 5, opacity: thermalLoading ? 0.6 : 1 }}
+                                    title="Print POS Bill (80mm thermal)"
+                                >
+                                    <BsPrinter size={12} /> Print POS Bill
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -5208,7 +5337,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                             </button>
                         </div>
 
-                        <form onSubmit={handleRecordPaymentSubmit} style={{ padding: '20px 22px' }}>
+                        <form onSubmit={handleRecordPaymentSubmit} noValidate style={{ padding: '20px 22px' }}>
                             {payError && (
                                 <div style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: 12, marginBottom: 14 }}>
                                     {payError}
@@ -5235,7 +5364,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 6 }}>Payment Method</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 6 }}>Payment Method <span style={{ color: '#ef4444' }}>*</span></label>
                                 <select
                                     value={payMethod}
                                     onChange={e => setPayMethod(e.target.value)}
@@ -5250,16 +5379,21 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 6 }}>Amount to Collect (₹)</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 6 }}>Amount to Collect (₹) <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="number"
                                     step="0.01"
                                     min="1"
-                                    required
                                     value={payAmount}
-                                    onChange={e => setPayAmount(e.target.value)}
+                                    onChange={e => {
+                                        setPayAmount(e.target.value);
+                                        if (e.target.value.trim()) {
+                                            setPayMissing({ amount: false });
+                                            setPayError(prev => (prev === 'Please fill the required fields' ? '' : prev));
+                                        }
+                                    }}
                                     placeholder="Enter amount..."
-                                    style={{ width: '100%', height: 38, padding: '0 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, fontWeight: 700, outline: 'none' }}
+                                    style={{ width: '100%', height: 38, padding: '0 12px', borderRadius: 8, border: payMissing.amount && !String(payAmount || '').trim() ? '1px solid #ef4444' : '1px solid #cbd5e1', boxShadow: payMissing.amount && !String(payAmount || '').trim() ? '0 0 0 1px #ef4444' : 'none', fontSize: 13, fontWeight: 700, outline: 'none' }}
                                 />
                             </div>
 

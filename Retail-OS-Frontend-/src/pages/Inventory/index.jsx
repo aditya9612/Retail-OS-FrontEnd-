@@ -1036,20 +1036,17 @@ const StockUpdateModal = ({
                                 Select Product
                             </option>
 
-                            {products.map(
-                                (product) => (
-                                    <option
-                                        key={
-                                            product.id
-                                        }
-                                        value={
-                                            product.id
-                                        }
-                                    >
-                                        {product.name}
-                                    </option>
-                                )
-                            )}
+                            {(action === "transfer" && item?.product_id
+                                ? products.filter((p) => Number(p.id) === Number(item.product_id))
+                                : products
+                            ).map((product) => (
+                                <option
+                                    key={product.id}
+                                    value={product.id}
+                                >
+                                    {product.name}
+                                </option>
+                            ))}
                         </select>
                     </div>
 
@@ -1057,13 +1054,14 @@ const StockUpdateModal = ({
                        STORE
                     ================================================= */}
 
-                    <div className="ec-field">
-                        <label>
-                            {action ===
-                            "transfer"
-                                ? "From Store"
-                                : "Store"}
-                        </label>
+                    {(action === "transfer" || stores.length > 1) && (
+                        <div className="ec-field">
+                            <label>
+                                {action ===
+                                "transfer"
+                                    ? "From Store"
+                                    : "Store"}
+                            </label>
 
                         <select
                             className="ec-input"
@@ -1103,9 +1101,9 @@ const StockUpdateModal = ({
                                 {fromStore > 0 ? (
                                     selectedSourceStock > 0 ? (
                                         <>Available stock in source store: <strong>{selectedSourceStock}</strong> units</>
-                                    ) : (
+                                    ) : !modalError ? (
                                         <>Selected warehouse has 0 stock available for this product</>
-                                    )
+                                    ) : null
                                 ) : (
                                     loadingStoreStock
                                         ? <>Checking stock availability across stores...</>
@@ -1113,7 +1111,8 @@ const StockUpdateModal = ({
                                 )}
                             </div>
                         )}
-                    </div>
+                        </div>
+                    )}
 
                     {/* =================================================
                        TO STORE
@@ -6136,6 +6135,7 @@ if (action === "transfer") {
                 <InventoryTable
                     paginated={paginated}
                     stores={stores}
+                    warehouses={warehouses}
                     stockStatus={stockStatus}
                     fmt={fmt}
                     setStockModal={setStockModal}

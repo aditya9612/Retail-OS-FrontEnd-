@@ -3900,8 +3900,8 @@ a.category-card {
         min-width: 0 !important;
         max-width: 100% !important;
         border-collapse: collapse !important;
-        table-layout: auto !important;
-        font-size: 10px !important;
+        table-layout: fixed !important;
+        font-size: 8.5px !important;
     }
 
     .receipt-table thead {
@@ -3915,9 +3915,9 @@ a.category-card {
 
     .receipt-table th,
     .receipt-table td {
-        padding: 5px 4px !important;
+        padding: 4px 3px !important;
         white-space: normal !important;
-        word-break: normal !important;
+        word-break: break-word !important;
         overflow-wrap: break-word !important;
     }
 
@@ -3925,8 +3925,15 @@ a.category-card {
         overflow-wrap: normal !important;
     }
 
+    .receipt-table .receipt-code-cell {
+        white-space: normal !important;
+        word-break: break-all !important;
+        font-size: 8px !important;
+    }
+
     .receipt-table .receipt-num-cell {
         white-space: nowrap !important;
+        min-width: 0 !important;
     }
 
     .receipt-totals-container {
@@ -3937,7 +3944,7 @@ a.category-card {
 
 /* ── Extended KPIs Strip, Interactive Legend, Business Overview, Pending Alerts & Store Summary ── */
 .operational-strip.extended-kpi-strip {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .op-icon.netrev {

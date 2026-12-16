@@ -3041,6 +3041,7 @@ const Products = () => {
     const [brokenImages, setBrokenImages] = useState(new Set());
     const [backendExpiringIds, setBackendExpiringIds] = useState(new Set());
     const [isExporting, setIsExporting] = useState(false);
+    const [showExportMenu, setShowExportMenu] = useState(false);
     const fetchSeqRef = React.useRef(0);
     const searchAbortRef = React.useRef(null);
 
@@ -3913,8 +3914,6 @@ const Products = () => {
             a.click();
             document.body.removeChild(a);
             window.URL.revokeObjectURL(url);
-
-            notificationService.success(`Products exported to ${format === 'excel' ? 'Excel' : 'CSV'} successfully!`);
         } catch (err) {
             console.error('Export error:', err);
             let errorMessage = err?.message || 'Server error';
@@ -4002,7 +4001,6 @@ const Products = () => {
             });
 
             doc.save(filename);
-            notificationService.success('Products exported to PDF successfully!');
         } catch (pdfErr) {
             console.error('Product PDF export error:', pdfErr);
             notificationService.error('Failed to export products PDF: ' + (pdfErr?.message || 'Export error'));
@@ -4154,29 +4152,61 @@ const Products = () => {
                 icon={<BsBoxSeam />}
                 actions={
                     <>
-                        <button
-                            type="button"
-                            className="adm-btn-secondary"
-                            onClick={() => exportCSV('csv')}
-                            disabled={isExporting}
-                            title="Export products to CSV"
-                            style={isExporting ? { opacity: 0.7, cursor: 'not-allowed' } : {}}
-                        >
-                            <BsDownload size={14} />
-                            {isExporting ? 'Exporting...' : 'Export'}
-                        </button>
-
-                        <button
-                            type="button"
-                            className="adm-btn-secondary"
-                            onClick={exportPDF}
-                            disabled={isExporting}
-                            title="Export products to PDF"
-                            style={isExporting ? { opacity: 0.7, cursor: 'not-allowed' } : {}}
-                        >
-                            <BsFileEarmarkPdf size={14} color="#dc2626" />
-                            Export PDF
-                        </button>
+                        <div style={{ position: 'relative', display: 'inline-block' }}>
+                            <button
+                                type="button"
+                                className="adm-btn-secondary"
+                                onClick={() => setShowExportMenu(prev => !prev)}
+                                disabled={isExporting}
+                                title="Export products"
+                                style={isExporting ? { opacity: 0.7, cursor: 'not-allowed' } : {}}
+                            >
+                                <BsDownload size={14} />
+                                {isExporting ? 'Exporting...' : 'Export'}
+                            </button>
+                            {showExportMenu && (
+                                <div
+                                    style={{
+                                        position: 'absolute',
+                                        top: '100%',
+                                        right: 0,
+                                        marginTop: 4,
+                                        background: '#ffffff',
+                                        border: '1px solid #e5e7eb',
+                                        borderRadius: 8,
+                                        boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)',
+                                        zIndex: 60,
+                                        minWidth: 170,
+                                        padding: '4px',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: 2,
+                                    }}
+                                >
+                                    <button
+                                        type="button"
+                                        onClick={() => { setShowExportMenu(false); exportCSV('excel'); }}
+                                        style={{ textAlign: 'left', padding: '8px 12px', fontSize: 13, background: 'none', border: 'none', borderRadius: 6, cursor: 'pointer', color: '#111827' }}
+                                    >
+                                        Export Excel (.xlsx)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => { setShowExportMenu(false); exportCSV('csv'); }}
+                                        style={{ textAlign: 'left', padding: '8px 12px', fontSize: 13, background: 'none', border: 'none', borderRadius: 6, cursor: 'pointer', color: '#111827' }}
+                                    >
+                                        Export CSV (.csv)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => { setShowExportMenu(false); exportPDF(); }}
+                                        style={{ textAlign: 'left', padding: '8px 12px', fontSize: 13, background: 'none', border: 'none', borderRadius: 6, cursor: 'pointer', color: '#111827' }}
+                                    >
+                                        Export PDF (.pdf)
+                                    </button>
+                                </div>
+                            )}
+                        </div>
 
                         {(productPermissions.canCreate || productPermissions.canEdit || productPermissions.canDelete) && (
                             <button
@@ -4189,7 +4219,6 @@ const Products = () => {
                                 Product Variant
                             </button>
                         )}
-
                         {productPermissions.canCreate && (
                             <button
                                 type="button"
@@ -4241,16 +4270,25 @@ const Products = () => {
                 />
             </KpiGrid>
 
-            {/* 3. SEARCH BAR, STATUS FILTER, CATEGORY FILTER & SOFT DELETED PRODUCTS IN SINGLE HORIZONTAL ROW */}
+            {/* 3. SEARCH BAR + TABLE CONTAINER (Payment Page Standard) */}
             <div style={{
-                display: 'flex',
-                gap: 12,
-                alignItems: 'center',
-                marginBottom: 16,
-                flexWrap: 'wrap',
-                width: '100%',
-                boxSizing: 'border-box'
+                background: '#ffffff',
+                borderRadius: 12,
+                boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+                overflow: 'hidden',
+                border: '1px solid #e5e7eb',
+                width: '100%'
             }}>
+                <div style={{
+                    display: 'flex',
+                    gap: 12,
+                    alignItems: 'center',
+                    padding: '10px 16px',
+                    borderBottom: '1px solid #f3f4f6',
+                    flexWrap: 'wrap',
+                    width: '100%',
+                    boxSizing: 'border-box'
+                }}>
                 {/* Search Bar (expands cleanly with filter controls) */}
                 <div style={{
                     flex: '1 1 300px',
@@ -4510,15 +4548,6 @@ const Products = () => {
                 </div>
             )}
 
-            {/* 5. PRODUCT TABLE CONTAINER */}
-            <div style={{
-                background: '#fff',
-                borderRadius: 12,
-                boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-                overflow: 'hidden',
-                border: '1px solid #edf0f2',
-                width: '100%'
-            }}>
                 <div className="table-scroll custom-scrollbar" style={{ width: '100%', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
                     <table style={{
                         width: '100%',

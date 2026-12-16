@@ -2208,7 +2208,8 @@ const StoreTargetsContent = () => {
                         />
                     </KpiGrid>
 
-                    {/* Filter Bar & View Toggle - Single Horizontal Row (Requirement) */}
+                    {/* Filter Bar & View Toggle - Joined directly above Table */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 0, width: '100%' }}>
                     <div
                         ref={filterRowRef}
                         onScroll={onFilterScroll}
@@ -2216,9 +2217,10 @@ const StoreTargetsContent = () => {
                         style={{
                             width: '100%',
                             background: '#fff',
-                            borderRadius: 12,
-                            padding: '12px 16px',
+                            borderRadius: '12px 12px 0 0',
+                            padding: '10px 16px',
                             border: '1px solid #e2e8f0',
+                            borderBottom: '1px solid #f3f4f6',
                             display: 'flex',
                             alignItems: 'center',
                             flexWrap: 'wrap',
@@ -2779,6 +2781,7 @@ const StoreTargetsContent = () => {
                                 pointerEvents: 'none'
                             }}
                         />
+                    </div>
                     </div>
                 </>
             )}

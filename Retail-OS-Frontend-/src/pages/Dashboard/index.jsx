@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import '../../components/Categories/CategoryCards.css';
 import { PageContainer, PageHeader, KpiGrid, KpiCard, Pagination } from '../../components/Common/PageComponents';
 import '../../components/Common/PageComponents.css';
+import { formatCompactCurrency as formatSharedCompactCurrency } from '../../utils/currencyFormat';
 import { useStore } from '../../context/StoreContext';
 import { getCustomerById } from '../../services/customer';
 import {
@@ -510,25 +511,7 @@ export const computeRevenueVsCostFinancials = ({
 
 export const formatShortIndianCurrency = (val) => {
     if (val === null || val === undefined || isNaN(Number(val))) return '—';
-    const num = Number(val);
-    if (num === 0) return '₹0';
-    const abs = Math.abs(num);
-    const sign = num < 0 ? '-' : '';
-    const trimDecimals = (n) => Number(n.toFixed(2)).toString();
-
-    if (abs >= 10000000) {
-        return `${sign}₹${trimDecimals(abs / 10000000)}Cr`;
-    }
-    if (abs >= 100000) {
-        return `${sign}₹${trimDecimals(abs / 100000)}L`;
-    }
-    if (abs >= 1000) {
-        return `${sign}₹${trimDecimals(abs / 1000)}K`;
-    }
-    const formattedSmall = Number(abs.toFixed(2)).toLocaleString('en-IN', {
-        maximumFractionDigits: 2,
-    });
-    return `${sign}₹${formattedSmall}`;
+    return formatSharedCompactCurrency(val);
 };
 
 export const formatExactNumber = (val) => {
@@ -4134,7 +4117,21 @@ const Dashboard = () => {
     ]);
 
     const receiptStatus = useMemo(() => {
-        return parseTransactionStatuses(receiptInvoiceData || selectedReceiptTx);
+        if (!receiptInvoiceData && !selectedReceiptTx) return { order: 'Pending', payment: 'Pending' };
+        const merged = {
+            ...(selectedReceiptTx || {}),
+            ...(receiptInvoiceData || {}),
+            order_status:
+                receiptInvoiceData?.order_status ??
+                receiptInvoiceData?.__order?.order_status ??
+                receiptInvoiceData?.__order?.status ??
+                selectedReceiptTx?.order_status,
+            payment_status:
+                receiptInvoiceData?.payment_status ??
+                receiptInvoiceData?.__order?.payment_status ??
+                selectedReceiptTx?.payment_status,
+        };
+        return parseTransactionStatuses(merged);
     }, [receiptInvoiceData, selectedReceiptTx]);
 
     const openReceiptCustomerEditor = () => {
@@ -4307,15 +4304,24 @@ const Dashboard = () => {
                     subtitleColor="#2563eb"
                     icon={<BsCashStack />}
                     loading={loading}
-                    active={selectedKpiChart === 'sales'}
-                    onClick={() => handleKpiChartSelect('sales')}
-                    aria-pressed={selectedKpiChart === 'sales'}
+                    onMouseEnter={(e) => {
+                        if (totalSalesKpiAmount !== null) {
+                            showAmountTooltip(e, formatExactCurrency(totalSalesKpiAmount));
+                        }
+                    }}
+                    onMouseLeave={hideAmountTooltip}
+                    onFocus={(e) => {
+                        if (totalSalesKpiAmount !== null) {
+                            showAmountTooltip(e, formatExactCurrency(totalSalesKpiAmount));
+                        }
+                    }}
+                    onBlur={hideAmountTooltip}
                     tooltip={
                         `Total Sales: ${formatExactCurrency(totalSalesKpiAmount)}` +
                         (financialMetrics.salesTarget !== null && financialMetrics.salesTarget > 0
                             ? ` • Target: ${formatExactCurrency(financialMetrics.salesTarget)} (${(financialMetrics.salesAchievementPct ?? 0).toFixed(2)}%)`
                             : '') +
-                        ` (${totalSalesSubtitle}) — Click to highlight Sales chart`
+                        ` (${totalSalesSubtitle})`
                     }
                 />
 
@@ -4329,10 +4335,19 @@ const Dashboard = () => {
                     subtitleColor="#10b981"
                     icon={<BsCashStack />}
                     loading={loading}
-                    active={selectedKpiChart === 'revenue'}
-                    onClick={() => handleKpiChartSelect('revenue')}
-                    aria-pressed={selectedKpiChart === 'revenue'}
-                    tooltip={`Total Revenue: ${formatExactCurrency(totalRevenueKpiAmount)} (${totalRevenueSubtitle}) — Click to highlight Revenue vs Cost chart`}
+                    onMouseEnter={(e) => {
+                        if (totalRevenueKpiAmount !== null) {
+                            showAmountTooltip(e, formatExactCurrency(totalRevenueKpiAmount));
+                        }
+                    }}
+                    onMouseLeave={hideAmountTooltip}
+                    onFocus={(e) => {
+                        if (totalRevenueKpiAmount !== null) {
+                            showAmountTooltip(e, formatExactCurrency(totalRevenueKpiAmount));
+                        }
+                    }}
+                    onBlur={hideAmountTooltip}
+                    tooltip={`Total Revenue: ${formatExactCurrency(totalRevenueKpiAmount)} (${totalRevenueSubtitle})`}
                 />
 
                 {/* 3. Total Cost (COGS) */}
@@ -4562,40 +4577,6 @@ const Dashboard = () => {
                             )}
                         </span>
                         <span className="op-sub">Per completed order</span>
-                    </div>
-                </Link>
-
-                <Link
-                    to={`/reports?tab=${encodeURIComponent('Monthly & Yearly')}&period=${encodeURIComponent(dateFilter)}`}
-                    className="op-card"
-                    title={
-                        extendedMetrics.salesGrowthPct !== null
-                            ? `Sales Growth: ${extendedMetrics.salesGrowthPct >= 0 ? '+' : ''}${extendedMetrics.salesGrowthPct.toFixed(2)}% vs prior period`
-                            : 'Previous period comparison unavailable'
-                    }
-                >
-                    <div className={`op-icon ${extendedMetrics.salesGrowthPct !== null && extendedMetrics.salesGrowthPct < 0 ? 'growth-neg' : 'growth'}`}>
-                        {extendedMetrics.salesGrowthPct !== null && extendedMetrics.salesGrowthPct < 0 ? <BsArrowDownRight /> : <BsArrowUpRight />}
-                    </div>
-                    <div className="op-info">
-                        <span className="op-label">Sales Growth</span>
-                        <span
-                            className="op-val"
-                            style={{
-                                color: extendedMetrics.salesGrowthPct === null
-                                    ? undefined
-                                    : (extendedMetrics.salesGrowthPct >= 0 ? '#059669' : '#dc2626'),
-                            }}
-                        >
-                            {loading ? (
-                                <span className="skeleton-box" style={{ width: 56, height: 22, display: 'inline-block' }} />
-                            ) : extendedMetrics.salesGrowthPct !== null ? (
-                                `${extendedMetrics.salesGrowthPct >= 0 ? '+' : ''}${extendedMetrics.salesGrowthPct.toFixed(2)}%`
-                            ) : (
-                                '—'
-                            )}
-                        </span>
-                        <span className="op-sub">Vs prior period</span>
                     </div>
                 </Link>
 
@@ -5505,8 +5486,18 @@ const Dashboard = () => {
                                     <tr>
                                         <th style={{ textAlign: 'left', width: '25%' }}>Product</th>
                                         <th style={{ textAlign: 'center', width: '25%' }}>Quantity Sold</th>
-                                        <th style={{ textAlign: 'center', width: '25%' }}>Selling Price</th>
-                                        <th style={{ textAlign: 'right', width: '25%' }}>Revenue</th>
+                                        <th style={{ textAlign: 'center', width: '25%' }}>
+                                            <div className="two-line-th">
+                                                <span className="th-main-line">Selling Price</span>
+                                                <span className="th-sub-line">(Tax Incl.)</span>
+                                            </div>
+                                        </th>
+                                        <th style={{ textAlign: 'right', width: '25%' }}>
+                                            <div className="two-line-th">
+                                                <span className="th-main-line">Revenue</span>
+                                                <span className="th-sub-line">(Tax Incl.)</span>
+                                            </div>
+                                        </th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -5536,7 +5527,7 @@ const Dashboard = () => {
                                                     {formatExactNumber(qtySold)}
                                                 </td>
                                                 <td style={{ textAlign: 'center', width: '25%', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
-                                                    {formatExactCurrency(displaySellingPrice)}
+                                                    {renderShortAmountTrigger(displaySellingPrice)}
                                                 </td>
                                                 <td style={{ textAlign: 'right', width: '25%', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
                                                     {renderShortAmountTrigger(totalRev)}

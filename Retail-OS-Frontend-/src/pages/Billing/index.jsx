@@ -24,7 +24,8 @@ import {
     completePendingOrder,
     failPendingOrder,
 } from '../../services/billingService';
-import { createInvoice, downloadInvoicePdf, getInvoiceById } from '../../services/invoiceService';
+import { createInvoice, downloadInvoicePdf, getInvoiceById, getInvoiceThermal } from '../../services/invoiceService';
+import { formatCompactCurrency } from '../../utils/currencyFormat';
 import { getEffectiveBranding, normalizeLogoUrl } from '../../services/documentSettingsService';
 import { exportReport, getTopSellingProducts } from '../../services/reportService';
 import { validateCreditNote, redeemCreditNote } from '../../services/creditNoteService';
@@ -142,11 +143,34 @@ const unwrapInvoicePayload = (res) => {
     return res;
 };
 
+const toReadableErrorText = (value, fallback = '') => {
+    if (value == null) return fallback;
+    if (typeof value === 'string') return value;
+    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+    if (Array.isArray(value)) {
+        const joined = value
+            .map(item => toReadableErrorText(item, ''))
+            .filter(Boolean)
+            .join('; ');
+        return joined || fallback;
+    }
+    if (typeof value === 'object') {
+        const nested = value.message ?? value.msg ?? value.error ?? value.detail;
+        if (nested !== undefined && nested !== value) {
+            const text = toReadableErrorText(nested, '');
+            if (text) return text;
+        }
+        return fallback;
+    }
+    return fallback;
+};
+
 const replaceStoreIdMentions = (message, storeName) => {
-    if (!message || typeof message !== 'string') return message;
+    const clean = toReadableErrorText(message, '');
+    if (!clean) return '';
     const place = formatStorePlace(storeName);
     const plain = storeName || 'the selected store';
-    return message
+    return clean
         .replace(/\bin store with ID #?\d+/gi, place)
         .replace(/\bin store #\d+/gi, place)
         .replace(/\bin store ID #?\d+/gi, place)
@@ -675,6 +699,11 @@ const Billing = () => {
     const [creditNoteError, setCreditNoteError] = useState('');
     const [gstrExportLoading, setGstrExportLoading] = useState(false);
     const [pdfLoading, setPdfLoading] = useState(false);
+    const [thermalLoading, setThermalLoading] = useState(false);
+    const [thermalError, setThermalError] = useState('');
+    const [showThermalPreview, setShowThermalPreview] = useState(false);
+    const [thermalPdfUrl, setThermalPdfUrl] = useState(null);
+    const thermalPrintFrameRef = useRef(null);
 
     // Fetch live store branding and document settings
     useEffect(() => {
@@ -798,10 +827,9 @@ const Billing = () => {
                     setSelectedStoreId(prev => {
                         const prevId = Number(prev);
                         const hasPrev = normalized.some(s => s.id === prevId);
-                        if (hasPrev && (counts[prevId] || 0) > 0) return prevId;
+                        if (hasPrev) return prevId;
                         const stockedStore = normalized.find(s => (counts[s.id] || 0) > 0);
                         if (stockedStore) return stockedStore.id;
-                        if (hasPrev) return prevId;
                         const mainStore = normalized.find(s => s.is_main) || normalized[0];
                         return mainStore.id;
                     });
@@ -868,6 +896,10 @@ const Billing = () => {
         setBillingPreview(null);
         setShowInvoicePreviewModal(false);
         setShowPreview(false);
+        setShowThermalPreview(false);
+        setThermalPdfUrl((prev) => { if (prev) window.URL.revokeObjectURL(prev); return null; });
+        setThermalError('');
+        setThermalLoading(false);
         setCompletedInvoice(null);
         setCompletedSale(null);
         setCashTendered('');
@@ -1091,11 +1123,9 @@ const Billing = () => {
                 populateInventoryMap(invList);
             }
 
-            // Fallback only when the store-filtered fetch returned nothing at all:
-            // filter the full /inventory list down to this store. (Previously this
-            // also triggered for a valid all-zero-stock store and replaced its
-            // complete map with a truncated global first page.)
-            if (Object.keys(inventoryMap).length === 0) {
+            // Fallback only when the store-filtered fetch itself failed (!invLoaded):
+            // never replace a valid empty store response with global inventory.
+            if (!invLoaded) {
                 try {
                     const allInv = await inventoryService.getAll();
                     const allRows = extractArray(allInv, ['inventory', 'records', 'stocks']);
@@ -1257,7 +1287,11 @@ const Billing = () => {
                 setProducts([]);
                 return;
             }
-            const errMsg = err?.response?.data?.detail || err?.response?.data?.message || err?.message || 'Error connecting to live product catalog';
+            const errMsg = toReadableErrorText(err?.response?.data?.detail)
+                || toReadableErrorText(err?.response?.data?.message)
+                || toReadableErrorText(err?.response?.data)
+                || toReadableErrorText(err?.message)
+                || 'Error connecting to live product catalog';
             setProductsError(errMsg);
             setProducts([]);
         } finally {
@@ -1299,8 +1333,9 @@ const Billing = () => {
 
     const filteredProducts = useMemo(() => {
         const query = (searchQuery || '').trim().toLowerCase();
-        // 'all' only when "All Categories" is explicitly selected; null = initial
-        // "Select Category" placeholder shows active + in-stock products only.
+        // 'all' or a specific category (category-wise selection) shows all products
+        // belonging to this store (including out-of-stock/inactive); null ("Select Category"
+        // initial view) shows only active + in-stock products in this store.
         const isAll = selectedCategory === 'all';
         const isAvailableProduct = (p) => p.isActive !== false && p.isInStock !== false
             && Number(p.stock) > 0 && !isProductOutOfStock(p);
@@ -1308,7 +1343,7 @@ const Billing = () => {
         return products
             .filter(p => {
                 const catMatches = !selectedCategory || isAll || (p.category_id != null && Number(p.category_id) === Number(selectedCategory));
-                const statusMatches = isAll || isAvailableProduct(p);
+                const statusMatches = selectedCategory != null || isAvailableProduct(p);
                 const nameMatches = p.name && p.name.toLowerCase().includes(query);
                 const barcodeMatches = p.barcode && String(p.barcode).toLowerCase().includes(query);
                 const skuMatches = p.sku && String(p.sku).toLowerCase().includes(query);
@@ -1343,11 +1378,25 @@ const Billing = () => {
 
         // 1. Call backend POST /api/v1/billing/cart/scan first
         try {
-            const serverRes = await scanCartItem({
-                barcode: rawBarcode,
-                quantity: 1,
-                store_id: selectedStoreId,
-            });
+            let serverRes;
+            try {
+                serverRes = await scanCartItem({
+                    barcode: rawBarcode,
+                    quantity: 1,
+                    store_id: selectedStoreId,
+                });
+            } catch (scanErr) {
+                if (isStoreCartMismatchError(scanErr)) {
+                    await resyncLocalCartToStore(selectedStoreId, cart, selectedCustomer, scanErr);
+                    serverRes = await scanCartItem({
+                        barcode: rawBarcode,
+                        quantity: 1,
+                        store_id: selectedStoreId,
+                    });
+                } else {
+                    throw scanErr;
+                }
+            }
             const serverItems = serverRes?.items || serverRes?.cart?.items || serverRes?.data?.items;
             if (Array.isArray(serverItems) && serverItems.length > 0) {
                 // Only active + in-stock products belonging to this store (i.e. in the
@@ -1496,6 +1545,69 @@ const Billing = () => {
         }
     }, [lastScanned]);
 
+    const extractCartApiMessage = (err) => (
+        toReadableErrorText(err?.response?.data?.detail)
+        || toReadableErrorText(err?.response?.data?.message)
+        || toReadableErrorText(err?.response?.data)
+        || toReadableErrorText(err?.message)
+        || ''
+    );
+
+    const isStoreCartMismatchError = useCallback((err) => {
+        const msg = extractCartApiMessage(err);
+        return /belongs to store\s*\d+|active cart.*store/i.test(msg);
+    }, []);
+
+    const forceClearServerCartForStore = useCallback(async (targetStoreId, errHint = null) => {
+        const numericTarget = Number(targetStoreId);
+        const msg = extractCartApiMessage(errHint);
+        const conflictMatch = msg.match(/belongs to store\s*(\d+)/i);
+        const conflictStoreId = conflictMatch ? Number(conflictMatch[1]) : null;
+
+        let cleared = false;
+        if (Number.isFinite(numericTarget) && numericTarget > 0) {
+            try {
+                await clearCart(numericTarget, { force: true });
+                cleared = true;
+            } catch (_) { /* try fallback below */ }
+        }
+        if (!cleared && Number.isFinite(conflictStoreId) && conflictStoreId > 0) {
+            try {
+                await clearCart(conflictStoreId, { force: true });
+                cleared = true;
+            } catch (_) { /* ignore */ }
+        }
+        if (Number.isFinite(numericTarget) && numericTarget > 0) {
+            try {
+                await removeCartCustomer(numericTarget, { force: true });
+            } catch (_) { /* ignore */ }
+        }
+        return cleared;
+    }, []);
+
+    const resyncLocalCartToStore = useCallback(async (targetStoreId, itemsToSync = [], customerToSync = null, errHint = null) => {
+        const numericTarget = Number(targetStoreId);
+        if (!Number.isFinite(numericTarget) || numericTarget <= 0) return null;
+        await forceClearServerCartForStore(numericTarget, errHint);
+        let latestCart = null;
+        for (const item of itemsToSync) {
+            latestCart = await addCartItem({
+                product_id: item.id,
+                quantity: Number(item.qty) || 1,
+                unit_price: Number(item.price) || 0,
+                discount: Number(item.discountPerItem) || 0,
+                store_id: numericTarget,
+            });
+        }
+        const custId = customerToSync?.id || customerToSync?.backendId;
+        if (custId && itemsToSync.length > 0) {
+            try {
+                latestCart = await setCartCustomer({ customer_id: custId, store_id: numericTarget });
+            } catch (_) { /* non-blocking customer re-attach */ }
+        }
+        return latestCart;
+    }, [forceClearServerCartForStore]);
+
     // ── Fetch cart from server on mount; skip hydrate after store switch ─────
     useEffect(() => {
         let cancelled = false;
@@ -1520,13 +1632,16 @@ const Billing = () => {
                 skipCartHydrateRef.current = false;
                 if ((forceEmpty || storeChangedAcrossRemount) && currentStore) {
                     let clearOk = true;
-                    try { await clearCart(Number(currentStore)); } catch (err) {
+                    try {
+                        await clearCart(Number(currentStore), { force: true });
+                    } catch (err) {
                         console.warn('[Billing] clearCart on remount failed:', err?.message);
-                        clearOk = false;
+                        clearOk = await forceClearServerCartForStore(Number(currentStore), err);
                     }
-                    try { await removeCartCustomer(Number(currentStore)); } catch (err) {
+                    try {
+                        await removeCartCustomer(Number(currentStore), { force: true });
+                    } catch (err) {
                         console.warn('[Billing] removeCartCustomer on remount failed:', err?.message);
-                        clearOk = false;
                     }
                     if (!clearOk) {
                         // Reconcile with backend instead of wiping
@@ -1535,9 +1650,8 @@ const Billing = () => {
                             if (!cancelled) {
                                 const cartStoreId = data?.store_id ?? data?.storeId ?? null;
                                 if (cartStoreId != null && Number(cartStoreId) !== Number(currentStore)) {
-                                    const cartStoreName = stores.find(s => Number(s.id) === Number(cartStoreId))?.name || 'another store';
-                                    const currentStoreName = stores.find(s => Number(s.id) === Number(currentStore))?.name || selectedStoreActualName || 'the selected store';
-                                    setApiError(`Cart belongs to ${cartStoreName}, not ${currentStoreName}.`);
+                                    await forceClearServerCartForStore(Number(cartStoreId));
+                                    resetCurrentOrderFormState();
                                 } else {
                                     setServerCart(data);
                                     if (data?.items && data.items.length > 0) {
@@ -1550,7 +1664,7 @@ const Billing = () => {
                             }
                         } catch (err) {
                             console.warn('[Billing] getCart reconciliation failed:', err?.message);
-                            if (!cancelled) setApiError(err?.message || 'Failed to reconcile cart with backend');
+                            if (!cancelled) setApiError(replaceStoreIdMentions(err?.message, selectedStoreActualName) || 'Failed to reconcile cart with backend');
                         }
                         storeSwitchInProgressRef.current = false;
                         return;
@@ -1572,6 +1686,17 @@ const Billing = () => {
             try {
                 const data = await getCart(selectedStoreId);
                 if (cancelled) return;
+                const cartStoreId = data?.store_id ?? data?.storeId ?? null;
+                if (cartStoreId != null && selectedStoreId && Number(cartStoreId) !== Number(selectedStoreId)) {
+                    // Backend cart belongs to a different store than the active one — force-clear it so this store starts clean
+                    await forceClearServerCartForStore(Number(selectedStoreId));
+                    try { await clearCart(Number(cartStoreId), { force: true }); } catch (_) { /* ignore */ }
+                    resetCurrentOrderFormState();
+                    try {
+                        if (currentStore) sessionStorage.setItem(POS_LAST_STORE_KEY, currentStore);
+                    } catch (_) { /* ignore */ }
+                    return;
+                }
                 setServerCart(data);
                 setOfflineMode(false);
                 if (data?.items && data.items.length > 0) {
@@ -1620,6 +1745,14 @@ const Billing = () => {
                 } catch (_) { /* ignore */ }
             } catch (err) {
                 if (cancelled) return;
+                if (isStoreCartMismatchError(err) && selectedStoreId) {
+                    await forceClearServerCartForStore(Number(selectedStoreId), err);
+                    resetCurrentOrderFormState();
+                    try {
+                        if (currentStore) sessionStorage.setItem(POS_LAST_STORE_KEY, currentStore);
+                    } catch (_) { /* ignore */ }
+                    return;
+                }
                 console.warn('[Billing] getCart failed — retaining local cart:', err.message);
                 const isRealNetworkDrop = !err?.response && (
                     (typeof navigator !== 'undefined' && !navigator.onLine) ||
@@ -1720,18 +1853,15 @@ const Billing = () => {
         }
         // ─────────────────────────────────────────────────────────────────────
 
+        const prevCartSnapshot = cart;
+        const formattedName = formatSystematicProductName(product.name, product.id);
+        const resolvedImg = resolveProductImage({ ...product, name: formattedName });
+        const nextCartSnapshot = existingItem
+            ? prevCartSnapshot.map(i => i.id === product.id ? { ...i, qty: i.qty + 1, stock: availableStock, unsynced: true } : i)
+            : [...prevCartSnapshot, { ...product, name: formattedName, image: resolvedImg, qty: 1, stock: availableStock, discountPerItem: product.discount || 0, unsynced: true }];
+
         // Optimistic local update first — instant UI feedback regardless of API status
-        setCart(prev => {
-            const existing = prev.find(i => i.id === product.id);
-            if (existing) {
-                const maxAllowed = Math.min(availableStock, MAX_QTY);
-                if (existing.qty >= maxAllowed) return prev;
-                return prev.map(i => i.id === product.id ? { ...i, qty: i.qty + 1, stock: availableStock, unsynced: true } : i);
-            }
-            const formattedName = formatSystematicProductName(product.name, product.id);
-            const resolvedImg = resolveProductImage({ ...product, name: formattedName });
-            return [...prev, { ...product, name: formattedName, image: resolvedImg, qty: 1, stock: availableStock, discountPerItem: product.discount || 0, unsynced: true }];
-        });
+        setCart(nextCartSnapshot);
 
         setAddingItemId(product.id);
 
@@ -1758,22 +1888,43 @@ const Billing = () => {
             }
         } catch (err) {
             console.warn('[Billing] cart API error:', err.message);
-            const isRealNetworkDrop = !err?.response && (
-                (typeof navigator !== 'undefined' && !navigator.onLine) ||
-                err?.message?.includes('Network Error') ||
-                err?.message?.includes('Failed to fetch') ||
-                err?.code === 'ERR_NETWORK'
-            );
-            if (isRealNetworkDrop) setOfflineMode(true);
+            if (isStoreCartMismatchError(err)) {
+                try {
+                    const synced = await resyncLocalCartToStore(selectedStoreId, nextCartSnapshot, selectedCustomer, err);
+                    if (synced) {
+                        setServerCart(synced);
+                        setOfflineMode(false);
+                        if (synced?.items) syncCartWithServer(synced.items);
+                    }
+                } catch (syncErr) {
+                    setCart(prevCartSnapshot);
+                    setApiError(replaceStoreIdMentions(extractCartApiMessage(syncErr) || err?.message, selectedStoreActualName));
+                }
+            } else {
+                const isRealNetworkDrop = !err?.response && (
+                    (typeof navigator !== 'undefined' && !navigator.onLine) ||
+                    err?.message?.includes('Network Error') ||
+                    err?.message?.includes('Failed to fetch') ||
+                    err?.code === 'ERR_NETWORK'
+                );
+                if (isRealNetworkDrop) {
+                    setOfflineMode(true);
+                } else {
+                    setCart(prevCartSnapshot);
+                    setApiError(replaceStoreIdMentions(extractCartApiMessage(err), selectedStoreActualName) || 'Failed to update cart item');
+                }
+            }
         }
 
         setAddingItemId(null);
-    }, [cart, selectedStoreId, syncCartWithServer, showQtyLimitWarning, showStockWarning]);
+    }, [cart, selectedStoreId, selectedCustomer, selectedStoreActualName, syncCartWithServer, showQtyLimitWarning, showStockWarning, isStoreCartMismatchError, resyncLocalCartToStore]);
 
     const removeFromCart = useCallback(async (id) => {
         setApiError(''); // Clear error banner on cart modification
+        const prevCartSnapshot = cart;
+        const nextCartSnapshot = prevCartSnapshot.filter(i => i.id !== id);
         // Optimistic local removal — instant UI feedback
-        setCart(prev => prev.filter(i => i.id !== id));
+        setCart(nextCartSnapshot);
 
         // Always try the API
         try {
@@ -1785,15 +1936,27 @@ const Billing = () => {
             }
         } catch (err) {
             console.warn('[Billing] removeCartItem API error:', err.message);
-            const isRealNetworkDrop = !err?.response && (
-                (typeof navigator !== 'undefined' && !navigator.onLine) ||
-                err?.message?.includes('Network Error') ||
-                err?.message?.includes('Failed to fetch') ||
-                err?.code === 'ERR_NETWORK'
-            );
-            if (isRealNetworkDrop) setOfflineMode(true);
+            if (isStoreCartMismatchError(err)) {
+                try {
+                    const synced = await resyncLocalCartToStore(selectedStoreId, nextCartSnapshot, selectedCustomer, err);
+                    setServerCart(synced);
+                    setOfflineMode(false);
+                    if (synced?.items) syncCartWithServer(synced.items);
+                } catch (syncErr) {
+                    setCart(prevCartSnapshot);
+                    setApiError(replaceStoreIdMentions(extractCartApiMessage(syncErr) || err?.message, selectedStoreActualName));
+                }
+            } else {
+                const isRealNetworkDrop = !err?.response && (
+                    (typeof navigator !== 'undefined' && !navigator.onLine) ||
+                    err?.message?.includes('Network Error') ||
+                    err?.message?.includes('Failed to fetch') ||
+                    err?.code === 'ERR_NETWORK'
+                );
+                if (isRealNetworkDrop) setOfflineMode(true);
+            }
         }
-    }, [selectedStoreId, syncCartWithServer]);
+    }, [cart, selectedStoreId, selectedCustomer, selectedStoreActualName, syncCartWithServer, isStoreCartMismatchError, resyncLocalCartToStore]);
 
     const updateQty = useCallback(async (id, delta) => {
         setApiError(''); // Clear error banner on quantity change
@@ -1825,8 +1988,10 @@ const Billing = () => {
         }
         // ─────────────────────────────────────────────────────────────────────
 
+        const prevCartSnapshot = cart;
+        const nextCartSnapshot = prevCartSnapshot.map(i => i.id === id ? { ...i, qty: newQty, stock: availableStock, unsynced: true } : i);
         // Optimistic local update
-        setCart(prev => prev.map(i => i.id === id ? { ...i, qty: newQty, stock: availableStock, unsynced: true } : i));
+        setCart(nextCartSnapshot);
 
         // Always try the API
         try {
@@ -1846,15 +2011,34 @@ const Billing = () => {
             }
         } catch (err) {
             console.warn('[Billing] updateCartItem API error:', err.message);
-            const isRealNetworkDrop = !err?.response && (
-                (typeof navigator !== 'undefined' && !navigator.onLine) ||
-                err?.message?.includes('Network Error') ||
-                err?.message?.includes('Failed to fetch') ||
-                err?.code === 'ERR_NETWORK'
-            );
-            if (isRealNetworkDrop) setOfflineMode(true);
+            if (isStoreCartMismatchError(err)) {
+                try {
+                    const synced = await resyncLocalCartToStore(selectedStoreId, nextCartSnapshot, selectedCustomer, err);
+                    if (synced) {
+                        setServerCart(synced);
+                        setOfflineMode(false);
+                        if (synced?.items) syncCartWithServer(synced.items);
+                    }
+                } catch (syncErr) {
+                    setCart(prevCartSnapshot);
+                    setApiError(replaceStoreIdMentions(extractCartApiMessage(syncErr) || err?.message, selectedStoreActualName));
+                }
+            } else {
+                const isRealNetworkDrop = !err?.response && (
+                    (typeof navigator !== 'undefined' && !navigator.onLine) ||
+                    err?.message?.includes('Network Error') ||
+                    err?.message?.includes('Failed to fetch') ||
+                    err?.code === 'ERR_NETWORK'
+                );
+                if (isRealNetworkDrop) {
+                    setOfflineMode(true);
+                } else {
+                    setCart(prevCartSnapshot);
+                    setApiError(replaceStoreIdMentions(extractCartApiMessage(err), selectedStoreActualName) || 'Failed to update quantity');
+                }
+            }
         }
-    }, [cart, products, selectedStoreId, removeFromCart, syncCartWithServer, showQtyLimitWarning, showStockWarning]);
+    }, [cart, products, selectedStoreId, selectedCustomer, selectedStoreActualName, removeFromCart, syncCartWithServer, showQtyLimitWarning, showStockWarning, isStoreCartMismatchError, resyncLocalCartToStore]);
 
     const totals = useMemo(() => {
         // Compute subtotal from cart items directly (pure taxable amount, no GST added per item)
@@ -2314,7 +2498,7 @@ const Billing = () => {
             setPendingOrderIdempotencyKey(idempotencyKey);
 
             const totalOrderDiscount = Math.max(0, Number(totals.discountAmount || 0) + Number(totals.loyaltyDiscount || 0));
-            const orderRes = await createPendingOrder({
+            const buildPendingOrderPayload = () => ({
                 store_id: selectedStoreId,
                 customer_id: selectedCustomer?.id || selectedCustomer?.backendId || null,
                 same_state: summaryTotals.sameState !== false,
@@ -2332,6 +2516,22 @@ const Billing = () => {
                 })),
                 idempotency_key: idempotencyKey,
             });
+            let orderRes;
+            try {
+                orderRes = await createPendingOrder(buildPendingOrderPayload());
+            } catch (orderErr) {
+                if (isStoreCartMismatchError(orderErr) && qrRequestSeqRef.current === requestId) {
+                    // Stale backend cart belonged to another store — force-clear, resync current store cart, and retry once
+                    const synced = await resyncLocalCartToStore(selectedStoreId, cart, selectedCustomer, orderErr);
+                    if (synced) {
+                        setServerCart(synced);
+                        if (synced?.items) syncCartWithServer(synced.items);
+                    }
+                    orderRes = await createPendingOrder(buildPendingOrderPayload());
+                } else {
+                    throw orderErr;
+                }
+            }
 
             // Guard against race conditions: if a newer cart edit happened mid-flight,
             // clean up this superseded pending order and discard its response.
@@ -2453,7 +2653,7 @@ const Billing = () => {
             pendingOrderBaseSigRef.current = '';
             qrDataRef.current = null;
             setQrData(null);
-            setQrError(err?.message || 'Failed to generate UPI QR code. Please retry.');
+            setQrError(replaceStoreIdMentions(extractCartApiMessage(err), selectedStoreActualName) || 'Failed to generate UPI QR code. Please retry.');
             setPendingOrder(null);
             setPendingOrderIdempotencyKey(null);
             setPaymentConfirmed(false);
@@ -2479,6 +2679,9 @@ const Billing = () => {
         couponCode,
         selectedStoreDetails?.upi_id,
         qrError,
+        isStoreCartMismatchError,
+        resyncLocalCartToStore,
+        syncCartWithServer,
     ]);
 
     // Automatically generate or regenerate UPI QR whenever cart items, qty, discounts,
@@ -2676,7 +2879,13 @@ const Billing = () => {
         if (custId) {
             try {
                 await setCartCustomer({ customer_id: custId, store_id: selectedStoreId });
-            } catch (_) { }
+            } catch (custErr) {
+                if (isStoreCartMismatchError(custErr)) {
+                    try {
+                        await resyncLocalCartToStore(selectedStoreId, cart, cust, custErr);
+                    } catch (_) { /* ignore */ }
+                }
+            }
             setLoyaltyLoading(true);
             try {
                 const loyRes = await getCustomerLoyalty(custId);
@@ -2726,7 +2935,7 @@ const Billing = () => {
         setCustomerLinkLoading(true);
         setApiError('');
         try {
-            await removeCartCustomer(selectedStoreId);
+            await removeCartCustomer(selectedStoreId, { force: true });
         } catch (_) { }
         setSelectedCustomer(null);
         setCustomer({ name: '', phone: '', gstin: '' });
@@ -3005,9 +3214,10 @@ const Billing = () => {
                 setSaleLoading(false);
                 return;
             }
-            let errDetail = err?.response?.data?.detail
-                || (typeof err?.response?.data === 'string' ? err.response.data : null)
-                || err?.message
+            let errDetail = toReadableErrorText(err?.response?.data?.detail)
+                || toReadableErrorText(err?.response?.data?.message)
+                || toReadableErrorText(err?.response?.data)
+                || toReadableErrorText(err?.message)
                 || 'Invoice creation failed on server. Please check order details and try again.';
 
             // Format friendly store messages for stock/inventory constraints
@@ -3323,36 +3533,72 @@ const Billing = () => {
             }).catch(() => {});
         }
         try {
-            await clearCart(selectedStoreId);
-        } catch (_) { }
+            await clearCart(selectedStoreId, { force: true });
+        } catch (err) {
+            await forceClearServerCartForStore(selectedStoreId, err);
+        }
         try {
-            await removeCartCustomer(selectedStoreId);
+            await removeCartCustomer(selectedStoreId, { force: true });
         } catch (_) { }
         resetCurrentOrderFormState();
     };
 
-    // ── Safe & Reliable Receipt Printing ──────────────────────────────────
-    const handlePrint = useCallback(() => {
-        const invoiceEl = document.getElementById('invoice');
-        if (!invoiceEl) {
-            console.warn('[Billing] Cannot print: #invoice element not found');
+    // ── Backend Thermal Receipt (80mm) via GET /invoices/{id}/thermal ──────
+    const handlePrint = async () => {
+        const invId = completedSale?.id || completedInvoice?.id || completedInvoice?.server_id;
+        if (!invId) {
+            setThermalError('POS Bill is available only for a saved backend invoice.');
             return;
         }
+        if (thermalLoading) return;
+        setThermalLoading(true);
+        setThermalError('');
+        try {
+            const res = await getInvoiceThermal(invId, { mode: 'pdf', printer_type: 'generic', is_reprint: false });
+            if (!res?.url) {
+                throw new Error('Backend did not return a thermal receipt PDF.');
+            }
+            setThermalPdfUrl((prev) => {
+                if (prev && prev !== res.url) window.URL.revokeObjectURL(prev);
+                return res.url;
+            });
+            setShowThermalPreview(true);
+        } catch (err) {
+            console.warn('[Billing] Thermal receipt error:', err);
+            setThermalError(err?.message || 'Failed to load POS Bill. Please try again.');
+        } finally {
+            setThermalLoading(false);
+        }
+    };
 
-        document.body.classList.add('pos-printing-active');
-        const cleanup = () => {
-            document.body.classList.remove('pos-printing-active');
-            window.removeEventListener('afterprint', cleanup);
-        };
-        window.addEventListener('afterprint', cleanup);
+    const handlePrintThermalPdf = () => {
+        const frame = thermalPrintFrameRef.current;
+        if (frame?.contentWindow) {
+            try {
+                frame.contentWindow.focus();
+                frame.contentWindow.print();
+                return;
+            } catch (_) { /* fall through to popup print */ }
+        }
+        if (thermalPdfUrl) {
+            const printWin = window.open(thermalPdfUrl, '_blank');
+            if (printWin) {
+                printWin.onload = () => {
+                    try { printWin.print(); } catch (_) { /* user can print manually from the opened PDF */ }
+                };
+            } else {
+                setThermalError('Pop-up window blocked. Please allow pop-ups to print this receipt.');
+            }
+        }
+    };
 
-        requestAnimationFrame(() => {
-            setTimeout(() => {
-                window.print();
-                setTimeout(cleanup, 1000);
-            }, 60);
-        });
-    }, []);
+    const closeThermalPreview = () => {
+        setShowThermalPreview(false);
+        if (thermalPdfUrl) {
+            window.URL.revokeObjectURL(thermalPdfUrl);
+            setThermalPdfUrl(null);
+        }
+    };
 
     // ── Export GSTR-1 Report directly from POS Billing ─────────────────────
     const handleDownloadGstr1 = async () => {
@@ -3447,7 +3693,17 @@ const Billing = () => {
                 value: Number(discVal) || 0,
                 coupon_code: isCouponTab ? (trimmedCoupon || null) : null,
             };
-            const response = await applyDiscount(payload);
+            let response;
+            try {
+                response = await applyDiscount(payload);
+            } catch (discErr) {
+                if (isStoreCartMismatchError(discErr)) {
+                    await resyncLocalCartToStore(selectedStoreId, cart, selectedCustomer, discErr);
+                    response = await applyDiscount(payload);
+                } else {
+                    throw discErr;
+                }
+            }
             if (response) {
                 setServerCart(response);
                 if (response?.items && response.items.length > 0) {
@@ -3457,17 +3713,18 @@ const Billing = () => {
             setDiscountApplied(true);
         } catch (err) {
             console.error('[Billing] applyDiscount API error:', err);
-            const errMsg = err?.response?.data?.detail
-                || (typeof err?.response?.data === 'string' ? err.response.data : null)
-                || err?.message
+            const errMsg = toReadableErrorText(err?.response?.data?.detail)
+                || toReadableErrorText(err?.response?.data?.message)
+                || toReadableErrorText(err?.response?.data)
+                || toReadableErrorText(err?.message)
                 || 'Failed to apply coupon or discount';
-            setApiError(errMsg);
+            setApiError(replaceStoreIdMentions(errMsg, selectedStoreActualName));
             setDiscountApplied(false);
             setTimeout(() => setApiError(''), 4000);
         } finally {
             setDiscountLoading(false);
         }
-    }, [activePromoTab, billDiscount, couponCode, discountType, syncCartWithServer]);
+    }, [activePromoTab, billDiscount, couponCode, discountType, selectedStoreId, cart, selectedCustomer, selectedStoreActualName, syncCartWithServer, isStoreCartMismatchError, resyncLocalCartToStore]);
 
     const handleClearDiscount = useCallback(() => {
         setBillDiscount(0);
@@ -3571,7 +3828,7 @@ const Billing = () => {
                                 }}
                             >
                                 <span className="pos-status-dot" style={{ display: 'inline-block' }} />
-                                Active Terminal • {productsLoading ? 'Loading Catalog…' : `${products.length} Products Available`}
+                                Active Terminal • {productsLoading ? 'Loading Catalog…' : `${filteredProducts.length} Products Available`}
                             </div>
                         </div>
                     </div>
@@ -3744,7 +4001,7 @@ const Billing = () => {
                                     </span>
                                 ) : (
                                     <span>
-                                        Barcode <strong>"{lastScanned.barcode}"</strong>: {lastScanned.error}
+                                        Barcode <strong>"{lastScanned.barcode}"</strong>: {toReadableErrorText(lastScanned.error, 'Unable to scan barcode')}
                                     </span>
                                 )}
                             </div>
@@ -3770,7 +4027,7 @@ const Billing = () => {
                         <div className="pos-empty-state" style={{ gridColumn: '1 / -1', padding: '50px 20px', textAlign: 'center' }}>
                             <BsExclamationTriangle size={36} color="#ef4444" style={{ margin: '0 auto 12px' }} />
                             <p style={{ fontWeight: 600, color: '#1f2937', fontSize: 14 }}>Unable to load live backend products</p>
-                            <span style={{ fontSize: 12, color: '#6b7280', display: 'block', maxWidth: 450, margin: '6px auto 16px' }}>{productsError}</span>
+                            <span style={{ fontSize: 12, color: '#6b7280', display: 'block', maxWidth: 450, margin: '6px auto 16px' }}>{toReadableErrorText(productsError, 'Unable to load products')}</span>
                             <button
                                 type="button"
                                 onClick={() => loadProducts()}
@@ -4021,7 +4278,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                 {cart.length} {cart.length === 1 ? 'item' : 'items'} • {totalUnits} {totalUnits === 1 ? 'unit' : 'units'}
                             </div>
                             <div style={{ fontSize: 16, fontWeight: 800, color: '#ffffff', lineHeight: 1.2 }}>
-                                ₹{(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                {formatCompactCurrency(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal)}
                             </div>
                         </div>
                         <button
@@ -4883,27 +5140,27 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                             <div className="pos-summary">
                                 <div className="pos-summary-row">
                                     <span>Subtotal</span>
-                                    <span>₹{summaryTotals.subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                    <span>{formatCompactCurrency(summaryTotals.subtotal)}</span>
                                 </div>
                                 {summaryTotals.discountAmount > 0 && (
                                     <div className="pos-summary-row pos-summary-row--discount">
                                         <span>Discount</span>
-                                        <span>−₹{summaryTotals.discountAmount.toFixed(2)}</span>
+                                        <span>−{formatCompactCurrency(summaryTotals.discountAmount)}</span>
                                     </div>
                                 )}
                                 {summaryTotals.loyaltyDiscount > 0 && (
                                     <div className="pos-summary-row pos-summary-row--discount" style={{ color: '#d97706', fontWeight: 600 }}>
                                         <span>🪙 Loyalty Discount ({loyaltyPointsRedeemed} pts)</span>
-                                        <span>−₹{summaryTotals.loyaltyDiscount.toFixed(2)}</span>
+                                        <span>−{formatCompactCurrency(summaryTotals.loyaltyDiscount)}</span>
                                     </div>
                                 )}
                                 <div className="pos-summary-row">
                                     <span>Taxable Value</span>
-                                    <span>₹{summaryTotals.taxable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                    <span>{formatCompactCurrency(summaryTotals.taxable)}</span>
                                 </div>
                                 <div className="pos-summary-row" style={{ alignItems: 'center' }}>
                                     <span>GST ({billGstRate === 'auto' ? `Item-wise (${summaryTotals.gstRate}%)` : `${summaryTotals.gstRate}%`})</span>
-                                    <span>₹{summaryTotals.totalGST.toFixed(2)}</span>
+                                    <span>{formatCompactCurrency(summaryTotals.totalGST)}</span>
                                 </div>
                                 <div style={{
                                     display: 'flex',
@@ -4941,20 +5198,20 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                 </div>
                                 {summaryTotals.totalGST > 0 && (
                                     <div style={{ fontSize: '11px', color: '#64748b', display: 'flex', justifyContent: 'space-between', paddingLeft: 4, paddingRight: 4, marginBottom: 6 }}>
-                                        <span>CGST: ₹{summaryTotals.cgstAmount?.toFixed(2)} | SGST: ₹{summaryTotals.sgstAmount?.toFixed(2)}</span>
-                                        {summaryTotals.igstAmount > 0 && <span>IGST: ₹{summaryTotals.igstAmount.toFixed(2)}</span>}
+                                        <span>CGST: {formatCompactCurrency(summaryTotals.cgstAmount)} | SGST: {formatCompactCurrency(summaryTotals.sgstAmount)}</span>
+                                        {summaryTotals.igstAmount > 0 && <span>IGST: {formatCompactCurrency(summaryTotals.igstAmount)}</span>}
                                     </div>
                                 )}
                                 {summaryTotals.creditNoteApplied > 0 && (
                                     <div className="pos-summary-row" style={{ color: '#059669', fontWeight: 600 }}>
                                         <span>Credit Note Applied</span>
-                                        <span>−₹{summaryTotals.creditNoteApplied.toFixed(2)}</span>
+                                        <span>−{formatCompactCurrency(summaryTotals.creditNoteApplied)}</span>
                                     </div>
                                 )}
                                 <div className="pos-summary-divider" />
                                 <div className="pos-summary-total">
                                     <span>{summaryTotals.creditNoteApplied > 0 ? 'Net Payable' : 'Grand Total'}</span>
-                                    <span className="pos-grand-amount">₹{(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                    <span className="pos-grand-amount">{formatCompactCurrency(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal)}</span>
                                 </div>
                             </div>
 
@@ -5169,7 +5426,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                         ) : qrError ? (
                                             <div style={{ textAlign: 'center', color: '#dc2626', padding: '0 6px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
                                                 <BsExclamationTriangle size={24} color="#dc2626" />
-                                                <p style={{ margin: 0, fontSize: 10, lineHeight: 1.3 }}>{qrError}</p>
+                                                <p style={{ margin: 0, fontSize: 10, lineHeight: 1.3 }}>{toReadableErrorText(qrError, 'QR generation failed')}</p>
                                                 <button
                                                     type="button"
                                                     onClick={(e) => {
@@ -5363,7 +5620,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                 <span className="pos-checkout-items-count">({cart.length} {cart.length === 1 ? 'item' : 'items'})</span>
                             </div>
                             <div className="pos-checkout-grand-total">
-                                ₹{(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                {formatCompactCurrency(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal)}
                             </div>
                         </div>
 
@@ -5377,7 +5634,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                             }}>
                                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, flex: 1 }}>
                                     <span style={{ fontSize: 13, flexShrink: 0 }}>⚠️</span>
-                                    <span>{apiError}</span>
+                                    <span>{toReadableErrorText(apiError, 'An unexpected error occurred.')}</span>
                                 </div>
                                 <button
                                     type="button"
@@ -5553,14 +5810,14 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                             <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: 6, marginTop: 4, borderTop: '1px solid #cbd5e1', fontSize: 15, fontWeight: 800, color: '#0f172a' }}>
                                 <span>Payable Total</span>
                                 <span style={{ color: '#4f46e5' }}>
-                                    ₹{(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                ₹{(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </span>
                             </div>
                         </div>
 
                         {apiError && (
                             <div style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d', borderRadius: 8, padding: '8px 10px', fontSize: 11.5, marginBottom: 12 }}>
-                                ⚠️ {apiError}
+                                ⚠️ {toReadableErrorText(apiError, 'An unexpected error occurred.')}
                             </div>
                         )}
 
@@ -5844,8 +6101,8 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
 
                         {/* Buttons */}
                         <div className="pos-receipt-actions no-print">
-                            <button type="button" className="pos-receipt-btn-print" onClick={handlePrint}>
-                                <BsPrinter size={15} /> Print Receipt
+                            <button type="button" className="pos-receipt-btn-print" onClick={handlePrint} disabled={thermalLoading} title="Open POS Bill — backend thermal receipt (80mm) via GET /invoices/{id}/thermal">
+                                <BsPrinter size={15} /> {thermalLoading ? 'Loading POS Bill…' : 'POS Bill'}
                             </button>
                             {(completedInvoice?.id || completedSale?.id) && (
                                 <button
@@ -5861,6 +6118,48 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                             )}
                             <button type="button" className="pos-receipt-btn-new" onClick={handleReset}>
                                 <BsArrowCounterclockwise size={15} /> New Sale
+                            </button>
+                            {thermalError && (
+                                <div style={{ width: '100%', background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', fontSize: 12, textAlign: 'center' }}>
+                                    {thermalError}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
+            {/* ── Backend Thermal Receipt Preview (80mm, GET /invoices/{id}/thermal?mode=pdf) ── */}
+            {showThermalPreview && thermalPdfUrl && (
+                <div className="ec-modal-overlay" onClick={closeThermalPreview} style={{ zIndex: 1060 }}>
+                    <div
+                        className="pos-receipt-modal"
+                        onClick={e => e.stopPropagation()}
+                        style={{ maxWidth: 440, width: '100%', padding: 20, borderRadius: 16, overflowY: 'auto' }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                            <div>
+                                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#0f172a' }}>POS Bill (Thermal 80mm)</h3>
+                                <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Invoice {completedSale?.invoiceNumber || invoiceNo}</p>
+                            </div>
+                            <button type="button" onClick={closeThermalPreview} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }} aria-label="Close thermal receipt">
+                                <BsX size={22} />
+                            </button>
+                        </div>
+                        <iframe
+                            ref={thermalPrintFrameRef}
+                            src={thermalPdfUrl}
+                            title="Backend thermal receipt PDF"
+                            style={{ width: '100%', height: '68vh', border: '1px solid #e2e8f0', borderRadius: 8, background: '#fff' }}
+                        />
+                        {thermalError && (
+                            <div style={{ marginTop: 10, background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', fontSize: 12, textAlign: 'center' }}>
+                                {thermalError}
+                            </div>
+                        )}
+                        <div style={{ display: 'flex', gap: 10, marginTop: 14, justifyContent: 'flex-end' }}>
+                            <button type="button" className="pos-receipt-btn-new" onClick={closeThermalPreview}>Close</button>
+                            <button type="button" className="pos-receipt-btn-print" onClick={handlePrintThermalPdf}>
+                                <BsPrinter size={15} /> Print
                             </button>
                         </div>
                     </div>
@@ -5925,7 +6224,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                         {lastScanned.success ? (
                                             <span>Scanned: <strong>{lastScanned.barcode}</strong> — {lastScanned.name} added to cart!</span>
                                         ) : (
-                                            <span>Barcode <strong>"{lastScanned.barcode}"</strong>: {lastScanned.error}</span>
+                                            <span>Barcode <strong>"{lastScanned.barcode}"</strong>: {toReadableErrorText(lastScanned.error, 'Unable to scan barcode')}</span>
                                         )}
                                     </div>
                                 </div>
@@ -6304,7 +6603,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                             ) : qrError ? (
                                 <div style={{ textAlign: 'center', color: '#dc2626', padding: '0 10px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                                     <BsExclamationTriangle size={32} color="#dc2626" />
-                                    <p style={{ margin: 0, fontSize: 11.5, lineHeight: 1.35 }}>{qrError}</p>
+                                    <p style={{ margin: 0, fontSize: 11.5, lineHeight: 1.35 }}>{toReadableErrorText(qrError, 'QR generation failed')}</p>
                                     <button
                                         type="button"
                                         onClick={() => fetchUpiQr({ force: true })}

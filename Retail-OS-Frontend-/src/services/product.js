@@ -310,7 +310,15 @@ const productService = {
     },
 
     getProductVariants: (productId, params = {}) => {
-        return apiClient.get(`/api/v1/products/${productId}/variants`, { params });
+        // Live backend does not expose GET /products/{id}/variants (404), while
+        // GET /variants?product_id= exists on both live and snapshot contracts.
+        // Prefer the list route and fall back to the sub-resource on 404.
+        return apiClient.get("/api/v1/variants", { params: { product_id: productId, ...params } }).catch((err) => {
+            if (err?.response?.status === 404) {
+                return apiClient.get(`/api/v1/products/${productId}/variants`, { params });
+            }
+            throw err;
+        });
     },
 
     getVariantById: (variantId) => {

@@ -64,14 +64,24 @@ export const handleApiError = (error) => {
             message = data.message;
         } else if (typeof data.detail === 'string' && data.detail) {
             message = data.detail;
+        } else if (data.detail && typeof data.detail === 'object' && !Array.isArray(data.detail)) {
+            if (typeof data.detail.message === 'string' && data.detail.message) {
+                message = data.detail.message;
+            } else if (typeof data.detail.msg === 'string' && data.detail.msg) {
+                message = data.detail.msg;
+            } else if (typeof data.detail.error === 'string' && data.detail.error) {
+                message = data.detail.error;
+            }
         } else if (Array.isArray(data.detail) && data.detail.length > 0) {
-            message = data.detail.map(d => d.msg || `${d.loc?.join('.')}: ${d.type}`).join('; ');
+            message = data.detail.map(d => d.msg || d.message || `${d.loc?.join('.')}: ${d.type}`).join('; ');
         } else if (Array.isArray(data.errors) && data.errors.length > 0) {
             message = data.errors.map(e => e.message || e.msg).join('; ');
         }
     }
-    if (!message) {
-        message = error?.message || 'An unexpected API error occurred.';
+    if (!message || typeof message !== 'string') {
+        message = typeof error?.message === 'string' && error.message
+            ? error.message
+            : 'An unexpected API error occurred.';
     }
     const wrapped = new Error(message);
     wrapped.status = error?.response?.status;
