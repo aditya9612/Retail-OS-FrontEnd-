@@ -1,3 +1,5 @@
+import { getStoredTokenPayload } from './tokenStorage';
+
 /**
  * Generate user initials from a full name string.
  * Examples:
@@ -115,4 +117,81 @@ export const resolveUserInfo = (user = {}, fallbackIdentifier = '') => {
     const initials = getInitials(name);
 
     return { name, email, role, initials };
+};
+
+/**
+ * Reads active session user metadata combined with decoded JWT claims.
+ */
+export const getSessionUserWithClaims = () => {
+    let storedUser = null;
+    try {
+        if (typeof localStorage !== 'undefined') {
+            const raw = localStorage.getItem('user');
+            if (raw) storedUser = JSON.parse(raw);
+        }
+    } catch {
+        storedUser = null;
+    }
+    const tokenClaims = typeof getStoredTokenPayload === 'function' ? getStoredTokenPayload() : null;
+    if (!storedUser && !tokenClaims) return null;
+    return {
+        ...(tokenClaims && typeof tokenClaims === 'object' ? tokenClaims : {}),
+        ...(storedUser && typeof storedUser === 'object' ? storedUser : {}),
+        permissions: Array.isArray(storedUser?.permissions)
+            ? storedUser.permissions
+            : (Array.isArray(tokenClaims?.permissions) ? tokenClaims.permissions : []),
+    };
+};
+
+/**
+ * Resolves Product Master RBAC permissions from current session role & claims.
+ */
+export const resolveProductPermissions = (sessionUser = getSessionUserWithClaims()) => {
+    if (!sessionUser) {
+        return { canView: true, canCreate: true, canEdit: true, canDelete: true, role: 'admin' };
+    }
+
+    const roleVal =
+        sessionUser.role?.name ||
+        sessionUser.role_name ||
+        (typeof sessionUser.role === 'string' ? sessionUser.role : '') ||
+        sessionUser.role_title ||
+        '';
+    const roleLower = String(roleVal).trim().toLowerCase();
+    const roleId = Number(sessionUser.role_id || sessionUser.role?.id);
+    const perms = (Array.isArray(sessionUser.permissions) ? sessionUser.permissions : [])
+        .map((p) => String(p || '').trim().toLowerCase())
+        .filter(Boolean);
+
+    const isPrivileged =
+        roleId === 1 ||
+        Boolean(sessionUser.is_admin || sessionUser.isAdmin || sessionUser.is_superuser) ||
+        roleLower.includes('admin') ||
+        roleLower.includes('owner') ||
+        roleLower.includes('super') ||
+        roleLower.includes('manager') ||
+        perms.includes('*');
+
+    if (isPrivileged) {
+        return { canView: true, canCreate: true, canEdit: true, canDelete: true, role: roleLower || 'admin' };
+    }
+
+    if (perms.length > 0) {
+        const hasAny = (targets) => perms.some((p) => targets.includes(p));
+        const canCreate = hasAny(['products:write', 'products:create', 'catalog:write', 'inventory:write']);
+        const canEdit = hasAny(['products:write', 'products:update', 'products:edit', 'catalog:write', 'inventory:write']);
+        const canDelete = hasAny(['products:delete', 'inventory:delete']);
+        const canView = canCreate || canEdit || canDelete || hasAny(['products:read', 'products:view', 'catalog:read', 'inventory:read']);
+        return { canView, canCreate, canEdit, canDelete, role: roleLower || 'user' };
+    }
+
+    if (['customer', 'guest', 'blocked'].includes(roleLower)) {
+        return { canView: false, canCreate: false, canEdit: false, canDelete: false, role: roleLower };
+    }
+
+    if (['viewer', 'readonly', 'read_only', 'audit', 'auditor', 'cashier', 'pos_operator', 'pos'].includes(roleLower)) {
+        return { canView: true, canCreate: false, canEdit: false, canDelete: false, role: roleLower };
+    }
+
+    return { canView: true, canCreate: true, canEdit: true, canDelete: true, role: roleLower || 'staff' };
 };

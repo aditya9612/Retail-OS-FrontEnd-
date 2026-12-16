@@ -23,7 +23,7 @@ import storeService from '../../services/storeService';
 import userService from '../../services/userService';
 import { useStore } from '../../context/StoreContext';
 import notificationService from '../../utils/notificationService';
-import { PageContainer, PageHeader, KpiGrid, KpiCard } from '../../components/Common/PageComponents';
+import { PageContainer, PageHeader, KpiGrid, KpiCard, Pagination } from '../../components/Common/PageComponents';
 import '../../components/Common/PageComponents.css';
 import './StaffManagement.css';
 
@@ -692,8 +692,9 @@ const StaffManagement = () => {
                         />
                     </KpiGrid>
 
-                    {/* Search & Filters Toolbar */}
-                    <div className="staff-toolbar">
+                    {/* Staff Details Card (Toolbar + Table joined like Payment page) */}
+                    <div className="staff-table-card">
+                        <div className="staff-toolbar" style={{ padding: '10px 16px', borderBottom: '1px solid #f3f4f6', marginBottom: 0, borderRadius: 0, border: 'none', boxShadow: 'none' }}>
                         <div className="staff-toolbar-controls">
                             <div className="staff-search-box">
                                 <BsSearch size={14} className="staff-search-icon" />
@@ -760,8 +761,6 @@ const StaffManagement = () => {
                         </div>
                     </div>
 
-                    {/* Staff Details Table */}
-                    <div className="staff-table-card">
                         <div className="staff-table-scroll custom-scrollbar">
                             <table className="staff-table">
                                 <thead>
@@ -889,80 +888,21 @@ const StaffManagement = () => {
                             </table>
                         </div>
 
-                        {/* Pagination Footer (Matching Product Master) */}
+                        {/* Standardized Pagination Footer */}
                         {!loading && totalCount > 0 && (
-                            <div className="staff-pagination">
-                                <div className="common-pagination-left">
-                                    <span style={{ fontSize: 12, color: '#64748b' }}>
-                                        Showing {start}–{end} of {totalCount}
-                                        &nbsp;|&nbsp; Page {effectivePage} of {totalPages}
-                                    </span>
-
-                                    <div className="common-page-size-wrap">
-                                        <span className="common-page-size-label">Entries per page:</span>
-                                        <select
-                                            className="common-page-size-select"
-                                            value={pageSize}
-                                            onChange={(e) => {
-                                                setPageSize(Number(e.target.value));
-                                                setPage(1);
-                                            }}
-                                        >
-                                            <option value={10}>10</option>
-                                            <option value={20}>20</option>
-                                            <option value={50}>50</option>
-                                            <option value={100}>100</option>
-                                        </select>
-                                    </div>
-                                </div>
-
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                    <button
-                                        type="button"
-                                        className="staff-page-btn"
-                                        disabled={effectivePage === 1}
-                                        onClick={() => setPage((p) => Math.max(1, p - 1))}
-                                    >
-                                        <BsChevronLeft size={12} />
-                                    </button>
-
-                                    {(() => {
-                                        const pages = [];
-                                        if (totalPages <= 7) {
-                                            for (let i = 1; i <= totalPages; i++) pages.push(i);
-                                        } else {
-                                            pages.push(1);
-                                            const left = Math.max(2, effectivePage - 1);
-                                            const right = Math.min(totalPages - 1, effectivePage + 1);
-                                            if (left > 2) pages.push('...');
-                                            for (let i = left; i <= right; i++) pages.push(i);
-                                            if (right < totalPages - 1) pages.push('...');
-                                            pages.push(totalPages);
-                                        }
-                                        return pages.map((n, idx) => n === '...' ? (
-                                            <span key={`ellipsis-${idx}`} className="common-pagination-ellipsis">…</span>
-                                        ) : (
-                                            <button
-                                                type="button"
-                                                key={n}
-                                                onClick={() => setPage(n)}
-                                                className={`staff-page-btn ${n === effectivePage ? 'staff-page-btn--active' : ''}`.trim()}
-                                            >
-                                                {n}
-                                            </button>
-                                        ));
-                                    })()}
-
-                                    <button
-                                        type="button"
-                                        className="staff-page-btn"
-                                        disabled={effectivePage === totalPages}
-                                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                                    >
-                                        <BsChevronRight size={12} />
-                                    </button>
-                                </div>
-                            </div>
+                            <Pagination
+                                page={effectivePage}
+                                totalPages={totalPages}
+                                totalItems={totalCount}
+                                pageSize={pageSize}
+                                onPageChange={setPage}
+                                onPageSizeChange={(sz) => {
+                                    setPageSize(sz);
+                                    setPage(1);
+                                }}
+                                pageSizeOptions={[10, 20, 50, 100]}
+                                itemLabel="records"
+                            />
                         )}
                     </div>
                 </>

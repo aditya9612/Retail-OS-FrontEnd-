@@ -48,33 +48,29 @@ const dispatchSystemNotification = (title, message, type = 'info', options = {})
 export const notificationService = {
     success: (message, title = 'Success', options = {}) => {
         const cleanMsg = sanitizeMessage(message);
-        toast.success(cleanMsg, {
-            toastId: `success-${cleanMsg.slice(0, 30)}`,
-        });
+        const toastOpts = options?.toastId ? { toastId: options.toastId } : undefined;
+        toast.success(cleanMsg, toastOpts);
         dispatchSystemNotification(title, cleanMsg, 'success', options);
     },
 
     error: (message, title = 'Error', options = {}) => {
         const cleanMsg = sanitizeMessage(message);
-        toast.error(cleanMsg, {
-            toastId: `error-${cleanMsg.slice(0, 30)}`,
-        });
+        const toastOpts = options?.toastId ? { toastId: options.toastId } : undefined;
+        toast.error(cleanMsg, toastOpts);
         dispatchSystemNotification(title, cleanMsg, 'error', options);
     },
 
     info: (message, title = 'Info', options = {}) => {
         const cleanMsg = sanitizeMessage(message);
-        toast.info(cleanMsg, {
-            toastId: `info-${cleanMsg.slice(0, 30)}`,
-        });
+        const toastOpts = options?.toastId ? { toastId: options.toastId } : undefined;
+        toast.info(cleanMsg, toastOpts);
         dispatchSystemNotification(title, cleanMsg, 'info', options);
     },
 
     warning: (message, title = 'Warning', options = {}) => {
         const cleanMsg = sanitizeMessage(message);
-        toast.warn(cleanMsg, {
-            toastId: `warn-${cleanMsg.slice(0, 30)}`,
-        });
+        const toastOpts = options?.toastId ? { toastId: options.toastId } : undefined;
+        toast.warn(cleanMsg, toastOpts);
         dispatchSystemNotification(title, cleanMsg, 'warning', options);
     },
 

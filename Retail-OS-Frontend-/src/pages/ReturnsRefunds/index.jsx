@@ -202,7 +202,10 @@ export const ReturnsRefundsPage = () => {
 
     // ── Search & Filter States ────────────────────────────────────────────────
     const [search, setSearch] = useState('');
-    const [statusFilter, setStatusFilter] = useState('all');
+    const [statusFilter, setStatusFilter] = useState(() => {
+        const st = String(searchParams.get('status') || '').trim().toLowerCase();
+        return ['requested', 'pending', 'approved', 'completed', 'rejected'].includes(st) ? st : 'all';
+    });
     const [pageReturns, setPageReturns] = useState(1);
     const [pageSizeReturns, setPageSizeReturns] = useState(10);
     const [pageRefunds, setPageRefunds] = useState(1);

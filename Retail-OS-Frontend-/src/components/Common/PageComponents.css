@@ -449,3 +449,38 @@
     align-items: center;
     justify-content: center;
 }
+
+.common-pagination-standardized {
+    display: grid !important;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.common-pagination-standardized .common-pagination-left {
+    justify-self: start;
+}
+
+.common-pagination-center {
+    justify-self: center;
+    text-align: center;
+}
+
+.common-pagination-right {
+    justify-self: end;
+}
+
+@media (max-width: 768px) {
+    .common-pagination-standardized {
+        grid-template-columns: 1fr;
+        justify-items: center;
+    }
+
+    .common-pagination-standardized .common-pagination-left,
+    .common-pagination-center,
+    .common-pagination-right {
+        justify-self: center;
+    }
+}

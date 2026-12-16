@@ -4,7 +4,7 @@ import storeService from '../../services/storeService';
 import storeTargetService from '../../services/storeTargetService';
 import userService from '../../services/userService';
 import notificationService from '../../utils/notificationService';
-import { PageContainer, PageHeader, KpiGrid, KpiCard } from '../../components/Common/PageComponents';
+import { PageContainer, PageHeader, KpiGrid, KpiCard, Pagination } from '../../components/Common/PageComponents';
 import StaffManagement from './StaffManagement';
 import '../../components/Common/PageComponents.css';
 import '../../components/Categories/CategoryCards.css';
@@ -2070,119 +2070,21 @@ const StoreTargetsContent = () => {
                             </table>
                         </div>
 
-                        {/* PAGINATION (Exact match to Product Master) */}
+                        {/* Standardized Pagination */}
                         {!storesLoading && storeTotalCount > 0 && (
-                            <div style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                padding: '12px 16px',
-                                borderTop: '1px solid #f3f4f6',
-                                flexWrap: 'wrap',
-                                gap: 10
-                            }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-                                    <span style={{
-                                        fontSize: 12,
-                                        color: '#6b7280'
-                                    }}>
-                                        Showing {storeStart}–{storeEnd} of {storeTotalCount}
-                                        &nbsp;|&nbsp; Page {effectiveStorePage} of {storeTotalPages}
-                                    </span>
-
-                                    {/* Entries Per Page Dropdown */}
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                        <span style={{ fontSize: 12, color: '#6b7280' }}>Entries per page:</span>
-                                        <select
-                                            value={storePageSize}
-                                            onChange={(e) => {
-                                                setStorePageSize(Number(e.target.value));
-                                                setStorePage(1);
-                                            }}
-                                            style={{
-                                                padding: '3px 8px',
-                                                borderRadius: 6,
-                                                border: '1px solid #d1d5db',
-                                                background: '#fff',
-                                                fontSize: 12,
-                                                color: '#374151',
-                                                cursor: 'pointer',
-                                                outline: 'none',
-                                                fontWeight: 500
-                                            }}
-                                        >
-                                            <option value={10}>10</option>
-                                            <option value={20}>20</option>
-                                            <option value={50}>50</option>
-                                            <option value={100}>100</option>
-                                        </select>
-                                    </div>
-                                </div>
-
-                                <div style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 6,
-                                    flexWrap: 'wrap'
-                                }}>
-                                    <button
-                                        type="button"
-                                        className="adm-btn-secondary"
-                                        style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: effectiveStorePage === 1 ? 'not-allowed' : 'pointer' }}
-                                        disabled={effectiveStorePage === 1}
-                                        onClick={() => setStorePage(p => Math.max(1, p - 1))}
-                                    >
-                                        <BsChevronLeft size={12} />
-                                    </button>
-
-                                    {(() => {
-                                        const pages = [];
-                                        if (storeTotalPages <= 7) {
-                                            for (let i = 1; i <= storeTotalPages; i++) pages.push(i);
-                                        } else {
-                                            pages.push(1);
-                                            let left = Math.max(2, effectiveStorePage - 1);
-                                            let right = Math.min(storeTotalPages - 1, effectiveStorePage + 1);
-                                            if (left > 2) pages.push('...');
-                                            for (let i = left; i <= right; i++) pages.push(i);
-                                            if (right < storeTotalPages - 1) pages.push('...');
-                                            pages.push(storeTotalPages);
-                                        }
-                                        return pages.map((n, idx) => n === '...' ? (
-                                            <span key={`ellipsis-${idx}`} style={{ padding: '0 4px', color: '#9ca3af', fontSize: 12 }}>…</span>
-                                        ) : (
-                                            <button
-                                                type="button"
-                                                key={n}
-                                                onClick={() => setStorePage(n)}
-                                                style={{
-                                                    width: 30,
-                                                    height: 30,
-                                                    borderRadius: 6,
-                                                    border: `1.5px solid ${n === effectiveStorePage ? '#6366f1' : '#e5e7eb'}`,
-                                                    background: n === effectiveStorePage ? '#eef2ff' : '#fff',
-                                                    color: n === effectiveStorePage ? '#6366f1' : '#6b7280',
-                                                    fontSize: 12,
-                                                    fontWeight: 600,
-                                                    cursor: 'pointer'
-                                                }}
-                                            >
-                                                {n}
-                                            </button>
-                                        ));
-                                    })()}
-
-                                    <button
-                                        type="button"
-                                        className="adm-btn-secondary"
-                                        style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: effectiveStorePage === storeTotalPages ? 'not-allowed' : 'pointer' }}
-                                        disabled={effectiveStorePage === storeTotalPages}
-                                        onClick={() => setStorePage(p => Math.min(storeTotalPages, p + 1))}
-                                    >
-                                        <BsChevronRight size={12} />
-                                    </button>
-                                </div>
-                            </div>
+                            <Pagination
+                                page={effectiveStorePage}
+                                totalPages={storeTotalPages}
+                                totalItems={storeTotalCount}
+                                pageSize={storePageSize}
+                                onPageChange={setStorePage}
+                                onPageSizeChange={(sz) => {
+                                    setStorePageSize(sz);
+                                    setStorePage(1);
+                                }}
+                                pageSizeOptions={[10, 20, 50, 100]}
+                                itemLabel="records"
+                            />
                         )}
                     </div>
 
@@ -2306,7 +2208,8 @@ const StoreTargetsContent = () => {
                         />
                     </KpiGrid>
 
-                    {/* Filter Bar & View Toggle - Single Horizontal Row (Requirement) */}
+                    {/* Filter Bar & View Toggle - Joined directly above Table */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 0, width: '100%' }}>
                     <div
                         ref={filterRowRef}
                         onScroll={onFilterScroll}
@@ -2314,9 +2217,10 @@ const StoreTargetsContent = () => {
                         style={{
                             width: '100%',
                             background: '#fff',
-                            borderRadius: 12,
-                            padding: '12px 16px',
+                            borderRadius: '12px 12px 0 0',
+                            padding: '10px 16px',
                             border: '1px solid #e2e8f0',
+                            borderBottom: '1px solid #f3f4f6',
                             display: 'flex',
                             alignItems: 'center',
                             flexWrap: 'wrap',
@@ -2832,119 +2736,21 @@ const StoreTargetsContent = () => {
                                 </table>
                             </div>
 
-                            {/* PAGINATION (Exact match to Product Master) */}
+                            {/* Standardized Pagination */}
                             {filteredTargets.length > 0 && (
-                                <div style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    padding: '12px 16px',
-                                    borderTop: '1px solid #f3f4f6',
-                                    flexWrap: 'wrap',
-                                    gap: 10
-                                }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-                                        <span style={{
-                                            fontSize: 12,
-                                            color: '#6b7280'
-                                        }}>
-                                            Showing {targetStart}–{targetEnd} of {filteredTargets.length}
-                                            &nbsp;|&nbsp; Page {effectiveTargetPage} of {totalTargetPages}
-                                        </span>
-
-                                        {/* Entries Per Page Dropdown */}
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                            <span style={{ fontSize: 12, color: '#6b7280' }}>Entries per page:</span>
-                                            <select
-                                                value={targetPageSize}
-                                                onChange={(e) => {
-                                                    setTargetPageSize(Number(e.target.value));
-                                                    setTargetPage(1);
-                                                }}
-                                                style={{
-                                                    padding: '3px 8px',
-                                                    borderRadius: 6,
-                                                    border: '1px solid #d1d5db',
-                                                    background: '#fff',
-                                                    fontSize: 12,
-                                                    color: '#374151',
-                                                    cursor: 'pointer',
-                                                    outline: 'none',
-                                                    fontWeight: 500
-                                                }}
-                                            >
-                                                <option value={10}>10</option>
-                                                <option value={20}>20</option>
-                                                <option value={50}>50</option>
-                                                <option value={100}>100</option>
-                                            </select>
-                                        </div>
-                                    </div>
-
-                                    <div style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                        flexWrap: 'wrap'
-                                    }}>
-                                        <button
-                                            type="button"
-                                            className="adm-btn-secondary"
-                                            style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: effectiveTargetPage === 1 ? 'not-allowed' : 'pointer' }}
-                                            disabled={effectiveTargetPage === 1}
-                                            onClick={() => setTargetPage(p => Math.max(1, p - 1))}
-                                        >
-                                            <BsChevronLeft size={12} />
-                                        </button>
-
-                                        {(() => {
-                                            const pages = [];
-                                            if (totalTargetPages <= 7) {
-                                                for (let i = 1; i <= totalTargetPages; i++) pages.push(i);
-                                            } else {
-                                                pages.push(1);
-                                                let left = Math.max(2, effectiveTargetPage - 1);
-                                                let right = Math.min(totalTargetPages - 1, effectiveTargetPage + 1);
-                                                if (left > 2) pages.push('...');
-                                                for (let i = left; i <= right; i++) pages.push(i);
-                                                if (right < totalTargetPages - 1) pages.push('...');
-                                                pages.push(totalTargetPages);
-                                            }
-                                            return pages.map((n, idx) => n === '...' ? (
-                                                <span key={`target-ellipsis-${idx}`} style={{ padding: '0 4px', color: '#9ca3af', fontSize: 12 }}>…</span>
-                                            ) : (
-                                                <button
-                                                    type="button"
-                                                    key={n}
-                                                    onClick={() => setTargetPage(n)}
-                                                    style={{
-                                                        width: 30,
-                                                        height: 30,
-                                                        borderRadius: 6,
-                                                        border: `1.5px solid ${n === effectiveTargetPage ? '#6366f1' : '#e5e7eb'}`,
-                                                        background: n === effectiveTargetPage ? '#eef2ff' : '#fff',
-                                                        color: n === effectiveTargetPage ? '#6366f1' : '#6b7280',
-                                                        fontSize: 12,
-                                                        fontWeight: 600,
-                                                        cursor: 'pointer'
-                                                    }}
-                                                >
-                                                    {n}
-                                                </button>
-                                            ));
-                                        })()}
-
-                                        <button
-                                            type="button"
-                                            className="adm-btn-secondary"
-                                            style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #e5e7eb', background: '#fff', cursor: effectiveTargetPage === totalTargetPages ? 'not-allowed' : 'pointer' }}
-                                            disabled={effectiveTargetPage === totalTargetPages}
-                                            onClick={() => setTargetPage(p => Math.min(totalTargetPages, p + 1))}
-                                        >
-                                            <BsChevronRight size={12} />
-                                        </button>
-                                    </div>
-                                </div>
+                                <Pagination
+                                    page={effectiveTargetPage}
+                                    totalPages={totalTargetPages}
+                                    totalItems={filteredTargets.length}
+                                    pageSize={targetPageSize}
+                                    onPageChange={setTargetPage}
+                                    onPageSizeChange={(sz) => {
+                                        setTargetPageSize(sz);
+                                        setTargetPage(1);
+                                    }}
+                                    pageSizeOptions={[10, 20, 50, 100]}
+                                    itemLabel="records"
+                                />
                             )}
                         </div>
                     )}
@@ -2975,6 +2781,7 @@ const StoreTargetsContent = () => {
                                 pointerEvents: 'none'
                             }}
                         />
+                    </div>
                     </div>
                 </>
             )}

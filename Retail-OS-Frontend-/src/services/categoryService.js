@@ -19,6 +19,9 @@ import {
 } from "./deliveryService";
 
 const BASE_URL = "/categories";
+const subcatInFlight = new Map();
+const subcatCache = new Map();
+const SUBCAT_TTL_MS = 3000;
 
 const category = {
   // =========================================================
@@ -49,7 +52,25 @@ const category = {
   // =========================================================
   getSubcategories(id) {
     const cleanId = String(id || "").replace(/^\/+|\/+$/g, "");
-    return axiosInstance.get(`${BASE_URL}/${cleanId}/subcategories`);
+    if (!cleanId) return Promise.resolve({ data: [] });
+    const cached = subcatCache.get(cleanId);
+    if (cached && Date.now() - cached.ts < SUBCAT_TTL_MS) {
+      return Promise.resolve(cached.res);
+    }
+    if (subcatInFlight.has(cleanId)) {
+      return subcatInFlight.get(cleanId);
+    }
+    const p = axiosInstance
+      .get(`${BASE_URL}/${cleanId}/subcategories`)
+      .then((res) => {
+        subcatCache.set(cleanId, { res, ts: Date.now() });
+        return res;
+      })
+      .finally(() => {
+        subcatInFlight.delete(cleanId);
+      });
+    subcatInFlight.set(cleanId, p);
+    return p;
   },
 
   // =========================================================
