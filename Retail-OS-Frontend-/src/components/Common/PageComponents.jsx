@@ -407,50 +407,6 @@ export const Pagination = ({
                 </span>
             </div>
 
-<<<<<<< HEAD
-            {totalPages > 1 && (
-                <div className="dashboard-pagination-controls">
-                    <button
-                        type="button"
-                        className="adm-btn-secondary dashboard-pagination-nav-btn"
-                        disabled={page <= 1}
-                        onClick={() => onPageChange(page - 1)}
-                        aria-label="Previous page"
-                        title="Previous page"
-                    >
-                        ‹
-                    </button>
-                    {getPages().map((p, idx) =>
-                        p === '...' ? (
-                            <span key={`ellipsis-${idx}`} className="common-pagination-ellipsis">
-                                …
-                            </span>
-                        ) : (
-                            <button
-                                key={p}
-                                type="button"
-                                className={`dashboard-pagination-num-btn ${p === page ? 'active' : ''}`}
-                                onClick={() => onPageChange(p)}
-                                aria-label={`Page ${p}`}
-                                aria-current={p === page ? 'page' : undefined}
-                            >
-                                {p}
-                            </button>
-                        )
-                    )}
-                    <button
-                        type="button"
-                        className="adm-btn-secondary dashboard-pagination-nav-btn"
-                        disabled={page >= totalPages}
-                        onClick={() => onPageChange(page + 1)}
-                        aria-label="Next page"
-                        title="Next page"
-                    >
-                        ›
-                    </button>
-                </div>
-            )}
-=======
             <div className="dashboard-pagination-controls common-pagination-right">
                 <button
                     type="button"
@@ -482,7 +438,6 @@ export const Pagination = ({
                     Next
                 </button>
             </div>
->>>>>>> c85f8e6 (Made new addition functionality to dashbord and more enhanced it's design)
         </div>
     );
 };

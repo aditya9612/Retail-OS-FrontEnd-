@@ -1,9 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
-<<<<<<< HEAD
-=======
 import { useSearchParams } from "react-router-dom";
 import { useStore } from "../../context/StoreContext";
->>>>>>> c85f8e6 (Made new addition functionality to dashbord and more enhanced it's design)
 import { calculateStockStatus, getItemStock, getItemMinStock } from "../../utils/stockStatus";
 
 import InventoryFilters from "../../components/InventoryFilters";
@@ -3183,8 +3180,6 @@ const NearExpiryModal = ({
 ========================================================= */
 
 const Inventory = () => {
-<<<<<<< HEAD
-=======
     const { selectedStoreId } = useStore();
     const [searchParams] = useSearchParams();
     const initialStatusFromUrl = (() => {
@@ -3194,7 +3189,6 @@ const Inventory = () => {
         if (s === "expired") return "Expired";
         return "All";
     })();
->>>>>>> c85f8e6 (Made new addition functionality to dashbord and more enhanced it's design)
     const [inventory, setInventory] =
         useState([]);
 

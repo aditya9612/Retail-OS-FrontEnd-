@@ -681,7 +681,6 @@ const CategoryManagement = () => {
         });
 
         doc.save(filename);
-        notificationService.success("Categories (PDF) exported successfully!");
       } catch (pdfErr) {
         console.error("Category PDF export error:", pdfErr);
         const detail = pdfErr?.response?.data?.detail || pdfErr?.response?.data?.message;
@@ -743,7 +742,6 @@ const CategoryManagement = () => {
       link.click();
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
-      notificationService.success(`Categories (${exportFormat.toUpperCase()}) exported successfully!`);
     } catch (exportErr) {
       console.error("Backend category export error:", exportErr);
       let errorMsg = "Failed to export categories.";
@@ -1226,25 +1224,22 @@ const CategoryManagement = () => {
       )}
 
       {/* =====================================================
-          SINGLE-ROW TOOLBAR: Search | Status Filter | Table View | Tree Hierarchy View
-      ===================================================== */}
-
-      <CategoryFilters
-        searchTerm={searchTerm}
-        setSearchTerm={setSearchTerm}
-        statusFilter={statusFilter}
-        setStatusFilter={setStatusFilter}
-        viewMode={viewMode}
-        setViewMode={setViewMode}
-        loadingTree={loadingTree}
-        onRefreshTree={loadCategoryTree}
-      />
-
-      {/* =====================================================
-          CATEGORY CONTENT (Table + Pagination or Tree)
+          CATEGORY CONTENT (Toolbar + Table + Pagination or Tree)
       ===================================================== */}
       {viewMode === "table" ? (
-        <div className="category-table-card">
+        <div className="category-table-card" style={{ overflow: "hidden" }}>
+          <div style={{ padding: "10px 16px", borderBottom: "1px solid #f3f4f6" }}>
+            <CategoryFilters
+              searchTerm={searchTerm}
+              setSearchTerm={setSearchTerm}
+              statusFilter={statusFilter}
+              setStatusFilter={setStatusFilter}
+              viewMode={viewMode}
+              setViewMode={setViewMode}
+              loadingTree={loadingTree}
+              onRefreshTree={loadCategoryTree}
+            />
+          </div>
           <CategoryTable
             categories={paginatedCategories}
             onView={handleView}

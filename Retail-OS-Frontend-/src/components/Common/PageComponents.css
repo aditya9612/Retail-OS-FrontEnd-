@@ -433,8 +433,6 @@
     font-weight: 600;
     user-select: none;
 }
-<<<<<<< HEAD
-=======
 
 .common-pagination .dashboard-pagination-controls {
     display: inline-flex;
@@ -486,4 +484,3 @@
         justify-self: center;
     }
 }
->>>>>>> c85f8e6 (Made new addition functionality to dashbord and more enhanced it's design)

@@ -1,9 +1,4 @@
-<<<<<<< HEAD
 import React, { useState } from 'react';
-=======
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
->>>>>>> c85f8e6 (Made new addition functionality to dashbord and more enhanced it's design)
 import {
     AreaChart,
     Area,
@@ -112,43 +107,8 @@ const filterInvoicesByPeriod = (invList, selectedPeriod) => {
 };
 
 const Reports = () => {
-<<<<<<< HEAD
     const [period, setPeriod] = useState('This Month');
     const [activeReport, setActiveReport] = useState('Sales Overview');
-=======
-    const [searchParams] = useSearchParams();
-    const now = useMemo(() => new Date(), []);
-    const defaultStart = useMemo(() => toIsoDate(new Date(now.getFullYear(), now.getMonth(), 1)), [now]);
-    const defaultEnd = useMemo(() => toIsoDate(now), [now]);
-
-    const [period, setPeriod] = useState(() => {
-        const p = searchParams.get('period');
-        if (p === 'this_year') return 'This Year';
-        if (p === 'this_month') return 'This Month';
-        if (p === 'last_month') return 'Last Month';
-        return 'This Month';
-    });
-    const [customStart, setCustomStart] = useState(defaultStart);
-    const [customEnd, setCustomEnd] = useState(defaultEnd);
-    const [selectedStoreId, setSelectedStoreId] = useState('');
-    const [activeTab, setActiveTab] = useState(() => {
-        const t = searchParams.get('tab');
-        return REPORT_TABS.includes(t) ? t : 'Sales & Revenue';
-    });
-    const [chartStyle, setChartStyle] = useState('area');
-
-    const [stores, setStores] = useState([]);
-    const [invoices, setInvoices] = useState([]);
-    const [orders, setOrders] = useState([]);
-    const [catalogProducts, setCatalogProducts] = useState([]);
-
-    const [salesReport, setSalesReport] = useState(null);
-    const [yearlySalesReport, setYearlySalesReport] = useState(null);
-    const [topProductsApi, setTopProductsApi] = useState([]);
-    const [paymentSummaryApi, setPaymentSummaryApi] = useState(null);
-    const [profitLossApi, setProfitLossApi] = useState(null);
-
->>>>>>> c85f8e6 (Made new addition functionality to dashbord and more enhanced it's design)
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState(null);
 
