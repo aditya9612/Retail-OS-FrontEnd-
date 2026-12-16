@@ -297,38 +297,22 @@ export const BillingPagination = ({
     onPageChange,
     onPageSizeChange,
     pageSizeOptions = [10, 25, 50, 100],
+    recordLabel = 'records',
     style = {},
 }) => {
     const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
     const startRecord = totalCount > 0 ? (page - 1) * pageSize + 1 : 0;
     const endRecord = Math.min(page * pageSize, totalCount);
 
-    // Compute page numbers to show (e.g. current page +/- 2)
-    const pageNumbers = [];
-    const maxVisible = 5;
-    let startPage = Math.max(1, page - Math.floor(maxVisible / 2));
-    let endPage = Math.min(totalPages, startPage + maxVisible - 1);
-    if (endPage - startPage + 1 < maxVisible) {
-        startPage = Math.max(1, endPage - maxVisible + 1);
-    }
-    for (let i = startPage; i <= endPage; i++) {
-        pageNumbers.push(i);
-    }
-
     return (
         <div
             className="bgst-pagination"
             style={style}
         >
-            <div style={{ fontSize: 13, color: '#64748b' }}>
-                Showing <strong>{startRecord}</strong>–<strong>{endRecord}</strong> of{' '}
-                <strong>{totalCount}</strong> records
-            </div>
-
-            <div className="bgst-pagination-controls">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 140px', justifyContent: 'flex-start' }}>
                 {onPageSizeChange && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span style={{ fontSize: 12, color: '#64748b', fontWeight: 500 }}>Rows per page:</span>
+                    <>
+                        <span style={{ fontSize: 12, color: '#64748b', fontWeight: 500, whiteSpace: 'nowrap' }}>Rows per page:</span>
                         <select
                             value={pageSize}
                             onChange={(e) => onPageSizeChange(Number(e.target.value))}
@@ -341,10 +325,17 @@ export const BillingPagination = ({
                                 </option>
                             ))}
                         </select>
-                    </div>
+                    </>
                 )}
+            </div>
 
-                <div className="bgst-pagination-pages">
+            <div style={{ fontSize: 13, color: '#64748b', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                Showing <strong>{startRecord}</strong>–<strong>{endRecord}</strong> of{' '}
+                <strong>{totalCount}</strong> {recordLabel}
+            </div>
+
+            <div style={{ display: 'flex', flex: '1 1 140px', justifyContent: 'flex-end' }}>
+                <div className="bgst-pagination-pages" style={{ width: 'auto' }}>
                     <button
                         type="button"
                         onClick={() => onPageChange(page - 1)}
@@ -356,42 +347,13 @@ export const BillingPagination = ({
                         <span>Prev</span>
                     </button>
 
-                    {startPage > 1 && (
-                        <>
-                            <button
-                                type="button"
-                                onClick={() => onPageChange(1)}
-                                className={`bgst-page-btn ${page === 1 ? 'active' : ''}`}
-                            >
-                                1
-                            </button>
-                            {startPage > 2 && <span style={{ padding: '0 4px', color: '#94a3b8' }}>…</span>}
-                        </>
-                    )}
-
-                    {pageNumbers.map((p) => (
-                        <button
-                            key={p}
-                            type="button"
-                            onClick={() => onPageChange(p)}
-                            className={`bgst-page-btn ${page === p ? 'active' : ''}`}
-                        >
-                            {p}
-                        </button>
-                    ))}
-
-                    {endPage < totalPages && (
-                        <>
-                            {endPage < totalPages - 1 && <span style={{ padding: '0 4px', color: '#94a3b8' }}>…</span>}
-                            <button
-                                type="button"
-                                onClick={() => onPageChange(totalPages)}
-                                className={`bgst-page-btn ${page === totalPages ? 'active' : ''}`}
-                            >
-                                {totalPages}
-                            </button>
-                        </>
-                    )}
+                    <button
+                        type="button"
+                        className="bgst-page-btn active"
+                        aria-current="page"
+                    >
+                        {page}
+                    </button>
 
                     <button
                         type="button"

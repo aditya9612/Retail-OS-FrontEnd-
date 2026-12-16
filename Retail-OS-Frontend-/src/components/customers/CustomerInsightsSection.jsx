@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { normalizeApiList } from './customerHelpers';
+import { formatCompactCurrency } from '../../utils/currencyFormat';
 
 const CustomerInsightsSection = ({ birthdayCustomers = [], customerInsights = {} }) => {
     const [expanded, setExpanded] = useState(false);
@@ -48,7 +49,7 @@ const CustomerInsightsSection = ({ birthdayCustomers = [], customerInsights = {}
                 {expanded && (
                     <div style={{ padding: 16, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
                         {topCustomers.length > 0 && (
-                            <InsightCard title="Top Customers" content={topCustomers.slice(0, 3).map(c => `${c.name || c.customer_name}: ₹${(c.total_spend || c.revenue || 0).toLocaleString('en-IN')}`).join(' · ')} />
+                            <InsightCard title="Top Customers" content={topCustomers.slice(0, 3).map(c => `${c.name || c.customer_name}: ${formatCompactCurrency(c.total_spend || c.revenue || 0)}`).join(' · ')} />
                         )}
                         {retention && (
                             <InsightCard title="Retention" content={formatInsightObject(retention)} />

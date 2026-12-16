@@ -11,30 +11,64 @@ const toFiniteNumber = (value) => {
 };
 
 /**
- * Format currency in compact Indian notation matching UI standards:
+ * Format currency in compact Indian notation matching the Dashboard:
  *   ₹1,18,000   -> ₹1.18L
- *   ₹2,020      -> ₹2.02K
- *   ₹15,500     -> ₹15.50K
+ *   ₹15,500     -> ₹15.5K
  *   ₹950        -> ₹950
  *   ₹1,25,00,000 -> ₹1.25Cr
+ * Invalid/null values render as '—', matching Dashboard behaviour.
  */
 export const formatCompactCurrency = (value) => {
-    const num = toFiniteNumber(value);
+    if (value === null || value === undefined || value === '') return '—';
+    const num = typeof value === 'number' ? value : Number(String(value).replace(/,/g, '').trim());
+    if (!Number.isFinite(num)) return '—';
+    if (num === 0) return '₹0';
     const sign = num < 0 ? '-' : '';
     const abs = Math.abs(num);
 
     if (abs >= 10000000) {
-        return `${sign}₹${(abs / 10000000).toFixed(2)}Cr`;
+        const crStr = Number((abs / 10000000).toFixed(2)).toString();
+        return `${sign}₹${crStr}Cr`;
     }
     if (abs >= 100000) {
-        return `${sign}₹${(abs / 100000).toFixed(2)}L`;
+        const lStr = Number((abs / 100000).toFixed(2)).toString();
+        return `${sign}₹${lStr}L`;
     }
     if (abs >= 1000) {
-        return `${sign}₹${(abs / 1000).toFixed(2)}K`;
+        const kStr = Number((abs / 1000).toFixed(1)).toString();
+        return `${sign}₹${kStr}K`;
     }
 
-    const hasFraction = Math.round(abs * 100) % 100 !== 0;
-    return `${sign}₹${hasFraction ? abs.toFixed(2) : String(Math.round(abs))}`;
+    return `${sign}₹${Math.round(abs).toLocaleString('en-IN')}`;
+};
+
+/**
+ * Compact formatting for plain (non-currency) counts, matching Dashboard
+ * formatCompactValue: 1,500 -> 1.5K, 2,40,000 -> 2.4L, 1,20,00,000 -> 1.2Cr.
+ */
+export const formatCompactValue = (value, isCurrency = true) => {
+    if (value === null || value === undefined || value === '') return '—';
+    const num = typeof value === 'number' ? value : Number(String(value).replace(/,/g, '').trim());
+    if (!Number.isFinite(num)) return '—';
+    if (num === 0) return isCurrency ? '₹0' : '0';
+    const sign = num < 0 ? '-' : '';
+    const abs = Math.abs(num);
+    const prefix = isCurrency ? '₹' : '';
+
+    if (abs >= 10000000) {
+        const crStr = Number((abs / 10000000).toFixed(2)).toString();
+        return `${sign}${prefix}${crStr}Cr`;
+    }
+    if (abs >= 100000) {
+        const lStr = Number((abs / 100000).toFixed(2)).toString();
+        return `${sign}${prefix}${lStr}L`;
+    }
+    if (abs >= 1000) {
+        const kStr = Number((abs / 1000).toFixed(1)).toString();
+        return `${sign}${prefix}${kStr}K`;
+    }
+
+    return `${sign}${prefix}${Math.round(abs).toLocaleString('en-IN')}`;
 };
 
 /**
