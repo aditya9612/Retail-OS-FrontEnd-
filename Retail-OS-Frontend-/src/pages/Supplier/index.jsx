@@ -2429,7 +2429,6 @@ const Supplier = () => {
       {/* ================= TABLE ================= */}
       <SectionCard
         title="Suppliers Directory"
-        subtitle={`Showing ${filteredSuppliers.length} ${filteredSuppliers.length === 1 ? "supplier" : "suppliers"}`}
         icon={<BsBuilding />}
         iconVariant="blue"
         className="sup-table-card"

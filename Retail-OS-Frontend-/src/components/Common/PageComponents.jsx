@@ -391,7 +391,7 @@ export const Pagination = ({
             <div className="common-pagination-left">
                 {typeof onPageSizeChange === 'function' && (
                     <div className="common-page-size-wrap">
-                        <span className="common-page-size-label">Rows:</span>
+                        <span className="common-page-size-label">Rows per page:</span>
                         <select
                             className="common-page-size-select"
                             value={pageSize}

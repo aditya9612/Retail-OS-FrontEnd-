@@ -6,6 +6,7 @@ import userService from '../../services/userService';
 import notificationService from '../../utils/notificationService';
 import { PageContainer, PageHeader, KpiGrid, KpiCard } from '../../components/Common/PageComponents';
 import StaffManagement from './StaffManagement';
+import { formatCompactCurrency } from '../Dashboard';
 import '../../components/Common/PageComponents.css';
 import '../../components/Categories/CategoryCards.css';
 import {
@@ -3520,7 +3521,7 @@ const StoreTargetsContent = () => {
                                                 <div style={{ background: '#ecfdf5', padding: '12px 14px', borderRadius: 10, border: '1px solid #a7f3d0' }}>
                                                     <span style={{ fontSize: 11, fontWeight: 700, color: '#065f46' }}>Today's Sales</span>
                                                     <div style={{ fontSize: 18, fontWeight: 800, color: '#065f46', marginTop: 4 }}>
-                                                        ₹{Number(storeSummary.today_sales_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                        {formatCompactCurrency(storeSummary.today_sales_amount || 0)}
                                                     </div>
                                                     <span style={{ fontSize: 10, color: '#047857' }}>{storeSummary.today_orders_count || 0} orders today</span>
                                                 </div>
@@ -3569,7 +3570,7 @@ const StoreTargetsContent = () => {
                                                 <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: 10, border: '1px solid #e2e8f0' }}>
                                                     <span style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Total Stock Valuation</span>
                                                     <div style={{ fontSize: 18, fontWeight: 800, color: '#059669', marginTop: 4 }}>
-                                                        ₹{Number(storeInventorySummary.total_stock_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                        {formatCompactCurrency(storeInventorySummary.total_stock_value || 0)}
                                                     </div>
                                                 </div>
                                             </div>
@@ -4054,19 +4055,19 @@ const StoreTargetsContent = () => {
                                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
                                         <span style={{ fontSize: 12, fontWeight: 700, color: '#64748b' }}>Goal Value:</span>
                                         <strong style={{ fontSize: 13, color: '#0f172a' }}>
-                                            ₹{Number(targetProgressData.target_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                            {formatCompactCurrency(targetProgressData.target_value || 0)}
                                         </strong>
                                     </div>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
                                         <span style={{ fontSize: 12, fontWeight: 700, color: '#64748b' }}>Achieved to Date:</span>
                                         <strong style={{ fontSize: 13, color: '#10b981' }}>
-                                            ₹{Number(targetProgressData.current_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                            {formatCompactCurrency(targetProgressData.current_value || 0)}
                                         </strong>
                                     </div>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
                                         <span style={{ fontSize: 12, fontWeight: 700, color: '#64748b' }}>Remaining:</span>
                                         <strong style={{ fontSize: 13, color: '#64748b' }}>
-                                            ₹{Number(targetProgressData.remaining_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                            {formatCompactCurrency(targetProgressData.remaining_value || 0)}
                                         </strong>
                                     </div>
                                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
