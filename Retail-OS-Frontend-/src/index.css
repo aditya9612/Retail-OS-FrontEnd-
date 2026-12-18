@@ -3489,17 +3489,18 @@ body {
     animation: none !important;
   }
 
-  /* 5. Render receipt in normal document flow */
+  /* 5. Render receipt in normal document flow without horizontal clipping */
   #invoice,
   .pos-receipt-body {
     display: block !important;
     visibility: visible !important;
     position: static !important;
     width: 100% !important;
-    max-width: 480px !important;
+    max-width: 100% !important;
     margin: 0 auto !important;
-    padding: 16px 20px !important;
+    padding: 8px 10px !important;
     overflow: visible !important;
+    overflow-wrap: break-word !important;
     height: auto !important;
     min-height: 0 !important;
     background: #ffffff !important;

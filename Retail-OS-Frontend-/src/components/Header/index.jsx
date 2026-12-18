@@ -22,8 +22,8 @@ import {
 } from 'react-icons/bs';
 import { useNotifications } from '../../context/NotificationContext';
 import { useStore } from '../../context/StoreContext';
+import { useAuth } from '../../context/AuthContext';
 import { getDashboardSummary } from '../../services/dashboard';
-import { logoutUser } from '../../services/auth';
 import LogoutConfirmModal from '../LogoutConfirmModal';
 import { getInitials, resolveUserInfo } from '../../utils/userHelpers';
 import { getCurrentUser } from '../../services/user';
@@ -211,6 +211,10 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     useEffect(() => {
         const handleUserUpdate = (e) => {
             try {
+                if (e?.detail === null) {
+                    setUser({});
+                    return;
+                }
                 const updated = e?.detail || JSON.parse(localStorage.getItem('user')) || {};
                 setUser(updated);
             } catch {
@@ -220,9 +224,11 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
 
         window.addEventListener('storage', handleUserUpdate);
         window.addEventListener('userProfileUpdated', handleUserUpdate);
+        window.addEventListener('retail-os:auth-change', handleUserUpdate);
         return () => {
             window.removeEventListener('storage', handleUserUpdate);
             window.removeEventListener('userProfileUpdated', handleUserUpdate);
+            window.removeEventListener('retail-os:auth-change', handleUserUpdate);
         };
     }, []);
 
@@ -283,6 +289,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
         [user]
     );
 
+    const { clearAuthSession } = useAuth();
     const {
         selectedStoreId,
         setSelectedStoreId,
@@ -304,7 +311,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     const handleLogoutConfirm = async () => {
         setLogoutLoading(true);
         try {
-            await logoutUser();
+            await clearAuthSession();
         } catch (err) {
             console.error('Logout error:', err);
         } finally {

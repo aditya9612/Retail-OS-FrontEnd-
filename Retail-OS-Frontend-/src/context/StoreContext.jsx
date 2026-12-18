@@ -1,6 +1,14 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, useMemo } from 'react';
 import { getStores } from '../services/dashboard';
 import { isAuthenticated } from '../utils/tokenStorage';
+import {
+    getStoredUser,
+    hasValidStoreId,
+    isManagerRole,
+    isSessionVerified,
+    resolveStoreIdForRequest,
+    syncManagerStoreLockStorage,
+} from '../utils/authSession';
 
 const SELECTED_STORE_KEY = 'selected_store_id';
 
@@ -8,6 +16,10 @@ const StoreContext = createContext(null);
 
 export const getSelectedStoreId = () => {
     try {
+        const storedUser = getStoredUser();
+        if (isManagerRole(storedUser)) {
+            return resolveStoreIdForRequest('') || '';
+        }
         const val = localStorage.getItem(SELECTED_STORE_KEY) || sessionStorage.getItem('selectedStoreId') || '';
         const num = Number(val);
         return val && Number.isInteger(num) && num > 0 ? String(num) : '';
@@ -32,6 +44,13 @@ export const StoreProvider = ({ children }) => {
     const [storeWarningOpen, setStoreWarningOpen] = useState(false);
 
     const setSelectedStoreId = useCallback((id) => {
+        const storedUser = getStoredUser();
+        if (isManagerRole(storedUser)) {
+            const lockedId = hasValidStoreId(storedUser?.store_id) ? String(Number(storedUser.store_id)) : '';
+            syncManagerStoreLockStorage(storedUser);
+            setSelectedStoreIdState(lockedId);
+            return;
+        }
         const num = Number(id);
         const nextId = id && Number.isInteger(num) && num > 0 ? String(num) : '';
         setSelectedStoreIdState(nextId);
@@ -58,6 +77,11 @@ export const StoreProvider = ({ children }) => {
             setStores([]);
             return [];
         }
+        const storedUser = getStoredUser();
+        if (isManagerRole(storedUser) && !hasValidStoreId(storedUser?.store_id)) {
+            setStores([]);
+            return [];
+        }
         if (storesPromiseRef.current) {
             return storesPromiseRef.current;
         }
@@ -81,9 +105,43 @@ export const StoreProvider = ({ children }) => {
     }, []);
 
     useEffect(() => {
-        if (isAuthenticated()) {
+        if (isAuthenticated() && isSessionVerified()) {
             refreshStores();
         }
+    }, [refreshStores]);
+
+    useEffect(() => {
+        const syncStoreLockFromAuth = (event) => {
+            if (!isAuthenticated() || event?.detail === null) {
+                setSelectedStoreIdState('');
+                setStores([]);
+                return;
+            }
+            if (!isSessionVerified()) {
+                return;
+            }
+            const nextUser = event?.detail && typeof event.detail === 'object' ? event.detail : getStoredUser();
+            if (isManagerRole(nextUser)) {
+                syncManagerStoreLockStorage(nextUser);
+                const lockedId = hasValidStoreId(nextUser?.store_id) ? String(Number(nextUser.store_id)) : '';
+                setSelectedStoreIdState(lockedId);
+                if (lockedId) {
+                    refreshStores();
+                } else {
+                    setStores([]);
+                }
+            } else {
+                setSelectedStoreIdState(getSelectedStoreId());
+                refreshStores();
+            }
+        };
+
+        window.addEventListener('retail-os:auth-change', syncStoreLockFromAuth);
+        window.addEventListener('storage', syncStoreLockFromAuth);
+        return () => {
+            window.removeEventListener('retail-os:auth-change', syncStoreLockFromAuth);
+            window.removeEventListener('storage', syncStoreLockFromAuth);
+        };
     }, [refreshStores]);
 
     const selectedStore = useMemo(() => {

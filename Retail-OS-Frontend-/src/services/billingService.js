@@ -749,12 +749,7 @@ export const previewBilling = async ({
     } catch (e) { handleApiError(e); }
 };
 
-/**
- * Create a pending POS order + pending payment from the active cart/items.
- * Returns store-specific UPI QR data.
- * POST /api/v1/billing/cart/pending-order
- */
-export const createPendingOrder = async ({
+const buildPendingCartOrderPayload = ({
     store_id = null,
     customer_id = null,
     same_state = true,
@@ -768,36 +763,79 @@ export const createPendingOrder = async ({
 } = {}) => {
     const activeStoreId = requireActiveStoreId(store_id);
     const cleanDiscount = Math.max(0, Number(discount_amount || 0));
+    const payload = {
+        store_id: Number(activeStoreId),
+        same_state: Boolean(same_state),
+        payment_method: String(payment_method || 'upi').toLowerCase(),
+        discount_amount: cleanDiscount > 100 ? cleanDiscount.toFixed(2) : cleanDiscount,
+        items: (items || []).map(it => ({
+            product_id: Number(it.product_id ?? it.id),
+            ...(it.variant_id ? { variant_id: Number(it.variant_id) } : {}),
+            quantity: Number(it.quantity ?? it.qty ?? 1),
+            unit_price: Number(it.unit_price ?? it.price ?? 0),
+            discount: Number(it.discount || 0),
+        })),
+    };
+    if (customer_id != null && Number(customer_id) > 0) {
+        payload.customer_id = Number(customer_id);
+    }
+    if (coupon_code && String(coupon_code).trim()) {
+        payload.coupon_code = String(coupon_code).trim().toUpperCase();
+    }
+    if (notes && String(notes).trim()) {
+        payload.notes = String(notes).trim();
+    }
+    if (upi_id && String(upi_id).trim()) {
+        payload.upi_id = String(upi_id).trim();
+    }
+    if (idempotency_key && String(idempotency_key).trim()) {
+        payload.idempotency_key = String(idempotency_key).trim();
+    }
+    return payload;
+};
+
+/**
+ * Create a pending POS order + pending payment from the active cart/items.
+ * Returns store-specific UPI QR data.
+ * POST /api/v1/billing/cart/pending-order
+ */
+export const createPendingOrder = async (options = {}) => {
     try {
-        const payload = {
-            store_id: Number(activeStoreId),
-            same_state: Boolean(same_state),
-            payment_method: String(payment_method || 'upi').toLowerCase(),
-            discount_amount: cleanDiscount > 100 ? cleanDiscount.toFixed(2) : cleanDiscount,
-            items: (items || []).map(it => ({
-                product_id: Number(it.product_id ?? it.id),
-                ...(it.variant_id ? { variant_id: Number(it.variant_id) } : {}),
-                quantity: Number(it.quantity ?? it.qty ?? 1),
-                unit_price: Number(it.unit_price ?? it.price ?? 0),
-                discount: Number(it.discount || 0),
-            })),
-        };
-        if (customer_id != null && Number(customer_id) > 0) {
-            payload.customer_id = Number(customer_id);
-        }
-        if (coupon_code && String(coupon_code).trim()) {
-            payload.coupon_code = String(coupon_code).trim().toUpperCase();
-        }
-        if (notes && String(notes).trim()) {
-            payload.notes = String(notes).trim();
-        }
-        if (upi_id && String(upi_id).trim()) {
-            payload.upi_id = String(upi_id).trim();
-        }
-        if (idempotency_key && String(idempotency_key).trim()) {
-            payload.idempotency_key = String(idempotency_key).trim();
-        }
+        const payload = buildPendingCartOrderPayload(options);
         const response = await apiClient.post('/billing/cart/pending-order', payload);
+        return response.data;
+    } catch (e) { handleApiError(e); }
+};
+
+/**
+ * Update an existing unpaid pending POS order & refresh its UPI QR.
+ * PUT /api/v1/billing/cart/pending-order/{order_id}
+ */
+export const updatePendingOrder = async (order_id, options = {}) => {
+    const cleanOrderId = parseInt(order_id, 10);
+    if (!cleanOrderId || cleanOrderId <= 0) {
+        throw new Error('Order ID must be a positive integer.');
+    }
+    try {
+        const payload = buildPendingCartOrderPayload(options);
+        const response = await apiClient.put(`/billing/cart/pending-order/${cleanOrderId}`, payload);
+        return response.data;
+    } catch (e) { handleApiError(e); }
+};
+
+/**
+ * Poll pending order / UPI payment verification status.
+ * GET /api/v1/billing/pending-orders/{order_id}/status
+ */
+export const getPendingOrderStatus = async (order_id, { force_check = false } = {}) => {
+    const cleanOrderId = parseInt(order_id, 10);
+    if (!cleanOrderId || cleanOrderId <= 0) {
+        throw new Error('Order ID must be a positive integer.');
+    }
+    try {
+        const response = await apiClient.get(`/billing/pending-orders/${cleanOrderId}/status`, {
+            params: { force_check: Boolean(force_check) },
+        });
         return response.data;
     } catch (e) { handleApiError(e); }
 };
@@ -810,10 +848,14 @@ export const completePendingOrder = async (order_id, {
     payment_id = null,
     payment_method = 'upi',
     transaction_reference = null,
-    gateway_response = 'POS UPI payment verified',
+    gateway_response = null,
     same_state = true,
     shift_id = null,
     amount_tendered = null,
+    credit_note_no = null,
+    credit_note_amount = null,
+    loyalty_points_redeemed = null,
+    payments = null,
 } = {}) => {
     const cleanOrderId = parseInt(order_id, 10);
     if (!cleanOrderId || cleanOrderId <= 0) {
@@ -822,9 +864,11 @@ export const completePendingOrder = async (order_id, {
     try {
         const payload = {
             payment_method: String(payment_method || 'upi').toLowerCase(),
-            gateway_response: String(gateway_response || 'POS UPI payment verified'),
             same_state: Boolean(same_state),
         };
+        if (gateway_response && String(gateway_response).trim()) {
+            payload.gateway_response = String(gateway_response).trim();
+        }
         if (payment_id != null && Number(payment_id) > 0) {
             payload.payment_id = Number(payment_id);
         }
@@ -836,6 +880,18 @@ export const completePendingOrder = async (order_id, {
         }
         if (amount_tendered != null && Number(amount_tendered) >= 0) {
             payload.amount_tendered = Number(amount_tendered);
+        }
+        if (credit_note_no && String(credit_note_no).trim()) {
+            payload.credit_note_no = String(credit_note_no).trim();
+        }
+        if (credit_note_amount != null && Number(credit_note_amount) > 0) {
+            payload.credit_note_amount = Number(credit_note_amount);
+        }
+        if (loyalty_points_redeemed != null && Number(loyalty_points_redeemed) > 0) {
+            payload.loyalty_points_redeemed = Number(loyalty_points_redeemed);
+        }
+        if (Array.isArray(payments) && payments.length > 0) {
+            payload.payments = payments;
         }
         const response = await apiClient.post(`/billing/pending-orders/${cleanOrderId}/complete`, payload);
         return response.data;

@@ -72,7 +72,7 @@ export const getStoredTokenPayload = () => {
     return token ? decodeToken(token) : null;
 };
 
-const isTokenValid = (token) => {
+export const isTokenValid = (token) => {
     if (!token) {
         return false;
     }
@@ -210,6 +210,17 @@ export const isAuthenticated = () => {
     // Both tokens are invalid, expired, or missing: clear stale data
     if (accessToken || refreshToken) {
         clearTokens();
+        if (typeof localStorage !== 'undefined') {
+            try {
+                localStorage.removeItem('user');
+                localStorage.removeItem('selected_store_id');
+            } catch (_) {}
+        }
+        if (typeof sessionStorage !== 'undefined') {
+            try {
+                sessionStorage.removeItem('selectedStoreId');
+            } catch (_) {}
+        }
     }
 
     return false;

@@ -26,6 +26,8 @@ import { auth } from "../../services/auth.js";
 import { getCurrentUser } from "../../services/user.js";
 import { getAccessToken, decodeToken } from "../../utils/tokenStorage.js";
 import { resolveUserInfo } from "../../utils/userHelpers.js";
+import { useAuth } from "../../context/AuthContext.jsx";
+import { getDefaultHomeRoute, getStoredUser, normalizeAuthenticatedUser, syncManagerStoreLockStorage } from "../../utils/authSession.js";
 
 // Reusable 6-digit OTP Box Input Component
 const OtpInput = ({ value, onChange, disabled }) => {
@@ -98,6 +100,7 @@ const OtpInput = ({ value, onChange, disabled }) => {
 
 const Login = () => {
     const navigate = useNavigate();
+    const { applyAuthenticatedUser } = useAuth();
 
     // Main views: 'LOGIN' | 'FORGOT_PASSWORD' | 'FORGOT_PIN' | 'SETUP_PIN'
     const [viewMode, setViewMode] = useState("LOGIN");
@@ -287,49 +290,72 @@ const Login = () => {
             console.warn("Could not fetch current user details on login:", e);
         }
 
-        const apiUser = loginData?.user || loginData?.data?.user || fetchedUser || {};
-
-        // Restore any persistent custom profile settings saved for this account (keyed by email/identifier)
-        const userKey = (identifier || apiUser?.email || '').toLowerCase().trim();
-        let savedProfile = null;
-        try {
-            const raw = (userKey && localStorage.getItem(`retail_profile_${userKey}`)) || localStorage.getItem('retail_last_saved_profile');
-            if (raw) savedProfile = JSON.parse(raw);
-        } catch (_) {}
-
-        const mergedUser = {
-            ...apiUser,
-            ...(savedProfile || {}),
-            identifier,
-            role: apiUser?.role || tokenPayload?.role,
+        const loginUser = loginData?.user || loginData?.data?.user || {};
+        // Always prefer hydrated GET /api/v1/users/me payload so store_id and role.permissions are preserved
+        const authoritativeUser = {
+            ...loginUser,
+            ...(fetchedUser || {}),
         };
 
-        const { name: resolvedName, email: resolvedEmail, role: resolvedRole } = resolveUserInfo(
-            mergedUser,
+        // Restore custom display profile preferences ONLY if they belong to this exact account
+        const userKey = (identifier || authoritativeUser?.email || '').toLowerCase().trim();
+        let savedProfile = null;
+        try {
+            const perUserRaw = userKey ? localStorage.getItem(`retail_profile_${userKey}`) : null;
+            if (perUserRaw) {
+                savedProfile = JSON.parse(perUserRaw);
+            } else {
+                const lastRaw = localStorage.getItem('retail_last_saved_profile');
+                if (lastRaw) {
+                    const parsedLast = JSON.parse(lastRaw);
+                    const lastKey = (parsedLast?.email || parsedLast?.identifier || '').toLowerCase().trim();
+                    if (userKey && lastKey === userKey) {
+                        savedProfile = parsedLast;
+                    }
+                }
+            }
+        } catch (_) {}
+
+        const {
+            store_id: _ignoredSavedStoreId,
+            role: _ignoredSavedRole,
+            role_id: _ignoredSavedRoleId,
+            permissions: _ignoredSavedPerms,
+            ...safeSavedProfile
+        } = savedProfile || {};
+
+        const mergedForDisplay = {
+            ...authoritativeUser,
+            ...safeSavedProfile,
+            identifier,
+        };
+
+        const { name: resolvedName, email: resolvedEmail } = resolveUserInfo(
+            mergedForDisplay,
             identifier
         );
 
-        const userDataToStore = {
-            ...mergedUser,
-            id: apiUser?.id || tokenPayload?.sub || 1,
-            tenant_id: apiUser?.tenant_id || tokenPayload?.tenant_id || 1,
-            store_id: apiUser?.store_id || tokenPayload?.store_id || 1,
+        const normalizedUser = normalizeAuthenticatedUser({
+            ...mergedForDisplay,
+            id: authoritativeUser?.id ?? tokenPayload?.sub ?? null,
+            tenant_id: authoritativeUser?.tenant_id ?? tokenPayload?.tenant_id ?? null,
+            store_id: authoritativeUser?.store_id !== undefined
+                ? authoritativeUser.store_id
+                : (tokenPayload?.store_id !== undefined ? tokenPayload.store_id : null),
             email: resolvedEmail,
             full_name: resolvedName,
             name: resolvedName,
-            phone: savedProfile?.phone || apiUser?.phone || '',
-            address: savedProfile?.address || apiUser?.address || '',
-            is_custom_name: Boolean(savedProfile?.is_custom_name || mergedUser?.is_custom_name),
-            role: typeof resolvedRole === "object" ? resolvedRole : { name: resolvedRole },
+            phone: safeSavedProfile?.phone || authoritativeUser?.phone || '',
+            address: safeSavedProfile?.address || authoritativeUser?.address || '',
+            is_custom_name: Boolean(safeSavedProfile?.is_custom_name || mergedForDisplay?.is_custom_name),
+            role: authoritativeUser?.role ?? tokenPayload?.role ?? null,
             identifier,
             logged_at: new Date().toISOString(),
-        };
+        });
 
-        localStorage.setItem("user", JSON.stringify(userDataToStore));
-        window.dispatchEvent(new Event("storage"));
-        window.dispatchEvent(new CustomEvent("userProfileUpdated", { detail: userDataToStore }));
-
-        navigate("/dashboard");
+        const storedUser = applyAuthenticatedUser(normalizedUser) || getStoredUser() || normalizedUser;
+        syncManagerStoreLockStorage(storedUser);
+        navigate(getDefaultHomeRoute(storedUser), { replace: true });
     };
 
     // Reset error and success on tab/view switch

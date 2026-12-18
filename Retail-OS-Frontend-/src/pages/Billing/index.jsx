@@ -21,17 +21,18 @@ import {
     previewBilling,
     getActiveStoreId,
     createPendingOrder,
+    updatePendingOrder,
+    getPendingOrderStatus,
     completePendingOrder,
     failPendingOrder,
 } from '../../services/billingService';
-import { createInvoice, downloadInvoicePdf, getInvoiceById, getInvoiceThermal } from '../../services/invoiceService';
+import { createInvoice, downloadInvoicePdf, getInvoiceById, getInvoiceThermal, previewInvoicePdf } from '../../services/invoiceService';
 import { formatCompactCurrency } from '../../utils/currencyFormat';
 import { getEffectiveBranding, normalizeLogoUrl } from '../../services/documentSettingsService';
 import { exportReport, getTopSellingProducts } from '../../services/reportService';
 import { validateCreditNote, redeemCreditNote } from '../../services/creditNoteService';
 import {
     createPayment,
-    createPaymentSplit,
     getPaymentGateways,
     getQrPayload,
 } from '../../services/paymentService';
@@ -434,7 +435,6 @@ const Billing = () => {
     const [billGstRate, setBillGstRate] = useState('auto');
     const [paymentMode, setPaymentMode] = useState('Cash');
     const [invoiceNo, setInvoiceNo] = useState(`INV-${Date.now().toString().slice(-6)}`);
-    const [showPreview, setShowPreview] = useState(false);
     const [showInvoicePreviewModal, setShowInvoicePreviewModal] = useState(false);
     const [previewLoading, setPreviewLoading] = useState(false);
     const [isOrderPanelOpen, setIsOrderPanelOpen] = useState(false);
@@ -453,10 +453,13 @@ const Billing = () => {
     const qrObjectUrlRef = useRef(null);
     const [qrError, setQrError] = useState('');
     const [showQrModal, setShowQrModal] = useState(false);
-    // ── UPI Pending Order state ────────────────────────────────────────────
+    // ── UPI Pending Order & Gateway Verification state ─────────────────────
     const [pendingOrder, setPendingOrder] = useState(null); // { order_id, order_number, payment_id, total_amount, upi_id, payee_name, qr_payload, qr_code_base64 }
     const [pendingOrderLoading, setPendingOrderLoading] = useState(false);
     const [pendingOrderIdempotencyKey, setPendingOrderIdempotencyKey] = useState(null);
+    const [upiUtr, setUpiUtr] = useState('');
+    const [upiGatewayStatus, setUpiGatewayStatus] = useState(null);
+    const [upiStatusChecking, setUpiStatusChecking] = useState(false);
     const pendingOrderRef = useRef(null);
     const pendingOrderSignatureRef = useRef('');
     const pendingOrderBaseSigRef = useRef('');
@@ -673,15 +676,14 @@ const Billing = () => {
     // ── Live API States for Invoicing, Document Branding & Credit Notes ──
     const [saleLoading, setSaleLoading] = useState(false);
     const [effectiveBranding, setEffectiveBranding] = useState({
-        store_name: 'RetailOS',
-        tagline: 'Smart Retail Solutions',
-        gstin: '27AABCS1429B1Z',
-        address: 'MG Road, Retail Hub, Pune, Maharashtra - 411001',
-        phone: '+91 98765 43210',
+        store_name: '',
+        tagline: '',
+        gstin: '',
+        address: '',
+        phone: '',
         logo_url: null,
-        footer_message: 'Thank you for shopping with us! 🙏',
+        footer_message: '',
     });
-    const [receiptLogoFailed, setReceiptLogoFailed] = useState(false);
     const [completedInvoice, setCompletedInvoice] = useState(null);
     const [completedSale, setCompletedSale] = useState(null);
     const [selectedCustomer, setSelectedCustomer] = useState(null);
@@ -702,27 +704,42 @@ const Billing = () => {
     const [thermalLoading, setThermalLoading] = useState(false);
     const [thermalError, setThermalError] = useState('');
     const [showThermalPreview, setShowThermalPreview] = useState(false);
+    const [printDocTab, setPrintDocTab] = useState('thermal'); // 'thermal' | 'tax_invoice'
+    const [thermalPaperWidth, setThermalPaperWidth] = useState('80mm'); // '80mm' | '58mm'
     const [thermalPdfUrl, setThermalPdfUrl] = useState(null);
+    const [taxInvoicePdfUrl, setTaxInvoicePdfUrl] = useState(null);
+    const [taxInvoicePrintPdfUrl, setTaxInvoicePrintPdfUrl] = useState(null);
+    const [taxInvoiceMimeType, setTaxInvoiceMimeType] = useState('application/pdf');
+    const [taxInvoiceLoading, setTaxInvoiceLoading] = useState(false);
+    const [printingNow, setPrintingNow] = useState(false);
     const thermalPrintFrameRef = useRef(null);
+    const thermalPdfCacheRef = useRef({});
+    const clearThermalPdfCache = useCallback(() => {
+        Object.values(thermalPdfCacheRef.current || {}).forEach((cachedUrl) => {
+            if (cachedUrl) {
+                try { window.URL.revokeObjectURL(cachedUrl); } catch (_) {}
+            }
+        });
+        thermalPdfCacheRef.current = {};
+    }, []);
 
-    // Fetch live store branding and document settings
+    // Fetch live store branding and document settings for active store
     useEffect(() => {
         let isMounted = true;
         const loadSettings = async () => {
             try {
-                const branding = await getEffectiveBranding();
+                const branding = await getEffectiveBranding(selectedStoreId);
                 if (isMounted && branding) {
-                    setEffectiveBranding(prev => ({
-                        ...prev,
+                    setEffectiveBranding({
                         ...branding,
-                        store_name: branding.store_name || branding.business_name || prev.store_name,
-                        tagline: branding.tagline || prev.tagline,
-                        gstin: branding.gstin || prev.gstin,
-                        address: branding.address || prev.address,
-                        phone: branding.phone || prev.phone,
-                        logo_url: normalizeLogoUrl(branding.logo_url) || prev.logo_url,
-                        footer_message: branding.footer_message || prev.footer_message,
-                    }));
+                        store_name: branding.store_name || branding.business_name || '',
+                        tagline: branding.tagline || '',
+                        gstin: branding.gstin || '',
+                        address: branding.address || '',
+                        phone: branding.phone || '',
+                        logo_url: normalizeLogoUrl(branding.logo_url) || null,
+                        footer_message: branding.footer_message || branding.footer_text || '',
+                    });
                 }
             } catch (err) {
                 console.warn('[Billing] Error loading document settings branding:', err);
@@ -730,23 +747,18 @@ const Billing = () => {
         };
         loadSettings();
         return () => { isMounted = false; };
-    }, []);
+    }, [selectedStoreId]);
 
-    // Reset logo error state when preview opens or logo URL changes
+    // Prevent background page scrolling while backend print modal is open
     useEffect(() => {
-        setReceiptLogoFailed(false);
-    }, [effectiveBranding.logo_url, showPreview]);
-
-    // Prevent background page scrolling while receipt modal is open
-    useEffect(() => {
-        if (showPreview) {
+        if (showThermalPreview) {
             const originalOverflow = document.body.style.overflow;
             document.body.style.overflow = 'hidden';
             return () => {
                 document.body.style.overflow = originalOverflow;
             };
         }
-    }, [showPreview]);
+    }, [showThermalPreview]);
 
     // Live product catalog fetched directly from backend
     const [products, setProducts] = useState([]);
@@ -895,9 +907,15 @@ const Billing = () => {
         setLoyaltyPointsRedeemed(0);
         setBillingPreview(null);
         setShowInvoicePreviewModal(false);
-        setShowPreview(false);
         setShowThermalPreview(false);
-        setThermalPdfUrl((prev) => { if (prev) window.URL.revokeObjectURL(prev); return null; });
+        setPrintDocTab('thermal');
+        clearThermalPdfCache();
+        setThermalPdfUrl(null);
+        setTaxInvoicePdfUrl((prev) => { if (prev) window.URL.revokeObjectURL(prev); return null; });
+        setTaxInvoicePrintPdfUrl((prev) => { if (prev) window.URL.revokeObjectURL(prev); return null; });
+        setTaxInvoiceMimeType('application/pdf');
+        setTaxInvoiceLoading(false);
+        setPrintingNow(false);
         setThermalError('');
         setThermalLoading(false);
         setCompletedInvoice(null);
@@ -918,6 +936,9 @@ const Billing = () => {
         pendingOrderBaseSigRef.current = '';
         setPendingOrderLoading(false);
         setPendingOrderIdempotencyKey(null);
+        setUpiUtr('');
+        setUpiGatewayStatus(null);
+        setUpiStatusChecking(false);
         setCardLast4('');
         setCardRrn('');
         setSelectedGatewayId('');
@@ -2346,10 +2367,27 @@ const Billing = () => {
         }
     }, [paymentMode]);
 
+    const isPlaceholderClientRef = (val) => {
+        const clean = String(val || '').trim();
+        if (!clean) return false;
+        return /^POS-(?:[A-Z0-9_-]*-)?(?:UPI|CARD|CASH)/i.test(clean);
+    };
+
+    const isUpiGatewayVerified = Boolean(
+        upiGatewayStatus && (
+            upiGatewayStatus.verified_by_webhook === true ||
+            ['paid', 'success', 'completed'].includes(String(upiGatewayStatus.status || '').toLowerCase()) ||
+            ['paid', 'success', 'completed'].includes(String(upiGatewayStatus.payment_status || '').toLowerCase())
+        )
+    );
+
+    const hasAuthenticUpiRef = upiUtr.trim().length >= 6 && !isPlaceholderClientRef(upiUtr);
+    const hasAuthenticCardRef = cardRrn.trim().length >= 4 && !isPlaceholderClientRef(cardRrn);
+
     // Payment readiness gate: a sale can only be completed once payment is settled.
     // - Cash: amount tendered must cover the payable total.
-    // - UPI: requires a valid, non-stale QR matching the latest payable amount plus confirmation.
-    // - Card: cashier must explicitly confirm payment was received (EDC not auto-verified).
+    // - UPI: requires a synced QR + gateway verification OR authentic UTR/RRN + confirmation.
+    // - Card: requires authentic EDC Slip RRN / Auth Code + confirmation.
     const isPaymentComplete = useMemo(() => {
         if (cart.length === 0) return false;
         const payable = Number(activePayableAmount) || 0;
@@ -2359,10 +2397,10 @@ const Billing = () => {
             return Number.isFinite(tendered) && tendered >= payable;
         }
         if (paymentMode === 'UPI') {
-            return isUpiQrSynced && paymentConfirmed === true;
+            return isUpiQrSynced && (isUpiGatewayVerified || (paymentConfirmed === true && hasAuthenticUpiRef));
         }
-        return paymentConfirmed === true;
-    }, [cart.length, activePayableAmount, paymentMode, cashTendered, paymentConfirmed, isUpiQrSynced]);
+        return paymentConfirmed === true && hasAuthenticCardRef;
+    }, [cart.length, activePayableAmount, paymentMode, cashTendered, paymentConfirmed, isUpiQrSynced, isUpiGatewayVerified, hasAuthenticUpiRef, hasAuthenticCardRef]);
 
     // Human-readable hint shown when the sale cannot be completed yet
     const paymentGateHint = useMemo(() => {
@@ -2389,9 +2427,25 @@ const Billing = () => {
             if (!isUpiQrSynced) {
                 return 'UPI QR code is refreshing to match the latest cart total.';
             }
+            if (!isUpiGatewayVerified && !hasAuthenticUpiRef) {
+                return 'Verify UPI payment via gateway or enter the authentic UTR / RRN number from the customer app.';
+            }
+            if (!isUpiGatewayVerified && !paymentConfirmed) {
+                return 'Confirm that the UPI payment has been received.';
+            }
+            return '';
+        }
+        if (paymentMode === 'Card') {
+            if (!hasAuthenticCardRef) {
+                return 'Enter the authentic EDC Slip RRN / Auth Code from the card terminal.';
+            }
+            if (!paymentConfirmed) {
+                return 'Confirm that the Card payment has been received.';
+            }
+            return '';
         }
         return 'Confirm that payment has been received to finalize the sale.';
-    }, [cart.length, activePayableAmount, paymentMode, cashTendered, qrLoading, pendingOrderLoading, qrError, isUpiQrSynced]);
+    }, [cart.length, activePayableAmount, paymentMode, cashTendered, qrLoading, pendingOrderLoading, qrError, isUpiQrSynced, isUpiGatewayVerified, hasAuthenticUpiRef, hasAuthenticCardRef, paymentConfirmed]);
 
     // Cash tender suggestions derived from the actual payable total (no hardcoded amounts).
     // Includes the exact amount plus sensible round-ups (next 100 / 500 / 1000 / 2000).
@@ -2405,21 +2459,6 @@ const Billing = () => {
         )).sort((a, b) => a - b).slice(0, 4);
         return { exact, roundUps };
     }, [activePayableAmount]);
-
-    // Receipt preview renders from the completed-sale snapshot (captured from the
-    // official invoice record before the form is reset), not live cart/customer
-    // state — otherwise it shows an empty ₹0.00 receipt. Live state is only a
-    // pre-completion fallback.
-    const previewTotals = completedSale?.totals || summaryTotals;
-    const previewItems = completedSale?.items || cart;
-    const previewCustomerName = completedSale?.customerName || customer.name.trim() || 'Walk-in Customer';
-    const previewCustomerPhone = completedSale?.customerPhone || customer.phone.trim() || '—';
-    const previewCustomerGstin = completedSale?.customerGstin || (customer.gstin && customer.gstin !== '—' ? customer.gstin : '');
-    const previewPaymentMode = completedSale?.paymentMode || paymentMode;
-    const previewCashTendered = completedSale?.cashTendered ?? (cashTendered ? Number(cashTendered) : null);
-    const previewChangeDue = completedSale?.changeDue ?? (Number(changeDue) || 0);
-    const previewLoyaltyPoints = completedSale?.loyaltyPointsRedeemed ?? loyaltyPointsRedeemed;
-    const previewDate = completedSale?.date ? new Date(completedSale.date) : new Date();
 
     // ── Dynamic UPI QR Code fetch handler ──────────────────────────────────
 
@@ -2444,6 +2483,7 @@ const Billing = () => {
             setQrError('');
             setQrLoading(false);
             setPendingOrderLoading(false);
+            setUpiGatewayStatus(null);
             setPaymentConfirmed(false);
             return;
         }
@@ -2466,6 +2506,7 @@ const Billing = () => {
 
         // Immediately invalidate any stale QR and payment confirmation while regenerating
         setPaymentConfirmed(false);
+        setUpiGatewayStatus(null);
         qrDataRef.current = null;
         setQrData(null);
         setQrError('');
@@ -2479,18 +2520,6 @@ const Billing = () => {
         setPendingOrder(null);
 
         try {
-            // Cancel superseded unpaid pending order before creating the updated one
-            if (prevPending && prevPending.order_id) {
-                try {
-                    await failPendingOrder(prevPending.order_id, {
-                        payment_id: prevPending.payment_id,
-                        reason: force ? 'Manual UPI QR regeneration requested' : 'Cart items or payable amount changed',
-                    });
-                } catch (_) {
-                    // Continue cleanly even if already expired/cancelled
-                }
-            }
-
             if (qrRequestSeqRef.current !== requestId) return;
 
             // Fresh idempotency key per cart snapshot / forced regeneration
@@ -2517,19 +2546,44 @@ const Billing = () => {
                 idempotency_key: idempotencyKey,
             });
             let orderRes;
-            try {
-                orderRes = await createPendingOrder(buildPendingOrderPayload());
-            } catch (orderErr) {
-                if (isStoreCartMismatchError(orderErr) && qrRequestSeqRef.current === requestId) {
-                    // Stale backend cart belonged to another store — force-clear, resync current store cart, and retry once
-                    const synced = await resyncLocalCartToStore(selectedStoreId, cart, selectedCustomer, orderErr);
-                    if (synced) {
-                        setServerCart(synced);
-                        if (synced?.items) syncCartWithServer(synced.items);
-                    }
+            if (!force && prevPending && prevPending.order_id) {
+                // Update existing unpaid pending order in place via PUT /billing/cart/pending-order/{order_id}
+                try {
+                    orderRes = await updatePendingOrder(prevPending.order_id, buildPendingOrderPayload());
+                } catch (_) {
+                    // Fall back to cancelling old order and creating a fresh one
+                    try {
+                        await failPendingOrder(prevPending.order_id, {
+                            payment_id: prevPending.payment_id,
+                            reason: 'Cart items or payable amount changed',
+                        });
+                    } catch (__) { /* ignore */ }
+                    orderRes = null;
+                }
+            } else if (prevPending && prevPending.order_id) {
+                try {
+                    await failPendingOrder(prevPending.order_id, {
+                        payment_id: prevPending.payment_id,
+                        reason: 'Manual UPI QR regeneration requested',
+                    });
+                } catch (_) { /* ignore */ }
+            }
+
+            if (!orderRes) {
+                try {
                     orderRes = await createPendingOrder(buildPendingOrderPayload());
-                } else {
-                    throw orderErr;
+                } catch (orderErr) {
+                    if (isStoreCartMismatchError(orderErr) && qrRequestSeqRef.current === requestId) {
+                        // Stale backend cart belonged to another store — force-clear, resync current store cart, and retry once
+                        const synced = await resyncLocalCartToStore(selectedStoreId, cart, selectedCustomer, orderErr);
+                        if (synced) {
+                            setServerCart(synced);
+                            if (synced?.items) syncCartWithServer(synced.items);
+                        }
+                        orderRes = await createPendingOrder(buildPendingOrderPayload());
+                    } else {
+                        throw orderErr;
+                    }
                 }
             }
 
@@ -2708,6 +2762,7 @@ const Billing = () => {
             setQrError('');
             setQrLoading(false);
             setPendingOrderLoading(false);
+            setUpiGatewayStatus(null);
             setPaymentConfirmed(false);
             return;
         }
@@ -2990,6 +3045,53 @@ const Billing = () => {
         }
     };
 
+    // Check live gateway status for the active pending UPI order
+    const checkUpiPendingStatus = useCallback(async ({ forceCheck = false } = {}) => {
+        const orderId = pendingOrderRef.current?.order_id;
+        if (!orderId) return null;
+        if (forceCheck) setUpiStatusChecking(true);
+        try {
+            const res = await getPendingOrderStatus(orderId, { force_check: forceCheck });
+            if (res && Number(res.order_id) === Number(pendingOrderRef.current?.order_id)) {
+                setUpiGatewayStatus(res);
+                const gwUtr = String(res.utr || res.transaction_reference || '').trim();
+                if (gwUtr && !isPlaceholderClientRef(gwUtr)) {
+                    setUpiUtr(prev => (prev.trim() ? prev : gwUtr));
+                }
+                const paid = res.verified_by_webhook === true
+                    || ['paid', 'success', 'completed'].includes(String(res.status || '').toLowerCase())
+                    || ['paid', 'success', 'completed'].includes(String(res.payment_status || '').toLowerCase());
+                if (paid) {
+                    setPaymentConfirmed(true);
+                } else if (res.status === 'expired' || res.status === 'failed') {
+                    setQrError(`Pending UPI QR ${res.status}. Click Retry QR to generate a fresh QR code.`);
+                }
+            }
+            return res;
+        } catch (err) {
+            if (forceCheck) {
+                setQrError(toReadableErrorText(err?.message, 'Unable to verify payment status with gateway.'));
+            }
+            return null;
+        } finally {
+            if (forceCheck) setUpiStatusChecking(false);
+        }
+    }, []);
+
+    // Automatically poll pending UPI order status while waiting for customer payment
+    useEffect(() => {
+        if (paymentMode !== 'UPI' || !pendingOrder?.order_id || !isUpiQrSynced || isUpiGatewayVerified) return;
+        let active = true;
+        const pollOnce = () => {
+            if (active) checkUpiPendingStatus({ forceCheck: false });
+        };
+        const interval = setInterval(pollOnce, 4000);
+        return () => {
+            active = false;
+            clearInterval(interval);
+        };
+    }, [paymentMode, pendingOrder?.order_id, isUpiQrSynced, isUpiGatewayVerified, checkUpiPendingStatus]);
+
     const handleCompleteSalePreview = async () => {
         if (cart.length === 0 || saleLoading || previewLoading || !isPaymentComplete) return;
         if (paymentMode === 'UPI' && activePayableAmount > 0 && !isUpiQrSynced) {
@@ -3081,14 +3183,25 @@ const Billing = () => {
             }
         }
 
-        const selectedGw = availableGateways.find(g => String(g.id) === String(selectedGatewayId));
-        const gwPrefix = selectedGw?.gateway_name ? `${selectedGw.gateway_name.toUpperCase().replace(/\s+/g, '-')}-` : '';
+        const cleanUpiRef = upiUtr.trim() || String(upiGatewayStatus?.utr || upiGatewayStatus?.transaction_reference || '').trim();
+        const cleanCardRef = cardRrn.trim();
 
-        const cardRef = [cardLast4 ? `x${cardLast4}` : '', cardRrn ? `RRN:${cardRrn}` : ''].filter(Boolean).join('-');
+        // Guard against missing/placeholder transaction references for UPI & Card
+        if (targetPayable > 0 && paymentMode === 'UPI' && !isUpiGatewayVerified && (!cleanUpiRef || isPlaceholderClientRef(cleanUpiRef))) {
+            setApiError('Verify UPI payment via gateway or provide an authentic UTR / RRN before completing sale.');
+            setSaleLoading(false);
+            return;
+        }
+        if (targetPayable > 0 && paymentMode === 'Card' && (!cleanCardRef || isPlaceholderClientRef(cleanCardRef))) {
+            setApiError('Enter the authentic EDC Slip RRN / Auth Code from the card terminal.');
+            setSaleLoading(false);
+            return;
+        }
+
         const txnRef = paymentMode === 'Card'
-            ? (cardRef ? `POS-${gwPrefix}CARD-${cardRef}` : `POS-${gwPrefix}CARD-${Date.now().toString().slice(-6)}`)
+            ? (cleanCardRef || null)
             : paymentMode === 'UPI'
-                ? `POS-UPI-${Date.now().toString().slice(-6)}`
+                ? (cleanUpiRef || null)
                 : null;
 
         // Auto-register or link customer into CRM if 10-digit mobile number provided
@@ -3121,13 +3234,16 @@ const Billing = () => {
             });
         }
         if (targetPayable > 0 || paymentSplits.length === 0) {
-            paymentSplits.push({
+            const mainSplit = {
                 payment_mode: (paymentMode || 'cash').toLowerCase(),
                 amount: Number(targetPayable),
                 amount_tendered: Number(tenderVal),
                 change_due: Number(changeVal),
-                transaction_reference: txnRef,
-            });
+            };
+            if (txnRef) {
+                mainSplit.transaction_reference = txnRef;
+            }
+            paymentSplits.push(mainSplit);
         }
 
         // Distribute any bill-level / coupon / loyalty discount across line items
@@ -3175,16 +3291,20 @@ const Billing = () => {
 
         let serverRes = null;
         try {
-            // If a pending order exists and payment mode is UPI (full UPI without credit note split),
-            // complete the pending order directly; if credit note split is applied, fail the pending order and create split invoice.
-            if (pendingOrder && pendingOrder.order_id && paymentMode === 'UPI' && creditNoteDeduction <= 0) {
+            // If gateway webhook already finalized this pending order into an invoice, fetch it directly
+            if (paymentMode === 'UPI' && upiGatewayStatus?.invoice_id && creditNoteDeduction <= 0) {
+                serverRes = await getInvoiceById(upiGatewayStatus.invoice_id);
+            } else if (pendingOrder && pendingOrder.order_id && paymentMode === 'UPI' && creditNoteDeduction <= 0) {
                 serverRes = await completePendingOrder(pendingOrder.order_id, {
                     payment_id: pendingOrder.payment_id,
                     payment_method: 'upi',
-                    transaction_reference: txnRef,
-                    gateway_response: 'POS UPI payment verified',
+                    transaction_reference: txnRef || undefined,
+                    gateway_response: isUpiGatewayVerified
+                        ? `Gateway verified${upiGatewayStatus?.gateway_name ? ` (${upiGatewayStatus.gateway_name})` : ''}`
+                        : `Counter UPI UTR ${txnRef}`,
                     same_state: totals.sameState !== false,
                     amount_tendered: Number(tenderVal),
+                    ...(loyaltyRedeemApplied && loyaltyPointsRedeemed > 0 ? { loyalty_points_redeemed: Number(loyaltyPointsRedeemed) } : {}),
                 });
             } else {
                 if (pendingOrder && pendingOrder.order_id && paymentMode === 'UPI' && creditNoteDeduction > 0) {
@@ -3197,17 +3317,6 @@ const Billing = () => {
             }
         } catch (err) {
             console.error('[Billing] Live createInvoice API error:', err);
-            // If a pending order exists and the sale failed, mark it as failed
-            if (pendingOrder && pendingOrder.order_id && paymentMode === 'UPI') {
-                try {
-                    await failPendingOrder(pendingOrder.order_id, {
-                        payment_id: pendingOrder.payment_id,
-                        reason: err?.message || 'Payment failed or cancelled',
-                    });
-                } catch (failErr) {
-                    console.warn('[Billing] Failed to mark pending order as failed:', failErr);
-                }
-            }
             const status = err?.status ?? err?.response?.status;
             // 401 is handled globally by the axios interceptor (refresh / redirect). Don't show a raw 401.
             if (status === 401) {
@@ -3219,6 +3328,19 @@ const Billing = () => {
                 || toReadableErrorText(err?.response?.data)
                 || toReadableErrorText(err?.message)
                 || 'Invoice creation failed on server. Please check order details and try again.';
+
+            // Keep pending UPI order intact on UTR/reference/validation errors so cashier can enter UTR or verify via gateway
+            const isRecoverableRefError = status === 400 || status === 422 || /utr|rrn|reference|gateway|placeholder/i.test(String(errDetail));
+            if (pendingOrder && pendingOrder.order_id && paymentMode === 'UPI' && !isRecoverableRefError) {
+                try {
+                    await failPendingOrder(pendingOrder.order_id, {
+                        payment_id: pendingOrder.payment_id,
+                        reason: err?.message || 'Payment failed or cancelled',
+                    });
+                } catch (failErr) {
+                    console.warn('[Billing] Failed to mark pending order as failed:', failErr);
+                }
+            }
 
             // Format friendly store messages for stock/inventory constraints
             if (typeof errDetail === 'string') {
@@ -3393,7 +3515,7 @@ const Billing = () => {
                 payment_method: paymentMode.toUpperCase(),
                 amount: finalGrandTotal,
                 status: 'completed',
-                transaction_id: txnRef || `POS-CASH-${Date.now().toString().slice(-6)}`,
+                transaction_id: txnRef || null,
                 gateway_name: paymentMode === 'Card'
                     ? (cardRrn ? `EDC Slip RRN ${cardRrn}` : 'Pine Labs / Card EDC')
                     : paymentMode === 'UPI'
@@ -3406,25 +3528,13 @@ const Billing = () => {
             console.error('Error saving invoice/payment to localStorage:', e);
         }
 
-        // ── Live Backend Payments Module Sync (/api/v1/payments & /payment-splits) ──
-        // Note: POST /api/v1/invoices already records all tenders in paymentSplits atomically.
-        // Only post to /payments if invoice did not record payments (e.g. unpaid/zero-split checkout),
-        // preventing duplicate-payment 400 Bad Request errors.
+        // ── Live Backend Payments Module Sync (/api/v1/payments) ──
+        // Note: POST /api/v1/invoices & pending-order/complete already record paymentSplits atomically.
         const resolvedOrderId = serverRes?.order_id || serverRes?.id || 1;
         const invoiceAlreadyRecordedPayments =
             (Array.isArray(serverRes?.payments) && serverRes.payments.length > 0) ||
             (Boolean(serverRes?.id) && paymentSplits.length > 0);
         try {
-            if (paymentSplits.length > 1) {
-                // Record multi-tender splits in backend split ledger
-                for (const split of paymentSplits) {
-                    await createPaymentSplit({
-                        transaction_id: resolvedOrderId,
-                        payment_method: split.payment_mode,
-                        amount: split.amount,
-                    });
-                }
-            }
             if (!invoiceAlreadyRecordedPayments) {
                 await createPayment({
                     order_id: resolvedOrderId,
@@ -3499,11 +3609,12 @@ const Billing = () => {
         }
 
         setSaleLoading(false);
-        // Clear cart and order state for a new transaction, then restore completed invoice for preview
+        // Clear cart and order state for a new transaction, then open backend thermal print directly
+        const createdInvId = numericInvoiceId || invoiceBody?.id || serverRes?.id || null;
         resetCurrentOrderFormState();
         setCompletedInvoice(invoiceDetails || invoiceBody || serverRes);
         setCompletedSale(completedSaleSnapshot);
-        setShowPreview(true);
+        openBackendPrintModal(createdInvId, 'thermal', thermalPaperWidth);
         // Refresh backend inventory quantities after completing checkout
         clearInventoryCache();
         loadProducts();
@@ -3514,9 +3625,28 @@ const Billing = () => {
         if (!invId) return;
         setPdfLoading(true);
         try {
-            await downloadInvoicePdf(invId, { invoiceNumber: completedSale?.invoiceNumber || invoiceNo });
+            if (printDocTab === 'thermal') {
+                const cacheKey = `${invId}:${thermalPaperWidth}`;
+                let pdfUrl = thermalPdfCacheRef.current[cacheKey] || thermalPdfUrl;
+                if (!pdfUrl) {
+                    const pdfRes = await getInvoiceThermal(invId, { mode: 'pdf', paper_width: thermalPaperWidth, is_reprint: false });
+                    if (!pdfRes?.url) throw new Error('Backend did not return a thermal receipt PDF.');
+                    pdfUrl = pdfRes.url;
+                    thermalPdfCacheRef.current[cacheKey] = pdfUrl;
+                    setThermalPdfUrl(pdfUrl);
+                }
+                const a = document.createElement('a');
+                a.href = pdfUrl;
+                a.download = `POS_Bill_${thermalPaperWidth}_${completedSale?.invoiceNumber || completedInvoice?.invoice_number || invId}.pdf`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+            } else {
+                await downloadInvoicePdf(invId, { invoiceNumber: completedSale?.invoiceNumber || completedInvoice?.invoice_number || invoiceNo });
+            }
         } catch (err) {
             console.warn('[Billing] PDF download error:', err);
+            setThermalError(toReadableErrorText(err?.message, 'Failed to download PDF.'));
         } finally {
             setPdfLoading(false);
         }
@@ -3543,61 +3673,159 @@ const Billing = () => {
         resetCurrentOrderFormState();
     };
 
-    // ── Backend Thermal Receipt (80mm) via GET /invoices/{id}/thermal ──────
-    const handlePrint = async () => {
-        const invId = completedSale?.id || completedInvoice?.id || completedInvoice?.server_id;
+    // ── Backend Print Modal: Thermal 58mm/80mm (GET /invoices/{id}/thermal) & Tax Invoice (GET /invoices/{id}/pdf) ──
+    const openBackendPrintModal = async (explicitInvId = null, tab = 'thermal', paperWidth = thermalPaperWidth) => {
+        const invId = explicitInvId || completedSale?.id || completedInvoice?.id || completedInvoice?.server_id;
+        setPrintDocTab(tab);
+        setShowThermalPreview(true);
+        setThermalError('');
+
         if (!invId) {
-            setThermalError('POS Bill is available only for a saved backend invoice.');
+            setThermalError('Saved backend invoice ID not found for printing.');
             return;
         }
-        if (thermalLoading) return;
-        setThermalLoading(true);
-        setThermalError('');
-        try {
-            const res = await getInvoiceThermal(invId, { mode: 'pdf', printer_type: 'generic', is_reprint: false });
-            if (!res?.url) {
-                throw new Error('Backend did not return a thermal receipt PDF.');
+
+        if (tab === 'thermal') {
+            const cacheKey = `${invId}:${paperWidth}`;
+            if (thermalPdfCacheRef.current[cacheKey]) {
+                setThermalPdfUrl(thermalPdfCacheRef.current[cacheKey]);
+                return;
             }
-            setThermalPdfUrl((prev) => {
-                if (prev && prev !== res.url) window.URL.revokeObjectURL(prev);
-                return res.url;
-            });
-            setShowThermalPreview(true);
-        } catch (err) {
-            console.warn('[Billing] Thermal receipt error:', err);
-            setThermalError(err?.message || 'Failed to load POS Bill. Please try again.');
-        } finally {
-            setThermalLoading(false);
+            setThermalLoading(true);
+            try {
+                const res = await getInvoiceThermal(invId, { mode: 'pdf', paper_width: paperWidth, is_reprint: false });
+                if (!res?.url) {
+                    throw new Error('Backend did not return a thermal receipt PDF.');
+                }
+                thermalPdfCacheRef.current[cacheKey] = res.url;
+                setThermalPdfUrl(res.url);
+            } catch (err) {
+                console.warn('[Billing] Thermal receipt error:', err);
+                setThermalError(toReadableErrorText(err?.message, 'Failed to load backend Thermal Bill. Please try again.'));
+            } finally {
+                setThermalLoading(false);
+            }
+        } else {
+            if (taxInvoicePdfUrl) return;
+            setTaxInvoiceLoading(true);
+            try {
+                const res = await previewInvoicePdf(invId, {
+                    document_type: 'invoice',
+                    invoiceNumber: completedSale?.invoiceNumber || completedInvoice?.invoice_number || invoiceNo,
+                    accept: 'application/pdf, application/json',
+                });
+                if (!res?.url) {
+                    throw new Error('Backend did not return Tax Invoice preview.');
+                }
+                setTaxInvoiceMimeType(res.mimeType || res.blob?.type || 'application/pdf');
+                setTaxInvoicePdfUrl((prev) => {
+                    if (prev && prev !== res.url) window.URL.revokeObjectURL(prev);
+                    return res.url;
+                });
+            } catch (err) {
+                console.warn('[Billing] Tax Invoice preview error:', err);
+                setThermalError(toReadableErrorText(err?.message, 'Failed to load backend Tax Invoice. Please try again.'));
+            } finally {
+                setTaxInvoiceLoading(false);
+            }
         }
     };
 
-    const handlePrintThermalPdf = () => {
-        const frame = thermalPrintFrameRef.current;
-        if (frame?.contentWindow) {
-            try {
-                frame.contentWindow.focus();
-                frame.contentWindow.print();
-                return;
-            } catch (_) { /* fall through to popup print */ }
-        }
-        if (thermalPdfUrl) {
-            const printWin = window.open(thermalPdfUrl, '_blank');
-            if (printWin) {
-                printWin.onload = () => {
-                    try { printWin.print(); } catch (_) { /* user can print manually from the opened PDF */ }
-                };
+    const handleSwitchBackendPrintTab = (nextTab) => {
+        setPrintDocTab(nextTab);
+        setThermalError('');
+        const invId = completedSale?.id || completedInvoice?.id || completedInvoice?.server_id;
+        if (!invId) return;
+        if (nextTab === 'thermal') {
+            const cacheKey = `${invId}:${thermalPaperWidth}`;
+            if (thermalPdfCacheRef.current[cacheKey]) {
+                setThermalPdfUrl(thermalPdfCacheRef.current[cacheKey]);
             } else {
-                setThermalError('Pop-up window blocked. Please allow pop-ups to print this receipt.');
+                openBackendPrintModal(invId, 'thermal', thermalPaperWidth);
             }
+        } else if (nextTab === 'tax_invoice' && !taxInvoicePdfUrl) {
+            openBackendPrintModal(invId, 'tax_invoice', thermalPaperWidth);
+        }
+    };
+
+    const handleThermalPaperWidthChange = (nextWidth) => {
+        setThermalPaperWidth(nextWidth);
+        const invId = completedSale?.id || completedInvoice?.id || completedInvoice?.server_id;
+        if (invId) {
+            openBackendPrintModal(invId, 'thermal', nextWidth);
+        }
+    };
+
+    const printPdfUrlCleanly = (pdfUrl) => {
+        if (!pdfUrl) return;
+        const iframe = document.createElement('iframe');
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        iframe.src = pdfUrl;
+        document.body.appendChild(iframe);
+        iframe.onload = () => {
+            try {
+                iframe.contentWindow?.focus();
+                iframe.contentWindow?.print();
+            } catch (_) {
+                const win = window.open(pdfUrl, '_blank');
+                if (!win) {
+                    setThermalError('Pop-up window blocked. Please allow pop-ups to print this document.');
+                }
+            }
+            setTimeout(() => {
+                if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+            }, 60000);
+        };
+    };
+
+    const handlePrintThermalPdf = async () => {
+        const invId = completedSale?.id || completedInvoice?.id || completedInvoice?.server_id;
+        if (!invId || printingNow) return;
+        setThermalError('');
+        setPrintingNow(true);
+        try {
+            if (thermalPrintFrameRef.current?.contentWindow) {
+                try {
+                    thermalPrintFrameRef.current.contentWindow.focus();
+                    thermalPrintFrameRef.current.contentWindow.print();
+                    return;
+                } catch (_) { /* fall through to popup print */ }
+            }
+            const activeUrl = printDocTab === 'tax_invoice' ? (taxInvoicePrintPdfUrl || taxInvoicePdfUrl) : thermalPdfUrl;
+            if (activeUrl) {
+                printPdfUrlCleanly(activeUrl);
+            }
+        } catch (err) {
+            console.warn('[Billing] Print error:', err);
+            setThermalError(toReadableErrorText(err?.message, 'Unable to prepare document for printing.'));
+        } finally {
+            setPrintingNow(false);
         }
     };
 
     const closeThermalPreview = () => {
         setShowThermalPreview(false);
-        if (thermalPdfUrl) {
-            window.URL.revokeObjectURL(thermalPdfUrl);
-            setThermalPdfUrl(null);
-        }
+        setPrintDocTab('thermal');
+        setPrintingNow(false);
+        setThermalError('');
+        clearThermalPdfCache();
+        setThermalPdfUrl(null);
+        setTaxInvoicePdfUrl((prev) => {
+            if (prev) window.URL.revokeObjectURL(prev);
+            return null;
+        });
+        setTaxInvoicePrintPdfUrl((prev) => {
+            if (prev) window.URL.revokeObjectURL(prev);
+            return null;
+        });
+        setTaxInvoiceMimeType('application/pdf');
+        setCompletedInvoice(null);
+        setCompletedSale(null);
     };
 
     // ── Export GSTR-1 Report directly from POS Billing ─────────────────────
@@ -5481,6 +5709,50 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                         </div>
                                         <div style={{ fontSize: 10, color: '#64748b', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                             <span>Payee: <strong style={{ color: '#334155' }}>{qrData?.upi_id || 'Store UPI'}</strong></span>
+                                            {pendingOrder?.order_id && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => checkUpiPendingStatus({ forceCheck: true })}
+                                                    disabled={upiStatusChecking}
+                                                    style={{
+                                                        background: isUpiGatewayVerified ? '#ecfdf5' : '#eef2ff',
+                                                        border: `1px solid ${isUpiGatewayVerified ? '#a7f3d0' : '#c7d2fe'}`,
+                                                        borderRadius: 6,
+                                                        padding: '2px 8px',
+                                                        fontSize: 10,
+                                                        fontWeight: 700,
+                                                        color: isUpiGatewayVerified ? '#047857' : '#4338ca',
+                                                        cursor: upiStatusChecking ? 'wait' : 'pointer',
+                                                    }}
+                                                >
+                                                    {upiStatusChecking ? 'Checking…' : isUpiGatewayVerified ? 'Gateway Verified ✓' : 'Verify Gateway'}
+                                                </button>
+                                            )}
+                                        </div>
+                                        <div style={{ marginTop: 8 }}>
+                                            <label style={{ display: 'block', fontSize: 10.5, fontWeight: 700, color: '#475569', marginBottom: 3, textAlign: 'left' }}>
+                                                UPI UTR / Transaction Reference {isUpiGatewayVerified ? '(Optional — Gateway Verified)' : '*'}
+                                            </label>
+                                            <input
+                                                type="text"
+                                                maxLength={64}
+                                                placeholder="Enter 12-digit UTR / UPI Ref (e.g. 435219876543)"
+                                                value={upiUtr}
+                                                onChange={(e) => setUpiUtr(e.target.value.trim())}
+                                                style={{
+                                                    width: '100%',
+                                                    boxSizing: 'border-box',
+                                                    border: `1px solid ${hasAuthenticUpiRef || isUpiGatewayVerified ? '#a7f3d0' : '#cbd5e1'}`,
+                                                    borderRadius: 6,
+                                                    padding: '5px 8px',
+                                                    fontSize: 11.5,
+                                                    fontWeight: 600,
+                                                    fontFamily: 'monospace',
+                                                    background: '#fff',
+                                                    color: '#0f172a',
+                                                    outline: 'none',
+                                                }}
+                                            />
                                         </div>
                                         <p style={{ margin: '6px 0 0', fontSize: 9.5, color: '#94a3b8' }}>
                                             Supports Google Pay • PhonePe • Paytm • BHIM • Cred
@@ -5563,11 +5835,11 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                         </div>
                                         <div>
                                             <label style={{ display: 'block', fontSize: 10.5, fontWeight: 600, color: '#64748b', marginBottom: 2 }}>
-                                                EDC Slip RRN / Auth
+                                                EDC Slip RRN / Auth <span style={{ color: '#ef4444' }}>*</span>
                                             </label>
                                             <input
                                                 type="text"
-                                                placeholder="e.g. 982341"
+                                                placeholder="e.g. 435219876543"
                                                 value={cardRrn}
                                                 onChange={e => setCardRrn(e.target.value.trim())}
                                                 style={{
@@ -5866,300 +6138,259 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                 </div>
             )}
 
-            {/* ── Receipt Modal ── */}
-            {showPreview && (
-                <div className="ec-modal-overlay" onClick={() => setShowPreview(false)}>
-                    <div className="pos-receipt-modal" onClick={e => e.stopPropagation()}>
-                        <button className="pos-receipt-close" onClick={() => setShowPreview(false)}>
-                            <BsX size={18} />
-                        </button>
-
-                        <div id="invoice" className="pos-receipt-body">
-                            {/* Store header - Dynamic from Document Settings */}
-                            <div className="pos-receipt-store">
-                                {effectiveBranding.logo_url && !receiptLogoFailed ? (
-                                    <img
-                                        src={effectiveBranding.logo_url}
-                                        alt=""
-                                        onError={() => setReceiptLogoFailed(true)}
-                                        style={{
-                                            maxHeight: 46,
-                                            maxWidth: 160,
-                                            objectFit: 'contain',
-                                            display: 'block',
-                                            margin: '0 auto 8px',
-                                        }}
-                                    />
-                                ) : (
-                                    <div className="pos-receipt-logo">
-                                        <BsShop size={22} color="#fff" />
-                                    </div>
-                                )}
-                                <h1 className="pos-receipt-store-name">{effectiveBranding.store_name || 'RetailOS'}</h1>
-                                <p className="pos-receipt-store-tag">{effectiveBranding.tagline || 'Smart Retail Solutions'}</p>
-                                {effectiveBranding.address && (
-                                    <p style={{ margin: '2px 0 0', fontSize: 10, color: '#6b7280' }}>{effectiveBranding.address}</p>
-                                )}
-                                {effectiveBranding.gstin && (
-                                    <p style={{ margin: '2px 0 0', fontSize: 10, fontWeight: 700, color: '#4b5563' }}>GSTIN: {effectiveBranding.gstin}</p>
-                                )}
-                            </div>
-
-                            <div className="pos-receipt-divider-dots" />
-
-                            {/* Invoice meta */}
-                            <div className="pos-receipt-meta" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 16px' }}>
-                                <div>
-                                    <p className="pos-receipt-meta-label">Bill / Invoice No.</p>
-                                    <p className="pos-receipt-meta-value" style={{ fontFamily: 'monospace', fontWeight: 800, color: '#4f46e5' }}>{completedSale?.invoiceNumber || invoiceNo}</p>
-                                </div>
-                                <div style={{ textAlign: 'right' }}>
-                                    <p className="pos-receipt-meta-label">Date & Time</p>
-                                    <p className="pos-receipt-meta-value">{previewDate.toLocaleDateString('en-IN')} {previewDate.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</p>
-                                </div>
-                                <div>
-                                    <p className="pos-receipt-meta-label">Customer</p>
-                                    <p className="pos-receipt-meta-value">{previewCustomerName}</p>
-                                </div>
-                                <div style={{ textAlign: 'right' }}>
-                                    <p className="pos-receipt-meta-label">Phone No.</p>
-                                    <p className="pos-receipt-meta-value" style={{ fontFamily: 'monospace' }}>{previewCustomerPhone}</p>
-                                </div>
-                                {previewCustomerGstin && (
-                                    <div>
-                                        <p className="pos-receipt-meta-label">GSTIN</p>
-                                        <p className="pos-receipt-meta-value" style={{ fontFamily: 'monospace', fontSize: 11 }}>{previewCustomerGstin}</p>
-                                    </div>
-                                )}
-                                <div>
-                                    <p className="pos-receipt-meta-label">Payment Mode</p>
-                                    <p className="pos-receipt-meta-value" style={{ fontWeight: 700 }}>{previewPaymentMode}</p>
-                                </div>
-                                <div style={{ textAlign: 'right' }}>
-                                    <p className="pos-receipt-meta-label">Payment Status</p>
-                                    <p className="pos-receipt-meta-value" style={{ fontWeight: 800, color: '#059669' }}>Paid</p>
-                                </div>
-                            </div>
-
-                            <div className="pos-receipt-divider-dots" />
-
-                            {/* Line items with sequential numbers */}
-                            <div className="pos-receipt-items">
-                                <div className="pos-receipt-item-header">
-                                    <span>#</span>
-                                    <span>Item / HSN</span>
-                                    <span style={{ textAlign: 'center' }}>Qty × Price</span>
-                                    <span style={{ textAlign: 'right' }}>Taxable</span>
-                                </div>
-                                {previewItems.map((item, idx) => (
-                                    <div key={item.id} className="pos-receipt-item-row" style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '5px 0' }}>
-                                        <div className="pos-receipt-item-cols">
-                                            <span style={{ fontSize: 11, fontWeight: 700, color: '#6366f1' }}>{idx + 1}</span>
-                                            <span className="pos-receipt-item-name" style={{ fontWeight: 600 }}>{item.name}</span>
-                                            <span className="pos-receipt-item-qty" style={{ textAlign: 'center' }}>
-                                                {item.qty} × ₹{item.price.toLocaleString('en-IN')}
-                                            </span>
-                                            <span className="pos-receipt-item-amt" style={{ textAlign: 'right', fontWeight: 600 }}>
-                                                ₹{((item.price - (item.discountPerItem || 0)) * item.qty).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                            </span>
-                                        </div>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: '#6b7280', paddingLeft: 32 }}>
-                                            <span>HSN: {item.hsn || '—'} {item.barcode ? `• Barcode: ${item.barcode}` : ''} • GST: {item.gstRate ?? 18}%</span>
-                                            <span>Taxable: ₹{((item.price - (item.discountPerItem || 0)) * item.qty).toFixed(2)}</span>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-
-                            <div className="pos-receipt-divider-dots" />
-
-                            {/* Summary */}
-                            <div className="pos-receipt-summary">
-                                <div className="pos-receipt-sum-row">
-                                    <span>Subtotal</span>
-                                    <span>₹{previewTotals.subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                                </div>
-                                {previewTotals.discountAmount > 0 && (
-                                    <div className="pos-receipt-sum-row" style={{ color: '#ef4444' }}>
-                                        <span>Discount</span>
-                                        <span>−₹{previewTotals.discountAmount.toFixed(2)}</span>
-                                    </div>
-                                )}
-                                {previewTotals.loyaltyDiscount > 0 && (
-                                    <div className="pos-receipt-sum-row" style={{ color: '#d97706', fontWeight: 600 }}>
-                                        <span>🪙 Loyalty Discount ({previewLoyaltyPoints} pts)</span>
-                                        <span>−₹{previewTotals.loyaltyDiscount.toFixed(2)}</span>
-                                    </div>
-                                )}
-                                <div className="pos-receipt-sum-row" style={{ fontWeight: 600 }}>
-                                    <span>Taxable Value</span>
-                                    <span>₹{previewTotals.taxable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                                </div>
-                                <div className="pos-receipt-sum-row">
-                                    <span>GST Total ({previewTotals.isItemWiseGst ? `Item-wise (~${previewTotals.gstRate}%)` : `${previewTotals.gstRate}%`})</span>
-                                    <span>₹{previewTotals.totalGST.toFixed(2)}</span>
-                                </div>
-                                {previewTotals.totalGST > 0 && (
-                                    <div className="pos-receipt-sum-row" style={{ fontSize: 10, color: '#6b7280', marginTop: -4 }}>
-                                        <span>CGST: ₹{previewTotals.cgstAmount.toFixed(2)} | SGST: ₹{previewTotals.sgstAmount.toFixed(2)}</span>
-                                    </div>
-                                )}
-                                {previewTotals.igstAmount > 0 && (
-                                    <div className="pos-receipt-sum-row" style={{ fontSize: 10, color: '#6b7280', marginTop: -4 }}>
-                                        <span>IGST: ₹{previewTotals.igstAmount.toFixed(2)}</span>
-                                    </div>
-                                )}
-                                {previewTotals.creditNoteApplied > 0 && (
-                                    <div className="pos-receipt-sum-row" style={{ color: '#059669', fontWeight: 600 }}>
-                                        <span>Credit Note Applied</span>
-                                        <span>−₹{previewTotals.creditNoteApplied.toFixed(2)}</span>
-                                    </div>
-                                )}
-                            </div>
-
-                            <div className="pos-receipt-total-box">
-                                <span>{previewTotals.creditNoteApplied > 0 ? 'NET PAYABLE' : 'TOTAL PAYABLE'}</span>
-                                <span className="pos-receipt-total-amount">
-                                    ₹{(previewTotals.netPayable != null ? previewTotals.netPayable : previewTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                </span>
-                            </div>
-
-                            {/* ── Separate Payment Details Breakdown (Receipt & Print) ── */}
-                            <div className="pos-receipt-payment-breakdown" style={{
-                                marginTop: 10,
-                                padding: '10px 14px',
-                                background: '#f8fafc',
-                                border: '1px solid #e2e8f0',
-                                borderRadius: 8,
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 6,
-                            }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px dashed #cbd5e1', paddingBottom: 5, marginBottom: 2 }}>
-                                    <span style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Payment Details</span>
-                                    <span style={{ fontSize: 10, fontWeight: 800, color: '#059669', background: '#dcfce7', padding: '1px 6px', borderRadius: 4 }}>PAID</span>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#334155' }}>
-                                    <span style={{ color: '#64748b' }}>Payment Mode:</span>
-                                    <span style={{ fontWeight: 700 }}>{previewPaymentMode}</span>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#334155' }}>
-                                    <span style={{ color: '#64748b' }}>Total Payable:</span>
-                                    <span style={{ fontWeight: 800, color: '#0f172a' }}>
-                                        ₹{(previewTotals.netPayable != null ? previewTotals.netPayable : previewTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                    </span>
-                                </div>
-                                {previewPaymentMode === 'Cash' ? (
-                                    <>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#1e40af' }}>
-                                            <span style={{ color: '#64748b' }}>Cash Received:</span>
-                                            <span style={{ fontWeight: 800 }}>
-                                                ₹{(previewCashTendered ?? (previewTotals.netPayable != null ? previewTotals.netPayable : previewTotals.grandTotal)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                            </span>
-                                        </div>
-                                        <div style={{
-                                            display: 'flex',
-                                            justifyContent: 'space-between',
-                                            fontSize: 12,
-                                            color: '#065f46',
-                                            background: '#ecfdf5',
-                                            padding: '4px 8px',
-                                            borderRadius: 4,
-                                            fontWeight: 700,
-                                            marginTop: 2
-                                        }}>
-                                            <span>Change Returned:</span>
-                                            <span>₹{(Number(previewChangeDue) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                                        </div>
-                                    </>
-                                ) : (
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#065f46', fontWeight: 700 }}>
-                                        <span style={{ color: '#64748b' }}>Amount Tendered:</span>
-                                        <span>₹{(previewTotals.netPayable != null ? previewTotals.netPayable : previewTotals.grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                                    </div>
-                                )}
-                            </div>
-
-                            {(completedSale ? completedSale.loyaltyEarned > 0 : (selectedCustomer && Math.floor(previewTotals.grandTotal / 100) > 0)) && (
-                                <div style={{
-                                    marginTop: 6,
-                                    padding: '5px 10px',
-                                    background: '#fffbeb',
-                                    border: '1px dashed #fde68a',
-                                    borderRadius: 6,
-                                    textAlign: 'center',
-                                    fontSize: 11,
-                                    color: '#92400e',
-                                    fontWeight: 700
-                                }}>
-                                    ✨ {completedSale?.loyaltyEarned ?? Math.floor(previewTotals.grandTotal / 100)} Loyalty Points Earned on this Bill!
-                                </div>
-                            )}
-
-                            <p className="pos-receipt-footer-msg">{effectiveBranding.footer_message || 'Thank you for shopping with us! 🙏'}</p>
-                        </div>
-
-                        {/* Buttons */}
-                        <div className="pos-receipt-actions no-print">
-                            <button type="button" className="pos-receipt-btn-print" onClick={handlePrint} disabled={thermalLoading} title="Open POS Bill — backend thermal receipt (80mm) via GET /invoices/{id}/thermal">
-                                <BsPrinter size={15} /> {thermalLoading ? 'Loading POS Bill…' : 'POS Bill'}
-                            </button>
-                            {(completedInvoice?.id || completedSale?.id) && (
-                                <button
-                                    type="button"
-                                    className="pos-receipt-btn-print"
-                                    onClick={handleDownloadReceiptPdf}
-                                    style={{ background: '#4f46e5' }}
-                                    disabled={pdfLoading}
-                                    title="Download official Tax Invoice PDF generated by backend"
-                                >
-                                    <BsDownload size={15} /> {pdfLoading ? 'Downloading…' : 'Tax Invoice PDF'}
-                                </button>
-                            )}
-                            <button type="button" className="pos-receipt-btn-new" onClick={handleReset}>
-                                <BsArrowCounterclockwise size={15} /> New Sale
-                            </button>
-                            {thermalError && (
-                                <div style={{ width: '100%', background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', fontSize: 12, textAlign: 'center' }}>
-                                    {thermalError}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            )}
-            {/* ── Backend Thermal Receipt Preview (80mm, GET /invoices/{id}/thermal?mode=pdf) ── */}
-            {showThermalPreview && thermalPdfUrl && (
-                <div className="ec-modal-overlay" onClick={closeThermalPreview} style={{ zIndex: 1060 }}>
+            {/* ── Backend Print & Preview Modal (matching Invoices Preview & Print modal) ── */}
+            {showThermalPreview && (
+                <div
+                    className="ec-modal-overlay"
+                    onClick={closeThermalPreview}
+                    style={{
+                        zIndex: 1060,
+                        padding: 16,
+                        background: 'rgba(15, 23, 42, 0.75)',
+                        backdropFilter: 'blur(4px)',
+                    }}
+                >
                     <div
                         className="pos-receipt-modal"
                         onClick={e => e.stopPropagation()}
-                        style={{ maxWidth: 440, width: '100%', padding: 20, borderRadius: 16, overflowY: 'auto' }}
+                        style={{
+                            background: '#fff',
+                            borderRadius: 16,
+                            width: '100%',
+                            maxWidth: 920,
+                            height: '92vh',
+                            maxHeight: '92vh',
+                            padding: 0,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            boxShadow: '0 25px 60px -15px rgba(0, 0, 0, 0.3)',
+                            overflow: 'hidden',
+                        }}
                     >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                            <div>
-                                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#0f172a' }}>POS Bill (Thermal 80mm)</h3>
-                                <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Invoice {completedSale?.invoiceNumber || invoiceNo}</p>
+                        {/* Modal Header */}
+                        <div style={{
+                            padding: '14px 22px',
+                            borderBottom: '1px solid #e2e8f0',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            background: '#f8fafc',
+                            flexWrap: 'wrap',
+                            gap: 10,
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                                <div style={{ background: '#eff6ff', color: '#2563eb', padding: 9, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                    <BsReceiptCutoff size={22} />
+                                </div>
+                                <div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                        <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                                            Invoice {completedSale?.invoiceNumber || completedInvoice?.invoice_number || invoiceNo}
+                                        </h2>
+                                        <span style={{
+                                            fontSize: 10.5, fontWeight: 700, color: '#047857',
+                                            background: '#d1fae5', padding: '2px 8px', borderRadius: 999,
+                                        }}>
+                                            Paid
+                                        </span>
+                                    </div>
+                                    <p style={{ margin: 0, fontSize: 11, color: '#64748b' }}>
+                                        Total: ₹{Number(completedSale?.totals?.netPayable ?? completedSale?.totals?.grandTotal ?? completedInvoice?.total_amount ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </p>
+                                </div>
                             </div>
-                            <button type="button" onClick={closeThermalPreview} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }} aria-label="Close thermal receipt">
-                                <BsX size={22} />
-                            </button>
+
+                            {/* Top Action Controls (matching Invoices page) */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                {/* Document Type Toggle */}
+                                <div style={{ display: 'flex', background: '#e2e8f0', padding: 3, borderRadius: 8 }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSwitchBackendPrintTab('tax_invoice')}
+                                        style={{
+                                            padding: '4px 10px',
+                                            border: 'none',
+                                            borderRadius: 6,
+                                            background: printDocTab === 'tax_invoice' ? '#fff' : 'transparent',
+                                            color: printDocTab === 'tax_invoice' ? '#0f172a' : '#64748b',
+                                            fontWeight: printDocTab === 'tax_invoice' ? 700 : 500,
+                                            fontSize: 11,
+                                            cursor: 'pointer',
+                                            boxShadow: printDocTab === 'tax_invoice' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
+                                        }}
+                                    >
+                                        Tax Invoice
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSwitchBackendPrintTab('thermal')}
+                                        style={{
+                                            padding: '4px 10px',
+                                            border: 'none',
+                                            borderRadius: 6,
+                                            background: printDocTab === 'thermal' ? '#fff' : 'transparent',
+                                            color: printDocTab === 'thermal' ? '#0f172a' : '#64748b',
+                                            fontWeight: printDocTab === 'thermal' ? 700 : 500,
+                                            fontSize: 11,
+                                            cursor: 'pointer',
+                                            boxShadow: printDocTab === 'thermal' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
+                                        }}
+                                    >
+                                        Thermal Bill ({thermalPaperWidth})
+                                    </button>
+                                </div>
+
+                                {printDocTab === 'thermal' && (
+                                    <select
+                                        value={thermalPaperWidth}
+                                        onChange={(e) => handleThermalPaperWidthChange(e.target.value)}
+                                        aria-label="Thermal roll paper width"
+                                        style={{
+                                            padding: '5px 8px',
+                                            borderRadius: 7,
+                                            border: '1px solid #cbd5e1',
+                                            fontSize: 11.5,
+                                            fontWeight: 600,
+                                            color: '#334155',
+                                            background: '#fff',
+                                        }}
+                                    >
+                                        <option value="80mm">80mm Roll</option>
+                                        <option value="58mm">58mm Compact</option>
+                                    </select>
+                                )}
+
+                                <button
+                                    type="button"
+                                    onClick={handlePrintThermalPdf}
+                                    disabled={printingNow || (printDocTab === 'thermal' ? (!thermalPdfUrl || thermalLoading) : (!taxInvoicePdfUrl || taxInvoiceLoading))}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        fontSize: 12,
+                                        fontWeight: 600,
+                                        padding: '6px 14px',
+                                        borderRadius: 8,
+                                        border: 'none',
+                                        background: '#2563eb',
+                                        color: '#fff',
+                                        cursor: 'pointer',
+                                    }}
+                                    title="Open Print Dialog"
+                                >
+                                    <BsPrinter size={13} /> {printingNow ? 'Preparing…' : (printDocTab === 'thermal' ? 'Print Bill' : 'Print Invoice')}
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={handleDownloadReceiptPdf}
+                                    disabled={pdfLoading || (printDocTab === 'thermal' ? (!thermalPdfUrl || thermalLoading) : (!(completedSale?.id || completedInvoice?.id || completedInvoice?.server_id)))}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        fontSize: 12,
+                                        fontWeight: 600,
+                                        padding: '6px 14px',
+                                        borderRadius: 8,
+                                        border: '1px solid #10b981',
+                                        background: '#ecfdf5',
+                                        color: '#059669',
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    <BsDownload size={13} /> {pdfLoading ? 'Downloading…' : 'Download PDF'}
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={closeThermalPreview}
+                                    style={{
+                                        background: 'none',
+                                        border: 'none',
+                                        cursor: 'pointer',
+                                        color: '#94a3b8',
+                                        padding: 4,
+                                        marginLeft: 4,
+                                    }}
+                                    title="Close Preview"
+                                    aria-label="Close print preview"
+                                >
+                                    <BsX size={26} />
+                                </button>
+                            </div>
                         </div>
-                        <iframe
-                            ref={thermalPrintFrameRef}
-                            src={thermalPdfUrl}
-                            title="Backend thermal receipt PDF"
-                            style={{ width: '100%', height: '68vh', border: '1px solid #e2e8f0', borderRadius: 8, background: '#fff' }}
-                        />
-                        {thermalError && (
-                            <div style={{ marginTop: 10, background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', fontSize: 12, textAlign: 'center' }}>
-                                {thermalError}
-                            </div>
-                        )}
-                        <div style={{ display: 'flex', gap: 10, marginTop: 14, justifyContent: 'flex-end' }}>
-                            <button type="button" className="pos-receipt-btn-new" onClick={closeThermalPreview}>Close</button>
-                            <button type="button" className="pos-receipt-btn-print" onClick={handlePrintThermalPdf}>
-                                <BsPrinter size={15} /> Print
+
+                        {/* Modal Body: Actual Backend PDF Rendering (with native PDF zoom & page fit) */}
+                        <div style={{ flex: 1, position: 'relative', background: '#525659', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+                            {(printDocTab === 'thermal' ? thermalLoading : taxInvoiceLoading) ? (
+                                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#fff', gap: 12, padding: 32 }}>
+                                    <BsReceiptCutoff size={36} color="#38bdf8" />
+                                    <div style={{ fontSize: 16, fontWeight: 600 }}>
+                                        {printDocTab === 'tax_invoice' ? 'Loading Tax Invoice PDF…' : `Loading Thermal Bill (${thermalPaperWidth}) PDF…`}
+                                    </div>
+                                </div>
+                            ) : (printDocTab === 'thermal' ? thermalPdfUrl : taxInvoicePdfUrl) ? (
+                                <iframe
+                                    ref={thermalPrintFrameRef}
+                                    src={printDocTab === 'tax_invoice' ? taxInvoicePdfUrl : thermalPdfUrl}
+                                    title={printDocTab === 'tax_invoice' ? 'Backend Tax Invoice PDF' : 'Backend Thermal Bill PDF'}
+                                    style={{ width: '100%', height: '100%', border: 'none' }}
+                                />
+                            ) : (
+                                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#fff', gap: 12, padding: 32 }}>
+                                    <BsExclamationTriangle size={36} color="#f59e0b" />
+                                    <div style={{ fontSize: 15, fontWeight: 600 }}>PDF Document Preview Not Available</div>
+                                    <p style={{ margin: 0, fontSize: 12, color: '#cbd5e1' }}>
+                                        {toReadableErrorText(thermalError, 'Unable to load backend document preview.')}
+                                    </p>
+                                    <button
+                                        type="button"
+                                        onClick={() => openBackendPrintModal(null, printDocTab, thermalPaperWidth)}
+                                        style={{
+                                            background: '#2563eb', color: '#fff', border: 'none', borderRadius: 8,
+                                            padding: '7px 14px', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                                        }}
+                                    >
+                                        Retry PDF Load
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Modal Footer */}
+                        <div style={{
+                            padding: '10px 22px',
+                            borderTop: '1px solid #e2e8f0',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            background: '#f8fafc',
+                            fontSize: 12,
+                            color: '#64748b',
+                        }}>
+                            <span>
+                                {printDocTab === 'thermal' ? `${thermalPaperWidth} Thermal Print Receipt PDF` : 'Official GST Compliant Invoice PDF'}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={closeThermalPreview}
+                                style={{
+                                    fontSize: 12,
+                                    fontWeight: 600,
+                                    padding: '5px 14px',
+                                    borderRadius: 8,
+                                    border: '1px solid #cbd5e1',
+                                    background: '#fff',
+                                    color: '#334155',
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                }}
+                            >
+                                <BsArrowCounterclockwise size={13} /> New Sale / Close
                             </button>
                         </div>
                     </div>

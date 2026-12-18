@@ -1,5 +1,8 @@
 import apiClient from "./api.js";
-import { setTokens, clearTokens, getRefreshToken } from "../utils/tokenStorage.js";
+import { setTokens, getAccessToken, getRefreshToken } from "../utils/tokenStorage.js";
+import { clearClientSession } from "../utils/authSession.js";
+
+let logoutInFlight = null;
 
 export const auth = {
     // 1. Standard Authentication
@@ -12,9 +15,6 @@ export const auth = {
                 refresh_token: response.data.refresh_token,
                 token_type: response.data.token_type,
             });
-            try {
-                window.dispatchEvent(new CustomEvent('retail-os:auth-change'));
-            } catch { }
         }
 
         return response.data;
@@ -100,9 +100,6 @@ export const auth = {
                 refresh_token: response.data.refresh_token,
                 token_type: response.data.token_type,
             });
-            try {
-                window.dispatchEvent(new CustomEvent('retail-os:auth-change'));
-            } catch { }
         }
 
         return response.data;
@@ -121,9 +118,6 @@ export const auth = {
                 refresh_token: response.data.refresh_token,
                 token_type: response.data.token_type,
             });
-            try {
-                window.dispatchEvent(new CustomEvent('retail-os:auth-change'));
-            } catch { }
         }
 
         return response.data;
@@ -167,28 +161,29 @@ export const auth = {
     },
 
     logout: async () => {
-        try {
-            const response = await apiClient.post("/auth/logout");
-            return response.data;
-        } catch (error) {
-            console.warn("Logout API call error:", error);
-        } finally {
-            clearTokens();
-            localStorage.removeItem("user");
-            try {
-                window.dispatchEvent(new CustomEvent('retail-os:auth-change'));
-            } catch { }
+        if (logoutInFlight) {
+            return logoutInFlight;
         }
+        logoutInFlight = (async () => {
+            try {
+                if (getAccessToken()) {
+                    const response = await apiClient.post("/auth/logout");
+                    return response.data;
+                }
+                return null;
+            } catch (error) {
+                console.warn("Logout API call error:", error);
+                return null;
+            } finally {
+                clearClientSession({ broadcast: true });
+                logoutInFlight = null;
+            }
+        })();
+        return logoutInFlight;
     },
 };
 
 // Keep compatibility with existing imports
 export const logoutUser = async () => {
-    try {
-        localStorage.removeItem('selected_store_id');
-        sessionStorage.removeItem('selectedStoreId');
-    } catch {
-        // ignore
-    }
     return await auth.logout();
 };
