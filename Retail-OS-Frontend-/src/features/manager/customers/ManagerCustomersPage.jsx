@@ -16,15 +16,19 @@ import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
 import {
+    ActionButton,
+    ActionButtonGroup,
     Button,
     DateInput,
     FormField,
     InlineAlert,
     Modal,
+    PageContainer,
     PageHeader,
     SearchInput,
     SelectInput,
     SlideDrawer,
+    StatusBadge,
     TabGroup,
     TextareaInput,
     TextInput,
@@ -232,9 +236,9 @@ const ManagerCustomersPage = () => {
                 label: 'Profile',
                 align: 'right',
                 render: (r) => (
-                    <button type="button" onClick={() => openCustomerDrawer(r)} style={{ padding: '5px 10px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <BsEye size={12} /> View Ledger
-                    </button>
+                    <ActionButton intent="view" onClick={() => openCustomerDrawer(r)} icon={<BsEye size={12} />}>
+                        View Ledger
+                    </ActionButton>
                 ),
             },
         ],
@@ -248,9 +252,9 @@ const ManagerCustomersPage = () => {
                 align: 'right',
                 render: (r) => (
                     <PermissionGate permission="coupons:update">
-                        <button type="button" onClick={() => handleToggleCoupon(r)} style={{ padding: '5px 10px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                        <ActionButton intent={r.is_active ? 'reject' : 'approve'} onClick={() => handleToggleCoupon(r)}>
                             {r.is_active ? 'Deactivate' : 'Activate'}
-                        </button>
+                        </ActionButton>
                     </PermissionGate>
                 ),
             },
@@ -259,18 +263,18 @@ const ManagerCustomersPage = () => {
             { key: 'customer_name', label: 'Customer', render: (r) => <strong>{r.customer_name || 'Customer'}</strong> },
             { key: 'rating', label: 'Rating', render: (r) => <span style={{ color: '#d97706', fontWeight: 700 }}><BsStarFill size={12} /> {r.rating}/5</span> },
             { key: 'comment', label: 'Review', render: (r) => r.comment || r.review_text || '—' },
-            { key: 'status', label: 'Status', render: (r) => String(r.status || 'pending').toUpperCase() },
+            { key: 'status', label: 'Status', render: (r) => <StatusBadge variant={String(r.status).toLowerCase() === 'approved' ? 'success' : String(r.status).toLowerCase() === 'hidden' ? 'danger' : 'warning'} label={String(r.status || 'pending').toUpperCase()} /> },
             {
                 key: 'actions',
                 label: 'Moderate',
                 align: 'right',
                 render: (r) => (
                     <PermissionGate permission="reviews:update">
-                        <div style={{ display: 'inline-flex', gap: 5 }}>
-                            <button type="button" onClick={() => handleModeration(r.id, 'approved')} style={{ padding: '4px 8px', borderRadius: 6, border: 'none', background: '#059669', color: '#fff', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}>Approve</button>
-                            <button type="button" onClick={() => handleModeration(r.id, 'hidden')} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}>Hide</button>
-                            <button type="button" onClick={() => { setReplyReview(r); setReplyText(r.merchant_reply || ''); }} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}>Reply</button>
-                        </div>
+                        <ActionButtonGroup align="end">
+                            <ActionButton size="xs" intent="approve" onClick={() => handleModeration(r.id, 'approved')}>Approve</ActionButton>
+                            <ActionButton size="xs" intent="delete" onClick={() => handleModeration(r.id, 'hidden')}>Hide</ActionButton>
+                            <ActionButton size="xs" intent="neutral" onClick={() => { setReplyReview(r); setReplyText(r.merchant_reply || ''); }}>Reply</ActionButton>
+                        </ActionButtonGroup>
                     </PermissionGate>
                 ),
             },
@@ -278,8 +282,9 @@ const ManagerCustomersPage = () => {
     };
 
     return (
-        <div>
+        <PageContainer>
             <PageHeader
+                icon={<BsPeopleFill />}
                 title="Customers, Coupons & Reviews"
                 subtitle="Branch customer khata, promotional coupons, and review moderation"
                 actions={
@@ -356,7 +361,7 @@ const ManagerCustomersPage = () => {
                         ) : (
                             custOrders.map((o) => (
                                 <div key={o.id} style={{ padding: 9, borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
-                                    <span>{o.order_number || `#${o.id}`}</span>
+                                    <span>{o.order_number || o.id}</span>
                                     <strong>{formatExactCurrency(o.total_amount ?? 0)}</strong>
                                 </div>
                             ))
@@ -458,7 +463,7 @@ const ManagerCustomersPage = () => {
             <Modal
                 open={Boolean(replyReview)}
                 onClose={() => !replyBusy && setReplyReview(null)}
-                title={replyReview ? `Reply to Review #${replyReview.id}` : ''}
+                title={replyReview ? 'Reply to Review' : ''}
                 size="sm"
                 disableBackdropClose={replyBusy}
                 footer={
@@ -478,7 +483,7 @@ const ManagerCustomersPage = () => {
                     </FormField>
                 </form>
             </Modal>
-        </div>
+        </PageContainer>
     );
 };
 

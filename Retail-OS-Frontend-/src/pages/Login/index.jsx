@@ -914,7 +914,7 @@ const Login = () => {
                 .brand-header-box {
                     display: inline-flex;
                     align-items: center;
-                    gap: 10px;
+                    gap: 14px;
                     background: transparent !important;
                     border: none !important;
                     box-shadow: none !important;
@@ -922,19 +922,21 @@ const Login = () => {
                     margin: 0 !important;
                 }
                 .brand-header-logo-img {
-                    height: clamp(30px, 3.6vh, 40px);
+                    height: clamp(50px, 6.2vh, 66px);
                     width: auto;
                     object-fit: contain;
                     background: transparent !important;
                 }
                 .brand-header-text {
-                    font-size: clamp(20px, 2.6vh, 26px);
+                    font-size: clamp(30px, 4vh, 42px);
                     font-weight: 800;
-                    letter-spacing: -0.03em;
+                    letter-spacing: -0.025em;
                     line-height: 1;
+                    display: inline-flex;
+                    align-items: baseline;
                 }
-                .brand-dark { color: #0F172A; }
-                .brand-orange { color: #FF5500; }
+                .brand-dark { color: #021f78; }
+                .brand-orange { color: #fc6504; }
 
                 .left-main-heading {
                     font-size: clamp(26px, 3.4vh, 40px);
@@ -1141,15 +1143,26 @@ const Login = () => {
 
                 .card-logo-box {
                     display: flex;
+                    align-items: center;
                     justify-content: center;
-                    margin-bottom: clamp(8px, 1.3vh, 14px);
+                    gap: 10px;
+                    margin-bottom: clamp(10px, 1.4vh, 16px);
                 }
 
                 .card-logo-img {
-                    height: clamp(48px, 5.8vh, 60px);
+                    height: clamp(42px, 5vh, 52px);
                     width: auto;
                     object-fit: contain;
                     background: transparent !important;
+                }
+
+                .card-logo-brand {
+                    font-size: clamp(24px, 3vh, 29px);
+                    font-weight: 800;
+                    letter-spacing: -0.025em;
+                    line-height: 1;
+                    display: inline-flex;
+                    align-items: baseline;
                 }
 
                 .login-card-header {
@@ -1683,9 +1696,13 @@ const Login = () => {
 
                     .card-logo-box {
                         margin-bottom: 12px;
+                        gap: 9px;
                     }
                     .card-logo-img {
-                        height: 52px;
+                        height: 44px;
+                    }
+                    .card-logo-brand {
+                        font-size: 25px;
                     }
                     .welcome-headline {
                         font-size: 26px;
@@ -1753,7 +1770,10 @@ const Login = () => {
                         border-radius: 20px;
                     }
                     .card-logo-img {
-                        height: 46px;
+                        height: 40px;
+                    }
+                    .card-logo-brand {
+                        font-size: 23px;
                     }
                     .welcome-headline {
                         font-size: 23px;
@@ -1799,7 +1819,10 @@ const Login = () => {
                         border-radius: 16px;
                     }
                     .card-logo-img {
-                        height: 40px;
+                        height: 36px;
+                    }
+                    .card-logo-brand {
+                        font-size: 21px;
                     }
                     .welcome-headline {
                         font-size: 21px;
@@ -2034,13 +2057,17 @@ const Login = () => {
                         {/* ==================================================== */}
                         {viewMode === "LOGIN" && (
                             <>
-                                {/* Centered RetailOS Logo */}
+                                {/* Centered RetailOS Logo & Brand */}
                                 <div className="card-logo-box">
                                     <img
                                         src="/retailos-logo-transparent.png"
                                         alt="Retail OS Logo"
                                         className="card-logo-img"
                                     />
+                                    <span className="card-logo-brand" aria-label="RetailOS">
+                                        <span className="brand-dark">Retail</span>
+                                        <span className="brand-orange">OS</span>
+                                    </span>
                                 </div>
 
                                 {/* Welcome Header */}
@@ -2048,8 +2075,8 @@ const Login = () => {
                                     <h2 className="welcome-headline">Welcome Back!</h2>
                                     <p className="welcome-subtext">
                                         Login to continue to{" "}
-                                        <span style={{ color: "#0F172A", fontWeight: 700 }}>Retail</span>
-                                        <span style={{ color: "#FF5500", fontWeight: 700 }}>OS</span>
+                                        <span className="brand-dark" style={{ fontWeight: 700 }}>Retail</span>
+                                        <span className="brand-orange" style={{ fontWeight: 700 }}>OS</span>
                                     </p>
                                 </div>
 
@@ -2424,6 +2451,10 @@ const Login = () => {
                                             alt="Retail OS Logo"
                                             className="card-logo-img"
                                         />
+                                        <span className="card-logo-brand" aria-label="RetailOS">
+                                            <span className="brand-dark">Retail</span>
+                                            <span className="brand-orange">OS</span>
+                                        </span>
                                     </div>
 
                                     <h3 className="sub-flow-title">
@@ -2621,6 +2652,10 @@ const Login = () => {
                                             alt="Retail OS Logo"
                                             className="card-logo-img"
                                         />
+                                        <span className="card-logo-brand" aria-label="RetailOS">
+                                            <span className="brand-dark">Retail</span>
+                                            <span className="brand-orange">OS</span>
+                                        </span>
                                     </div>
 
                                     <h3 className="sub-flow-title">
@@ -2825,6 +2860,10 @@ const Login = () => {
                                             alt="Retail OS Logo"
                                             className="card-logo-img"
                                         />
+                                        <span className="card-logo-brand" aria-label="RetailOS">
+                                            <span className="brand-dark">Retail</span>
+                                            <span className="brand-orange">OS</span>
+                                        </span>
                                     </div>
 
                                     <h3 className="sub-flow-title">Setup PIN</h3>

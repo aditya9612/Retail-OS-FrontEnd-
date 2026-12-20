@@ -41,13 +41,17 @@ import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
 import {
+    ActionButton,
+    ActionButtonGroup,
     Button,
     FormField,
     InlineAlert,
     Modal,
+    PageContainer,
     PageHeader,
     SearchInput,
     SelectInput,
+    StatusBadge,
     TabGroup,
     TextInput,
 } from '../../../components/ui';
@@ -212,7 +216,7 @@ const ManagerInventoryPage = () => {
     const openBulkAudit = () => {
         const seed = (rows || []).slice(0, 15).map((r) => ({
             product_id: Number(r.product_id ?? r.id),
-            name: r.product_name || r.name || `SKU #${r.product_id ?? r.id}`,
+            name: r.product_name || r.name || r.sku || 'Product',
             current_qty: Number(r.quantity ?? r.current_stock ?? 0),
             counted_quantity: Number(r.quantity ?? r.current_stock ?? 0),
             reason: 'Cycle count',
@@ -256,7 +260,7 @@ const ManagerInventoryPage = () => {
             setGrnQcItems(
                 rawItems.map((it) => ({
                     grn_item_id: it.id ?? it.grn_item_id,
-                    name: it.product_name || `Item #${it.product_id || it.id}`,
+                    name: it.product_name || it.name || 'Item',
                     ordered_qty: Number(it.ordered_quantity ?? it.received_quantity ?? it.quantity ?? 0),
                     accepted_quantity: Number(it.accepted_quantity ?? it.received_quantity ?? it.quantity ?? 0),
                     rejected_quantity: Number(it.rejected_quantity ?? 0),
@@ -277,7 +281,7 @@ const ManagerInventoryPage = () => {
         try {
             if (mode === 'reject') {
                 await rejectGRN(grnModal.id, 'Rejected during Manager QC');
-                toast.success(`GRN #${grnModal.id} rejected.`);
+                toast.success(`${grnModal.grn_number || 'GRN'} rejected.`);
             } else {
                 if (grnQcItems.length > 0) {
                     await qualityCheckGRN(grnModal.id, {
@@ -292,9 +296,9 @@ const ManagerInventoryPage = () => {
                 }
                 if (mode === 'receive') {
                     await receiveGRN(grnModal.id);
-                    toast.success(`GRN #${grnModal.id} QC passed & received into store stock.`);
+                    toast.success(`${grnModal.grn_number || 'GRN'} QC passed & received into store stock.`);
                 } else {
-                    toast.success(`GRN #${grnModal.id} quality check saved.`);
+                    toast.success(`${grnModal.grn_number || 'GRN'} quality check saved.`);
                 }
             }
             setGrnModal(null);
@@ -356,11 +360,11 @@ const ManagerInventoryPage = () => {
                 align: 'right',
                 render: (r) => (
                     <PermissionGate anyOf={['inventory:update', 'inventory:create']}>
-                        <div style={{ display: 'inline-flex', gap: 5 }}>
-                            <button type="button" onClick={() => openStockModal('in', r)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #a7f3d0', background: '#ecfdf5', color: '#047857', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}>+In</button>
-                            <button type="button" onClick={() => openStockModal('out', r)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}>-Out</button>
-                            <button type="button" onClick={() => openStockModal('adjust', r)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}>Adjust</button>
-                        </div>
+                        <ActionButtonGroup align="end">
+                            <ActionButton size="xs" intent="approve" onClick={() => openStockModal('in', r)}>+In</ActionButton>
+                            <ActionButton size="xs" intent="delete" onClick={() => openStockModal('out', r)}>-Out</ActionButton>
+                            <ActionButton size="xs" intent="neutral" onClick={() => openStockModal('adjust', r)}>Adjust</ActionButton>
+                        </ActionButtonGroup>
                     </PermissionGate>
                 ),
             },
@@ -372,48 +376,49 @@ const ManagerInventoryPage = () => {
             { key: 'threshold', label: 'Reorder Level', align: 'right', render: (r) => r.min_stock_level ?? r.reorder_level ?? '—' },
         ],
         expiry: [
-            { key: 'product', label: 'Product', render: (r) => <strong>{r.product_name || r.name || `Product #${r.product_id}`}</strong> },
-            { key: 'batch', label: 'Batch #', render: (r) => r.batch_number || '—' },
+            { key: 'product', label: 'Product', render: (r) => <strong>{r.product_name || r.name || 'Product'}</strong> },
+            { key: 'batch', label: 'Batch Number', render: (r) => r.batch_number || '—' },
             { key: 'qty', label: 'Qty', align: 'right', render: (r) => r.quantity ?? 0 },
             { key: 'expiry', label: 'Expiry Date', render: (r) => <span style={{ color: '#d97706', fontWeight: 700 }}>{r.expiry_date || '—'}</span> },
         ],
         movements: [
-            { key: 'product', label: 'Product', render: (r) => <strong>{r.product_name || `Product #${r.product_id}`}</strong> },
+            { key: 'product', label: 'Product', render: (r) => <strong>{r.product_name || r.name || 'Product'}</strong> },
             { key: 'type', label: 'Movement', render: (r) => <span style={{ textTransform: 'uppercase', fontSize: 11.5, fontWeight: 700 }}>{r.movement_type || r.type}</span> },
             { key: 'qty', label: 'Qty', align: 'right', render: (r) => r.quantity ?? 0 },
             { key: 'reason', label: 'Reason / Notes', render: (r) => r.reason || r.notes || '—' },
             { key: 'date', label: 'Date', render: (r) => (r.created_at ? new Date(r.created_at).toLocaleString('en-IN') : '—') },
         ],
         grn: [
-            { key: 'grn_number', label: 'GRN #', render: (r) => <strong>{r.grn_number || `#${r.id}`}</strong> },
-            { key: 'supplier', label: 'Supplier', render: (r) => r.supplier_name || `Supplier #${r.supplier_id || '—'}` },
-            { key: 'status', label: 'Status', render: (r) => <span style={{ fontWeight: 700, fontSize: 11.5 }}>{String(r.status || 'pending').toUpperCase()}</span> },
+            { key: 'grn_number', label: 'GRN Number', render: (r) => <strong>{r.grn_number || r.id || '—'}</strong> },
+            { key: 'supplier', label: 'Supplier', render: (r) => r.supplier_name || 'Supplier' },
+            { key: 'status', label: 'Status', render: (r) => <StatusBadge variant={String(r.status).toLowerCase() === 'received' || String(r.status).toLowerCase() === 'approved' ? 'success' : String(r.status).toLowerCase() === 'rejected' ? 'danger' : 'warning'} label={String(r.status || 'pending').toUpperCase()} /> },
             {
                 key: 'actions',
                 label: 'Actions',
                 align: 'right',
                 render: (r) => (
                     <PermissionGate anyOf={['grn:create', 'inventory:update']}>
-                        <button type="button" onClick={() => openGrnQc(r)} style={{ padding: '5px 10px', borderRadius: 7, border: 'none', background: '#4f46e5', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                        <ActionButton size="xs" intent="view" onClick={() => openGrnQc(r)}>
                             QC &amp; Receive
-                        </button>
+                        </ActionButton>
                     </PermissionGate>
                 ),
             },
         ],
         transfers: [
-            { key: 'id', label: 'Transfer #', render: (r) => <strong>#{r.id}</strong> },
-            { key: 'route', label: 'Route', render: (r) => `Store #${r.source_store_id} → Store #${r.destination_store_id}` },
-            { key: 'status', label: 'Status', render: (r) => <span style={{ fontWeight: 700, fontSize: 11.5 }}>{String(r.status || 'pending').toUpperCase()}</span> },
+            { key: 'transfer_number', label: 'Transfer Number', render: (r) => <strong>{r.transfer_number || r.reference_number || r.id}</strong> },
+            { key: 'route', label: 'Route', render: (r) => `${r.source_store_name || 'Source Branch'} → ${r.destination_store_name || 'Destination Branch'}` },
+            { key: 'status', label: 'Status', render: (r) => <StatusBadge variant={String(r.status).toLowerCase() === 'completed' || String(r.status).toLowerCase() === 'received' ? 'success' : String(r.status).toLowerCase() === 'rejected' || String(r.status).toLowerCase() === 'cancelled' ? 'danger' : 'info'} label={String(r.status || 'pending').toUpperCase()} /> },
             { key: 'date', label: 'Created', render: (r) => (r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN') : '—') },
         ],
     };
 
     return (
-        <div>
+        <PageContainer>
             <PageHeader
+                icon={<BsBoxes />}
                 title="Inventory & GRN"
-                subtitle={`Store #${storeId} stock levels, expiry tracking, bulk cycle counts, GRN receiving, and transfers`}
+                subtitle="Branch stock levels, expiry tracking, bulk cycle counts, GRN receiving, and transfers"
                 actions={
                     <>
                         <PermissionGate permission="inventory:update">
@@ -473,7 +478,7 @@ const ManagerInventoryPage = () => {
                                 setSearch('');
                                 setPage(1);
                             }}
-                            placeholder={activeTab === 'grn' ? 'Search GRN # or PO…' : 'Search branch SKU or product…'}
+                            placeholder={activeTab === 'grn' ? 'Search GRN or PO…' : 'Search branch SKU or product…'}
                         />
                     )
                 }
@@ -589,7 +594,7 @@ const ManagerInventoryPage = () => {
             <Modal
                 open={Boolean(grnModal)}
                 onClose={() => !busy && setGrnModal(null)}
-                title={grnModal ? `GRN #${grnModal.grn_number || grnModal.id} · Quality Check & Receive` : ''}
+                title={grnModal ? `${grnModal.grn_number || 'GRN'} · Quality Check & Receive` : ''}
                 size="lg"
                 disableBackdropClose={busy}
                 footer={
@@ -644,14 +649,14 @@ const ManagerInventoryPage = () => {
                 <form id="mgr-inv-transfer-form" onSubmit={handleCreateTransfer} style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
                     <FormField label="Direction">
                         <SelectInput value={transferDir} onChange={(e) => setTransferDir(e.target.value)}>
-                            <option value="outgoing">Send from My Store (#{storeId}) → Partner Store</option>
-                            <option value="incoming">Request from Partner Store → My Store (#{storeId})</option>
+                            <option value="outgoing">Send from My Store → Partner Store</option>
+                            <option value="incoming">Request from Partner Store → My Store</option>
                         </SelectInput>
                     </FormField>
                     <FormField label="Partner Store" required>
                         <SelectInput value={partnerStoreId} onChange={(e) => setPartnerStoreId(e.target.value)}>
                             <option value="">Select partner store…</option>
-                            {otherStores.map((s) => <option key={s.id} value={s.id}>{s.name} (#{s.id})</option>)}
+                            {otherStores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                         </SelectInput>
                     </FormField>
                     <FormField label="Product ID" required>
@@ -663,7 +668,7 @@ const ManagerInventoryPage = () => {
                     <InlineAlert variant="error" message={transferErr} />
                 </form>
             </Modal>
-        </div>
+        </PageContainer>
     );
 };
 

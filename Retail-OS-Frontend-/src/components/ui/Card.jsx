@@ -281,6 +281,20 @@ export const SectionCard = ({
                 {headerActions && <div className="section-card-actions">{headerActions}</div>}
             </div>
         )}
-        <div className={bodyClassName}>{children}</div>
+        <div className={`dashboard-card-body-wrap ${bodyClassName}`.trim()}>{children}</div>
     </section>
+);
+
+export const SummaryStrip = ({ children, className = '', ariaLabel = 'Summary Metrics', style = {}, ...props }) => (
+    <section className={`ros-summary-strip ${className}`.trim()} aria-label={ariaLabel} style={style} {...props}>
+        {children}
+    </section>
+);
+
+export const SummaryStripItem = ({ label, value, valueColor, subtitle, className = '', style = {}, ...props }) => (
+    <div className={`ros-summary-item ${className}`.trim()} style={style} {...props}>
+        <div className="ros-summary-label">{label}</div>
+        <div className="ros-summary-val" style={valueColor ? { color: valueColor } : undefined}>{value}</div>
+        {subtitle && <div className="ros-summary-sub">{subtitle}</div>}
+    </div>
 );

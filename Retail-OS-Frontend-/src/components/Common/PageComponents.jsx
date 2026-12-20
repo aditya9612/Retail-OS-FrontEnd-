@@ -1,4 +1,5 @@
 import React from 'react';
+import { BsChevronLeft, BsChevronRight } from 'react-icons/bs';
 import {
     PageContainer,
     PageHeader,
@@ -7,9 +8,12 @@ import {
     KpiGrid,
     KpiCard,
     PageToolbar,
+    SearchInput,
     DataTable,
     SectionCard,
     StatusBadge,
+    getPaginationMeta,
+    buildPaginationRange,
 } from '../ui';
 import '../../pages/Dashboard/dashboard.css';
 import '../Categories/CategoryCards.css';
@@ -23,35 +27,15 @@ export {
     KpiGrid,
     KpiCard,
     PageToolbar,
+    SearchInput,
     DataTable,
     SectionCard,
     StatusBadge,
 };
 
-export const SearchInput = ({
-    value,
-    onChange,
-    placeholder = 'Search...',
-    className = '',
-    style = {},
-    icon,
-    ...props
-}) => (
-    <div className={`search-input-wrap ${className}`.trim()} style={style}>
-        <span className="search-input-icon">{icon}</span>
-        <input
-            type="text"
-            className="search-input-field"
-            value={value}
-            onChange={onChange}
-            placeholder={placeholder}
-            {...props}
-        />
-    </div>
-);
-
 /**
  * Pagination — Standardized Admin pagination bar (Left: Rows per page | Center: Showing X–Y of Z records | Right: Prev | numbered pages & ellipses | Next)
+ * Shares range & page calculation logic with ui/TablePagination while preserving Admin DOM and CSS classes.
  */
 export const Pagination = ({
     page = 1,
@@ -65,25 +49,16 @@ export const Pagination = ({
     disabled = false,
     className = '',
 }) => {
-    const safeTotalItems = Math.max(0, Number(totalItems) || 0);
-    const safePageSize = Math.max(1, Number(pageSize) || 10);
-    const safeTotalPages = Math.max(1, Number(totalPages) || (safeTotalItems > 0 ? Math.ceil(safeTotalItems / safePageSize) : 1));
-    const safePage = Math.min(Math.max(1, Number(page) || 1), safeTotalPages);
-    const startItem = safeTotalItems === 0 ? 0 : (safePage - 1) * safePageSize + 1;
-    const endItem = safeTotalItems === 0 ? 0 : Math.min(safePage * safePageSize, safeTotalItems);
+    const {
+        safeTotalItems,
+        safePageSize,
+        safeTotalPages,
+        safePage,
+        startItem,
+        endItem,
+    } = getPaginationMeta({ page, totalPages, totalItems, pageSize });
 
-    const getPages = () => {
-        if (safeTotalPages <= 5) {
-            return Array.from({ length: safeTotalPages }, (_, i) => i + 1);
-        }
-        if (safePage <= 3) {
-            return [1, 2, 3, 4, '...', safeTotalPages];
-        }
-        if (safePage >= safeTotalPages - 2) {
-            return [1, '...', safeTotalPages - 2, safeTotalPages - 1, safeTotalPages];
-        }
-        return [1, '...', safePage - 1, safePage, safePage + 1, '...', safeTotalPages];
-    };
+    const pages = buildPaginationRange(safePage, safeTotalPages);
 
     return (
         <div className={`dashboard-pagination common-pagination common-pagination-standardized ${className}`.trim()}>
@@ -123,9 +98,10 @@ export const Pagination = ({
                     aria-label="Previous page"
                     title="Previous page"
                 >
-                    Prev
+                    <BsChevronLeft size={12} />
+                    <span>Prev</span>
                 </button>
-                {getPages().map((p, idx) =>
+                {pages.map((p, idx) =>
                     p === '...' ? (
                         <span key={`ellipsis-${idx}`} className="common-pagination-ellipsis">
                             &hellip;
@@ -156,7 +132,8 @@ export const Pagination = ({
                     aria-label="Next page"
                     title="Next page"
                 >
-                    Next
+                    <span>Next</span>
+                    <BsChevronRight size={12} />
                 </button>
             </div>
         </div>

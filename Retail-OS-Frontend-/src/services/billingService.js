@@ -86,6 +86,8 @@ export const handleApiError = (error) => {
     const wrapped = new Error(message);
     wrapped.status = error?.response?.status;
     wrapped.response = error?.response;
+    wrapped.code = error?.code;
+    wrapped.isAxiosError = Boolean(error?.isAxiosError);
     throw wrapped;
 };
 

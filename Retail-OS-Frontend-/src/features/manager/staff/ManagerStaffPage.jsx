@@ -35,12 +35,15 @@ import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
 import {
+    ActionButton,
+    ActionButtonGroup,
     Button,
     ConfirmDialog,
     DateInput,
     FormField,
     InlineAlert,
     Modal,
+    PageContainer,
     PageHeader,
     SearchInput,
     SectionCard,
@@ -233,7 +236,7 @@ const ManagerStaffPage = () => {
     const resolveStaffLabel = useCallback(
         (uid) => {
             const member = staffById.get(Number(uid));
-            return member?.full_name || member?.name || `Staff #${uid}`;
+            return member?.full_name || member?.name || 'Staff Member';
         },
         [staffById]
     );
@@ -551,7 +554,7 @@ const ManagerStaffPage = () => {
                     status: rosterForm.status,
                     notes: rosterForm.notes,
                 });
-                toast.success(`Roster #${editingRoster.id} updated.`);
+                toast.success('Roster updated.');
             } else {
                 if (!rosterForm.user_id) {
                     setRosterFieldErrs({ user_id: 'Select a branch staff member.' });
@@ -585,7 +588,7 @@ const ManagerStaffPage = () => {
         setDeleteRosterBusy(true);
         try {
             await deleteStaffRoster(deleteRosterTarget.id);
-            toast.success(`Roster #${deleteRosterTarget.id} deleted.`);
+            toast.success('Roster deleted.');
             setDeleteRosterTarget(null);
             loadRosters();
         } catch (err) {
@@ -637,27 +640,26 @@ const ManagerStaffPage = () => {
                 const roleName = String(typeof r.role === 'object' ? r.role?.name : r.role || '').toLowerCase();
                 const isProtected = EXCLUDED_STAFF_ROLES.has(roleName) && roleName !== 'customer';
                 return (
-                    <div style={{ display: 'inline-flex', gap: 6 }}>
+                    <ActionButtonGroup align="end">
                         <PermissionGate permission="users:update">
-                            <button
-                                type="button"
+                            <ActionButton
+                                intent="edit"
                                 disabled={isProtected}
                                 onClick={() => openEdit(r)}
-                                style={{ padding: '5px 9px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 11.5, fontWeight: 600, cursor: isProtected ? 'not-allowed' : 'pointer', opacity: isProtected ? 0.5 : 1, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                                icon={<BsPencilFill size={11} />}
                             >
-                                <BsPencilFill size={11} /> Edit
-                            </button>
-                            <button
-                                type="button"
+                                Edit
+                            </ActionButton>
+                            <ActionButton
+                                intent={r.is_active ? 'approve' : 'neutral'}
                                 disabled={busyId === r.id || isProtected}
                                 onClick={() => handleToggleStatus(r)}
-                                style={{ padding: '5px 9px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 11.5, fontWeight: 600, cursor: isProtected ? 'not-allowed' : 'pointer', opacity: isProtected ? 0.5 : 1, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                                icon={r.is_active ? <BsToggleOn size={15} /> : <BsToggleOff size={15} />}
                             >
-                                {r.is_active ? <BsToggleOn size={15} color="#059669" /> : <BsToggleOff size={15} color="#64748b" />}
                                 {r.is_active ? 'Deactivate' : 'Activate'}
-                            </button>
+                            </ActionButton>
                         </PermissionGate>
-                    </div>
+                    </ActionButtonGroup>
                 );
             },
         },
@@ -670,7 +672,6 @@ const ManagerStaffPage = () => {
             render: (r) => (
                 <div>
                     <strong>{resolveStaffLabel(r.user_id)}</strong>
-                    <div style={{ fontSize: 11.5, color: '#64748b' }}>ID #{r.user_id}{r.schedule_id ? ` · Schedule #${r.schedule_id}` : ''}</div>
                 </div>
             ),
         },
@@ -706,13 +707,13 @@ const ManagerStaffPage = () => {
             align: 'right',
             render: (r) =>
                 checkDiscoveredPerm(/mark|override|update|write|manage|attendance/) ? (
-                    <button
-                        type="button"
+                    <ActionButton
+                        intent="edit"
                         onClick={() => openMarkModal(r)}
-                        style={{ padding: '5px 9px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                        icon={<BsPencilFill size={11} />}
                     >
-                        <BsPencilFill size={11} /> Override
-                    </button>
+                        Override
+                    </ActionButton>
                 ) : null,
         },
     ];
@@ -724,7 +725,6 @@ const ManagerStaffPage = () => {
             render: (r) => (
                 <div>
                     <strong>{resolveStaffLabel(r.user_id)}</strong>
-                    <div style={{ fontSize: 11.5, color: '#64748b' }}>ID #{r.user_id}</div>
                 </div>
             ),
         },
@@ -754,36 +754,37 @@ const ManagerStaffPage = () => {
             label: 'Actions',
             align: 'right',
             render: (r) => (
-                <div style={{ display: 'inline-flex', gap: 6 }}>
+                <ActionButtonGroup align="end">
                     {checkDiscoveredPerm(/roster|schedule|update|write|manage/) && (
-                        <button
-                            type="button"
+                        <ActionButton
+                            intent="edit"
                             onClick={() => openRosterModal(r)}
-                            style={{ padding: '5px 9px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                            icon={<BsPencilFill size={11} />}
                         >
-                            <BsPencilFill size={11} /> Edit
-                        </button>
+                            Edit
+                        </ActionButton>
                     )}
                     {checkDiscoveredPerm(/roster|schedule|delete|manage/) && (
-                        <button
-                            type="button"
+                        <ActionButton
+                            intent="delete"
                             onClick={() => setDeleteRosterTarget(r)}
-                            style={{ padding: '5px 9px', borderRadius: 7, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                            icon={<BsTrashFill size={11} />}
                         >
-                            <BsTrashFill size={11} /> Delete
-                        </button>
+                            Delete
+                        </ActionButton>
                     )}
-                </div>
+                </ActionButtonGroup>
             ),
         },
     ];
 
     return (
-        <div>
+        <PageContainer>
             {/* Header */}
             <PageHeader
+                icon={<BsPeopleFill />}
                 title="Branch Staff, Attendance & Rosters"
-                subtitle={`Manage Cashiers, branch attendance logs, and shift schedules locked to Store #${storeId}`}
+                subtitle="Manage Cashiers, branch attendance logs, and shift schedules"
                 actions={
                     <>
                         {activeTab === 'directory' && (
@@ -867,7 +868,7 @@ const ManagerStaffPage = () => {
                         <SectionCard style={{ marginBottom: 14, padding: '12px 16px' }}>
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
                                 <div style={{ fontSize: 13, color: '#334155', fontWeight: 600 }}>
-                                    Self Attendance ({user?.full_name || user?.name || 'Current User'} · Store #{storeId})
+                                    Self Attendance ({user?.full_name || user?.name || 'Current User'})
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                     <TextInput
@@ -1051,7 +1052,7 @@ const ManagerStaffPage = () => {
                     variant="success"
                     message={
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                            <BsShieldCheck size={14} /> Assigned Store locked to Store #{storeId}
+                            <BsShieldCheck size={14} /> Assigned Branch Staff
                         </span>
                     }
                     style={{ marginBottom: 12 }}
@@ -1108,7 +1109,7 @@ const ManagerStaffPage = () => {
                     variant="success"
                     message={
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                            <BsShieldCheck size={14} /> Store locked to Store #{storeId}
+                            <BsShieldCheck size={14} /> Current Branch Attendance
                         </span>
                     }
                     style={{ marginBottom: 12 }}
@@ -1163,7 +1164,7 @@ const ManagerStaffPage = () => {
             <Modal
                 open={rosterModalOpen}
                 onClose={() => !rosterBusy && setRosterModalOpen(false)}
-                title={editingRoster ? `Edit Roster #${editingRoster.id}` : 'Create Shift Roster'}
+                title={editingRoster ? 'Edit Shift Roster' : 'Create Shift Roster'}
                 size="md"
                 disableBackdropClose={rosterBusy}
                 footer={
@@ -1243,7 +1244,7 @@ const ManagerStaffPage = () => {
                 open={Boolean(deleteRosterTarget)}
                 onClose={() => !deleteRosterBusy && setDeleteRosterTarget(null)}
                 onConfirm={handleConfirmDeleteRoster}
-                title={deleteRosterTarget ? `Delete Shift Roster #${deleteRosterTarget.id}?` : ''}
+                title={deleteRosterTarget ? 'Delete Shift Roster?' : ''}
                 message={
                     deleteRosterTarget
                         ? `Remove scheduled shift ${deleteRosterTarget.shift_name} on ${deleteRosterTarget.shift_date} for ${resolveStaffLabel(deleteRosterTarget.user_id)}?`
@@ -1253,7 +1254,7 @@ const ManagerStaffPage = () => {
                 variant="danger"
                 loading={deleteRosterBusy}
             />
-        </div>
+        </PageContainer>
     );
 };
 

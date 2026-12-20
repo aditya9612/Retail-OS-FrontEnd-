@@ -32,6 +32,7 @@ import category from '../../services/categoryService';
 import { getCustomers } from '../../services/customer';
 import { getOrders } from '../../services/orderService';
 import { menuGroups } from '../Sidebar';
+import { AppHeader } from '../ui';
 
 const formatPrice = (val) => {
     if (val === null || val === undefined || val === '') return '';
@@ -583,41 +584,15 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
     }, [searchQuery, searchModules, hideHeaderSearch]);
 
     return (
-        <header
-            className="pos-header"
-            style={{
-                display: 'grid',
-                gridTemplateColumns: '1fr auto 1fr',
-                alignItems: 'center',
-                gap: '16px',
-            }}
-        >
-            {/* Left Column: Hamburger Toggle + Search Bar */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', justifySelf: 'start', width: '100%' }}>
-                <button
-                    type="button"
-                    id="header-sidebar-toggle"
-                    onClick={onToggleSidebar}
-                    aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                    title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                    style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        width: '36px',
-                        height: '36px',
-                        borderRadius: '8px',
-                        border: '1px solid #e2e8f0',
-                        backgroundColor: '#ffffff',
-                        color: '#475569',
-                        cursor: 'pointer',
-                        flexShrink: 0,
-                    }}
-                >
-                    <BsList size={20} />
-                </button>
-                {!shouldHideSearchBar && (
-                    <div className="header-search-wrap" ref={searchWrapRef} style={{ position: 'relative', flex: 1, maxWidth: '400px' }}>
+        <>
+            <AppHeader
+                toggleId="header-sidebar-toggle"
+                onToggleSidebar={onToggleSidebar}
+                toggleAriaLabel={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                toggleTitle={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                leftContent={
+                    !shouldHideSearchBar && (
+                        <div className="header-search-wrap" ref={searchWrapRef} style={{ position: 'relative', flex: 1, maxWidth: '400px' }}>
                 <BsSearch className="header-search-icon" size={14} />
                 <input
                     ref={searchInputRef}
@@ -860,22 +835,21 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                         )}
                     </div>
                 )}
-            </div>
-                )}
-            </div>
-
-            {/* Center: Global Store Selector (Editable ONLY on Dashboard for Admin, read-only elsewhere) */}
-            {stores.length > 0 && (
-                <div
-                    className="header-store-selector-center"
-                    style={{
-                        flex: '0 0 auto',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        padding: '0 12px',
-                    }}
-                >
+                        </div>
+                    )
+                }
+                centerContent={
+                    stores.length > 0 && (
+                        <div
+                            className="header-store-selector-center"
+                            style={{
+                                flex: '0 0 auto',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                padding: '0 12px',
+                            }}
+                        >
                     {canEditStore ? (
                         <div
                             className="dashboard-header-control-item store-selector-wrapper"
@@ -942,10 +916,10 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                         </div>
                     )}
                 </div>
-            )}
-
-            {/* Right side controls */}
-            <div className="header-right" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 14 }}>
+                    )
+                }
+                rightContent={
+                    <div className="header-right" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 14 }}>
                 {/* [Notifications] Bell Icon Button with Count Badge */}
                 <div style={{ position: 'relative' }}>
                     <button
@@ -1333,7 +1307,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                                     position: 'absolute',
                                     right: 0,
                                     top: 'calc(100% + 10px)',
-                                    width: 270,
+                                    width: 'min(270px, calc(100vw - 20px))',
                                     background: '#ffffff',
                                     border: '1px solid #e5e7eb',
                                     borderRadius: 14,
@@ -1490,6 +1464,8 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                     )}
                 </div>
             </div>
+                }
+            />
 
             {/* Logout Confirmation Modal */}
             <LogoutConfirmModal
@@ -1498,7 +1474,7 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
                 onConfirm={handleLogoutConfirm}
                 loading={logoutLoading}
             />
-        </header>
+        </>
     );
 };
 

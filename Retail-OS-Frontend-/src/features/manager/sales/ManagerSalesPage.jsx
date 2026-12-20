@@ -28,13 +28,17 @@ import SupervisorPinModal from '../../../components/manager/SupervisorPinModal';
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
 import {
+    ActionButton,
+    ActionButtonGroup,
     Button,
     FormField,
     InlineAlert,
     Modal,
+    PageContainer,
     PageHeader,
     SearchInput,
     SelectInput,
+    StatusBadge,
     TabGroup,
     TextareaInput,
     TextInput,
@@ -193,7 +197,7 @@ const ManagerSalesPage = () => {
                 reason: voidReason.trim() || 'Voided by Store Manager',
                 supervisor_override_token: override_token,
             });
-            toast.success(`Sale #${voidTarget.id} voided.`);
+            toast.success('Sale voided.');
             setPinModalOpen(false);
             setVoidTarget(null);
             setVoidReason('');
@@ -234,7 +238,7 @@ const ManagerSalesPage = () => {
 
     const columnsByTab = {
         invoices: [
-            { key: 'invoice_number', label: 'Invoice #', render: (r) => <strong>{r.invoice_number || r.id}</strong> },
+            { key: 'invoice_number', label: 'Invoice Number', render: (r) => <strong>{r.invoice_number || r.id}</strong> },
             { key: 'customer_name', label: 'Customer', render: (r) => r.customer_name || 'Walk-in Customer' },
             { key: 'total_amount', label: 'Total', align: 'right', render: (r) => <strong>{formatExactCurrency(r.total_amount ?? r.grand_total ?? 0)}</strong> },
             { key: 'payment_status', label: 'Status', render: (r) => <span style={{ fontWeight: 700, fontSize: 11.5 }}>{String(r.payment_status || r.status || 'paid').toUpperCase()}</span> },
@@ -243,29 +247,29 @@ const ManagerSalesPage = () => {
                 label: 'Print / Actions',
                 align: 'right',
                 render: (r) => (
-                    <div style={{ display: 'inline-flex', gap: 6 }}>
-                        <button type="button" onClick={() => openTaxInvoice(r)} style={{ padding: '5px 9px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                            <BsFileEarmarkPdf size={12} color="#dc2626" /> PDF
-                        </button>
-                        <button type="button" onClick={() => openThermalSlip(r, '80mm')} style={{ padding: '5px 9px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                            <BsPrinter size={12} color="#4f46e5" /> 80mm
-                        </button>
-                        <button type="button" onClick={() => downloadInvoicePdf(r.id, { invoiceNumber: r.invoice_number })} style={{ padding: '5px 9px', borderRadius: 7, border: '1px solid #a7f3d0', background: '#ecfdf5', color: '#047857', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}>
+                    <ActionButtonGroup align="end">
+                        <ActionButton intent="pdf" onClick={() => openTaxInvoice(r)} icon={<BsFileEarmarkPdf size={12} />} title="Preview Tax Invoice PDF">
+                            PDF
+                        </ActionButton>
+                        <ActionButton intent="view" onClick={() => openThermalSlip(r, '80mm')} icon={<BsPrinter size={12} />} title="Preview 80mm Thermal Slip">
+                            80mm
+                        </ActionButton>
+                        <ActionButton intent="approve" onClick={() => downloadInvoicePdf(r.id, { invoiceNumber: r.invoice_number })} title="Download Invoice PDF">
                             Save
-                        </button>
-                    </div>
+                        </ActionButton>
+                    </ActionButtonGroup>
                 ),
             },
         ],
         orders: [
-            { key: 'order_number', label: 'Order #', render: (r) => <strong>{r.order_number || `#${r.id}`}</strong> },
+            { key: 'order_number', label: 'Order Number', render: (r) => <strong>{r.order_number || r.id}</strong> },
             { key: 'customer_name', label: 'Customer', render: (r) => r.customer_name || 'Customer' },
             { key: 'channel', label: 'Source', render: (r) => r.order_source || r.channel || 'POS / Online' },
             { key: 'total_amount', label: 'Amount', align: 'right', render: (r) => <strong>{formatExactCurrency(r.total_amount ?? 0)}</strong> },
             { key: 'status', label: 'Status', render: (r) => String(r.status || 'pending').toUpperCase() },
         ],
         sales: [
-            { key: 'id', label: 'Sale ID', render: (r) => <strong>#{r.id}</strong> },
+            { key: 'id', label: 'Sale Reference', render: (r) => <strong>{r.invoice_number || r.sale_number || r.id}</strong> },
             { key: 'payment_method', label: 'Method', render: (r) => String(r.payment_method || 'cash').toUpperCase() },
             { key: 'total_amount', label: 'Total', align: 'right', render: (r) => <strong>{formatExactCurrency(r.total_amount ?? r.final_amount ?? 0)}</strong> },
             { key: 'status', label: 'Status', render: (r) => String(r.payment_status || r.status || 'completed').toUpperCase() },
@@ -275,22 +279,22 @@ const ManagerSalesPage = () => {
                 align: 'right',
                 render: (r) => (
                     <PermissionGate anyOf={['sales:void', 'billing:refund', 'sales:delete']}>
-                        <button
-                            type="button"
+                        <ActionButton
+                            intent="delete"
                             onClick={() => {
                                 setVoidTarget(r);
                                 setVoidReason('');
                             }}
-                            style={{ padding: '5px 10px', borderRadius: 7, border: 'none', background: '#dc2626', color: '#fff', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                            icon={<BsSlashCircle size={12} />}
                         >
-                            <BsSlashCircle size={12} /> Void Sale
-                        </button>
+                            Void Sale
+                        </ActionButton>
                     </PermissionGate>
                 ),
             },
         ],
         held: [
-            { key: 'id', label: 'Hold #', render: (r) => <strong>#{r.id}</strong> },
+            { key: 'id', label: 'Hold Reference', render: (r) => <strong>{r.hold_number || r.id}</strong> },
             { key: 'customer_name', label: 'Customer', render: (r) => r.customer_name || 'Walk-in' },
             { key: 'notes', label: 'Notes', render: (r) => r.notes || '—' },
             {
@@ -298,23 +302,24 @@ const ManagerSalesPage = () => {
                 label: 'Action',
                 align: 'right',
                 render: (r) => (
-                    <button type="button" onClick={() => handleCancelHeld(r.id)} style={{ padding: '5px 10px', borderRadius: 7, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}>
+                    <ActionButton intent="delete" size="xs" onClick={() => handleCancelHeld(r.id)}>
                         Cancel Hold
-                    </button>
+                    </ActionButton>
                 ),
             },
         ],
         credit_notes: [
-            { key: 'credit_note_number', label: 'Credit Note #', render: (r) => <strong>{r.credit_note_number || `#${r.id}`}</strong> },
-            { key: 'invoice_number', label: 'Ref Invoice', render: (r) => r.invoice_number || `#${r.invoice_id || '—'}` },
+            { key: 'credit_note_number', label: 'Credit Note', render: (r) => <strong>{r.credit_note_number || r.id}</strong> },
+            { key: 'invoice_number', label: 'Ref Invoice', render: (r) => r.invoice_number || '—' },
             { key: 'refund_amount', label: 'Amount', align: 'right', render: (r) => <strong>{formatExactCurrency(r.refund_amount ?? 0)}</strong> },
-            { key: 'status', label: 'Status', render: (r) => String(r.status || 'issued').toUpperCase() },
+            { key: 'status', label: 'Status', render: (r) => <StatusBadge variant={String(r.status).toLowerCase() === 'redeemed' ? 'info' : 'success'} label={String(r.status || 'issued').toUpperCase()} /> },
         ],
     };
 
     return (
-        <div>
+        <PageContainer>
             <PageHeader
+                icon={<BsReceiptCutoff />}
                 title="Sales & Invoices"
                 subtitle="Branch invoices, POS/Online orders, sale void authorization, held bills, and credit notes"
                 actions={
@@ -378,7 +383,7 @@ const ManagerSalesPage = () => {
             <Modal
                 open={Boolean(voidTarget && !pinModalOpen)}
                 onClose={() => setVoidTarget(null)}
-                title={voidTarget ? `Void Sale #${voidTarget.id}` : ''}
+                title={voidTarget ? `Void Sale ${voidTarget.invoice_number || voidTarget.sale_number || ''}`.trim() : ''}
                 size="sm"
                 footer={
                     <>
@@ -406,7 +411,7 @@ const ManagerSalesPage = () => {
                 onClose={() => setPinModalOpen(false)}
                 action="sale_void"
                 resourceId={voidTarget?.id}
-                title={`Authorize Void Sale #${voidTarget?.id || ''}`}
+                title={`Authorize Void Sale ${voidTarget?.invoice_number || voidTarget?.sale_number || ''}`.trim()}
                 onVerified={handlePinVerifiedForVoid}
             />
 
@@ -465,7 +470,7 @@ const ManagerSalesPage = () => {
                     ) : null
                 }
             />
-        </div>
+        </PageContainer>
     );
 };
 

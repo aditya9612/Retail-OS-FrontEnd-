@@ -17,17 +17,22 @@ import {
 } from 'recharts';
 import {
     BsArrowRepeat,
+    BsBarChartFill,
     BsBell,
     BsBoxSeam,
     BsCashStack,
     BsCheck2Square,
     BsClockHistory,
+    BsCreditCard2Front,
     BsExclamationTriangle,
     BsGraphUpArrow,
+    BsGrid1X2Fill,
     BsReceiptCutoff,
     BsShieldCheck,
+    BsTrophyFill,
 } from 'react-icons/bs';
 import { useAuth } from '../../../context/AuthContext';
+import { useStore } from '../../../context/StoreContext';
 import { getManagerOverview } from '../../../services/managerService';
 import { formatCompactCurrency, formatExactCurrency } from '../../../utils/currencyFormat';
 import PermissionGate from '../../../components/manager/PermissionGate';
@@ -37,9 +42,14 @@ import {
     InlineAlert,
     KpiCard,
     KpiGrid,
+    PageContainer,
     PageHeader,
+    SectionCard,
     SelectInput,
     StatusBadge,
+    SummaryStrip,
+    SummaryStripItem,
+    TabGroup,
 } from '../../../components/ui';
 
 const PIE_COLORS = ['#6366f1', '#10b981', '#0ea5e9', '#f59e0b'];
@@ -53,6 +63,7 @@ const toNum = (val, fallback = 0) => {
 const ManagerDashboardPage = () => {
     const navigate = useNavigate();
     const { storeId, isManager, hasAnyPermission } = useAuth();
+    const { selectedStore } = useStore();
 
     // Independent Swagger-aligned period controls
     const [period, setPeriod] = useState('this_month'); // 'this_month' | 'last_month' | 'this_year'
@@ -187,14 +198,13 @@ const ManagerDashboardPage = () => {
         });
     }, [overview?.recent_transactions, isManager, storeId]);
 
-    const resolvedStoreLabel = overview?.store_name
-        ? `${overview.store_name} (#${overview.store_id ?? storeId})`
-        : `Store #${overview?.store_id ?? storeId}`;
+    const resolvedStoreLabel = overview?.store_name || selectedStore?.name || 'Branch Overview';
 
     return (
-        <div>
+        <PageContainer className="dashboard-page">
             {/* Header & Period Controls */}
             <PageHeader
+                icon={<BsGrid1X2Fill />}
                 title="Command Center"
                 subtitle="Live branch KPIs, register status, operational alerts, payment split, and recent orders"
                 badge={
@@ -210,14 +220,14 @@ const ManagerDashboardPage = () => {
                 actions={
                     <>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <label htmlFor="mgr-kpi-period" className="bgst-filter-label">
+                            <label htmlFor="mgr-kpi-period" className="ros-label" style={{ whiteSpace: 'nowrap' }}>
                                 KPI Period:
                             </label>
                             <SelectInput
                                 id="mgr-kpi-period"
                                 value={period}
                                 onChange={(e) => setPeriod(e.target.value)}
-                                style={{ width: 'auto', minWidth: 136, fontWeight: 600 }}
+                                style={{ width: 'auto', minWidth: 136, height: 36, fontWeight: 600 }}
                             >
                                 <option value="this_month">This Month</option>
                                 <option value="last_month">Last Month</option>
@@ -242,7 +252,6 @@ const ManagerDashboardPage = () => {
                 <InlineAlert
                     variant={errorState.status === 403 ? 'warning' : 'error'}
                     message={errorState.message}
-                    style={{ marginBottom: 16 }}
                     action={
                         errorState.status !== 403 && (
                             <Button variant="secondary" size="sm" onClick={loadDashboard}>
@@ -256,16 +265,17 @@ const ManagerDashboardPage = () => {
             {hasCrossStoreMismatch && (
                 <InlineAlert
                     variant="error"
-                    message={`Store isolation mismatch detected: response store #${overview?.store_id} does not match your assigned store #${storeId}.`}
-                    style={{ marginBottom: 16, fontWeight: 700 }}
+                    message="Store isolation mismatch detected: returned metrics do not match your assigned branch."
+                    style={{ fontWeight: 700 }}
                 />
             )}
 
             {!hasCrossStoreMismatch && (
                 <>
                     {/* 4 Primary Manager KPI Cards */}
-                    <KpiGrid columns={4} style={{ marginBottom: 16 }}>
+                    <KpiGrid columns={4}>
                         <KpiCard
+                            variant="total-sales"
                             title="TODAY SALES"
                             value={loading && !overview ? '—' : formatCompactCurrency(todaySales)}
                             subtitle={
@@ -274,140 +284,96 @@ const ManagerDashboardPage = () => {
                                     : `Monthly: ${formatCompactCurrency(toNum(overview?.monthly_sales))}`
                             }
                             subtitleColor="#047857"
-                            accentColor="#6366f1"
-                            icon={<BsGraphUpArrow size={20} />}
+                            icon={<BsGraphUpArrow />}
                         />
 
                         <KpiCard
+                            variant="profit"
                             title="OPEN REGISTERS"
                             value={loading && !overview ? '—' : `${openShiftsCount} Active`}
                             subtitle={`Drawer Cash: ${formatExactCurrency(openDrawerCash)}`}
-                            accentColor="#059669"
-                            icon={<BsClockHistory size={20} />}
+                            icon={<BsClockHistory />}
                             onClick={() => navigate('/manager/shifts')}
                         />
 
                         <KpiCard
+                            variant="warning"
                             title="PENDING APPROVALS"
                             value={loading && !overview ? '—' : `${totalApprovals} Waiting`}
                             valueColor={totalApprovals > 0 ? '#d97706' : '#0f172a'}
                             subtitle={`${pendingRefunds} Refunds · ${pendingReturns} Returns · ${pendingTransfers} Transfers`}
-                            accentColor="#d97706"
-                            icon={<BsBell size={20} />}
+                            icon={<BsBell />}
                             onClick={() => navigate('/manager/approvals')}
                         />
 
                         <KpiCard
+                            variant="danger"
                             title="STOCK & EXPIRY ALERTS"
                             value={loading && !overview ? '—' : `${lowStockCount} Low SKUs`}
                             valueColor={lowStockCount + expiringCount > 0 ? '#dc2626' : '#0f172a'}
                             subtitle={`${expiringCount} Expiring · ${toNum(overview?.out_of_stock_products)} Out of Stock`}
                             subtitleColor="#dc2626"
-                            accentColor="#dc2626"
-                            icon={<BsExclamationTriangle size={20} />}
+                            icon={<BsExclamationTriangle />}
                             onClick={() => navigate('/manager/inventory')}
                         />
                     </KpiGrid>
 
                     {/* Period Financial Snapshot + Pending Alerts Strip */}
-                    <div
-                        className="mgr-card"
-                        style={{
-                            marginBottom: 18,
-                            padding: '14px 18px',
-                            display: 'grid',
-                            gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-                            gap: 14,
-                        }}
-                    >
-                        <div>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>NET REVENUE ({period.replace('_', ' ').toUpperCase()})</div>
-                            <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>{formatCompactCurrency(toNum(overview?.net_revenue ?? overview?.total_revenue))}</div>
-                            <div style={{ fontSize: 11.5, color: '#64748b' }}>{toNum(overview?.orders_count)} orders · AOV {formatExactCurrency(toNum(overview?.average_order_value))}</div>
-                        </div>
-                        <div>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>POS VS ONLINE</div>
-                            <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>{formatCompactCurrency(toNum(overview?.pos_sales))}</div>
-                            <div style={{ fontSize: 11.5, color: '#64748b' }}>Online: {formatCompactCurrency(toNum(overview?.online_sales))}</div>
-                        </div>
-                        <div>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>NET PROFIT &amp; EXPENSES</div>
-                            <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2, color: '#047857' }}>{formatCompactCurrency(toNum(overview?.net_profit))}</div>
-                            <div style={{ fontSize: 11.5, color: '#64748b' }}>Expenses: {formatCompactCurrency(toNum(overview?.operating_expenses))}</div>
-                        </div>
-                        <div>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>PENDING ALERTS</div>
-                            <div style={{ fontSize: 13, fontWeight: 700, marginTop: 4, color: '#0f172a' }}>
-                                {unpaidOrdersAlert} Unpaid · {pendingReturnsAlert} Returns · {pendingPOsAlert} POs
-                            </div>
-                            <div style={{ fontSize: 11.5, color: '#64748b' }}>Stock Value: {formatCompactCurrency(toNum(overview?.total_inventory_value))}</div>
-                        </div>
-                    </div>
+                    <SummaryStrip ariaLabel="Branch Financial Snapshot">
+                        <SummaryStripItem
+                            label={`NET REVENUE (${period.replace('_', ' ').toUpperCase()})`}
+                            value={formatCompactCurrency(toNum(overview?.net_revenue ?? overview?.total_revenue))}
+                            subtitle={`${toNum(overview?.orders_count)} orders · AOV ${formatExactCurrency(toNum(overview?.average_order_value))}`}
+                        />
+                        <SummaryStripItem
+                            label="POS VS ONLINE"
+                            value={formatCompactCurrency(toNum(overview?.pos_sales))}
+                            subtitle={`Online: ${formatCompactCurrency(toNum(overview?.online_sales))}`}
+                        />
+                        <SummaryStripItem
+                            label="NET PROFIT & EXPENSES"
+                            value={formatCompactCurrency(toNum(overview?.net_profit))}
+                            valueColor="#047857"
+                            subtitle={`Expenses: ${formatCompactCurrency(toNum(overview?.operating_expenses))}`}
+                        />
+                        <SummaryStripItem
+                            label="PENDING ALERTS"
+                            value={`${unpaidOrdersAlert} Unpaid · ${pendingReturnsAlert} Returns · ${pendingPOsAlert} POs`}
+                            subtitle={`Stock Value: ${formatCompactCurrency(toNum(overview?.total_inventory_value))}`}
+                        />
+                    </SummaryStrip>
 
                     {/* Charts + Payment Split */}
                     <div className="mgr-two-col">
-                        <div className="mgr-card">
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <button
-                                        type="button"
-                                        onClick={() => setChartTab('rev_cost')}
-                                        style={{
-                                            padding: '5px 11px',
-                                            borderRadius: 8,
-                                            border: '1px solid #e2e8f0',
-                                            background: chartTab === 'rev_cost' ? '#eef2ff' : '#ffffff',
-                                            color: chartTab === 'rev_cost' ? '#6366f1' : '#475569',
-                                            fontSize: 12.5,
-                                            fontWeight: 700,
-                                            cursor: 'pointer',
-                                        }}
-                                    >
-                                        Revenue vs Cost
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setChartTab('sales_target')}
-                                        style={{
-                                            padding: '5px 11px',
-                                            borderRadius: 8,
-                                            border: '1px solid #e2e8f0',
-                                            background: chartTab === 'sales_target' ? '#eef2ff' : '#ffffff',
-                                            color: chartTab === 'sales_target' ? '#6366f1' : '#475569',
-                                            fontSize: 12.5,
-                                            fontWeight: 700,
-                                            cursor: 'pointer',
-                                        }}
-                                    >
-                                        Sales vs Target
-                                    </button>
-                                </div>
-
-                                {/* Independent overview_period selector */}
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                    <label htmlFor="mgr-overview-period" style={{ fontSize: 11.5, fontWeight: 600, color: '#64748b' }}>
-                                        Chart Range:
-                                    </label>
-                                    <select
+                        <SectionCard
+                            title={chartTab === 'rev_cost' ? 'Revenue vs Cost' : 'Sales vs Target'}
+                            icon={<BsBarChartFill />}
+                            iconVariant="blue"
+                            headerActions={
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                    <TabGroup
+                                        activeTab={chartTab}
+                                        onChange={setChartTab}
+                                        style={{ marginBottom: 0 }}
+                                        tabs={[
+                                            { id: 'rev_cost', label: 'Revenue vs Cost' },
+                                            { id: 'sales_target', label: 'Sales vs Target' },
+                                        ]}
+                                    />
+                                    <SelectInput
                                         id="mgr-overview-period"
+                                        aria-label="Chart Range"
                                         value={overviewPeriod}
                                         onChange={(e) => setOverviewPeriod(e.target.value)}
-                                        style={{
-                                            padding: '5px 9px',
-                                            borderRadius: 7,
-                                            border: '1px solid #cbd5e1',
-                                            background: '#ffffff',
-                                            fontSize: 12,
-                                            fontWeight: 600,
-                                            color: '#0f172a',
-                                        }}
+                                        style={{ width: 'auto', minWidth: 120, height: 34, fontSize: 12, fontWeight: 600 }}
                                     >
                                         <option value="this_year">This Year</option>
                                         <option value="this_month">This Month</option>
                                         <option value="last_month">Last Month</option>
-                                    </select>
+                                    </SelectInput>
                                 </div>
-                            </div>
+                            }
+                        >
 
                             {chartTab === 'rev_cost' ? (
                                 revCostChartData.length === 0 ? (
@@ -449,15 +415,18 @@ const ManagerDashboardPage = () => {
                                     </ResponsiveContainer>
                                 </div>
                             )}
-                        </div>
+                        </SectionCard>
 
-                        <div className="mgr-card">
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                                <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 700 }}>Payment Summary</h3>
-                                <span style={{ fontSize: 11.5, color: '#64748b' }}>
+                        <SectionCard
+                            title="Payment Summary"
+                            icon={<BsCreditCard2Front />}
+                            iconVariant="indigo"
+                            headerActions={
+                                <span style={{ fontSize: 12, color: '#64748b' }}>
                                     Collected: <strong>{formatCompactCurrency(collectedAmount)}</strong>
                                 </span>
-                            </div>
+                            }
+                        >
                             <div style={{ fontSize: 12, color: pendingAmount > 0 ? '#d97706' : '#64748b', marginBottom: 8 }}>
                                 Pending Collection: <strong>{formatExactCurrency(pendingAmount)}</strong>
                             </div>
@@ -484,105 +453,106 @@ const ManagerDashboardPage = () => {
 
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, marginTop: 10 }}>
                                 <PermissionGate anyOf={['billing:refund', 'inventory:update']}>
-                                    <button
-                                        type="button"
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
                                         onClick={() => navigate('/manager/approvals')}
-                                        style={{ padding: '9px 10px', borderRadius: 9, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                                        icon={<BsCheck2Square size={14} color="#6366f1" />}
+                                        style={{ justifyContent: 'flex-start' }}
                                     >
-                                        <BsCheck2Square size={14} color="#6366f1" /> Approvals ({totalApprovals})
-                                    </button>
+                                        Approvals ({totalApprovals})
+                                    </Button>
                                 </PermissionGate>
                                 <PermissionGate permission="pos:shift_manage">
-                                    <button
-                                        type="button"
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
                                         onClick={() => navigate('/manager/shifts')}
-                                        style={{ padding: '9px 10px', borderRadius: 9, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                                        icon={<BsClockHistory size={14} color="#059669" />}
+                                        style={{ justifyContent: 'flex-start' }}
                                     >
-                                        <BsClockHistory size={14} color="#059669" /> POS Shifts ({openShiftsCount})
-                                    </button>
+                                        POS Shifts ({openShiftsCount})
+                                    </Button>
                                 </PermissionGate>
                                 <PermissionGate anyOf={['inventory:read', 'grn:read']}>
-                                    <button
-                                        type="button"
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
                                         onClick={() => navigate('/manager/inventory')}
-                                        style={{ padding: '9px 10px', borderRadius: 9, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                                        icon={<BsBoxSeam size={14} color="#d97706" />}
+                                        style={{ justifyContent: 'flex-start' }}
                                     >
-                                        <BsBoxSeam size={14} color="#d97706" /> Stock &amp; GRN
-                                    </button>
+                                        Stock &amp; GRN
+                                    </Button>
                                 </PermissionGate>
                                 <PermissionGate anyOf={['store_expenses:read', 'stores:read', 'store_targets:read']}>
-                                    <button
-                                        type="button"
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
                                         onClick={() => navigate('/manager/finance')}
-                                        style={{ padding: '9px 10px', borderRadius: 9, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                                        icon={<BsCashStack size={14} color="#0ea5e9" />}
+                                        style={{ justifyContent: 'flex-start' }}
                                     >
-                                        <BsCashStack size={14} color="#0ea5e9" /> Expenses &amp; EOD
-                                    </button>
+                                        Expenses &amp; EOD
+                                    </Button>
                                 </PermissionGate>
                             </div>
-                        </div>
+                        </SectionCard>
                     </div>
 
                     {/* Recent Transactions + Top Products */}
                     <div className="mgr-two-col">
-                        <div className="mgr-card">
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                                <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 7 }}>
-                                    <BsReceiptCutoff size={15} color="#6366f1" /> Recent Branch Transactions
-                                </h3>
+                        <SectionCard
+                            title="Recent Branch Transactions"
+                            icon={<BsReceiptCutoff />}
+                            iconVariant="blue"
+                            headerActions={
                                 <PermissionGate anyOf={['sales:read', 'orders:read', 'invoices:read']}>
-                                    <button
-                                        type="button"
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
                                         onClick={() => navigate('/manager/sales')}
-                                        style={{ background: 'none', border: 'none', color: '#6366f1', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}
+                                        style={{ color: '#6366f1' }}
                                     >
                                         View Sales &amp; Invoices →
-                                    </button>
+                                    </Button>
                                 </PermissionGate>
-                            </div>
-
+                            }
+                        >
                             {recentTransactions.length === 0 ? (
                                 <div style={{ padding: 22, textAlign: 'center', color: '#64748b', fontSize: 13 }}>
                                     No recent transactions returned for this branch.
                                 </div>
                             ) : (
-                                <div style={{ overflowX: 'auto' }}>
-                                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+                                <div className="dashboard-table-wrap">
+                                    <table className="dashboard-table">
                                         <thead>
-                                            <tr style={{ borderBottom: '1px solid #e2e8f0', color: '#64748b', textAlign: 'left' }}>
-                                                <th style={{ padding: '8px 10px' }}>Order #</th>
-                                                <th style={{ padding: '8px 10px' }}>Order Status</th>
-                                                <th style={{ padding: '8px 10px' }}>Payment</th>
-                                                <th style={{ padding: '8px 10px', textAlign: 'right' }}>Amount</th>
+                                            <tr>
+                                                <th>Order Number</th>
+                                                <th>Order Status</th>
+                                                <th>Payment</th>
+                                                <th style={{ textAlign: 'right' }}>Amount</th>
                                             </tr>
                                         </thead>
                                         <tbody>
                                             {recentTransactions.map((tx, idx) => (
-                                                <tr key={tx.order_id || tx.order_number || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                                    <td style={{ padding: '9px 10px' }}>
-                                                        <strong>{tx.order_number || `#${tx.order_id}`}</strong>
+                                                <tr key={tx.order_id || tx.order_number || idx}>
+                                                    <td>
+                                                        <strong>{tx.order_number || tx.order_id || '—'}</strong>
                                                         <div style={{ fontSize: 11, color: '#64748b' }}>
                                                             {tx.created_at ? new Date(tx.created_at).toLocaleString('en-IN') : '—'}
                                                         </div>
                                                     </td>
-                                                    <td style={{ padding: '9px 10px', textTransform: 'uppercase', fontSize: 11.5, fontWeight: 700 }}>
+                                                    <td style={{ textTransform: 'uppercase', fontSize: 11.5, fontWeight: 700 }}>
                                                         {tx.order_status || 'unknown'}
                                                     </td>
-                                                    <td style={{ padding: '9px 10px' }}>
-                                                        <span
-                                                            style={{
-                                                                padding: '2px 8px',
-                                                                borderRadius: 999,
-                                                                fontSize: 11,
-                                                                fontWeight: 700,
-                                                                background: String(tx.payment_status).toLowerCase() === 'paid' ? '#ecfdf5' : '#fffbeb',
-                                                                color: String(tx.payment_status).toLowerCase() === 'paid' ? '#047857' : '#b45309',
-                                                            }}
-                                                        >
-                                                            {String(tx.payment_status || 'pending').toUpperCase()}
-                                                        </span>
+                                                    <td>
+                                                        <StatusBadge
+                                                            variant={String(tx.payment_status).toLowerCase() === 'paid' ? 'success' : 'warning'}
+                                                            label={String(tx.payment_status || 'pending').toUpperCase()}
+                                                        />
                                                     </td>
-                                                    <td style={{ padding: '9px 10px', textAlign: 'right', fontWeight: 700 }}>
+                                                    <td style={{ textAlign: 'right', fontWeight: 700 }}>
                                                         {formatExactCurrency(toNum(tx.amount))}
                                                     </td>
                                                 </tr>
@@ -591,23 +561,25 @@ const ManagerDashboardPage = () => {
                                     </table>
                                 </div>
                             )}
-                        </div>
+                        </SectionCard>
 
-                        <div className="mgr-card">
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                                <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 700 }}>Top Selling Branch Products</h3>
-                                <select
+                        <SectionCard
+                            title="Top Selling Branch Products"
+                            icon={<BsTrophyFill />}
+                            iconVariant="yellow"
+                            headerActions={
+                                <SelectInput
                                     value={topProductsLimit}
                                     onChange={(e) => setTopProductsLimit(Number(e.target.value))}
                                     aria-label="Top products limit"
-                                    style={{ padding: '4px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: 12, background: '#fff' }}
+                                    style={{ width: 'auto', minWidth: 96, height: 32, fontSize: 12, fontWeight: 600 }}
                                 >
                                     <option value={5}>Top 5</option>
                                     <option value={10}>Top 10</option>
                                     <option value={20}>Top 20</option>
-                                </select>
-                            </div>
-
+                                </SelectInput>
+                            }
+                        >
                             {topProducts.length === 0 ? (
                                 <div style={{ padding: 22, textAlign: 'center', color: '#64748b', fontSize: 13 }}>
                                     No top product sales recorded for this period.
@@ -642,11 +614,11 @@ const ManagerDashboardPage = () => {
                                     ))}
                                 </div>
                             )}
-                        </div>
+                        </SectionCard>
                     </div>
                 </>
             )}
-        </div>
+        </PageContainer>
     );
 };
 

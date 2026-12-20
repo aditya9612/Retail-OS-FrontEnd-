@@ -27,6 +27,7 @@ import {
     failPendingOrder,
 } from '../../services/billingService';
 import { createInvoice, downloadInvoicePdf, getInvoiceById, getInvoiceThermal, previewInvoicePdf } from '../../services/invoiceService';
+import { getOrderById } from '../../services/orderService';
 import { formatCompactCurrency } from '../../utils/currencyFormat';
 import { getEffectiveBranding, normalizeLogoUrl } from '../../services/documentSettingsService';
 import { exportReport, getTopSellingProducts } from '../../services/reportService';
@@ -42,7 +43,7 @@ import {
     redeemLoyalty,
     sendCustomerWhatsapp
 } from '../../services/customer';
-import productService from '../../services/product';
+import productService, { clearProductCache } from '../../services/product';
 import { inventoryService, listInventory, clearInventoryCache } from '../../services/inventoryService';
 import storeService from '../../services/storeService';
 import { getAvailableStoresForTransfers } from '../../services/storeTransferService';
@@ -224,25 +225,30 @@ const extractProductStock = (p) => {
             }
         }
     }
-    // 3. Status or boolean flag checks: active catalog items default to available in-stock
-    if (p.is_in_stock === true || p.in_stock === true || p.status === 'In Stock' || p.status === 'Active' || p.is_active === true) {
-        return 50;
-    }
-    // Only if explicitly declared out of stock or inactive with zero inventory
+    // 3. Status or boolean flag checks: only return 0 when no stock field is present (never fabricate stock)
     if (p.is_in_stock === false || p.in_stock === false || p.status === 'Out of Stock' || p.status === 'Inactive' || p.is_active === false) {
         return 0;
     }
-    // Default fallback for catalog products: in-stock with 50 units
-    return 50;
+    return 0;
 };
 
 const isProductInStock = (p, stockCount) => {
-    // If explicitly marked as in-stock, trust it
-    if (p.is_in_stock === true || p.in_stock === true) return true;
-    // If explicitly marked as out of stock or inactive and stock is 0
-    if ((p.status === 'Out of Stock' || p.is_in_stock === false || p.in_stock === false) && stockCount <= 0) return false;
-    // Otherwise in-stock if stock > 0
-    return stockCount > 0;
+    if (!p || p.is_active === false || p.active === false || p.isActive === false) return false;
+    if (p.status === 'Out of Stock' || p.status === 'Inactive' || p.is_in_stock === false || p.in_stock === false) {
+        return false;
+    }
+    return Number(stockCount) > 0;
+};
+
+const isNetworkUnavailableError = (err) => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+    if (!err || err.response || (err.status != null && Number(err.status) > 0)) return false;
+    const msg = String(err.message || '');
+    return (
+        err.code === 'ERR_NETWORK' ||
+        err.code === 'ECONNABORTED' ||
+        /network error|failed to fetch|err_internet_disconnected|network request failed/i.test(msg)
+    );
 };
 
 const extractArray = (res, extraKeys = []) => {
@@ -511,18 +517,19 @@ const Billing = () => {
             const isShortageItem = (i) => {
                 const inactive = i.is_active === false || i.active === false || i.isActive === false
                     || String(i.status || '').trim().toLowerCase() === 'inactive';
-                const availRaw = i.available_stock ?? i.available_quantity ?? i.current_stock ?? i.stock ?? i.available;
-                const reqRaw = i.quantity ?? i.qty ?? i.required_quantity ?? i.cart_quantity;
+                const availRaw = i.available_quantity ?? i.available_stock ?? i.current_stock ?? i.stock ?? i.available;
+                const reqRaw = i.requested_quantity ?? i.quantity ?? i.qty ?? i.required_quantity ?? i.cart_quantity;
                 const avail = availRaw != null && availRaw !== '' ? Number(availRaw) : null;
                 const req = reqRaw != null && reqRaw !== '' ? Number(reqRaw) : null;
                 return inactive
+                    || i.is_sufficient === false || i.isSufficient === false
                     || i.in_stock === false || i.is_in_stock === false || i.inStock === false
                     || String(i.status || '').trim().toLowerCase() === 'out of stock'
                     || (avail != null && req != null && Number.isFinite(avail) && Number.isFinite(req) && avail < req)
                     || (avail != null && Number.isFinite(avail) && avail <= 0);
             };
             const shortages = stockItems.filter(isShortageItem);
-            if (stockCheck && (stockCheck.has_insufficient_stock || stockCheck.valid === false || stockCheck.is_valid === false || shortages.length > 0)) {
+            if (stockCheck && (stockCheck.has_insufficient_stock || stockCheck.valid === false || stockCheck.is_valid === false || Number(stockCheck.insufficient_items_count || 0) > 0 || shortages.length > 0)) {
                 const desc = shortages.length > 0
                     ? shortages.map(s => s.product_name || s.name || 'a product').join(', ')
                     : 'one or more cart items';
@@ -552,6 +559,9 @@ const Billing = () => {
             }
             const okMsg = `All cart items verified in stock ${storePlace}`;
             setStockValidation({ status: 'valid', message: okMsg, shortages: [] });
+            if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+                setOfflineMode(false);
+            }
             return { valid: true, message: okMsg, shortages: [] };
         } catch (err) {
             const errMsg = replaceStoreIdMentions(err?.message, targetStoreName) || 'Unable to validate stock with server';
@@ -977,18 +987,23 @@ const Billing = () => {
 
         try {
             skipCartHydrateRef.current = true;
+            catalogRequestIdRef.current += 1;
+            catalogInFlightKeyRef.current = null;
+            setProducts([]);
+            setCategories([]);
+            setProductsError(null);
+            setProductsLoading(true);
             clearInventoryCache();
+            clearProductCache();
 
             // Clear active cart for previous store (force cancels linked unpaid pending orders)
             let clearFailed = false;
             if (prev != null && Number.isFinite(prev) && prev > 0) {
                 try { await clearCart(prev, { force: true }); } catch (err) {
                     console.warn('[Billing] clearCart(prev) failed on store switch:', err?.message);
-                    clearFailed = true;
                 }
                 try { await removeCartCustomer(prev, { force: true }); } catch (err) {
                     console.warn('[Billing] removeCartCustomer(prev) failed on store switch:', err?.message);
-                    clearFailed = true;
                 }
             }
             // Ensure newly selected store also starts with an empty Current Order
@@ -998,12 +1013,10 @@ const Billing = () => {
             }
             try { await removeCartCustomer(next, { force: true }); } catch (err) {
                 console.warn('[Billing] removeCartCustomer(next) failed on store switch:', err?.message);
-                clearFailed = true;
             }
 
             if (clearFailed) {
-                setApiError('Failed to clear cart during store switch. Cart state may be inconsistent.');
-                return;
+                setApiError('Previous store session switched, but server cart could not be cleared automatically.');
             }
 
             qrRequestSeqRef.current += 1;
@@ -1065,15 +1078,15 @@ const Billing = () => {
                 return;
             }
             const [prodRes, catRes, invRes] = await Promise.allSettled([
-                // Include inactive catalog items too: the initial/specific-category views
-                // show active + in-stock only, while explicit "All Categories" shows every
-                // product stocked in this store (active/inactive, in-stock/out-of-stock).
-                productService.getAllPages(true),
-                productService.getCategories(),
-                // Paginated store-filtered inventory (100/page). A single
-                // unpaginated /inventory call truncates large stores to the
-                // backend's first page, so products silently went missing.
-                inventoryService.getAllByStore(activeStoreId),
+                // Strict backend store-scoped query with live available_stock & store_id
+                productService.getAllPages(true, {
+                    storeId: activeStoreId,
+                    inStoreOnly: true,
+                    bypassCache: true,
+                }),
+                productService.getCategories(activeStoreId, true),
+                // Paginated store-filtered inventory (100/page) bypassing 3.5s cache for fresh DB stock
+                inventoryService.getAllByStore(activeStoreId, { bypassCache: true }),
             ]);
             if (requestId !== catalogRequestIdRef.current) return;
 
@@ -1172,17 +1185,18 @@ const Billing = () => {
             if (prodRes.status === 'fulfilled') {
                 const resVal = prodRes.value;
                 const body = resVal?.data ?? resVal;
-                if (Array.isArray(body?.items)) {
-                    rawList = body.items;
-                } else if (Array.isArray(body)) {
-                    rawList = body;
-                } else if (Array.isArray(body?.data)) {
-                    rawList = body.data;
-                } else if (Array.isArray(body?.products)) {
-                    rawList = body.products;
-                } else if (Array.isArray(resVal?.items)) {
-                    rawList = resVal.items;
-                }
+                const extracted = Array.isArray(body?.items)
+                    ? body.items
+                    : Array.isArray(body)
+                        ? body
+                        : Array.isArray(body?.data)
+                            ? body.data
+                            : Array.isArray(body?.products)
+                                ? body.products
+                                : Array.isArray(resVal?.items)
+                                    ? resVal.items
+                                    : [];
+                rawList = extracted.map(item => ({ ...item, _fromStoreScopedQuery: true }));
             } else {
                 throw prodRes.reason || new Error('Failed to connect to backend product catalog');
             }
@@ -1203,7 +1217,7 @@ const Billing = () => {
                         const prod = res.value?.data ?? res.value;
                         if (prod && prod.id != null && !rawIdSet.has(String(prod.id))) {
                             rawIdSet.add(String(prod.id));
-                            rawList = [...rawList, prod];
+                            rawList = [...rawList, { ...prod, _fromStoreScopedQuery: false }];
                         }
                     }
                 });
@@ -1220,6 +1234,7 @@ const Billing = () => {
 
                 const mapped = rawList
                     .filter(p => {
+                        if (p?.store_id != null && Number(p.store_id) !== Number(activeStoreId)) return false;
                         const pid = String(p?.id ?? p?.product_id ?? '');
                         return pid !== '' && Object.prototype.hasOwnProperty.call(inventoryMap, pid);
                     })
@@ -1250,12 +1265,23 @@ const Billing = () => {
                         const prodKey = String(p.id ?? p.product_id ?? '');
                         const hasStoreInv = prodKey !== '' && Object.prototype.hasOwnProperty.call(inventoryMap, prodKey);
                         const isActiveProduct = isProductActive(p);
-                        const stockVal = hasStoreInv ? inventoryMap[prodKey] : 0;
-                        const inStock = hasStoreInv && stockVal > 0 && isActiveProduct;
+                        const invQty = hasStoreInv ? inventoryMap[prodKey] : 0;
+                        const isStoreScopedAvail = p._fromStoreScopedQuery || (p.store_id != null && Number(p.store_id) === Number(activeStoreId));
+                        const backendAvail =
+                            isStoreScopedAvail && p.available_stock != null && p.available_stock !== '' && Number.isFinite(Number(p.available_stock))
+                                ? Math.max(0, Number(p.available_stock))
+                                : null;
+                        const statusIsOutOfStock = String(p.stock_status || '').trim().toLowerCase() === 'out_of_stock';
+                        let stockVal = 0;
+                        if (hasStoreInv && !statusIsOutOfStock) {
+                            stockVal = backendAvail != null ? Math.min(invQty, backendAvail) : invQty;
+                        }
+                        const inStock = hasStoreInv && stockVal > 0 && isActiveProduct && !statusIsOutOfStock;
                         const formattedName = formatSystematicProductName(p.name || p.title || p.product_name, p.id);
 
                         return {
                             id: p.id,
+                            store_id: Number(activeStoreId),
                             name: formattedName,
                             sku: p.sku || '',
                             price: isNaN(priceVal) ? 0 : priceVal,
@@ -1277,12 +1303,7 @@ const Billing = () => {
                             status: !isActiveProduct ? 'Inactive' : (inStock ? 'In Stock' : 'Out of Stock'),
                         };
                     })
-// Only products with an inventory record for the selected store are ever listed.
-// Never fall back to the full catalog: if store inventory cannot be loaded, show nothing rather than
-// listing products from other stores / global inventory. Active vs unavailable visibility
-// (initial & specific-category = active + in-stock only; explicit "All Categories" = everything
-// stocked in this store) is applied in filteredProducts below.
-                    .filter(p => p.hasStoreInventory);
+                    .filter(p => p.hasStoreInventory && Number(p.store_id) === Number(activeStoreId));
 
                 if (requestId !== catalogRequestIdRef.current) return;
                 console.info('[Billing Stock]', {
@@ -1292,9 +1313,15 @@ const Billing = () => {
                     mappedTotal: mapped.length,
                     mappedInStock: mapped.filter(m => m.isInStock).length,
                 });
+                if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+                    setOfflineMode(false);
+                }
                 setProducts(mapped);
             } else {
                 if (requestId !== catalogRequestIdRef.current) return;
+                if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+                    setOfflineMode(false);
+                }
                 setProducts([]);
             }
         } catch (err) {
@@ -1346,23 +1373,35 @@ const Billing = () => {
 
     const dynamicCategories = useMemo(() => {
         return [
-            { id: SELECT_CATEGORY_VALUE, name: 'Select Category' },
+            { id: SELECT_CATEGORY_VALUE, name: 'Active & In Stock' },
             { id: 'all', name: 'All Categories' },
             ...categories.map(c => ({ id: String(c.id), name: c.name })),
         ];
     }, [categories]);
 
     const filteredProducts = useMemo(() => {
+        const activeStoreNum = Number(selectedStoreId) || Number(getActiveStoreId());
+        if (!Number.isInteger(activeStoreNum) || activeStoreNum <= 0) return [];
+
         const query = (searchQuery || '').trim().toLowerCase();
-        // 'all' or a specific category (category-wise selection) shows all products
-        // belonging to this store (including out-of-stock/inactive); null ("Select Category"
-        // initial view) shows only active + in-stock products in this store.
+        // 'all' or a specific category shows all products belonging to this store (inactive/out-of-stock rendered disabled);
+        // null ("Select Category" default POS view) shows ONLY active + available_stock > 0 products in this store.
         const isAll = selectedCategory === 'all';
-        const isAvailableProduct = (p) => p.isActive !== false && p.isInStock !== false
-            && Number(p.stock) > 0 && !isProductOutOfStock(p);
+        const isAvailableProduct = (p) =>
+            p &&
+            Number(p.store_id) === activeStoreNum &&
+            p.hasStoreInventory === true &&
+            p.isActive === true &&
+            p.isInStock === true &&
+            Number(p.stock) > 0 &&
+            !isProductOutOfStock(p);
 
         return products
             .filter(p => {
+                const storeMatches =
+                    Number(p?.store_id) === activeStoreNum &&
+                    p?.hasStoreInventory === true;
+                if (!storeMatches) return false;
                 const catMatches = !selectedCategory || isAll || (p.category_id != null && Number(p.category_id) === Number(selectedCategory));
                 const statusMatches = selectedCategory != null || isAvailableProduct(p);
                 const nameMatches = p.name && p.name.toLowerCase().includes(query);
@@ -1377,7 +1416,7 @@ const Billing = () => {
                 if (aOut === bOut) return 0;
                 return aOut ? 1 : -1;
             });
-    }, [products, selectedCategory, searchQuery]);
+    }, [products, selectedCategory, searchQuery, selectedStoreId]);
 
     const handleScanner = (e) => {
         setScannerValue(e.target.value);
@@ -1489,15 +1528,20 @@ const Billing = () => {
         }
 
         // 2. Fallback to local catalog resolution only when /billing/cart/scan is unavailable or 404
+        const activeStoreNum = Number(selectedStoreId) || Number(getActiveStoreId());
         const product = products.find(p =>
-            String(p.barcode).toLowerCase() === val ||
-            String(p.sku || '').toLowerCase() === val ||
-            String(p.id).toLowerCase() === val ||
-            p.name.toLowerCase().includes(val)
+            Number(p.store_id) === activeStoreNum &&
+            p.hasStoreInventory === true &&
+            (
+                String(p.barcode).toLowerCase() === val ||
+                String(p.sku || '').toLowerCase() === val ||
+                String(p.id).toLowerCase() === val ||
+                p.name.toLowerCase().includes(val)
+            )
         );
         if (product) {
             const avail = product.stock != null ? Number(product.stock) : 0;
-            if (isProductOutOfStock(product) || avail <= 0) {
+            if (product.isActive === false || isProductOutOfStock(product) || avail <= 0) {
                 setScannerValue('');
                 setManualBarcodeInput('');
                 setLastScanned({
@@ -1723,12 +1767,14 @@ const Billing = () => {
                 if (data?.items && data.items.length > 0) {
                     syncCartWithServer(data.items);
                 }
-                // Restore existing pending UPI order from backend cart response
-                if (data?.pending_order_id) {
+                // Restore existing pending UPI order from backend cart response (strictly matching active store)
+                const cartStoreMatches = data?.store_id == null || Number(data.store_id) === Number(activeStoreId);
+                if (data?.pending_order_id && cartStoreMatches) {
                     const poId = Number(data.pending_order_id);
                     const restoredBase = {
                         order_id: poId,
-                        order_number: data.pending_order_number,
+                        order_number: data.pending_order_number || null,
+                        store_id: data?.store_id != null ? Number(data.store_id) : Number(activeStoreId),
                         payment_id: data.payment_id,
                     };
                     pendingOrderRef.current = restoredBase;
@@ -1775,13 +1821,7 @@ const Billing = () => {
                     return;
                 }
                 console.warn('[Billing] getCart failed — retaining local cart:', err.message);
-                const isRealNetworkDrop = !err?.response && (
-                    (typeof navigator !== 'undefined' && !navigator.onLine) ||
-                    err?.message?.includes('Network Error') ||
-                    err?.message?.includes('Failed to fetch') ||
-                    err?.code === 'ERR_NETWORK'
-                );
-                setOfflineMode(Boolean(isRealNetworkDrop));
+                setOfflineMode(isNetworkUnavailableError(err));
             } finally {
                 if (!cancelled) setCartLoading(false);
             }
@@ -1852,14 +1892,26 @@ const Billing = () => {
     }, []);
 
     const addToCart = useCallback(async (product) => {
-        // Automatically open Current Order panel on the right
-        setIsOrderPanelOpen(true);
         setApiError(''); // Clear any previous error banner
 
-        // ── Enforce backend stock & per-item quantity limits ─────────────────
+        // ── Enforce strict store match, active status & backend stock limits ─
+        const activeStoreNum = Number(selectedStoreId) || Number(getActiveStoreId());
+        if (!product || !Number.isInteger(activeStoreNum) || activeStoreNum <= 0) {
+            setApiError('Select a store before adding items to the cart.');
+            return;
+        }
+        if (Number(product.store_id) !== activeStoreNum || product.hasStoreInventory !== true) {
+            setApiError(`"${product.name || 'Product'}" is not stocked ${selectedStorePlace}.`);
+            return;
+        }
         const availableStock = product.stock != null ? Number(product.stock) : 0;
+        if (product.isActive === false || product.is_active === false || product.status === 'Inactive') {
+            setStockWarning(`"${product.name}" is currently Inactive ${selectedStorePlace} and cannot be billed.`);
+            setTimeout(() => setStockWarning(''), 3000);
+            return;
+        }
         if (isProductOutOfStock(product) || availableStock <= 0) {
-            showStockWarning(product.name);
+            showStockWarning(product.name, 0);
             return;
         }
         const existingItem = cart.find(i => i.id === product.id);
@@ -1872,6 +1924,9 @@ const Billing = () => {
             showQtyLimitWarning(product.name);
             return; // Block add — already at limit
         }
+
+        // Open Current Order panel only after product passes strict store & stock checks
+        setIsOrderPanelOpen(true);
         // ─────────────────────────────────────────────────────────────────────
 
         const prevCartSnapshot = cart;
@@ -1921,24 +1976,22 @@ const Billing = () => {
                     setCart(prevCartSnapshot);
                     setApiError(replaceStoreIdMentions(extractCartApiMessage(syncErr) || err?.message, selectedStoreActualName));
                 }
+            } else if (isNetworkUnavailableError(err)) {
+                setOfflineMode(true);
             } else {
-                const isRealNetworkDrop = !err?.response && (
-                    (typeof navigator !== 'undefined' && !navigator.onLine) ||
-                    err?.message?.includes('Network Error') ||
-                    err?.message?.includes('Failed to fetch') ||
-                    err?.code === 'ERR_NETWORK'
-                );
-                if (isRealNetworkDrop) {
-                    setOfflineMode(true);
-                } else {
-                    setCart(prevCartSnapshot);
-                    setApiError(replaceStoreIdMentions(extractCartApiMessage(err), selectedStoreActualName) || 'Failed to update cart item');
+                setCart(prevCartSnapshot);
+                const readableMsg = replaceStoreIdMentions(extractCartApiMessage(err), selectedStoreActualName) || 'Failed to update cart item';
+                setApiError(readableMsg);
+                if (/out of stock|insufficient stock|inactive/i.test(readableMsg)) {
+                    clearInventoryCache();
+                    clearProductCache();
+                    loadProducts();
                 }
             }
         }
 
         setAddingItemId(null);
-    }, [cart, selectedStoreId, selectedCustomer, selectedStoreActualName, syncCartWithServer, showQtyLimitWarning, showStockWarning, isStoreCartMismatchError, resyncLocalCartToStore]);
+    }, [cart, selectedStoreId, selectedCustomer, selectedStoreActualName, selectedStorePlace, syncCartWithServer, showQtyLimitWarning, showStockWarning, isStoreCartMismatchError, resyncLocalCartToStore, loadProducts]);
 
     const removeFromCart = useCallback(async (id) => {
         setApiError(''); // Clear error banner on cart modification
@@ -1967,14 +2020,11 @@ const Billing = () => {
                     setCart(prevCartSnapshot);
                     setApiError(replaceStoreIdMentions(extractCartApiMessage(syncErr) || err?.message, selectedStoreActualName));
                 }
+            } else if (isNetworkUnavailableError(err)) {
+                setOfflineMode(true);
             } else {
-                const isRealNetworkDrop = !err?.response && (
-                    (typeof navigator !== 'undefined' && !navigator.onLine) ||
-                    err?.message?.includes('Network Error') ||
-                    err?.message?.includes('Failed to fetch') ||
-                    err?.code === 'ERR_NETWORK'
-                );
-                if (isRealNetworkDrop) setOfflineMode(true);
+                setCart(prevCartSnapshot);
+                setApiError(replaceStoreIdMentions(extractCartApiMessage(err), selectedStoreActualName) || 'Failed to remove item from cart');
             }
         }
     }, [cart, selectedStoreId, selectedCustomer, selectedStoreActualName, syncCartWithServer, isStoreCartMismatchError, resyncLocalCartToStore]);
@@ -1992,10 +2042,10 @@ const Billing = () => {
         const catalogProduct = products.find(p => Number(p.id) === Number(id));
         const availableStock = catalogProduct?.stock != null
             ? Number(catalogProduct.stock)
-                                                        : (item.stock != null ? Number(item.stock) : 0);
+            : (item.stock != null ? Number(item.stock) : 0);
         if (delta > 0) {
-            if (availableStock <= 0 || (catalogProduct && isProductOutOfStock(catalogProduct))) {
-                showStockWarning(item.name);
+            if (availableStock <= 0 || (catalogProduct && (catalogProduct.isActive === false || isProductOutOfStock(catalogProduct)))) {
+                showStockWarning(item.name, 0);
                 return;
             }
             if (newQty > availableStock) {
@@ -2044,22 +2094,20 @@ const Billing = () => {
                     setCart(prevCartSnapshot);
                     setApiError(replaceStoreIdMentions(extractCartApiMessage(syncErr) || err?.message, selectedStoreActualName));
                 }
+            } else if (isNetworkUnavailableError(err)) {
+                setOfflineMode(true);
             } else {
-                const isRealNetworkDrop = !err?.response && (
-                    (typeof navigator !== 'undefined' && !navigator.onLine) ||
-                    err?.message?.includes('Network Error') ||
-                    err?.message?.includes('Failed to fetch') ||
-                    err?.code === 'ERR_NETWORK'
-                );
-                if (isRealNetworkDrop) {
-                    setOfflineMode(true);
-                } else {
-                    setCart(prevCartSnapshot);
-                    setApiError(replaceStoreIdMentions(extractCartApiMessage(err), selectedStoreActualName) || 'Failed to update quantity');
+                setCart(prevCartSnapshot);
+                const readableMsg = replaceStoreIdMentions(extractCartApiMessage(err), selectedStoreActualName) || 'Failed to update quantity';
+                setApiError(readableMsg);
+                if (/out of stock|insufficient stock|inactive/i.test(readableMsg)) {
+                    clearInventoryCache();
+                    clearProductCache();
+                    loadProducts();
                 }
             }
         }
-    }, [cart, products, selectedStoreId, selectedCustomer, selectedStoreActualName, removeFromCart, syncCartWithServer, showQtyLimitWarning, showStockWarning, isStoreCartMismatchError, resyncLocalCartToStore]);
+    }, [cart, products, selectedStoreId, selectedCustomer, selectedStoreActualName, removeFromCart, syncCartWithServer, showQtyLimitWarning, showStockWarning, isStoreCartMismatchError, resyncLocalCartToStore, loadProducts]);
 
     const totals = useMemo(() => {
         // Compute subtotal from cart items directly (pure taxable amount, no GST added per item)
@@ -3343,6 +3391,12 @@ const Billing = () => {
             }
 
             // Format friendly store messages for stock/inventory constraints
+            const rawDetailText = String(errDetail || '');
+            if (/out of stock|insufficient stock|not found|not stocked|inactive|unavailable/i.test(rawDetailText)) {
+                clearInventoryCache();
+                clearProductCache();
+                loadProducts();
+            }
             if (typeof errDetail === 'string') {
                 const invMatch = errDetail.match(/inventory record for product with ID (\d+) in store with ID (\d+) not found/i);
                 if (invMatch) {
@@ -3377,10 +3431,47 @@ const Billing = () => {
             }
         }
 
+        let rawOrderId = invoiceDetails?.order_id
+            ?? invoiceBody?.order_id
+            ?? serverRes?.order_id
+            ?? (pendingOrder?.order_id && paymentMode === 'UPI' && creditNoteDeduction <= 0 ? pendingOrder.order_id : null)
+            ?? null;
+        let resolvedOrderNumber = invoiceDetails?.order_number
+            || invoiceBody?.order_number
+            || serverRes?.order_number
+            || (pendingOrder?.order_id && rawOrderId != null && Number(pendingOrder.order_id) === Number(rawOrderId)
+                ? (pendingOrder.order_number || null)
+                : null);
+
+        if (!resolvedOrderNumber && Number(rawOrderId) > 0) {
+            try {
+                const orderRes = await getOrderById(Number(rawOrderId));
+                const orderBody = orderRes?.data ?? orderRes;
+                if (
+                    orderBody &&
+                    (orderBody.store_id == null || Number(orderBody.store_id) === Number(activeBillingStoreId))
+                ) {
+                    resolvedOrderNumber = orderBody.order_number || null;
+                }
+            } catch (_) {
+                // Keep null if backend order lookup fails
+            }
+        }
+
         const resolvedInvoiceId = invoiceDetails?.invoice_number || invoiceBody?.invoice_number
             || (numericInvoiceId ? `INV-${numericInvoiceId}` : invoiceNo);
         setInvoiceNo(String(resolvedInvoiceId));
-        setCompletedInvoice(invoiceDetails || invoiceBody || serverRes);
+        const baseCompletedInvoice = invoiceDetails || invoiceBody || serverRes;
+        setCompletedInvoice(
+            baseCompletedInvoice && typeof baseCompletedInvoice === 'object'
+                ? {
+                    ...baseCompletedInvoice,
+                    store_id: baseCompletedInvoice.store_id ?? Number(activeBillingStoreId),
+                    order_id: baseCompletedInvoice.order_id ?? rawOrderId,
+                    order_number: baseCompletedInvoice.order_number || resolvedOrderNumber || null,
+                }
+                : baseCompletedInvoice
+        );
 
         // Snapshot the completed sale for the receipt preview BEFORE
         // resetCurrentOrderFormState() clears cart/customer/payment state below.
@@ -3444,6 +3535,9 @@ const Billing = () => {
 
         const completedSaleSnapshot = {
             id: numericInvoiceId,
+            storeId: Number(activeBillingStoreId),
+            orderId: rawOrderId,
+            orderNumber: resolvedOrderNumber || null,
             invoiceNumber: String(resolvedInvoiceId),
             date: invoiceDetails?.created_at || invoiceBody?.created_at || new Date().toISOString(),
             customerName: invoiceDetails?.customer_name || customer.name.trim() || selectedCustomer?.name || 'Walk-in Customer',
@@ -3461,6 +3555,9 @@ const Billing = () => {
         const newInvoice = {
             id: resolvedInvoiceId,
             server_id: serverRes?.id || null,
+            store_id: Number(activeBillingStoreId),
+            order_id: rawOrderId,
+            order_number: resolvedOrderNumber || null,
             customer: customer.name.trim() || selectedCustomer?.name || 'Walk-in Customer',
             phone: customer.phone.trim() || selectedCustomer?.phone || '—',
             gstin: customer.gstin.trim() || selectedCustomer?.gstin || '—',
@@ -3510,7 +3607,9 @@ const Billing = () => {
             const paymentsList = storedPayments ? JSON.parse(storedPayments) : [];
             paymentsList.unshift({
                 id: serverRes?.id || Date.now(),
-                order_id: serverRes?.id || parseInt(String(resolvedInvoiceId).replace(/\D/g, '').slice(-4), 10) || 1001,
+                store_id: Number(activeBillingStoreId),
+                order_id: rawOrderId || serverRes?.id || parseInt(String(resolvedInvoiceId).replace(/\D/g, '').slice(-4), 10) || 1001,
+                order_number: resolvedOrderNumber || null,
                 invoice_number: resolvedInvoiceId,
                 payment_method: paymentMode.toUpperCase(),
                 amount: finalGrandTotal,
@@ -3530,7 +3629,7 @@ const Billing = () => {
 
         // ── Live Backend Payments Module Sync (/api/v1/payments) ──
         // Note: POST /api/v1/invoices & pending-order/complete already record paymentSplits atomically.
-        const resolvedOrderId = serverRes?.order_id || serverRes?.id || 1;
+        const resolvedOrderId = rawOrderId || serverRes?.id || 1;
         const invoiceAlreadyRecordedPayments =
             (Array.isArray(serverRes?.payments) && serverRes.payments.length > 0) ||
             (Boolean(serverRes?.id) && paymentSplits.length > 0);
@@ -3617,6 +3716,7 @@ const Billing = () => {
         openBackendPrintModal(createdInvId, 'thermal', thermalPaperWidth);
         // Refresh backend inventory quantities after completing checkout
         clearInventoryCache();
+        clearProductCache();
         loadProducts();
     };
 
@@ -4090,8 +4190,8 @@ const Billing = () => {
                             ariaLabel="Filter products by category"
                             value={selectedCategory ?? SELECT_CATEGORY_VALUE}
                             label={selectedCategory == null
-                                ? 'Select Category'
-                                : (dynamicCategories.find(c => String(c.id) === String(selectedCategory))?.name || 'Select Category')}
+                                ? 'Active & In Stock'
+                                : (dynamicCategories.find(c => String(c.id) === String(selectedCategory))?.name || 'Active & In Stock')}
                             options={dynamicCategories.map(cat => ({ value: cat.id, label: cat.name }))}
                             isOpen={openToolbarDropdown === 'category'}
                             onToggle={() => setOpenToolbarDropdown(prev => prev === 'category' ? null : 'category')}
@@ -6195,6 +6295,9 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                         </span>
                                     </div>
                                     <p style={{ margin: 0, fontSize: 11, color: '#64748b' }}>
+                                        {(completedSale?.orderNumber || completedInvoice?.order_number)
+                                            ? `Order: ${completedSale?.orderNumber || completedInvoice?.order_number} · `
+                                            : ''}
                                         Total: ₹{Number(completedSale?.totals?.netPayable ?? completedSale?.totals?.grandTotal ?? completedInvoice?.total_amount ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                     </p>
                                 </div>

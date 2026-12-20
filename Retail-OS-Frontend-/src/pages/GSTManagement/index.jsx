@@ -37,6 +37,10 @@ import {
 } from '../../services/gstService';
 
 import {
+    ActionButton,
+    ActionButtonGroup,
+} from '../../components/Common';
+import {
     BillingPageShell,
     BillingPageHeader,
     BillingKpiGrid,
@@ -978,79 +982,29 @@ const GSTManagement = () => {
 
                                             {/* Actions */}
                                             <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                                                    {/* View Detail Button */}
-                                                    <button
-                                                        type="button"
+                                                <ActionButtonGroup align="center">
+                                                    <ActionButton
+                                                        intent="view"
+                                                        iconOnly
                                                         onClick={() => handleViewDetail(rate)}
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#4f46e5',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            cursor: 'pointer',
-                                                            transition: 'all 0.15s ease',
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                         title="View full details"
-                                                    >
-                                                        <BsEye size={13} />
-                                                    </button>
-
-                                                    {/* Edit Button */}
-                                                    <button
-                                                        type="button"
+                                                        icon={<BsEye size={13} />}
+                                                    />
+                                                    <ActionButton
+                                                        intent="info"
+                                                        iconOnly
                                                         onClick={() => handleOpenEdit(rate)}
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#2563eb',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            cursor: 'pointer',
-                                                            transition: 'all 0.15s ease',
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                         title="Edit GST rate"
-                                                    >
-                                                        <BsPencilFill size={11} />
-                                                    </button>
-
-                                                    {/* Delete Button */}
-                                                    <button
-                                                        type="button"
+                                                        icon={<BsPencilFill size={11} />}
+                                                    />
+                                                    <ActionButton
+                                                        intent="delete"
+                                                        iconOnly
                                                         onClick={() => setDeletingRate(rate)}
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #fee2e2',
-                                                            background: '#fff5f5',
-                                                            color: '#dc2626',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            cursor: 'pointer',
-                                                            transition: 'all 0.15s ease',
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#fee2e2'; e.currentTarget.style.borderColor = '#fca5a5'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#fff5f5'; e.currentTarget.style.borderColor = '#fee2e2'; }}
                                                         title="Delete GST rate"
-                                                    >
-                                                        <BsTrash size={12} />
-                                                    </button>
-                                                </div>
+                                                        icon={<BsTrash size={12} />}
+                                                    />
+                                                </ActionButtonGroup>
                                             </td>
                                         </tr>
                                     );

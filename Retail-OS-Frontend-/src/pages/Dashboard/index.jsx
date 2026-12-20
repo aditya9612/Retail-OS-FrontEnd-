@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import '../../components/Categories/CategoryCards.css';
+import { ActionButton } from '../../components/Common';
 import { PageContainer, PageHeader, KpiGrid, KpiCard, Pagination } from '../../components/Common/PageComponents';
 import '../../components/Common/PageComponents.css';
 import { formatCompactCurrency as formatSharedCompactCurrency } from '../../utils/currencyFormat';
@@ -5415,15 +5416,14 @@ const Dashboard = () => {
                                                     </span>
                                                 </td>
                                                 <td style={{ verticalAlign: 'middle', textAlign: 'center' }}>
-                                                    <button
-                                                        type="button"
-                                                        className="action-view-btn"
+                                                    <ActionButton
+                                                        intent="view"
+                                                        iconOnly
                                                         onClick={() => handleOpenReceipt(ord)}
                                                         title={`View Receipt for ${invoiceNo}`}
                                                         aria-label={`View Receipt for ${invoiceNo}`}
-                                                    >
-                                                        <BsEye size={14} />
-                                                    </button>
+                                                        icon={<BsEye size={14} />}
+                                                    />
                                                 </td>
                                             </tr>
                                         );

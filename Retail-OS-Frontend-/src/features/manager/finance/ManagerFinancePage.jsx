@@ -27,6 +27,8 @@ import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
 import {
+    ActionButton,
+    ActionButtonGroup,
     Button,
     DateInput,
     FormField,
@@ -34,6 +36,7 @@ import {
     KpiCard,
     KpiGrid,
     Modal,
+    PageContainer,
     PageHeader,
     SectionCard,
     SelectInput,
@@ -249,18 +252,26 @@ const ManagerFinancePage = () => {
             label: 'Actions',
             align: 'right',
             render: (r) => (
-                <div style={{ display: 'inline-flex', gap: 6 }}>
+                <ActionButtonGroup align="end">
                     <PermissionGate permission="store_expenses:update">
-                        <button type="button" onClick={() => openExpenseModal(r)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}>
-                            <BsPencilFill size={11} />
-                        </button>
+                        <ActionButton
+                            intent="edit"
+                            iconOnly
+                            tooltip="Edit Expense"
+                            onClick={() => openExpenseModal(r)}
+                            icon={<BsPencilFill size={12} />}
+                        />
                     </PermissionGate>
                     <PermissionGate permission="store_expenses:delete">
-                        <button type="button" onClick={() => handleDeleteExpense(r.id)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', cursor: 'pointer' }}>
-                            <BsTrashFill size={11} />
-                        </button>
+                        <ActionButton
+                            intent="delete"
+                            iconOnly
+                            tooltip="Delete Expense"
+                            onClick={() => handleDeleteExpense(r.id)}
+                            icon={<BsTrashFill size={12} />}
+                        />
                     </PermissionGate>
-                </div>
+                </ActionButtonGroup>
             ),
         },
     ];
@@ -284,10 +295,11 @@ const ManagerFinancePage = () => {
     ];
 
     return (
-        <div>
+        <PageContainer>
             <PageHeader
+                icon={<BsCashStack />}
                 title="Expenses, Targets & EOD"
-                subtitle={`Store #${storeId} operating expenses, sales targets, leaderboard, and daily EOD financial close`}
+                subtitle="Branch operating expenses, sales targets, leaderboard, and daily EOD financial close"
                 actions={
                     <>
                         <PermissionGate permission="store_expenses:create">
@@ -320,11 +332,11 @@ const ManagerFinancePage = () => {
             {activeTab === 'expenses' && (
                 <>
                     {expenseSummary && (
-                        <KpiGrid columns={4} style={{ marginBottom: 16 }}>
-                            <KpiCard title="TOTAL EXPENSES" value={formatExactCurrency(expenseSummary.total_expenses ?? 0)} />
-                            <KpiCard title="CASH PAYOUTS" value={formatExactCurrency(expenseSummary.cash_expenses ?? 0)} />
-                            <KpiCard title="DIGITAL / BANK" value={formatExactCurrency(expenseSummary.digital_expenses ?? 0)} />
-                            <KpiCard title="ENTRIES COUNT" value={expenseSummary.total_count ?? expenses.length} />
+                        <KpiGrid columns={4}>
+                            <KpiCard variant="cost" icon={<BsCashStack />} title="TOTAL EXPENSES" value={formatExactCurrency(expenseSummary.total_expenses ?? 0)} />
+                            <KpiCard variant="warning" icon={<BsCashStack />} title="CASH PAYOUTS" value={formatExactCurrency(expenseSummary.cash_expenses ?? 0)} />
+                            <KpiCard variant="info" icon={<BsCashStack />} title="DIGITAL / BANK" value={formatExactCurrency(expenseSummary.digital_expenses ?? 0)} />
+                            <KpiCard variant="indigo" icon={<BsCalendarCheck />} title="ENTRIES COUNT" value={expenseSummary.total_count ?? expenses.length} />
                         </KpiGrid>
                     )}
                     <ManagerDataTable columns={expenseCols} rows={expenses} loading={loading} error={error} onRetry={loadTab} total={expenses.length} emptyText="No store expenses recorded yet." />
@@ -335,7 +347,7 @@ const ManagerFinancePage = () => {
                 <div className="mgr-two-col">
                     <SectionCard title="Branch Targets">
                         {targets.length === 0 ? (
-                            <div style={{ color: '#64748b', fontSize: 13 }}>No active targets found for Store #{storeId}.</div>
+                            <div style={{ color: '#64748b', fontSize: 13 }}>No active targets found for this branch.</div>
                         ) : (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                                 {targets.map((t) => {
@@ -364,7 +376,7 @@ const ManagerFinancePage = () => {
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                                 {leaderboard.map((row, idx) => (
                                     <div key={row.store_id || idx} style={{ padding: '9px 12px', borderRadius: 9, background: Number(row.store_id) === Number(storeId) ? '#eef2ff' : '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                                        <strong>#{idx + 1} {row.store_name || `Store #${row.store_id}`}</strong>
+                                        <strong>{idx + 1}. {row.store_name || 'Branch'}</strong>
                                         <span style={{ fontWeight: 700, color: '#4f46e5' }}>{Number(row.achievement_percentage ?? 0).toFixed(1)}%</span>
                                     </div>
                                 ))}
@@ -504,7 +516,7 @@ const ManagerFinancePage = () => {
                     <InlineAlert variant="error" message={eodErr} />
                 </form>
             </Modal>
-        </div>
+        </PageContainer>
     );
 };
 

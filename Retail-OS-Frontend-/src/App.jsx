@@ -185,6 +185,7 @@ function App() {
                                 </ManagerPermissionRoute>
                             }
                         />
+                        <Route path="profile" element={<Profile />} />
                         <Route path="*" element={<Navigate to="/manager/dashboard" replace />} />
                     </Route>
                 </Route>

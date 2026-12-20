@@ -15,7 +15,7 @@ import {
 
 import { createPayment, getQrPayload, getPayments } from '../../services/paymentService';
 import { quickCreateCustomer, previewBilling } from '../../services/billingService';
-import { getOrders } from '../../services/orderService';
+import { getOrders, getOrderById } from '../../services/orderService';
 import productService from '../../services/product';
 
 import {
@@ -39,6 +39,10 @@ import {
     getCustomers,
 } from '../../services/invoiceService';
 import { exportReport, getSalesReport } from '../../services/reportService';
+import {
+    ActionButton,
+    ActionButtonGroup,
+} from '../../components/Common';
 import {
     BillingPageShell,
     BillingPageHeader,
@@ -661,7 +665,7 @@ const BillingManagement = () => {
             const apiRes = apiResResult.value;
             const rawList = Array.isArray(apiRes) ? apiRes : (apiRes?.items || apiRes?.data || []);
 
-            // Index real backend orders by id first so invoices can also resolve order store_id strictly
+            // Index real backend orders by id first so invoices can also resolve order store_id & order_number strictly
             const nextOrderMap = {};
             if (ordersResult.status === 'fulfilled' && ordersResult.value) {
                 const orderItems = Array.isArray(ordersResult.value)
@@ -669,20 +673,30 @@ const BillingManagement = () => {
                     : (ordersResult.value?.items || ordersResult.value?.data || []);
                 orderItems.forEach((ord) => {
                     if (ord?.id != null) {
+                        const osid = ord?.store_id ?? ord?.storeId;
+                        if (activeStoreId && osid != null && Number(osid) !== Number(activeStoreId)) return;
                         nextOrderMap[String(ord.id)] = ord;
                     }
                 });
             }
             setOrdersById(nextOrderMap);
 
-            // Strict store-wise filter on invoices
+            // Strict store-wise filter on invoices & attach backend store-scoped order_number
             const filterInvByStore = (arr) => {
                 if (!activeStoreId) return [];
-                return arr.filter((inv) => {
-                    const ord = inv?.order_id != null ? nextOrderMap[String(inv.order_id)] : null;
-                    const sid = inv?.store_id ?? inv?.storeId ?? ord?.store_id;
-                    return sid != null && Number(sid) === Number(activeStoreId);
-                });
+                return arr
+                    .filter((inv) => {
+                        const ord = inv?.order_id != null ? nextOrderMap[String(inv.order_id)] : null;
+                        const sid = inv?.store_id ?? inv?.storeId ?? ord?.store_id;
+                        return sid != null && Number(sid) === Number(activeStoreId);
+                    })
+                    .map((inv) => {
+                        const ord = inv?.order_id != null ? nextOrderMap[String(inv.order_id)] : null;
+                        const resolvedOrderNumber = inv?.order_number || ord?.order_number || null;
+                        return resolvedOrderNumber && inv?.order_number !== resolvedOrderNumber
+                            ? { ...inv, order_number: resolvedOrderNumber }
+                            : inv;
+                    });
             };
             const list = filterInvByStore(rawList);
             const listPruned = list.length !== rawList.length;
@@ -860,7 +874,11 @@ const BillingManagement = () => {
     const [activeDetailTab, setActiveDetailTab] = useState('details'); // 'details' | 'pdf'
 
     const handleOpenDetail = async (inv) => {
-        setSelectedInvoice(inv);
+        const linkedOrd = inv?.order_id != null ? ordersById[String(inv.order_id)] : null;
+        setSelectedInvoice({
+            ...inv,
+            order_number: inv?.order_number || linkedOrd?.order_number || null,
+        });
         setShowDetailModal(true);
         setActiveDetailTab('details');
         setPdfPreviewUrl(null);
@@ -868,7 +886,28 @@ const BillingManagement = () => {
         if (inv.id && !isNaN(Number(inv.id))) {
             try {
                 const fresh = await getInvoiceById(inv.id);
-                if (fresh) setSelectedInvoice(fresh);
+                if (fresh) {
+                    const freshOrderId = fresh.order_id ?? inv.order_id;
+                    const freshLinkedOrd = freshOrderId != null ? ordersById[String(freshOrderId)] : null;
+                    let freshOrderNumber = fresh.order_number || freshLinkedOrd?.order_number || inv.order_number || null;
+                    const targetStoreId = fresh.store_id ?? inv.store_id ?? (Number(searchFilters.store_id) || Number(globalStoreId) || null);
+                    if (!freshOrderNumber && freshOrderId != null && Number(freshOrderId) > 0) {
+                        try {
+                            const ordRes = await getOrderById(Number(freshOrderId));
+                            const ordBody = ordRes?.data ?? ordRes;
+                            if (
+                                ordBody &&
+                                (targetStoreId == null || ordBody.store_id == null || Number(ordBody.store_id) === Number(targetStoreId))
+                            ) {
+                                freshOrderNumber = ordBody.order_number || null;
+                            }
+                        } catch (_) {}
+                    }
+                    setSelectedInvoice({
+                        ...fresh,
+                        order_number: freshOrderNumber,
+                    });
+                }
             } catch (_) {}
         }
     };
@@ -1887,7 +1926,8 @@ const BillingManagement = () => {
             if (debouncedSearch) {
                 const s = debouncedSearch.toLowerCase().replace(/^#/, '');
                 const matchesNum = invNum.includes(s);
-                const matchesOrder = String(inv.order_id || '').toLowerCase().includes(s);
+                const matchesOrder = String(inv.order_id || '').toLowerCase().includes(s)
+                    || String(inv.order_number || linkedOrder?.order_number || '').toLowerCase().includes(s);
                 const matchesCust = custName.includes(s);
                 const matchesPhone = phone.includes(s);
                 if (!matchesNum && !matchesOrder && !matchesCust && !matchesPhone) return false;
@@ -1998,10 +2038,11 @@ const BillingManagement = () => {
             console.warn('[Invoices] exportReport server endpoint fallback to local CSV:', err?.message || err);
         }
 
-        const headers = ['Invoice Number', 'Invoice ID', 'Order ID', 'Customer Name', 'Date', 'Store ID', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Total', 'Status'];
+        const headers = ['Invoice Number', 'Invoice ID', 'Order Number', 'Order ID', 'Customer Name', 'Date', 'Store ID', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Total', 'Status'];
         const rows = filteredInvoices.map((inv) => [
             `"${inv.invoice_number || inv.id}"`,
             inv.id,
+            `"${inv.order_number || (inv.order_id != null ? ordersById[String(inv.order_id)]?.order_number : '') || '—'}"`,
             inv.order_id ?? '—',
             `"${inv.customer_name || 'Walk-in Customer'}"`,
             `"${inv.created_at || ''}"`,
@@ -2522,87 +2563,44 @@ const BillingManagement = () => {
 
                                             {/* Available Actions */}
                                             <td style={{ padding: '9px 14px', textAlign: 'center', position: 'relative' }}>
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, justifyContent: 'center' }}>
+                                                <ActionButtonGroup align="center">
                                                     {/* 1. Quick Action: View Invoice Details (GET /invoices/{id}) */}
-                                                    <button
+                                                    <ActionButton
                                                         id={`btn-view-${invId}`}
-                                                        type="button"
+                                                        intent="view"
+                                                        iconOnly
                                                         onClick={() => handleOpenDetail(inv)}
                                                         title="View Invoice Details"
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#4f46e5',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease',
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    >
-                                                        <BsEyeFill size={13} />
-                                                    </button>
+                                                        icon={<BsEyeFill size={13} />}
+                                                    />
 
                                                     {/* 2. Quick Action: Preview & Print Invoice (GET /invoices/{id}/pdf) */}
-                                                    <button
+                                                    <ActionButton
                                                         id={`btn-preview-print-${invId}`}
-                                                        type="button"
+                                                        intent="info"
+                                                        iconOnly
                                                         onClick={() => openPdfPreviewModal(inv, 'invoice')}
                                                         title="Preview & Print Invoice"
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#2563eb',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease',
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    >
-                                                        <BsPrinter size={13} />
-                                                    </button>
+                                                        icon={<BsPrinter size={13} />}
+                                                    />
 
                                                     {/* 3. Quick Action: Send via WhatsApp (POST /invoices/{id}/whatsapp) */}
-                                                    <button
+                                                    <ActionButton
                                                         id={`btn-whatsapp-${invId}`}
-                                                        type="button"
+                                                        intent="whatsapp"
+                                                        iconOnly
                                                         onClick={() => handleOpenWhatsAppModal(inv)}
                                                         title="Send Invoice via WhatsApp"
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#059669',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease',
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    >
-                                                        <BsWhatsapp size={13} />
-                                                    </button>
+                                                        icon={<BsWhatsapp size={13} />}
+                                                    />
 
                                                     {/* 4. More Actions Dropdown Menu (Three Dots) */}
                                                     <div className="action-dropdown-wrap" style={{ position: 'relative', display: 'inline-block' }}>
-                                                        <button
+                                                        <ActionButton
                                                             id={`btn-more-${invId}`}
-                                                            type="button"
+                                                            intent="more"
+                                                            iconOnly
+                                                            active={openActionMenuId === invId}
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
                                                                 if (openActionMenuId === invId) {
@@ -2613,24 +2611,8 @@ const BillingManagement = () => {
                                                                 }
                                                             }}
                                                             title="More Actions"
-                                                            style={{
-                                                                width: 28,
-                                                                height: 28,
-                                                                borderRadius: 6,
-                                                                border: '1px solid #e5e7eb',
-                                                                background: openActionMenuId === invId ? '#f1f5f9' : '#ffffff',
-                                                                color: '#475569',
-                                                                cursor: 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center',
-                                                                transition: 'all 0.15s ease',
-                                                            }}
-                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                            onMouseLeave={e => { e.currentTarget.style.background = openActionMenuId === invId ? '#f1f5f9' : '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                        >
-                                                            <BsThreeDotsVertical size={13} />
-                                                        </button>
+                                                            icon={<BsThreeDotsVertical size={13} />}
+                                                        />
 
                                                         <BillingActionMenu
                                                             isOpen={openActionMenuId === invId}
@@ -2883,7 +2865,7 @@ const BillingManagement = () => {
                                                                 )}
                                                         </BillingActionMenu>
                                                     </div>
-                                                </div>
+                                                </ActionButtonGroup>
                                             </td>
                                         </tr>
                                     );
@@ -4091,6 +4073,11 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                     <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#0f172a' }}>
                                         Invoice {selectedInvoice.invoice_number || selectedInvoice.id}
                                     </h2>
+                                    {(selectedInvoice.order_number || (selectedInvoice.order_id != null && ordersById[String(selectedInvoice.order_id)]?.order_number)) && (
+                                        <span style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>
+                                            Order {selectedInvoice.order_number || ordersById[String(selectedInvoice.order_id)]?.order_number}
+                                        </span>
+                                    )}
                                 </div>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

@@ -1,12 +1,13 @@
 .mgr-shell {
     display: flex;
     min-height: 100vh;
+    min-height: 100dvh;
     background: var(--color-bg, #f5f6fa);
     color: var(--color-text, #374151);
 }
 
 .mgr-sidebar {
-    z-index: 1200;
+    z-index: 40;
 }
 
 .mgr-sidebar-section-label {
@@ -25,6 +26,7 @@
     display: flex;
     flex-direction: column;
     height: 100vh;
+    height: 100dvh;
     overflow: hidden;
 }
 
@@ -113,33 +115,6 @@
     display: none;
 }
 
-/* Standardized Manager KPI grid aligned with Admin .category-card / .adm-kpi-card */
-.mgr-kpi-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
-    margin-bottom: 16px;
-}
-
-.mgr-kpi-card {
-    background: #ffffff;
-    border-radius: 12px;
-    border: 1px solid #e2e8f0;
-    padding: 16px 18px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-    transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
-}
-
-.mgr-kpi-card:hover {
-    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
-    transform: translateY(-1px);
-    border-color: #cbd5e1;
-}
-
 .mgr-two-col {
     display: grid;
     grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
@@ -151,97 +126,51 @@
     background: #ffffff;
     border-radius: 12px;
     border: 1px solid #e2e8f0;
-    padding: 18px 20px;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-}
-
-/* Section tabs matching Admin pill switcher */
-.mgr-tabs {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-    margin-bottom: 16px;
-    padding: 4px;
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    width: fit-content;
-    max-width: 100%;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-}
-
-.mgr-tab-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 7px 14px;
-    border-radius: 8px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: #475569;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.15s ease;
-    white-space: nowrap;
-}
-
-.mgr-tab-btn:hover {
-    background: #f8fafc;
-    color: #0f172a;
-}
-
-.mgr-tab-btn.active {
-    background: #6366f1;
-    border-color: #6366f1;
-    color: #ffffff;
-    box-shadow: 0 1px 3px rgba(99, 102, 241, 0.25);
+    padding: 16px 18px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
 }
 
 @media (max-width: 1180px) {
-    .mgr-kpi-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
     .mgr-two-col {
         grid-template-columns: 1fr;
     }
 }
 
 @media (max-width: 1024px) {
-    .mgr-sidebar {
-        position: fixed !important;
-        top: 0;
-        left: 0;
-        bottom: 0;
-        transform: translateX(-100%);
-        width: 260px !important;
+    .mgr-store-lock-pill {
+        max-width: 260px;
     }
-    .mgr-sidebar.mobile-open {
-        transform: translateX(0);
+}
+
+@media (max-width: 767px) {
+    .mgr-store-lock-pill {
+        max-width: 190px;
+        padding: 0 8px;
+        font-size: 11.5px;
+        gap: 6px;
+        height: 34px;
     }
-    .mgr-mobile-backdrop {
-        display: block;
-        position: fixed;
-        inset: 0;
-        background: rgba(15, 23, 42, 0.5);
-        z-index: 1150;
-    }
-    .mgr-main-content .page-container {
-        padding: 16px;
+    .mgr-header-bell-btn {
+        width: 34px;
+        height: 34px;
     }
 }
 
 @media (max-width: 640px) {
-    .mgr-kpi-grid {
-        grid-template-columns: 1fr;
-    }
     .mgr-store-lock-pill {
-        max-width: 185px;
+        max-width: 175px;
         padding: 0 8px;
         font-size: 11.5px;
     }
-    .mgr-tabs {
-        width: 100%;
+}
+
+@media (max-width: 480px) {
+    .mgr-store-lock-pill {
+        max-width: 145px;
+        padding: 0 8px;
+        font-size: 11px;
+    }
+    .mgr-store-lock-tag {
+        display: none;
     }
 }

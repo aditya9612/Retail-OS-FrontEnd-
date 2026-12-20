@@ -91,7 +91,7 @@ const DocumentPreviewModal = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                height: '76vh',
+                height: 'min(72dvh, 720px)',
             }}
         >
             {loading ? (
@@ -110,8 +110,8 @@ const DocumentPreviewModal = ({
                     )}
                 </div>
             ) : previewType === 'image' && url ? (
-                <div style={{ padding: 20 }}>
-                    <div style={{ background: '#ffffff', padding: 12, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.16)', maxWidth: 380 }}>
+                <div style={{ padding: 12, maxWidth: '100%', boxSizing: 'border-box' }}>
+                    <div style={{ background: '#ffffff', padding: 12, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.16)', maxWidth: 380, width: '100%', boxSizing: 'border-box' }}>
                         <img src={url} alt={title} style={{ width: '100%', display: 'block', borderRadius: 4 }} />
                     </div>
                 </div>

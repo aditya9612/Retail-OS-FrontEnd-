@@ -17,10 +17,12 @@ import {
     InlineAlert,
     KpiCard,
     KpiGrid,
+    PageContainer,
     PageHeader,
     SearchInput,
     SectionCard,
     SelectInput,
+    StatusBadge,
     TabGroup,
 } from '../../../components/ui';
 
@@ -114,7 +116,7 @@ const ManagerReportsPage = () => {
     };
 
     const cashierCols = [
-        { key: 'cashier_name', label: 'Cashier', render: (r) => <strong>{r.cashier_name || r.full_name || `Cashier #${r.cashier_id}`}</strong> },
+        { key: 'cashier_name', label: 'Cashier', render: (r) => <strong>{r.cashier_name || r.full_name || 'Cashier'}</strong> },
         { key: 'shifts_count', label: 'Shifts', align: 'right', render: (r) => r.shifts_count ?? r.total_shifts ?? 0 },
         { key: 'invoices_count', label: 'Bills / Invoices', align: 'right', render: (r) => r.invoices_count ?? r.total_transactions ?? 0 },
         { key: 'total_sales', label: 'Total Sales', align: 'right', render: (r) => <strong>{formatExactCurrency(r.total_sales ?? 0)}</strong> },
@@ -123,15 +125,16 @@ const ManagerReportsPage = () => {
 
     const auditCols = [
         { key: 'created_at', label: 'Timestamp', render: (r) => (r.created_at ? new Date(r.created_at).toLocaleString('en-IN') : '—') },
-        { key: 'action', label: 'Action', render: (r) => <span style={{ padding: '3px 8px', borderRadius: 6, background: '#eef2ff', color: '#4338ca', fontSize: 11.5, fontWeight: 700 }}>{r.action}</span> },
-        { key: 'entity_type', label: 'Entity', render: (r) => `${r.entity_type}${r.entity_id ? ` #${r.entity_id}` : ''}` },
-        { key: 'user_id', label: 'Actor User ID', render: (r) => (r.user_id ? `User #${r.user_id}` : 'System') },
+        { key: 'action', label: 'Action', render: (r) => <StatusBadge variant="indigo" label={r.action} /> },
+        { key: 'entity_type', label: 'Entity', render: (r) => r.entity_type || '—' },
+        { key: 'user_id', label: 'Actor', render: (r) => r.user_name || r.actor_name || 'System' },
         { key: 'ip_address', label: 'IP', render: (r) => r.ip_address || '—' },
     ];
 
     return (
-        <div>
+        <PageContainer>
             <PageHeader
+                icon={<BsBarChartFill />}
                 title="Reports & Audit Trail"
                 subtitle="Branch sales, P&L exports, cashier performance, and immutable audit logs"
                 actions={
@@ -156,7 +159,7 @@ const ManagerReportsPage = () => {
                 <SectionCard>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 18 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <label className="bgst-filter-label">Export Dataset:</label>
+                            <label className="ros-label" style={{ whiteSpace: 'nowrap' }}>Export Dataset:</label>
                             <SelectInput value={reportType} onChange={(e) => setReportType(e.target.value)} style={{ width: 'auto', minWidth: 200 }}>
                                 <option value="sales_daily">Daily Sales Register</option>
                                 <option value="sales_monthly">Monthly Sales Summary</option>
@@ -188,10 +191,10 @@ const ManagerReportsPage = () => {
                         <div style={{ color: '#64748b', fontSize: 13 }}>Loading branch financial summaries…</div>
                     ) : (
                         <KpiGrid columns={4}>
-                            <KpiCard title="SALES TOTAL" value={formatExactCurrency(reportData?.sales?.total_sales ?? reportData?.profitLoss?.total_revenue ?? 0)} />
-                            <KpiCard title="GROSS PROFIT" value={formatExactCurrency(reportData?.profitLoss?.gross_profit ?? 0)} />
-                            <KpiCard title="OPERATING EXPENSES" value={formatExactCurrency(reportData?.profitLoss?.operating_expenses ?? 0)} />
-                            <KpiCard title="NET PROFIT" value={formatExactCurrency(reportData?.profitLoss?.net_profit ?? 0)} valueColor="#047857" />
+                            <KpiCard variant="total-sales" icon={<BsBarChartFill />} title="SALES TOTAL" value={formatExactCurrency(reportData?.sales?.total_sales ?? reportData?.profitLoss?.total_revenue ?? 0)} />
+                            <KpiCard variant="profit" icon={<BsBarChartFill />} title="GROSS PROFIT" value={formatExactCurrency(reportData?.profitLoss?.gross_profit ?? 0)} />
+                            <KpiCard variant="cost" icon={<BsBarChartFill />} title="OPERATING EXPENSES" value={formatExactCurrency(reportData?.profitLoss?.operating_expenses ?? 0)} />
+                            <KpiCard variant="success" icon={<BsBarChartFill />} title="NET PROFIT" value={formatExactCurrency(reportData?.profitLoss?.net_profit ?? 0)} valueColor="#047857" />
                         </KpiGrid>
                     )}
                 </SectionCard>
@@ -232,7 +235,7 @@ const ManagerReportsPage = () => {
                     }
                 />
             )}
-        </div>
+        </PageContainer>
     );
 };
 

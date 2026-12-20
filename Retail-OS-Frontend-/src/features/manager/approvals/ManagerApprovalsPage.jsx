@@ -36,10 +36,13 @@ import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
 import {
+    ActionButton,
+    ActionButtonGroup,
     Button,
     FormField,
     InlineAlert,
     Modal,
+    PageContainer,
     PageHeader,
     TabGroup,
     TextareaInput,
@@ -163,7 +166,7 @@ const ManagerApprovalsPage = () => {
             setDiscrepancyItems(
                 rawItems.map((it) => ({
                     product_id: it.product_id,
-                    product_name: it.product_name || it.name || `Product #${it.product_id}`,
+                    product_name: it.product_name || it.name || 'Product',
                     dispatched_quantity: Number(it.dispatched_quantity ?? it.quantity ?? 0),
                     received_quantity: Number(it.dispatched_quantity ?? it.quantity ?? 0),
                     damaged_quantity: 0,
@@ -193,7 +196,7 @@ const ManagerApprovalsPage = () => {
                 })),
                 ...(discrepancyNotes.trim() ? { notes: discrepancyNotes.trim() } : {}),
             });
-            toast.success(`Transfer #${discrepancyTransfer.id} received with discrepancy log.`);
+            toast.success('Transfer received with discrepancy log.');
             setDiscrepancyTransfer(null);
             await loadAllQueues();
         } catch (err) {
@@ -204,11 +207,11 @@ const ManagerApprovalsPage = () => {
     };
 
     const refundColumns = [
-        { key: 'id', label: 'Refund #', render: (r) => <strong>#{r.id}</strong> },
+        { key: 'refund_number', label: 'Refund Reference', render: (r) => <strong>{r.refund_number || r.reference_number || r.id || '—'}</strong> },
         {
             key: 'invoice_number',
             label: 'Invoice / Order',
-            render: (r) => r.invoice_number || (r.invoice_id ? `Invoice #${r.invoice_id}` : `Order #${r.order_id || '—'}`),
+            render: (r) => r.invoice_number || r.order_number || '—',
         },
         { key: 'customer_name', label: 'Customer', render: (r) => r.customer_name || 'Walk-in Customer' },
         { key: 'refund_amount', label: 'Amount', align: 'right', render: (r) => <strong>{formatExactCurrency(r.refund_amount ?? r.amount ?? 0)}</strong> },
@@ -219,35 +222,35 @@ const ManagerApprovalsPage = () => {
             align: 'right',
             render: (r) => (
                 <PermissionGate permission="billing:refund">
-                    <div style={{ display: 'inline-flex', gap: 6 }}>
-                        <button
-                            type="button"
+                    <ActionButtonGroup align="end">
+                        <ActionButton
+                            intent="approve"
                             disabled={!!busyKey}
-                            onClick={() => runAction(`app-ref:${r.id}`, () => approveRefund(r.id), `Refund #${r.id} approved.`)}
-                            style={{ padding: '5px 10px', borderRadius: 7, border: 'none', background: '#059669', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                            onClick={() => runAction(`app-ref:${r.id}`, () => approveRefund(r.id), 'Refund approved.')}
+                            icon={<BsCheckCircleFill size={12} />}
                         >
-                            <BsCheckCircleFill size={12} /> Approve
-                        </button>
-                        <button
-                            type="button"
+                            Approve
+                        </ActionButton>
+                        <ActionButton
+                            intent="delete"
                             disabled={!!busyKey}
                             onClick={() => {
                                 setRejectDialog({ type: 'refund', item: r });
                                 setRejectReason('');
                                 setRejectError('');
                             }}
-                            style={{ padding: '5px 10px', borderRadius: 7, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                            icon={<BsXCircleFill size={12} />}
                         >
-                            <BsXCircleFill size={12} /> Reject
-                        </button>
-                    </div>
+                            Reject
+                        </ActionButton>
+                    </ActionButtonGroup>
                 </PermissionGate>
             ),
         },
     ];
 
     const returnColumns = [
-        { key: 'return_number', label: 'RMA #', render: (r) => <strong>{r.return_number || `#${r.id}`}</strong> },
+        { key: 'return_number', label: 'RMA Number', render: (r) => <strong>{r.return_number || r.id || '—'}</strong> },
         { key: 'customer_name', label: 'Customer', render: (r) => r.customer_name || 'Walk-in Customer' },
         { key: 'refund_amount', label: 'Return Value', align: 'right', render: (r) => <strong>{formatExactCurrency(r.refund_amount ?? r.total_amount ?? 0)}</strong> },
         { key: 'reason', label: 'Reason', render: (r) => r.reason || '—' },
@@ -257,49 +260,46 @@ const ManagerApprovalsPage = () => {
             align: 'right',
             render: (r) => (
                 <PermissionGate permission="billing:refund">
-                    <div style={{ display: 'inline-flex', gap: 6 }}>
-                        <button
-                            type="button"
+                    <ActionButtonGroup align="end">
+                        <ActionButton
+                            intent="approve"
                             disabled={!!busyKey}
-                            onClick={() => runAction(`app-ret:${r.id}`, () => approveOrderReturn(r.id), `Return #${r.id} approved.`)}
-                            style={{ padding: '5px 10px', borderRadius: 7, border: 'none', background: '#059669', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                            onClick={() => runAction(`app-ret:${r.id}`, () => approveOrderReturn(r.id), 'Return approved.')}
                         >
                             Approve
-                        </button>
-                        <button
-                            type="button"
+                        </ActionButton>
+                        <ActionButton
+                            intent="neutral"
                             disabled={!!busyKey}
-                            onClick={() => runAction(`comp-ret:${r.id}`, () => completeOrderReturn(r.id), `Return #${r.id} completed.`)}
-                            style={{ padding: '5px 10px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                            onClick={() => runAction(`comp-ret:${r.id}`, () => completeOrderReturn(r.id), 'Return completed.')}
                         >
                             Complete
-                        </button>
-                        <button
-                            type="button"
+                        </ActionButton>
+                        <ActionButton
+                            intent="delete"
                             disabled={!!busyKey}
                             onClick={() => {
                                 setRejectDialog({ type: 'return', item: r });
                                 setRejectReason('');
                                 setRejectError('');
                             }}
-                            style={{ padding: '5px 10px', borderRadius: 7, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
                         >
                             Reject
-                        </button>
-                    </div>
+                        </ActionButton>
+                    </ActionButtonGroup>
                 </PermissionGate>
             ),
         },
     ];
 
     const transferColumns = [
-        { key: 'id', label: 'Transfer #', render: (r) => <strong>#{r.id}</strong> },
+        { key: 'transfer_number', label: 'Transfer Reference', render: (r) => <strong>{r.transfer_number || r.reference_number || r.id || '—'}</strong> },
         {
             key: 'route',
             label: 'Source → Destination',
             render: (r) => (
                 <span>
-                    Store #{r.source_store_id} → <strong>Store #{r.destination_store_id}</strong>
+                    {r.source_store_name || 'Source Branch'} → <strong>{r.destination_store_name || 'Destination Branch'}</strong>
                 </span>
             ),
         },
@@ -320,62 +320,58 @@ const ManagerApprovalsPage = () => {
                 const st = String(r.status || '').toLowerCase();
                 return (
                     <PermissionGate permission="inventory:update">
-                        <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        <ActionButtonGroup align="end" wrap>
                             {['pending', 'requested'].includes(st) && (
                                 <>
-                                    <button
-                                        type="button"
+                                    <ActionButton
+                                        intent="approve"
                                         disabled={!!busyKey}
-                                        onClick={() => runAction(`app-trf:${r.id}`, () => approveStoreTransfer(r.id), `Transfer #${r.id} approved.`)}
-                                        style={{ padding: '5px 10px', borderRadius: 7, border: 'none', background: '#059669', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                                        onClick={() => runAction(`app-trf:${r.id}`, () => approveStoreTransfer(r.id), 'Transfer approved.')}
                                     >
                                         Approve
-                                    </button>
-                                    <button
-                                        type="button"
+                                    </ActionButton>
+                                    <ActionButton
+                                        intent="delete"
                                         disabled={!!busyKey}
                                         onClick={() => {
                                             setRejectDialog({ type: 'transfer', item: r });
                                             setRejectReason('');
                                             setRejectError('');
                                         }}
-                                        style={{ padding: '5px 10px', borderRadius: 7, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
                                     >
                                         Reject
-                                    </button>
+                                    </ActionButton>
                                 </>
                             )}
                             {st === 'approved' && Number(r.source_store_id) === Number(storeId) && (
-                                <button
-                                    type="button"
+                                <ActionButton
+                                    intent="info"
                                     disabled={!!busyKey}
-                                    onClick={() => runAction(`disp-trf:${r.id}`, () => dispatchStoreTransfer(r.id), `Transfer #${r.id} dispatched.`)}
-                                    style={{ padding: '5px 10px', borderRadius: 7, border: 'none', background: '#2563eb', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                                    onClick={() => runAction(`disp-trf:${r.id}`, () => dispatchStoreTransfer(r.id), 'Transfer dispatched.')}
+                                    icon={<BsTruck size={12} />}
                                 >
-                                    <BsTruck size={12} /> Dispatch
-                                </button>
+                                    Dispatch
+                                </ActionButton>
                             )}
                             {['dispatched', 'in_transit'].includes(st) && Number(r.destination_store_id) === Number(storeId) && (
                                 <>
-                                    <button
-                                        type="button"
+                                    <ActionButton
+                                        intent="approve"
                                         disabled={!!busyKey}
-                                        onClick={() => runAction(`rec-trf:${r.id}`, () => receiveStoreTransfer(r.id), `Transfer #${r.id} received.`)}
-                                        style={{ padding: '5px 10px', borderRadius: 7, border: 'none', background: '#059669', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                                        onClick={() => runAction(`rec-trf:${r.id}`, () => receiveStoreTransfer(r.id), 'Transfer received.')}
                                     >
                                         Confirm Receive
-                                    </button>
-                                    <button
-                                        type="button"
+                                    </ActionButton>
+                                    <ActionButton
+                                        intent="reject"
                                         disabled={!!busyKey}
                                         onClick={() => openDiscrepancyModal(r)}
-                                        style={{ padding: '5px 10px', borderRadius: 7, border: '1px solid #f59e0b', background: '#fffbeb', color: '#b45309', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
                                     >
                                         Receive w/ Discrepancy
-                                    </button>
+                                    </ActionButton>
                                 </>
                             )}
-                        </div>
+                        </ActionButtonGroup>
                     </PermissionGate>
                 );
             },
@@ -383,8 +379,9 @@ const ManagerApprovalsPage = () => {
     ];
 
     return (
-        <div>
+        <PageContainer>
             <PageHeader
+                icon={<BsCheckCircleFill />}
                 title="Approvals Queue"
                 subtitle="Authorize branch refunds, customer returns, and inter-store inventory transfers"
                 actions={
@@ -442,7 +439,7 @@ const ManagerApprovalsPage = () => {
             <Modal
                 open={Boolean(rejectDialog)}
                 onClose={() => !busyKey && setRejectDialog(null)}
-                title={rejectDialog ? `Reject Request #${rejectDialog.item.id}` : ''}
+                title={rejectDialog ? 'Reject Request' : ''}
                 size="sm"
                 disableBackdropClose={Boolean(busyKey)}
                 footer={
@@ -473,7 +470,7 @@ const ManagerApprovalsPage = () => {
             <Modal
                 open={Boolean(discrepancyTransfer)}
                 onClose={() => !busyKey && setDiscrepancyTransfer(null)}
-                title={discrepancyTransfer ? `Receive Transfer #${discrepancyTransfer.id} With Discrepancy` : ''}
+                title={discrepancyTransfer ? 'Receive Transfer With Discrepancy' : ''}
                 size="lg"
                 disableBackdropClose={Boolean(busyKey)}
                 footer={
@@ -543,7 +540,7 @@ const ManagerApprovalsPage = () => {
                     <InlineAlert variant="error" message={discrepancyError} />
                 </form>
             </Modal>
-        </div>
+        </PageContainer>
     );
 };
 

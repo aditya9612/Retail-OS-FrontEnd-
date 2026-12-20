@@ -25,11 +25,14 @@ import DocumentPreviewModal from '../../../components/manager/DocumentPreviewMod
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
 import {
+    ActionButton,
+    ActionButtonGroup,
     Button,
     DateInput,
     FormField,
     InlineAlert,
     Modal,
+    PageContainer,
     PageHeader,
     SelectInput,
     SlideDrawer,
@@ -182,7 +185,7 @@ const ManagerShiftsPage = () => {
                 ...(forceNotes.trim() ? { notes: forceNotes.trim() } : {}),
             };
             await forceClosePosShift(forceShift.id, payload);
-            toast.success(`Shift #${forceShift.id} force-closed cleanly.`);
+            toast.success('Shift force-closed cleanly.');
             setForceShift(null);
             loadShifts();
         } catch (err) {
@@ -204,8 +207,8 @@ const ManagerShiftsPage = () => {
     const openZReportPdf = async (shift) => {
         setDocModal({
             open: true,
-            title: `Shift #${shift.id} Z-Report (PDF)`,
-            subtitle: `Cashier #${shift.cashier_id} · Register ${shift.register_id || 'POS-01'}`,
+            title: 'Shift Z-Report (PDF)',
+            subtitle: `${shift.cashier_name || 'Cashier'} · Register ${shift.register_id || 'POS-01'}`,
             loading: true,
             error: '',
             previewType: 'pdf',
@@ -228,7 +231,7 @@ const ManagerShiftsPage = () => {
     const openZReportThermal = async (shift) => {
         setDocModal({
             open: true,
-            title: `Shift #${shift.id} 80mm Z-Report`,
+            title: 'Shift 80mm Z-Report',
             subtitle: `Thermal print slip`,
             loading: true,
             error: '',
@@ -251,14 +254,13 @@ const ManagerShiftsPage = () => {
     };
 
     const columns = [
-        { key: 'id', label: 'Shift ID', render: (r) => <strong>#{r.id}</strong> },
+        { key: 'register_id', label: 'Register', render: (r) => <strong>{r.register_id || 'POS-01'}</strong> },
         {
             key: 'cashier',
-            label: 'Cashier & Register',
+            label: 'Cashier',
             render: (r) => (
                 <div>
-                    <div style={{ fontWeight: 600 }}>{r.cashier_name || `Cashier #${r.cashier_id}`}</div>
-                    <div style={{ fontSize: 11.5, color: '#64748b' }}>Register: {r.register_id || 'POS-01'}</div>
+                    <div style={{ fontWeight: 600 }}>{r.cashier_name || 'Cashier'}</div>
                 </div>
             ),
         },
@@ -321,52 +323,53 @@ const ManagerShiftsPage = () => {
             render: (r) => {
                 const isOpen = String(r.status).toLowerCase() === 'open';
                 return (
-                    <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                        <button
-                            type="button"
+                    <ActionButtonGroup align="end" wrap>
+                        <ActionButton
+                            intent="view"
                             onClick={() => openXReportDrawer(r)}
-                            style={{ padding: '5px 9px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                             title="Inspect Interim X-Report & Cash Movements"
+                            icon={<BsEye size={12} />}
                         >
-                            <BsEye size={12} /> X-Report
-                        </button>
+                            X-Report
+                        </ActionButton>
                         {isOpen ? (
                             <PermissionGate permission="pos:shift_manage">
-                                <button
-                                    type="button"
+                                <ActionButton
+                                    intent="delete"
                                     onClick={() => openForceCloseModal(r)}
-                                    style={{ padding: '5px 9px', borderRadius: 7, border: 'none', background: '#dc2626', color: '#fff', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                                    icon={<BsShieldExclamation size={12} />}
                                 >
-                                    <BsShieldExclamation size={12} /> Force Close
-                                </button>
+                                    Force Close
+                                </ActionButton>
                             </PermissionGate>
                         ) : (
                             <>
-                                <button
-                                    type="button"
+                                <ActionButton
+                                    intent="pdf"
                                     onClick={() => openZReportPdf(r)}
-                                    style={{ padding: '5px 9px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                                    icon={<BsFileEarmarkPdf size={12} />}
                                 >
-                                    <BsFileEarmarkPdf size={12} color="#dc2626" /> Z-PDF
-                                </button>
-                                <button
-                                    type="button"
+                                    Z-PDF
+                                </ActionButton>
+                                <ActionButton
+                                    intent="info"
                                     onClick={() => openZReportThermal(r)}
-                                    style={{ padding: '5px 9px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                                    icon={<BsPrinter size={12} />}
                                 >
-                                    <BsPrinter size={12} color="#4f46e5" /> 80mm
-                                </button>
+                                    80mm
+                                </ActionButton>
                             </>
                         )}
-                    </div>
+                    </ActionButtonGroup>
                 );
             },
         },
     ];
 
     return (
-        <div>
+        <PageContainer>
             <PageHeader
+                icon={<BsClockHistory />}
                 title="Live POS Shifts"
                 subtitle="Monitor cashier registers, inspect X-Reports, force-close abandoned shifts, and print Z-Reports"
                 actions={
@@ -432,7 +435,7 @@ const ManagerShiftsPage = () => {
             <SlideDrawer
                 open={Boolean(drawerShift)}
                 onClose={() => setDrawerShift(null)}
-                title={drawerShift ? `Interim X-Report · Shift #${drawerShift.id}` : ''}
+                title={drawerShift ? 'Interim X-Report' : ''}
                 subtitle={drawerShift ? `Register ${drawerShift.register_id || 'POS-01'}` : ''}
             >
                 {drawerLoading ? (
@@ -490,7 +493,7 @@ const ManagerShiftsPage = () => {
             <Modal
                 open={Boolean(forceShift)}
                 onClose={() => !forceSubmitting && setForceShift(null)}
-                title={forceShift ? `Force-Close Shift #${forceShift.id}` : ''}
+                title={forceShift ? 'Force-Close Shift' : ''}
                 subtitle={forceShift ? `Expected cash: ${formatExactCurrency(forceShift.expected_cash ?? 0)}` : ''}
                 icon={<BsCashStack size={18} color="#dc2626" />}
                 size="md"
@@ -575,7 +578,7 @@ const ManagerShiftsPage = () => {
             </Modal>
 
             <DocumentPreviewModal {...docModal} onClose={closeDocPreview} />
-        </div>
+        </PageContainer>
     );
 };
 
