@@ -65,6 +65,10 @@ import {
 } from '../../services/paymentService';
 
 import {
+    ActionButton,
+    ActionButtonGroup,
+} from '../../components/Common';
+import {
     BillingPageShell,
     BillingPageHeader,
     BillingKpiGrid,
@@ -1373,59 +1377,29 @@ const Payments = () => {
                                                         {p.created_at ? new Date(p.created_at).toLocaleDateString() : '—'}
                                                     </td>
                                                     <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, justifyContent: 'center' }}>
+                                                        <ActionButtonGroup align="center">
                                                             {/* 1. View Payment Details (GET /api/v1/payments/{payment_id}) */}
-                                                            <button
-                                                                type="button"
+                                                            <ActionButton
+                                                                intent="view"
+                                                                iconOnly
                                                                 onClick={() => handleViewPaymentDetails(p)}
-                                                                style={{
-                                                                    width: 28,
-                                                                    height: 28,
-                                                                    borderRadius: 6,
-                                                                    border: '1px solid #e5e7eb',
-                                                                    background: '#ffffff',
-                                                                    color: '#4f46e5',
-                                                                    cursor: 'pointer',
-                                                                    display: 'inline-flex',
-                                                                    alignItems: 'center',
-                                                                    justifyContent: 'center',
-                                                                    transition: 'all 0.15s ease',
-                                                                }}
-                                                                onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                                onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                                 title="View Payment Details"
-                                                            >
-                                                                <BsEyeFill size={13} />
-                                                            </button>
+                                                                icon={<BsEyeFill size={13} />}
+                                                            />
 
                                                             {/* 2. Send Payment Confirmation via WhatsApp */}
-                                                            <button
-                                                                type="button"
+                                                            <ActionButton
+                                                                intent="whatsapp"
+                                                                iconOnly
                                                                 onClick={() => {
                                                                     setWhatsAppPayment(p);
                                                                     setWhatsAppPhone('');
                                                                     setShowWhatsAppModal(true);
                                                                 }}
-                                                                style={{
-                                                                    width: 28,
-                                                                    height: 28,
-                                                                    borderRadius: 6,
-                                                                    border: '1px solid #e5e7eb',
-                                                                    background: '#ffffff',
-                                                                    color: '#059669',
-                                                                    cursor: 'pointer',
-                                                                    display: 'inline-flex',
-                                                                    alignItems: 'center',
-                                                                    justifyContent: 'center',
-                                                                    transition: 'all 0.15s ease',
-                                                                }}
-                                                                onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                                onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                                 title="Send Receipt via WhatsApp"
-                                                            >
-                                                                <BsWhatsapp size={13} />
-                                                            </button>
-                                                        </div>
+                                                                icon={<BsWhatsapp size={13} />}
+                                                            />
+                                                        </ActionButtonGroup>
                                                     </td>
                                                 </tr>
                                             );
@@ -1525,28 +1499,13 @@ const Payments = () => {
                                                 {s.created_at ? new Date(s.created_at).toLocaleString() : '—'}
                                             </td>
                                             <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                <button
-                                                    type="button"
+                                                <ActionButton
+                                                    intent="view"
+                                                    iconOnly
                                                     onClick={() => handleViewSplitDetails(s)}
-                                                    style={{
-                                                        width: 28,
-                                                        height: 28,
-                                                        borderRadius: 6,
-                                                        border: '1px solid #e5e7eb',
-                                                        background: '#ffffff',
-                                                        color: '#4f46e5',
-                                                        cursor: 'pointer',
-                                                        display: 'inline-flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                        transition: 'all 0.15s ease',
-                                                    }}
-                                                    onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                    onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                     title="View Payment Split"
-                                                >
-                                                    <BsEye size={13} />
-                                                </button>
+                                                    icon={<BsEye size={13} />}
+                                                />
                                             </td>
                                         </tr>
                                     ))
@@ -1760,24 +1719,22 @@ const Payments = () => {
                                                 {g.created_at ? new Date(g.created_at).toLocaleDateString() : '—'}
                                             </td>
                                             <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'center' }}>
-                                                    <button
-                                                        type="button"
+                                                <ActionButtonGroup align="center">
+                                                    <ActionButton
+                                                        intent="info"
+                                                        iconOnly
                                                         onClick={() => handleEditGateway(g)}
-                                                        style={{ width: 28, height: 28, borderRadius: 6, border: '1px solid #e5e7eb', background: '#ffffff', color: '#2563eb', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                                                         title="Update Gateway"
-                                                    >
-                                                        <BsPencilFill size={11} />
-                                                    </button>
-                                                    <button
-                                                        type="button"
+                                                        icon={<BsPencilFill size={11} />}
+                                                    />
+                                                    <ActionButton
+                                                        intent="delete"
+                                                        iconOnly
                                                         onClick={() => setDeletingGateway(g)}
-                                                        style={{ width: 28, height: 28, borderRadius: 6, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                                                         title="Delete Gateway"
-                                                    >
-                                                        <BsTrash size={11} />
-                                                    </button>
-                                                </div>
+                                                        icon={<BsTrash size={11} />}
+                                                    />
+                                                </ActionButtonGroup>
                                             </td>
                                         </tr>
                                     ))
@@ -1859,28 +1816,13 @@ const Payments = () => {
                                                 {s.settled_at ? new Date(s.settled_at).toLocaleString() : '—'}
                                             </td>
                                             <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                <button
-                                                    type="button"
+                                                <ActionButton
+                                                    intent="view"
+                                                    iconOnly
                                                     onClick={() => handleViewSettlementDetails(s)}
-                                                    style={{
-                                                        width: 28,
-                                                        height: 28,
-                                                        borderRadius: 6,
-                                                        border: '1px solid #e5e7eb',
-                                                        background: '#ffffff',
-                                                        color: '#4f46e5',
-                                                        cursor: 'pointer',
-                                                        display: 'inline-flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                        transition: 'all 0.15s ease',
-                                                    }}
-                                                    onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                    onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                     title="View Settlement Batch"
-                                                >
-                                                    <BsEye size={13} />
-                                                </button>
+                                                    icon={<BsEye size={13} />}
+                                                />
                                             </td>
                                         </tr>
                                     ))
@@ -1958,28 +1900,13 @@ const Payments = () => {
                                                 {w.created_at ? new Date(w.created_at).toLocaleString() : '—'}
                                             </td>
                                             <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                <button
-                                                    type="button"
+                                                <ActionButton
+                                                    intent="view"
+                                                    iconOnly
                                                     onClick={() => handleViewWebhookDetails(w)}
-                                                    style={{
-                                                        width: 28,
-                                                        height: 28,
-                                                        borderRadius: 6,
-                                                        border: '1px solid #e5e7eb',
-                                                        background: '#ffffff',
-                                                        color: '#4f46e5',
-                                                        cursor: 'pointer',
-                                                        display: 'inline-flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                        transition: 'all 0.15s ease',
-                                                    }}
-                                                    onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                    onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
                                                     title="View Webhook Log Payload"
-                                                >
-                                                    <BsEye size={13} />
-                                                </button>
+                                                    icon={<BsEye size={13} />}
+                                                />
                                             </td>
                                         </tr>
                                     ))

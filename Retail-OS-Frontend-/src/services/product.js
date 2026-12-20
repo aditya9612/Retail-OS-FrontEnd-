@@ -71,7 +71,7 @@ export const normalizeProductListResponse = (res, fallbackPage = 1, fallbackPage
 };
 
 const productService = {
-    getAll: (page = 1, pageSize = 100, includeInactive = false, search = "", config = {}, storeId = null, stockStatus = null, inStoreOnly = null) => {
+    getAll: (page = 1, pageSize = 100, includeInactive = false, search = "", config = {}, storeId = null, stockStatus = null, inStoreOnly = null, inStockOnly = null) => {
         const safePage = Math.max(1, Number(page) || 1);
         const safePageSize = Math.min(Math.max(1, Number(pageSize) || 100), 100);
         const trimmed = (search || "").trim();
@@ -86,20 +86,45 @@ const productService = {
         if (inStoreOnly != null) {
             url += `&in_store_only=${Boolean(inStoreOnly)}`;
         }
-        if (config && Object.keys(config).length > 0) {
-            return apiClient.get(url, config);
+        if (inStockOnly != null) {
+            url += `&in_stock_only=${Boolean(inStockOnly)}`;
+        }
+        const { bypassCache = false, ...axiosConfig } = config || {};
+        if (bypassCache) {
+            return apiClient.get(url, axiosConfig);
+        }
+        if (Object.keys(axiosConfig).length > 0) {
+            return apiClient.get(url, axiosConfig);
         }
         return deduplicateProductGet(url, () => apiClient.get(url));
     },
 
-    getAllPages: async (includeInactive = true) => {
+    getAllPages: async (includeInactive = true, options = {}) => {
+        const {
+            storeId = null,
+            stockStatus = null,
+            inStoreOnly = null,
+            inStockOnly = null,
+            search = "",
+            bypassCache = false,
+        } = (options && typeof options === "object" ? options : {});
         const pageSize = 100;
         const maxPages = 50;
         const allItems = [];
         const seenIds = new Set();
 
         for (let page = 1; page <= maxPages; page++) {
-            const res = await productService.getAll(page, pageSize, includeInactive);
+            const res = await productService.getAll(
+                page,
+                pageSize,
+                includeInactive,
+                search,
+                bypassCache ? { bypassCache: true } : {},
+                storeId,
+                stockStatus,
+                inStoreOnly,
+                inStockOnly
+            );
             const body = res?.data ?? res;
             const list = Array.isArray(body?.items)
                 ? body.items

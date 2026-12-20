@@ -136,11 +136,12 @@ export const inventoryService = {
         });
     },
 
-    getAllByStore: async (storeId) => {
+    getAllByStore: async (storeId, options = {}) => {
         const validStoreId = Number(storeId);
         if (!Number.isInteger(validStoreId) || validStoreId <= 0) {
             throw new Error("getAllByStore requires a valid positive store_id");
         }
+        const bypassCache = Boolean(options?.bypassCache);
         const pageSize = 100;
         const maxPages = 50;
         const cacheKey = `/inventory?store_id=${validStoreId}&all_pages=true`;
@@ -164,7 +165,7 @@ export const inventoryService = {
 
                 const storeFiltered = pageItems.filter((row) => {
                     const rowStoreId = row?.store_id ?? row?.storeId ?? row?.store?.id;
-                    return rowStoreId == null || Number(rowStoreId) === validStoreId;
+                    return rowStoreId != null && Number(rowStoreId) === validStoreId;
                 });
                 allItems.push(...storeFiltered);
 
@@ -177,7 +178,7 @@ export const inventoryService = {
                 }
             }
             return allItems;
-        });
+        }, bypassCache);
     },
 
     getLowStock: async (storeId) => {

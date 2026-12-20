@@ -1,7 +1,14 @@
 import axios from "axios";
-import { getAccessToken, getRefreshToken, setTokens, clearTokens } from "../utils/tokenStorage.js";
+import { getAccessToken } from "../utils/tokenStorage.js";
 import { validateOrderCoupon } from "./couponService.js";
 import { getSelectedStoreId } from "../context/StoreContext.jsx";
+import {
+    handleSessionExpiredRedirect,
+    isPublicAuthEndpoint,
+    isSessionExpiredError,
+    performSharedTokenRefresh,
+    resolveStoreIdForRequest,
+} from "../utils/authSession.js";
 
 export const extractApiError = (err, fallback = "Request failed. Please try again.") => {
     if (!err) return fallback;
@@ -42,20 +49,6 @@ const apiClient = axios.create({
     },
 });
 
-let isRefreshing = false;
-let failedQueue = [];
-
-const processQueue = (error, token = null) => {
-    failedQueue.forEach((prom) => {
-        if (error) {
-            prom.reject(error);
-        } else {
-            prom.resolve(token);
-        }
-    });
-    failedQueue = [];
-};
-
 apiClient.interceptors.request.use(
     async (config) => {
         if (config.url && config.url.startsWith('/api/v1/')) {
@@ -78,12 +71,28 @@ apiClient.interceptors.request.use(
                 config.headers = config.headers || {};
                 config.headers.Authorization = `Bearer ${token}`;
             }
+        } else {
+            if (apiClient.defaults?.headers?.common?.Authorization) {
+                delete apiClient.defaults.headers.common.Authorization;
+            }
+            if (config.headers?.delete) {
+                config.headers.delete("Authorization");
+            } else if (config.headers) {
+                delete config.headers.Authorization;
+            }
         }
 
-        const activeStoreId = getSelectedStoreId();
+        const activeStoreId = resolveStoreIdForRequest(getSelectedStoreId());
         if (activeStoreId) {
-            config.headers["X-Store-Id"] = activeStoreId;
-        } else {
+            if (config.headers?.set) {
+                config.headers.set("X-Store-Id", activeStoreId);
+            } else {
+                config.headers = config.headers || {};
+                config.headers["X-Store-Id"] = activeStoreId;
+            }
+        } else if (config.headers?.delete) {
+            config.headers.delete("X-Store-Id");
+        } else if (config.headers) {
             delete config.headers["X-Store-Id"];
         }
 
@@ -123,74 +132,45 @@ apiClient.interceptors.response.use(
     async (error) => {
         const originalRequest = error.config;
 
-        const isPublicAuthUrl =
-            originalRequest?.url?.includes("/auth/login") ||
-            originalRequest?.url?.includes("/auth/refresh") ||
-            originalRequest?.url?.includes("/auth/forgot-password") ||
-            originalRequest?.url?.includes("/auth/verify-otp") ||
-            originalRequest?.url?.includes("/auth/reset-password") ||
-            originalRequest?.url?.includes("/auth/pin/reset");
+        const isPublicAuthUrl = isPublicAuthEndpoint(originalRequest?.url);
 
-        if (
-            error.response?.status === 401 &&
-            originalRequest &&
-            !originalRequest._retry &&
-            !isPublicAuthUrl
-        ) {
-            if (isRefreshing) {
-                return new Promise((resolve, reject) => {
-                    failedQueue.push({ resolve, reject });
-                })
-                    .then((token) => {
-                        originalRequest.headers.Authorization = `Bearer ${token}`;
-                        return apiClient(originalRequest);
-                    })
-                    .catch((err) => Promise.reject(err));
-            }
-
-            originalRequest._retry = true;
-            isRefreshing = true;
-
-            const refreshToken = getRefreshToken();
-            if (!refreshToken) {
-                isRefreshing = false;
-                clearTokens();
-                localStorage.removeItem("user");
-                if (window.location.pathname !== "/login") {
-                    window.location.href = "/login";
-                }
+        if (error.response?.status === 401 && originalRequest && !isPublicAuthUrl) {
+            if (originalRequest._retry) {
+                handleSessionExpiredRedirect();
                 return Promise.reject(error);
             }
 
+            originalRequest._retry = true;
+
             try {
-                const response = await axios.post(
-                    `${normalizedBaseURL}/auth/refresh`,
-                    { refresh_token: refreshToken },
-                    { headers: { "Content-Type": "application/json" } }
+                const tokenData = await performSharedTokenRefresh(
+                    async (refreshToken) => {
+                        const response = await axios.post(
+                            `${normalizedBaseURL}/auth/refresh`,
+                            { refresh_token: refreshToken },
+                            { headers: { "Content-Type": "application/json" } }
+                        );
+                        return response.data;
+                    },
+                    originalRequest.headers
                 );
 
-                const { access_token, refresh_token, token_type } = response.data;
-                setTokens({
-                    access_token,
-                    refresh_token: refresh_token || refreshToken,
-                    token_type: token_type || "bearer",
-                });
+                if (apiClient.defaults?.headers?.common?.Authorization) {
+                    delete apiClient.defaults.headers.common.Authorization;
+                }
+                if (originalRequest.headers?.set) {
+                    originalRequest.headers.set("Authorization", `Bearer ${tokenData.access_token}`);
+                } else {
+                    originalRequest.headers = originalRequest.headers || {};
+                    originalRequest.headers.Authorization = `Bearer ${tokenData.access_token}`;
+                }
 
-                apiClient.defaults.headers.common["Authorization"] = `Bearer ${access_token}`;
-                originalRequest.headers.Authorization = `Bearer ${access_token}`;
-
-                processQueue(null, access_token);
                 return apiClient(originalRequest);
             } catch (refreshError) {
-                processQueue(refreshError, null);
-                clearTokens();
-                localStorage.removeItem("user");
-                if (window.location.pathname !== "/login") {
-                    window.location.href = "/login";
+                if (isSessionExpiredError(refreshError)) {
+                    handleSessionExpiredRedirect();
                 }
                 return Promise.reject(refreshError);
-            } finally {
-                isRefreshing = false;
             }
         }
 
