@@ -3,8 +3,9 @@ import { Navigate, Outlet } from 'react-router-dom';
 import { BsArrowRepeat, BsBoxArrowRight, BsExclamationTriangleFill, BsShieldLockFill } from 'react-icons/bs';
 import { useAuth } from '../context/AuthContext';
 import { isAuthenticated as hasValidToken } from '../utils/tokenStorage';
-import { syncManagerStoreLockStorage } from '../utils/authSession';
+import { getDefaultHomeRoute, syncManagerStoreLockStorage } from '../utils/authSession';
 import AuthLoadingScreen from '../components/AuthLoadingScreen';
+import AuthSessionErrorScreen from '../components/AuthSessionErrorScreen';
 
 const ManagerGuard = () => {
     const {
@@ -12,6 +13,7 @@ const ManagerGuard = () => {
         hydrating,
         isAuthenticated,
         sessionValidated,
+        sessionFailureKind,
         authError,
         isManager,
         isAdminOrOwner,
@@ -40,12 +42,22 @@ const ManagerGuard = () => {
     }
 
     if (!isAuthenticated || !sessionValidated || !user) {
+        if (sessionFailureKind === 'network' || sessionFailureKind === 'forbidden') {
+            return (
+                <AuthSessionErrorScreen
+                    kind={sessionFailureKind}
+                    message={authError}
+                    onRetry={() => hydrateUser()}
+                    onSignOut={clearAuthSession}
+                />
+            );
+        }
         return <Navigate to="/login" replace />;
     }
 
     // Block non-manager / non-admin roles (e.g., cashiers) from accessing /manager/*
     if (!isManager && !isAdminOrOwner) {
-        return <Navigate to="/dashboard" replace />;
+        return <Navigate to={getDefaultHomeRoute(user)} replace />;
     }
 
     // Block Managers who do not have an assigned store (store_id === null)

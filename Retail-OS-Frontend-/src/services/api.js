@@ -1,9 +1,11 @@
 import axios from "axios";
-import { getAccessToken, setTokens } from "../utils/tokenStorage.js";
+import { getAccessToken } from "../utils/tokenStorage.js";
 import { validateOrderCoupon } from "./couponService.js";
 import { getSelectedStoreId } from "../context/StoreContext.jsx";
 import {
     handleSessionExpiredRedirect,
+    isPublicAuthEndpoint,
+    isSessionExpiredError,
     performSharedTokenRefresh,
     resolveStoreIdForRequest,
 } from "../utils/authSession.js";
@@ -69,6 +71,15 @@ apiClient.interceptors.request.use(
                 config.headers = config.headers || {};
                 config.headers.Authorization = `Bearer ${token}`;
             }
+        } else {
+            if (apiClient.defaults?.headers?.common?.Authorization) {
+                delete apiClient.defaults.headers.common.Authorization;
+            }
+            if (config.headers?.delete) {
+                config.headers.delete("Authorization");
+            } else if (config.headers) {
+                delete config.headers.Authorization;
+            }
         }
 
         const activeStoreId = resolveStoreIdForRequest(getSelectedStoreId());
@@ -121,14 +132,7 @@ apiClient.interceptors.response.use(
     async (error) => {
         const originalRequest = error.config;
 
-        const isPublicAuthUrl =
-            originalRequest?.url?.includes("/auth/login") ||
-            originalRequest?.url?.includes("/auth/refresh") ||
-            originalRequest?.url?.includes("/auth/logout") ||
-            originalRequest?.url?.includes("/auth/forgot-password") ||
-            originalRequest?.url?.includes("/auth/verify-otp") ||
-            originalRequest?.url?.includes("/auth/reset-password") ||
-            originalRequest?.url?.includes("/auth/pin/reset");
+        const isPublicAuthUrl = isPublicAuthEndpoint(originalRequest?.url);
 
         if (error.response?.status === 401 && originalRequest && !isPublicAuthUrl) {
             if (originalRequest._retry) {
@@ -139,17 +143,21 @@ apiClient.interceptors.response.use(
             originalRequest._retry = true;
 
             try {
-                const tokenData = await performSharedTokenRefresh(async (refreshToken) => {
-                    const response = await axios.post(
-                        `${normalizedBaseURL}/auth/refresh`,
-                        { refresh_token: refreshToken },
-                        { headers: { "Content-Type": "application/json" } }
-                    );
-                    return response.data;
-                });
+                const tokenData = await performSharedTokenRefresh(
+                    async (refreshToken) => {
+                        const response = await axios.post(
+                            `${normalizedBaseURL}/auth/refresh`,
+                            { refresh_token: refreshToken },
+                            { headers: { "Content-Type": "application/json" } }
+                        );
+                        return response.data;
+                    },
+                    originalRequest.headers
+                );
 
-                setTokens(tokenData);
-                apiClient.defaults.headers.common["Authorization"] = `Bearer ${tokenData.access_token}`;
+                if (apiClient.defaults?.headers?.common?.Authorization) {
+                    delete apiClient.defaults.headers.common.Authorization;
+                }
                 if (originalRequest.headers?.set) {
                     originalRequest.headers.set("Authorization", `Bearer ${tokenData.access_token}`);
                 } else {
@@ -159,7 +167,9 @@ apiClient.interceptors.response.use(
 
                 return apiClient(originalRequest);
             } catch (refreshError) {
-                handleSessionExpiredRedirect();
+                if (isSessionExpiredError(refreshError)) {
+                    handleSessionExpiredRedirect();
+                }
                 return Promise.reject(refreshError);
             }
         }

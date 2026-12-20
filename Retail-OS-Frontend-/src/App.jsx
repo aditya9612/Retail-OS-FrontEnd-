@@ -65,6 +65,7 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import ProtectedRoute from './components/ProtectedRoute';
 import GuestRoute from './components/GuestRoute';
+import RootRoute from './components/RootRoute';
 import ErrorBoundary from './components/ErrorBoundary';
 import ManagerGuard from './routes/ManagerGuard';
 import ManagerPermissionRoute from './routes/ManagerPermissionRoute';
@@ -261,40 +262,19 @@ function App() {
                         <Route path="/settings/integrations" element={<IntegrationsPage />} />
                         <Route path="/settings/devices" element={<DevicesPage />} />
 
-                        {/* Fallback route */}
-                        <Route
-                            path="*"
-                            element={
-                                <Navigate
-                                    to="/dashboard"
-                                    replace
-                                />
-                            }
-                        />
-
                     </Route>
                 </Route>
 
                 {/* Default root */}
                 <Route
                     path="/"
-                    element={
-                        <Navigate
-                            to="/login"
-                            replace
-                        />
-                    }
+                    element={<RootRoute />}
                 />
 
-                {/* Unknown public route */}
+                {/* Unknown routes resolve through RootRoute (login if unauthenticated, role landing page if validated) */}
                 <Route
                     path="*"
-                    element={
-                        <Navigate
-                            to="/login"
-                            replace
-                        />
-                    }
+                    element={<RootRoute />}
                 />
 
                 </Routes>

@@ -32,7 +32,7 @@ export const auth = {
                 token_type: response.data.token_type,
             });
             try {
-                window.dispatchEvent(new CustomEvent('retail-os:auth-change'));
+                window.dispatchEvent(new CustomEvent('retail-os:token-refreshed'));
             } catch { }
         }
 

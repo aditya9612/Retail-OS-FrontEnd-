@@ -4,9 +4,11 @@ import { isAuthenticated } from '../utils/tokenStorage';
 import {
     getStoredUser,
     hasValidStoreId,
+    isAdminOrOwnerRole,
     isManagerRole,
     isSessionVerified,
     resolveStoreIdForRequest,
+    syncAssignedStoreStorage,
     syncManagerStoreLockStorage,
 } from '../utils/authSession';
 
@@ -22,7 +24,13 @@ export const getSelectedStoreId = () => {
         }
         const val = localStorage.getItem(SELECTED_STORE_KEY) || sessionStorage.getItem('selectedStoreId') || '';
         const num = Number(val);
-        return val && Number.isInteger(num) && num > 0 ? String(num) : '';
+        if (val && Number.isInteger(num) && num > 0) {
+            return String(num);
+        }
+        if (storedUser && !isAdminOrOwnerRole(storedUser) && hasValidStoreId(storedUser?.store_id)) {
+            return String(Number(storedUser.store_id));
+        }
+        return '';
     } catch {
         return '';
     }
@@ -131,6 +139,7 @@ export const StoreProvider = ({ children }) => {
                     setStores([]);
                 }
             } else {
+                syncAssignedStoreStorage(nextUser);
                 setSelectedStoreIdState(getSelectedStoreId());
                 refreshStores();
             }

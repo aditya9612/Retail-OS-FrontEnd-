@@ -1,8 +1,10 @@
 import axios from "axios";
-import { getAccessToken, setTokens } from "../utils/tokenStorage";
+import { getAccessToken } from "../utils/tokenStorage";
 import { getSelectedStoreId } from "../context/StoreContext";
 import {
   handleSessionExpiredRedirect,
+  isPublicAuthEndpoint,
+  isSessionExpiredError,
   performSharedTokenRefresh,
   resolveStoreIdForRequest,
 } from "../utils/authSession";
@@ -44,6 +46,15 @@ axiosInstance.interceptors.request.use(
       } else {
         config.headers = config.headers || {};
         config.headers.Authorization = `Bearer ${token}`;
+      }
+    } else {
+      if (axiosInstance.defaults?.headers?.common?.Authorization) {
+        delete axiosInstance.defaults.headers.common.Authorization;
+      }
+      if (config.headers?.delete) {
+        config.headers.delete("Authorization");
+      } else if (config.headers) {
+        delete config.headers.Authorization;
       }
     }
 
@@ -100,14 +111,7 @@ axiosInstance.interceptors.response.use(
       fullError: error,
     });
 
-    const isPublicAuthUrl =
-      originalRequest?.url?.includes("/auth/login") ||
-      originalRequest?.url?.includes("/auth/refresh") ||
-      originalRequest?.url?.includes("/auth/logout") ||
-      originalRequest?.url?.includes("/auth/forgot-password") ||
-      originalRequest?.url?.includes("/auth/verify-otp") ||
-      originalRequest?.url?.includes("/auth/reset-password") ||
-      originalRequest?.url?.includes("/auth/pin/reset");
+    const isPublicAuthUrl = isPublicAuthEndpoint(originalRequest?.url);
 
     if (error.response?.status === 401 && originalRequest && !isPublicAuthUrl) {
       if (originalRequest._retry) {
@@ -118,17 +122,21 @@ axiosInstance.interceptors.response.use(
       originalRequest._retry = true;
 
       try {
-        const tokenData = await performSharedTokenRefresh(async (refreshToken) => {
-          const response = await axios.post(
-            `${normalizedBaseURL}/auth/refresh`,
-            { refresh_token: refreshToken },
-            { headers: { "Content-Type": "application/json" } }
-          );
-          return response.data;
-        });
+        const tokenData = await performSharedTokenRefresh(
+          async (refreshToken) => {
+            const response = await axios.post(
+              `${normalizedBaseURL}/auth/refresh`,
+              { refresh_token: refreshToken },
+              { headers: { "Content-Type": "application/json" } }
+            );
+            return response.data;
+          },
+          originalRequest.headers
+        );
 
-        setTokens(tokenData);
-        axiosInstance.defaults.headers.common["Authorization"] = `Bearer ${tokenData.access_token}`;
+        if (axiosInstance.defaults?.headers?.common?.Authorization) {
+          delete axiosInstance.defaults.headers.common.Authorization;
+        }
         if (originalRequest.headers?.set) {
           originalRequest.headers.set("Authorization", `Bearer ${tokenData.access_token}`);
         } else {
@@ -138,7 +146,9 @@ axiosInstance.interceptors.response.use(
 
         return axiosInstance(originalRequest);
       } catch (refreshError) {
-        handleSessionExpiredRedirect();
+        if (isSessionExpiredError(refreshError)) {
+          handleSessionExpiredRedirect();
+        }
         return Promise.reject(refreshError);
       }
     }

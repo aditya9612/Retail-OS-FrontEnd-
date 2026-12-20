@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { useLocation } from 'react-router-dom';
 import { getDashboardSummary } from '../services/dashboard';
+import { useAuth } from './AuthContext';
 
 const NotificationContext = createContext(null);
 
@@ -66,6 +68,16 @@ const persistState = (notifications, readIdsSet) => {
 };
 
 export const NotificationProvider = ({ children }) => {
+    const location = useLocation();
+    const {
+        user,
+        isAuthenticated,
+        sessionValidated,
+        hydrating,
+        isManager,
+        isAdminOrOwner,
+        hasAnyPermission,
+    } = useAuth();
     const [notifications, setNotifications] = useState(loadStoredNotifications);
     const [readIds, setReadIds] = useState(loadStoredReadIds);
     const [lastInventoryAlert, setLastInventoryAlert] = useState(null);
@@ -240,17 +252,36 @@ export const NotificationProvider = ({ children }) => {
         };
     }, [addNotification]);
 
+    const rawPathname = location?.pathname || (typeof window !== 'undefined' ? window.location.pathname : '');
+    const pathname = (rawPathname || '/').replace(/\/+$/, '') || '/';
+    const isGuestAuthPage = pathname === '/login' || pathname === '/register';
+    const isExcludedDashboardRoute = (
+        isGuestAuthPage ||
+        pathname.startsWith('/manager') ||
+        pathname.startsWith('/inventory') ||
+        pathname === '/stock' ||
+        pathname.startsWith('/purchases') ||
+        pathname.startsWith('/purchase')
+    );
+    const hasDashboardAccess = Boolean(
+        isAdminOrOwner ||
+        (!isManager && hasAnyPermission(['dashboard:read', 'dashboard:view']))
+    );
+    const canFetchDashboardAlerts = Boolean(
+        isAuthenticated &&
+        sessionValidated &&
+        user &&
+        !hydrating &&
+        !isExcludedDashboardRoute &&
+        hasDashboardAccess
+    );
+
     // ── Check real backend inventory status and generate low stock notification ──
     const syncBackendAlerts = useCallback(async () => {
+        if (!canFetchDashboardAlerts) {
+            return;
+        }
         try {
-            if (typeof window !== 'undefined' && (
-                window.location.pathname.startsWith('/inventory') ||
-                window.location.pathname === '/stock' ||
-                window.location.pathname.startsWith('/purchases') ||
-                window.location.pathname.startsWith('/purchase')
-            )) {
-                return;
-            }
             const summary = await getDashboardSummary();
             if (summary && typeof summary.low_stock_products === 'number') {
                 const lowStockCount = summary.low_stock_products;
@@ -294,14 +325,17 @@ export const NotificationProvider = ({ children }) => {
         } catch {
             // Silently ignore if backend summary fails or user unauthenticated
         }
-    }, [readIds]);
+    }, [canFetchDashboardAlerts, readIds]);
 
-    // Trigger backend alert sync periodically and on mount
+    // Trigger backend alert sync periodically and on mount only when authenticated with dashboard access
     useEffect(() => {
+        if (!canFetchDashboardAlerts) {
+            return undefined;
+        }
         syncBackendAlerts();
         const interval = setInterval(syncBackendAlerts, 60000); // Check every 60 seconds
         return () => clearInterval(interval);
-    }, [syncBackendAlerts]);
+    }, [canFetchDashboardAlerts, syncBackendAlerts]);
 
     const value = useMemo(() => ({
         notifications,

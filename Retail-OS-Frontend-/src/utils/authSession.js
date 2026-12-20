@@ -1,4 +1,15 @@
-import { clearTokens, decodeToken, getAccessToken, getRefreshToken, isTokenValid } from './tokenStorage';
+import { clearTokens, decodeToken, getAccessToken, getRefreshToken, isTokenValid, setTokens } from './tokenStorage';
+
+const PUBLIC_AUTH_PATH_PREFIXES = [
+    '/auth/login',
+    '/auth/register',
+    '/auth/refresh',
+    '/auth/logout',
+    '/auth/forgot-password',
+    '/auth/verify-otp',
+    '/auth/reset-password',
+    '/auth/pin/reset',
+];
 
 const SELECTED_STORE_KEY = 'selected_store_id';
 const LEGACY_STORE_KEY = 'selectedStoreId';
@@ -253,14 +264,74 @@ export const clearClientSession = ({ broadcast = true } = {}) => {
 };
 
 /**
+ * Return true when a request URL targets a public/auth endpoint that must not trigger
+ * token refresh or session-expired redirects on 401.
+ * @param {string|undefined|null} url
+ * @returns {boolean}
+ */
+export const isPublicAuthEndpoint = (url) => {
+    if (!url || typeof url !== 'string') return false;
+    const cleanPath = url.split('?')[0].toLowerCase();
+    return PUBLIC_AUTH_PATH_PREFIXES.some((prefix) => cleanPath.includes(prefix));
+};
+
+/**
+ * Return true only when a token-refresh failure indicates the session itself is invalid or
+ * expired (missing/expired refresh token, 400/401/403 from /auth/refresh, or missing access_token),
+ * avoiding forced logouts on temporary network errors or 5xx outages.
+ * @param {any} error
+ * @returns {boolean}
+ */
+export const isSessionExpiredError = (error) => {
+    if (!error) return false;
+    if (error.isSessionExpired) return true;
+    const status = error?.response?.status;
+    return status === 400 || status === 401 || status === 403 || status === 422;
+};
+
+/**
+ * Extract the raw Bearer token from Axios request headers (AxiosHeaders or plain object).
+ * @param {any} headers
+ * @returns {string|null}
+ */
+export const extractRequestBearerToken = (headers) => {
+    if (!headers) return null;
+    const rawHeader = typeof headers.get === 'function'
+        ? (headers.get('Authorization') || headers.get('authorization'))
+        : (headers.Authorization || headers.authorization);
+    if (!rawHeader || typeof rawHeader !== 'string') return null;
+    const match = rawHeader.match(/^Bearer\s+(.+)$/i);
+    return match ? match[1].trim() : null;
+};
+
+/**
  * Single-flight token refresh shared across apiClient and axiosInstance so concurrent
  * 401 responses never trigger duplicate /auth/refresh calls or race on token rotation.
+ * Persists refreshed tokens atomically inside the shared promise before resolving/releasing.
+ * If the failed request carried an older access token and a newer token is already stored,
+ * returns the newer token immediately without calling /auth/refresh again.
  * @param {Function} refreshFetcher async (refreshToken) => response.data
- * @returns {Promise<string>}
+ * @param {any} [failedRequestHeaders]
+ * @returns {Promise<{ access_token: string, refresh_token: string|null, token_type: string }>}
  */
-export const performSharedTokenRefresh = async (refreshFetcher) => {
+export const performSharedTokenRefresh = async (refreshFetcher, failedRequestHeaders = null) => {
     if (sharedRefreshPromise) {
         return sharedRefreshPromise;
+    }
+
+    const failedToken = extractRequestBearerToken(failedRequestHeaders);
+    const currentAccessToken = getAccessToken();
+    if (
+        failedToken &&
+        currentAccessToken &&
+        failedToken !== currentAccessToken &&
+        (!decodeToken(currentAccessToken) || isTokenValid(currentAccessToken))
+    ) {
+        return {
+            access_token: currentAccessToken,
+            refresh_token: getRefreshToken(),
+            token_type: 'bearer',
+        };
     }
 
     const refreshToken = getRefreshToken();
@@ -275,13 +346,17 @@ export const performSharedTokenRefresh = async (refreshFetcher) => {
         const data = await refreshFetcher(refreshToken);
         const accessToken = data?.access_token;
         if (!accessToken) {
-            throw new Error('Refresh endpoint did not return an access_token.');
+            const err = new Error('Refresh endpoint did not return an access_token.');
+            err.isSessionExpired = true;
+            throw err;
         }
-        return {
+        const tokenPayload = {
             access_token: accessToken,
             refresh_token: data?.refresh_token || refreshToken,
             token_type: data?.token_type || 'bearer',
         };
+        setTokens(tokenPayload);
+        return tokenPayload;
     })().finally(() => {
         sharedRefreshPromise = null;
     });
@@ -316,14 +391,32 @@ export const handleSessionExpiredRedirect = () => {
     }
 };
 
+export const syncAssignedStoreStorage = (userObj = null) => {
+    const activeUser = userObj || getStoredUser();
+    if (!activeUser || isAdminOrOwnerRole(activeUser)) return;
+    if (!hasValidStoreId(activeUser?.store_id)) return;
+
+    try {
+        if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(SELECTED_STORE_KEY, String(Number(activeUser.store_id)));
+        }
+    } catch {
+        // ignore storage errors
+    }
+};
+
 /**
  * Lock or clear selected-store storage for Manager sessions so stale Admin store selections
- * never bleed into Manager requests.
+ * never bleed into Manager requests. Also seeds assigned store_id for Cashiers/Staff.
  * @param {Object|null} userObj
  */
 export const syncManagerStoreLockStorage = (userObj = null) => {
     const activeUser = userObj || getStoredUser();
-    if (!isManagerRole(activeUser)) return;
+    if (!activeUser) return;
+    if (!isManagerRole(activeUser)) {
+        syncAssignedStoreStorage(activeUser);
+        return;
+    }
 
     try {
         if (typeof sessionStorage !== 'undefined') {
@@ -344,7 +437,8 @@ export const syncManagerStoreLockStorage = (userObj = null) => {
 /**
  * Resolve X-Store-Id header value for Axios request interceptors.
  * - For Manager role: ALWAYS returns user.store_id (or null if unassigned), ignoring stale storage.
- * - For Admin/Cashier/other roles: returns existing StoreContext fallback unchanged.
+ * - For Admin/Owner: returns existing StoreContext fallback unchanged.
+ * - For store-assigned Cashier/Staff: uses StoreContext fallback or assigned user.store_id.
  * @param {string|null|undefined} storeContextFallback
  * @returns {string|null}
  */
@@ -359,15 +453,82 @@ export const resolveStoreIdForRequest = (storeContextFallback = '') => {
         return hasValidStoreId(effectiveStoreId) ? String(Number(effectiveStoreId)) : null;
     }
 
-    return hasValidStoreId(storeContextFallback) ? String(Number(storeContextFallback)) : null;
+    if (hasValidStoreId(storeContextFallback)) {
+        return String(Number(storeContextFallback));
+    }
+
+    if (storedUser && !isAdminOrOwnerRole(storedUser) && hasValidStoreId(storedUser?.store_id)) {
+        return String(Number(storedUser.store_id));
+    }
+
+    return null;
 };
 
+const CASHIER_ROLE_NAMES = new Set(['cashier', 'pos_operator', 'pos']);
+
+const MANAGER_LANDING_CANDIDATES = [
+    { path: '/manager/dashboard', anyOf: ['dashboard:read', 'dashboard:view'] },
+    { path: '/manager/shifts', anyOf: ['pos:shift_manage'] },
+    { path: '/manager/approvals', anyOf: ['billing:refund', 'inventory:update'] },
+    { path: '/manager/inventory', anyOf: ['inventory:read', 'grn:read'] },
+    { path: '/manager/sales', anyOf: ['sales:read', 'orders:read', 'invoices:read'] },
+    { path: '/manager/staff', anyOf: ['users:read'] },
+    { path: '/manager/finance', anyOf: ['store_expenses:read', 'stores:read', 'store_targets:read'] },
+    { path: '/manager/customers', anyOf: ['customers:read', 'reviews:read'] },
+    { path: '/manager/reports', anyOf: ['reports:read', 'analytics:read'] },
+];
+
+const STAFF_LANDING_CANDIDATES = [
+    { path: '/billing', anyOf: ['billing:create', 'billing:write', 'billing:read', 'pos:create', 'pos:shift_manage', 'sales:create'] },
+    { path: '/invoices', anyOf: ['invoices:read', 'orders:read'] },
+    { path: '/inventory', anyOf: ['inventory:read', 'grn:read'] },
+    { path: '/products', anyOf: ['products:read', 'catalog:read'] },
+    { path: '/customers', anyOf: ['customers:read'] },
+    { path: '/reports', anyOf: ['reports:read', 'analytics:read'] },
+];
+
 /**
- * Resolve post-login / default landing route by role.
- * Keeps Admin and Cashier landing routes unchanged ('/dashboard').
+ * Resolve post-login / default landing route by verified role and permissions.
+ * - Admin/Owner -> '/dashboard'
+ * - Manager -> '/manager/dashboard' (or first permitted '/manager/*' screen)
+ * - Cashier / non-dashboard Staff -> '/billing' or first permitted screen; otherwise '/dashboard'
  * @param {Object|null} [userObj]
  * @returns {string}
  */
 export const getDefaultHomeRoute = (userObj = null) => {
-    return isManagerRole(userObj) ? '/manager/dashboard' : '/dashboard';
+    const perms = getUserPermissions(userObj);
+
+    if (isManagerRole(userObj)) {
+        if (perms.length === 0) return '/manager/dashboard';
+        const match = MANAGER_LANDING_CANDIDATES.find((candidate) =>
+            candidate.anyOf.some((code) => hasUserPermission(userObj, code))
+        );
+        return match ? match.path : '/manager/dashboard';
+    }
+
+    if (isAdminOrOwnerRole(userObj)) {
+        return '/dashboard';
+    }
+
+    const hasDashboardPerm =
+        hasUserPermission(userObj, 'dashboard:read') ||
+        hasUserPermission(userObj, 'dashboard:view');
+    if (hasDashboardPerm) {
+        return '/dashboard';
+    }
+
+    const roleName = getUserRoleName(userObj);
+    if (CASHIER_ROLE_NAMES.has(roleName)) {
+        return '/billing';
+    }
+
+    if (perms.length > 0) {
+        const match = STAFF_LANDING_CANDIDATES.find((candidate) =>
+            candidate.anyOf.some((code) => hasUserPermission(userObj, code))
+        );
+        if (match) return match.path;
+        return '/profile';
+    }
+
+    return '/dashboard';
 };

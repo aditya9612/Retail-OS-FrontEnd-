@@ -23,6 +23,7 @@ export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(() => (hasValidToken() ? getStoredUser() : null));
     const [hydrating, setHydrating] = useState(() => hasValidToken());
     const [sessionValidated, setSessionValidated] = useState(false);
+    const [sessionFailureKind, setSessionFailureKind] = useState(null); // null | 'network' | 'forbidden'
     const [authError, setAuthError] = useState('');
     const inFlightHydrationRef = useRef(null);
     const inFlightLogoutRef = useRef(null);
@@ -36,6 +37,7 @@ export const AuthProvider = ({ children }) => {
         setStoredUser(normalized, { markVerified: true, broadcast: true });
         setUser(normalized);
         setSessionValidated(true);
+        setSessionFailureKind(null);
         setAuthError('');
         return normalized;
     }, []);
@@ -52,6 +54,7 @@ export const AuthProvider = ({ children }) => {
             }
             setUser(null);
             setSessionValidated(false);
+            setSessionFailureKind(null);
             setHydrating(false);
             setAuthError('');
         })().finally(() => {
@@ -71,6 +74,7 @@ export const AuthProvider = ({ children }) => {
             clearClientSession({ broadcast: false });
             setUser(null);
             setSessionValidated(false);
+            setSessionFailureKind(null);
             setHydrating(false);
             return null;
         }
@@ -79,7 +83,10 @@ export const AuthProvider = ({ children }) => {
             return inFlightHydrationRef.current;
         }
 
-        if (!silent) setHydrating(true);
+        if (!silent) {
+            setHydrating(true);
+            setSessionFailureKind(null);
+        }
 
         const promise = (async () => {
             try {
@@ -107,12 +114,37 @@ export const AuthProvider = ({ children }) => {
                 return applyAuthenticatedUser(merged);
             } catch (err) {
                 const status = err?.response?.status;
-                if (status === 401 || status === 403 || err?.isInvalidProfile || err?.isSessionExpired) {
+                if (status === 401 || err?.isInvalidProfile || err?.isSessionExpired) {
                     clearClientSession({ broadcast: true });
                     setUser(null);
                     setSessionValidated(false);
+                    setSessionFailureKind(null);
                     setAuthError('');
+                } else if (status === 403) {
+                    // Only preserve validated state if the session had already been verified in this session;
+                    // never promote an unverified localStorage snapshot to sessionValidated=true.
+                    if (isSessionVerified()) {
+                        setSessionValidated(true);
+                        setSessionFailureKind(null);
+                    } else {
+                        setSessionValidated(false);
+                        setSessionFailureKind('forbidden');
+                    }
+                    setAuthError(
+                        err?.response?.data?.detail?.message ||
+                        err?.response?.data?.detail ||
+                        err?.message ||
+                        'Access forbidden for your current role.'
+                    );
                 } else {
+                    // Temporary network error or 5xx: preserve stored tokens without redirecting to login.
+                    if (isSessionVerified()) {
+                        setSessionValidated(true);
+                        setSessionFailureKind(null);
+                    } else {
+                        setSessionValidated(false);
+                        setSessionFailureKind('network');
+                    }
                     setAuthError(err?.response?.data?.detail?.message || err?.message || 'Unable to verify user profile.');
                 }
                 return null;
@@ -133,6 +165,7 @@ export const AuthProvider = ({ children }) => {
             clearClientSession({ broadcast: false });
             setUser(null);
             setSessionValidated(false);
+            setSessionFailureKind(null);
             setHydrating(false);
         }
     }, [hydrateUser]);
@@ -145,6 +178,7 @@ export const AuthProvider = ({ children }) => {
                 }
                 setUser(null);
                 setSessionValidated(false);
+                setSessionFailureKind(null);
                 setHydrating(false);
                 return;
             }
@@ -155,6 +189,7 @@ export const AuthProvider = ({ children }) => {
                 }
                 setUser(nextUser);
                 setSessionValidated(true);
+                setSessionFailureKind(null);
                 setHydrating(false);
             } else if (event?.type === 'storage') {
                 hydrateUser({ silent: false });
@@ -191,6 +226,7 @@ export const AuthProvider = ({ children }) => {
             user,
             isAuthenticated: authenticated,
             sessionValidated,
+            sessionFailureKind,
             hydrating,
             authError,
             roleName,
@@ -210,6 +246,7 @@ export const AuthProvider = ({ children }) => {
             user,
             authenticated,
             sessionValidated,
+            sessionFailureKind,
             hydrating,
             authError,
             roleName,
