@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
     BsFileEarmarkText, BsDownload, BsSearch, BsFilter,
     BsCheckCircleFill, BsHourglassSplit, BsXCircleFill,
@@ -15,7 +15,7 @@ import {
 
 import { createPayment, getQrPayload, getPayments } from '../../services/paymentService';
 import { quickCreateCustomer, previewBilling } from '../../services/billingService';
-import { getOrders } from '../../services/orderService';
+import { getOrders, getOrderById } from '../../services/orderService';
 import productService from '../../services/product';
 
 import {
@@ -39,6 +39,10 @@ import {
     getCustomers,
 } from '../../services/invoiceService';
 import { exportReport, getSalesReport } from '../../services/reportService';
+import {
+    ActionButton,
+    ActionButtonGroup,
+} from '../../components/Common';
 import {
     BillingPageShell,
     BillingPageHeader,
@@ -207,21 +211,23 @@ const PortalListbox = ({ anchorRef, anchorKey, open, children, maxHeight = 260, 
 
 const BillingManagement = () => {
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
     const { selectedStoreId: globalStoreId } = useStore();
     // ── Search & Filter State ──────────────────────────────────────────────
     const [searchTerm, setSearchTerm] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const searchInputRef = useRef(null);
-    const [searchFilters, setSearchFilters] = useState({
+    const [searchFilters, setSearchFilters] = useState(() => ({
         invoice_number: '',
         customer_name: '',
         mobile: '',
         gstin: '',
-        payment_status: 'All',
+        payment_status: searchParams.get('payment_status') || 'All',
         store_id: globalStoreId || '',
-        date_from: '',
-        date_to: '',
-    });
+        date_from: searchParams.get('date_from') || '',
+        date_to: searchParams.get('date_to') || '',
+    }));
+    const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
     const perPage = pageSize;
@@ -659,7 +665,7 @@ const BillingManagement = () => {
             const apiRes = apiResResult.value;
             const rawList = Array.isArray(apiRes) ? apiRes : (apiRes?.items || apiRes?.data || []);
 
-            // Index real backend orders by id first so invoices can also resolve order store_id strictly
+            // Index real backend orders by id first so invoices can also resolve order store_id & order_number strictly
             const nextOrderMap = {};
             if (ordersResult.status === 'fulfilled' && ordersResult.value) {
                 const orderItems = Array.isArray(ordersResult.value)
@@ -667,20 +673,30 @@ const BillingManagement = () => {
                     : (ordersResult.value?.items || ordersResult.value?.data || []);
                 orderItems.forEach((ord) => {
                     if (ord?.id != null) {
+                        const osid = ord?.store_id ?? ord?.storeId;
+                        if (activeStoreId && osid != null && Number(osid) !== Number(activeStoreId)) return;
                         nextOrderMap[String(ord.id)] = ord;
                     }
                 });
             }
             setOrdersById(nextOrderMap);
 
-            // Strict store-wise filter on invoices
+            // Strict store-wise filter on invoices & attach backend store-scoped order_number
             const filterInvByStore = (arr) => {
                 if (!activeStoreId) return [];
-                return arr.filter((inv) => {
-                    const ord = inv?.order_id != null ? nextOrderMap[String(inv.order_id)] : null;
-                    const sid = inv?.store_id ?? inv?.storeId ?? ord?.store_id;
-                    return sid != null && Number(sid) === Number(activeStoreId);
-                });
+                return arr
+                    .filter((inv) => {
+                        const ord = inv?.order_id != null ? nextOrderMap[String(inv.order_id)] : null;
+                        const sid = inv?.store_id ?? inv?.storeId ?? ord?.store_id;
+                        return sid != null && Number(sid) === Number(activeStoreId);
+                    })
+                    .map((inv) => {
+                        const ord = inv?.order_id != null ? nextOrderMap[String(inv.order_id)] : null;
+                        const resolvedOrderNumber = inv?.order_number || ord?.order_number || null;
+                        return resolvedOrderNumber && inv?.order_number !== resolvedOrderNumber
+                            ? { ...inv, order_number: resolvedOrderNumber }
+                            : inv;
+                    });
             };
             const list = filterInvByStore(rawList);
             const listPruned = list.length !== rawList.length;
@@ -836,11 +852,21 @@ const BillingManagement = () => {
     // ── Thermal Receipt Slip & Reprint State (Requirement 7) ────────────────
     const [showThermalModal, setShowThermalModal] = useState(false);
     const [thermalInvoice, setThermalInvoice] = useState(null);
-    const [thermalPrinterType, setThermalPrinterType] = useState('generic'); // 'generic' | 'epson' | 'tvs'
+    const [thermalPrinterType, setThermalPrinterType] = useState('generic'); // 'generic' | 'epson' | 'tvs' (used for POST /reprint)
+    const [thermalPaperWidth, setThermalPaperWidth] = useState('80mm'); // '80mm' | '58mm'
     const [thermalLoading, setThermalLoading] = useState(false);
     const [thermalPreviewUrl, setThermalPreviewUrl] = useState(null);
     const [isReprintMode, setIsReprintMode] = useState(false);
     const [reprintSubmitting, setReprintSubmitting] = useState(false);
+    const previewUrlCacheRef = useRef({});
+    const clearPreviewUrlCache = useCallback(() => {
+        Object.values(previewUrlCacheRef.current || {}).forEach((cachedUrl) => {
+            if (cachedUrl) {
+                try { window.URL.revokeObjectURL(cachedUrl); } catch (_) {}
+            }
+        });
+        previewUrlCacheRef.current = {};
+    }, []);
 
     // ── Invoice Details Modal State ─────────────────────────────────────────
     const [selectedInvoice, setSelectedInvoice] = useState(null);
@@ -848,7 +874,11 @@ const BillingManagement = () => {
     const [activeDetailTab, setActiveDetailTab] = useState('details'); // 'details' | 'pdf'
 
     const handleOpenDetail = async (inv) => {
-        setSelectedInvoice(inv);
+        const linkedOrd = inv?.order_id != null ? ordersById[String(inv.order_id)] : null;
+        setSelectedInvoice({
+            ...inv,
+            order_number: inv?.order_number || linkedOrd?.order_number || null,
+        });
         setShowDetailModal(true);
         setActiveDetailTab('details');
         setPdfPreviewUrl(null);
@@ -856,17 +886,59 @@ const BillingManagement = () => {
         if (inv.id && !isNaN(Number(inv.id))) {
             try {
                 const fresh = await getInvoiceById(inv.id);
-                if (fresh) setSelectedInvoice(fresh);
+                if (fresh) {
+                    const freshOrderId = fresh.order_id ?? inv.order_id;
+                    const freshLinkedOrd = freshOrderId != null ? ordersById[String(freshOrderId)] : null;
+                    let freshOrderNumber = fresh.order_number || freshLinkedOrd?.order_number || inv.order_number || null;
+                    const targetStoreId = fresh.store_id ?? inv.store_id ?? (Number(searchFilters.store_id) || Number(globalStoreId) || null);
+                    if (!freshOrderNumber && freshOrderId != null && Number(freshOrderId) > 0) {
+                        try {
+                            const ordRes = await getOrderById(Number(freshOrderId));
+                            const ordBody = ordRes?.data ?? ordRes;
+                            if (
+                                ordBody &&
+                                (targetStoreId == null || ordBody.store_id == null || Number(ordBody.store_id) === Number(targetStoreId))
+                            ) {
+                                freshOrderNumber = ordBody.order_number || null;
+                            }
+                        } catch (_) {}
+                    }
+                    setSelectedInvoice({
+                        ...fresh,
+                        order_number: freshOrderNumber,
+                    });
+                }
             } catch (_) {}
         }
     };
 
-    // ── Load PDF with optional async readiness polling (Requirement 2) ──────
-    const loadPdfWithStatusCheck = useCallback(async (invId, docType = 'invoice', invNum = null) => {
+    // ── Load PDF or Thermal Receipt PDF into Preview Modal ──────────────────
+    const loadPdfWithStatusCheck = useCallback(async (invId, docType = 'invoice', invNum = null, paperWidthOverride = null) => {
         if (!invId) return;
+        const resolvedPaperWidth = paperWidthOverride || thermalPaperWidth;
+        const cacheKey = `${invId}:${docType}:${docType === 'thermal' ? resolvedPaperWidth : 'default'}`;
+        if (previewUrlCacheRef.current[cacheKey]) {
+            setPdfPreviewUrl(previewUrlCacheRef.current[cacheKey]);
+            return;
+        }
         setPdfPreviewLoading(true);
         setPdfStatusMessage('');
         try {
+            if (docType === 'thermal') {
+                const res = await getInvoiceThermal(invId, {
+                    mode: 'pdf',
+                    paper_width: resolvedPaperWidth,
+                    is_reprint: false,
+                });
+                if (res?.url) {
+                    previewUrlCacheRef.current[cacheKey] = res.url;
+                    setPdfPreviewUrl(res.url);
+                } else {
+                    throw new Error('Thermal receipt PDF stream could not be loaded.');
+                }
+                return;
+            }
+
             // First check PDF readiness if backend indicates async generation
             try {
                 const statusRes = await getInvoicePdfStatus(invId);
@@ -896,6 +968,7 @@ const BillingManagement = () => {
 
             const res = await previewInvoicePdf(invId, { document_type: docType, invoiceNumber: invNum });
             if (res?.url) {
+                previewUrlCacheRef.current[cacheKey] = res.url;
                 setPdfPreviewUrl(res.url);
             } else {
                 throw new Error('PDF stream could not be loaded.');
@@ -906,11 +979,12 @@ const BillingManagement = () => {
             setPdfPreviewLoading(false);
             setPdfStatusPolling(false);
         }
-    }, []);
+    }, [thermalPaperWidth]);
 
     // ── Open Dedicated PDF Preview & Print Modal (Requirement 2) ───────────
     const openPdfPreviewModal = async (inv, docType = 'invoice') => {
         if (!inv) return;
+        clearPreviewUrlCache();
         setPdfPreviewInvoice(inv);
         setPdfDocType(docType);
         setPdfPreviewUrl(null);
@@ -927,7 +1001,13 @@ const BillingManagement = () => {
             } catch (_) {}
         }
 
-        await loadPdfWithStatusCheck(latestInv.id, docType, latestInv.invoice_number);
+        await loadPdfWithStatusCheck(latestInv.id, docType, latestInv.invoice_number, thermalPaperWidth);
+    };
+
+    const closePdfPreviewModal = () => {
+        setShowPdfPreviewModal(false);
+        clearPreviewUrlCache();
+        setPdfPreviewUrl(null);
     };
 
     // ── Reliable Browser PDF Print Workflow (Requirement 2) ─────────────────
@@ -958,12 +1038,37 @@ const BillingManagement = () => {
     // ── PDF Download Handler (Blob & Auth Handling) ─────────────────────────
     const [downloadingId, setDownloadingId] = useState(null);
 
-    const handleDownload = async (invId, docType = 'invoice', invNumber = null) => {
+    const handleDownload = async (invId, docType = 'invoice', invNumber = null, paperWidthOverride = null) => {
         if (!invId || downloadingId) return;
         setDownloadingId(invId);
         try {
-            await downloadInvoicePdf(invId, { document_type: docType, invoiceNumber: invNumber });
-            showAlert(`Downloaded ${docType === 'bill' ? 'POS Bill' : 'Tax Invoice'} PDF for ${invNumber || invId}!`, 'success');
+            if (docType === 'thermal') {
+                const resolvedWidth = paperWidthOverride || thermalPaperWidth;
+                const cacheKey = `${invId}:thermal:${resolvedWidth}`;
+                const cachedUrl = previewUrlCacheRef.current[cacheKey];
+                let url = cachedUrl;
+                if (!url) {
+                    const res = await getInvoiceThermal(invId, {
+                        mode: 'pdf',
+                        paper_width: resolvedWidth,
+                        is_reprint: false,
+                    });
+                    url = res?.url;
+                }
+                if (url) {
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `Thermal_Bill_${resolvedWidth}_${invNumber || invId}.pdf`;
+                    a.click();
+                    if (!cachedUrl) {
+                        setTimeout(() => window.URL.revokeObjectURL(url), 2000);
+                    }
+                }
+                showAlert(`Downloaded Thermal Bill (${resolvedWidth}) PDF for ${invNumber || invId}!`, 'success');
+            } else {
+                await downloadInvoicePdf(invId, { document_type: docType, invoiceNumber: invNumber });
+                showAlert(`Downloaded ${docType === 'bill' ? 'Retail Bill' : 'Tax Invoice'} PDF for ${invNumber || invId}!`, 'success');
+            }
         } catch (err) {
             showAlert(err.message || 'Error downloading PDF.', 'error');
         } finally {
@@ -1032,7 +1137,7 @@ const BillingManagement = () => {
         try {
             const res = await getInvoiceThermal(inv.id, {
                 mode: 'preview',
-                printer_type: thermalPrinterType,
+                paper_width: thermalPaperWidth,
                 is_reprint: false,
             });
             if (res?.url) {
@@ -1045,25 +1150,30 @@ const BillingManagement = () => {
         }
     };
 
-    // ── Thermal Receipt: Switch Printer Type & Reload ───────────────────────
-    const handleThermalPrinterChange = async (newType) => {
-        setThermalPrinterType(newType);
+    // ── Thermal Receipt: Switch Paper Width (58mm / 80mm) & Reload ──────────
+    const handleThermalPaperWidthChange = async (newWidth) => {
+        setThermalPaperWidth(newWidth);
         if (!thermalInvoice?.id) return;
         setThermalLoading(true);
         try {
             const res = await getInvoiceThermal(thermalInvoice.id, {
                 mode: 'preview',
-                printer_type: newType,
+                paper_width: newWidth,
                 is_reprint: isReprintMode,
             });
             if (res?.url) {
                 setThermalPreviewUrl(res.url);
             }
         } catch (err) {
-            showAlert(err.message || 'Error updating thermal preview.', 'error');
+            showAlert(err.message || 'Error updating thermal paper width preview.', 'error');
         } finally {
             setThermalLoading(false);
         }
+    };
+
+    // ── Thermal Receipt: Update Reprint Printer Hardware Profile ────────────
+    const handleThermalPrinterChange = async (newType) => {
+        setThermalPrinterType(newType);
     };
 
     // ── Reprint Thermal Slip with DUPLICATE header (POST /invoices/{id}/reprint) ─
@@ -1073,16 +1183,16 @@ const BillingManagement = () => {
         try {
             const res = await reprintInvoice(
                 thermalInvoice.id,
-                { printer_type: thermalPrinterType, mode: 'preview' },
-                { mode: 'preview' }
+                { printer_type: thermalPrinterType, paper_width: thermalPaperWidth, mode: 'preview' },
+                { mode: 'preview', paper_width: thermalPaperWidth }
             );
 
             if (res?.url) {
                 setThermalPreviewUrl(res.url);
                 setIsReprintMode(true);
-                showAlert(`Reprint slip generated with *** DUPLICATE / REPRINT *** header!`, 'success');
+                showAlert(`Reprint slip (${thermalPaperWidth}) generated with *** DUPLICATE / REPRINT *** header!`, 'success');
             } else {
-                showAlert(res?.message || `Reprint dispatched to ${thermalPrinterType} printer!`, 'success');
+                showAlert(res?.message || `Reprint (${thermalPaperWidth}) dispatched to ${thermalPrinterType} printer!`, 'success');
             }
         } catch (err) {
             showAlert(err.message || 'Failed to dispatch reprint.', 'error');
@@ -1091,47 +1201,57 @@ const BillingManagement = () => {
         }
     };
 
-    // ── Download Raw 80mm ESC/POS Text Stream ──────────────────────────────
+    // ── Download Raw ESC/POS Stream (mode=escpos aligned with OpenAPI) ───────
     const handleDownloadThermalEscPos = async () => {
         if (!thermalInvoice?.id) return;
         try {
             const res = await getInvoiceThermal(thermalInvoice.id, {
-                mode: 'download',
-                printer_type: thermalPrinterType,
+                mode: 'escpos',
+                paper_width: thermalPaperWidth,
                 is_reprint: isReprintMode,
             });
-            if (typeof res === 'string') {
-                const blob = new Blob([res], { type: 'text/plain' });
-                const url = window.URL.createObjectURL(blob);
+            const filename = `Thermal_Receipt_${thermalPaperWidth}_${thermalInvoice.invoice_number || thermalInvoice.id}.bin`;
+            if (res?.url) {
                 const a = document.createElement('a');
-                a.href = url;
-                a.download = `Thermal_Receipt_${thermalInvoice.invoice_number || thermalInvoice.id}.txt`;
+                a.href = res.url;
+                a.download = filename;
                 a.click();
-                setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+                setTimeout(() => window.URL.revokeObjectURL(res.url), 2000);
+            } else {
+                const textContent = typeof res === 'string' ? res : (res?.text_payload || '');
+                if (textContent) {
+                    const blob = new Blob([textContent], { type: 'text/plain' });
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `Thermal_Receipt_${thermalPaperWidth}_${thermalInvoice.invoice_number || thermalInvoice.id}.txt`;
+                    a.click();
+                    setTimeout(() => window.URL.revokeObjectURL(url), 2000);
+                }
             }
-            showAlert('Thermal ESC/POS receipt stream downloaded!', 'success');
+            showAlert(`Thermal ${thermalPaperWidth} ESC/POS receipt stream downloaded!`, 'success');
         } catch (err) {
-            showAlert(err.message || 'Failed to download ESC/POS text stream.', 'error');
+            showAlert(err.message || 'Failed to download ESC/POS stream.', 'error');
         }
     };
 
-    // ── Download 80mm Thermal Receipt PDF ──────────────────────────────────
+    // ── Download Thermal Receipt PDF (58mm / 80mm) ──────────────────────────
     const handleDownloadThermalPdf = async () => {
         if (!thermalInvoice?.id) return;
         try {
             const res = await getInvoiceThermal(thermalInvoice.id, {
                 mode: 'pdf',
-                printer_type: thermalPrinterType,
+                paper_width: thermalPaperWidth,
                 is_reprint: isReprintMode,
             });
             if (res?.url) {
                 const a = document.createElement('a');
                 a.href = res.url;
-                a.download = `Thermal_Slip_${thermalInvoice.invoice_number || thermalInvoice.id}.pdf`;
+                a.download = `Thermal_Slip_${thermalPaperWidth}_${thermalInvoice.invoice_number || thermalInvoice.id}.pdf`;
                 a.click();
-                setTimeout(() => window.URL.revokeObjectURL(res.url), 1000);
+                setTimeout(() => window.URL.revokeObjectURL(res.url), 2000);
             }
-            showAlert('Thermal 80mm PDF receipt downloaded!', 'success');
+            showAlert(`Thermal ${thermalPaperWidth} PDF receipt downloaded!`, 'success');
         } catch (err) {
             showAlert(err.message || 'Failed to download thermal PDF.', 'error');
         }
@@ -1143,12 +1263,17 @@ const BillingManagement = () => {
         try {
             const res = await getInvoiceThermal(thermalInvoice.id, {
                 mode: 'pdf',
-                printer_type: thermalPrinterType,
+                paper_width: thermalPaperWidth,
                 is_reprint: isReprintMode,
             });
             if (!res?.url) throw new Error('Backend did not return a POS Bill PDF.');
             const iframe = document.createElement('iframe');
-            iframe.style.display = 'none';
+            iframe.style.position = 'fixed';
+            iframe.style.right = '0';
+            iframe.style.bottom = '0';
+            iframe.style.width = '0';
+            iframe.style.height = '0';
+            iframe.style.border = '0';
             iframe.src = res.url;
             document.body.appendChild(iframe);
             iframe.onload = () => {
@@ -1161,7 +1286,7 @@ const BillingManagement = () => {
                 setTimeout(() => {
                     iframe.remove();
                     window.URL.revokeObjectURL(res.url);
-                }, 1000);
+                }, 60000);
             };
         } catch (err) {
             showAlert(err.message || 'Failed to load POS Bill for printing.', 'error');
@@ -1801,7 +1926,8 @@ const BillingManagement = () => {
             if (debouncedSearch) {
                 const s = debouncedSearch.toLowerCase().replace(/^#/, '');
                 const matchesNum = invNum.includes(s);
-                const matchesOrder = String(inv.order_id || '').toLowerCase().includes(s);
+                const matchesOrder = String(inv.order_id || '').toLowerCase().includes(s)
+                    || String(inv.order_number || linkedOrder?.order_number || '').toLowerCase().includes(s);
                 const matchesCust = custName.includes(s);
                 const matchesPhone = phone.includes(s);
                 if (!matchesNum && !matchesOrder && !matchesCust && !matchesPhone) return false;
@@ -1912,10 +2038,11 @@ const BillingManagement = () => {
             console.warn('[Invoices] exportReport server endpoint fallback to local CSV:', err?.message || err);
         }
 
-        const headers = ['Invoice Number', 'Invoice ID', 'Order ID', 'Customer Name', 'Date', 'Store ID', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Total', 'Status'];
+        const headers = ['Invoice Number', 'Invoice ID', 'Order Number', 'Order ID', 'Customer Name', 'Date', 'Store ID', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Total', 'Status'];
         const rows = filteredInvoices.map((inv) => [
             `"${inv.invoice_number || inv.id}"`,
             inv.id,
+            `"${inv.order_number || (inv.order_id != null ? ordersById[String(inv.order_id)]?.order_number : '') || '—'}"`,
             inv.order_id ?? '—',
             `"${inv.customer_name || 'Walk-in Customer'}"`,
             `"${inv.created_at || ''}"`,
@@ -2436,87 +2563,44 @@ const BillingManagement = () => {
 
                                             {/* Available Actions */}
                                             <td style={{ padding: '9px 14px', textAlign: 'center', position: 'relative' }}>
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, justifyContent: 'center' }}>
+                                                <ActionButtonGroup align="center">
                                                     {/* 1. Quick Action: View Invoice Details (GET /invoices/{id}) */}
-                                                    <button
+                                                    <ActionButton
                                                         id={`btn-view-${invId}`}
-                                                        type="button"
+                                                        intent="view"
+                                                        iconOnly
                                                         onClick={() => handleOpenDetail(inv)}
                                                         title="View Invoice Details"
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#4f46e5',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease',
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    >
-                                                        <BsEyeFill size={13} />
-                                                    </button>
+                                                        icon={<BsEyeFill size={13} />}
+                                                    />
 
                                                     {/* 2. Quick Action: Preview & Print Invoice (GET /invoices/{id}/pdf) */}
-                                                    <button
+                                                    <ActionButton
                                                         id={`btn-preview-print-${invId}`}
-                                                        type="button"
+                                                        intent="info"
+                                                        iconOnly
                                                         onClick={() => openPdfPreviewModal(inv, 'invoice')}
                                                         title="Preview & Print Invoice"
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#2563eb',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease',
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    >
-                                                        <BsPrinter size={13} />
-                                                    </button>
+                                                        icon={<BsPrinter size={13} />}
+                                                    />
 
                                                     {/* 3. Quick Action: Send via WhatsApp (POST /invoices/{id}/whatsapp) */}
-                                                    <button
+                                                    <ActionButton
                                                         id={`btn-whatsapp-${invId}`}
-                                                        type="button"
+                                                        intent="whatsapp"
+                                                        iconOnly
                                                         onClick={() => handleOpenWhatsAppModal(inv)}
                                                         title="Send Invoice via WhatsApp"
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#059669',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease',
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    >
-                                                        <BsWhatsapp size={13} />
-                                                    </button>
+                                                        icon={<BsWhatsapp size={13} />}
+                                                    />
 
                                                     {/* 4. More Actions Dropdown Menu (Three Dots) */}
                                                     <div className="action-dropdown-wrap" style={{ position: 'relative', display: 'inline-block' }}>
-                                                        <button
+                                                        <ActionButton
                                                             id={`btn-more-${invId}`}
-                                                            type="button"
+                                                            intent="more"
+                                                            iconOnly
+                                                            active={openActionMenuId === invId}
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
                                                                 if (openActionMenuId === invId) {
@@ -2527,24 +2611,8 @@ const BillingManagement = () => {
                                                                 }
                                                             }}
                                                             title="More Actions"
-                                                            style={{
-                                                                width: 28,
-                                                                height: 28,
-                                                                borderRadius: 6,
-                                                                border: '1px solid #e5e7eb',
-                                                                background: openActionMenuId === invId ? '#f1f5f9' : '#ffffff',
-                                                                color: '#475569',
-                                                                cursor: 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center',
-                                                                transition: 'all 0.15s ease',
-                                                            }}
-                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                            onMouseLeave={e => { e.currentTarget.style.background = openActionMenuId === invId ? '#f1f5f9' : '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                        >
-                                                            <BsThreeDotsVertical size={13} />
-                                                        </button>
+                                                            icon={<BsThreeDotsVertical size={13} />}
+                                                        />
 
                                                         <BillingActionMenu
                                                             isOpen={openActionMenuId === invId}
@@ -2601,7 +2669,7 @@ const BillingManagement = () => {
                                                                     onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
                                                                 >
                                                                     <BsReceiptCutoff size={14} color="#16a34a" />
-                                                                    <span>Download POS Bill</span>
+                                                                    <span>Download Retail Bill</span>
                                                                 </button>
 
                                                                 <button
@@ -2624,7 +2692,7 @@ const BillingManagement = () => {
                                                                     onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
                                                                 >
                                                                     <BsSliders size={14} color="#d97706" />
-                                                                    <span>POS Bill (Thermal 80mm)</span>
+                                                                    <span>Thermal Bill (80mm)</span>
                                                                 </button>
 
                                                                 <button
@@ -2797,7 +2865,7 @@ const BillingManagement = () => {
                                                                 )}
                                                         </BillingActionMenu>
                                                     </div>
-                                                </div>
+                                                </ActionButtonGroup>
                                             </td>
                                         </tr>
                                     );
@@ -4005,6 +4073,11 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                     <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#0f172a' }}>
                                         Invoice {selectedInvoice.invoice_number || selectedInvoice.id}
                                     </h2>
+                                    {(selectedInvoice.order_number || (selectedInvoice.order_id != null && ordersById[String(selectedInvoice.order_id)]?.order_number)) && (
+                                        <span style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>
+                                            Order {selectedInvoice.order_number || ordersById[String(selectedInvoice.order_id)]?.order_number}
+                                        </span>
+                                    )}
                                 </div>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -4202,14 +4275,14 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                                 className="adm-btn-secondary"
                                                 style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#d97706', borderColor: '#fcd34d' }}
                                             >
-                                                <BsSliders size={13} /> POS Bill
+                                                <BsSliders size={13} /> Thermal Receipt
                                             </button>
                                             <button
                                                 onClick={() => handleDownload(selectedInvoice.id, 'bill', selectedInvoice.invoice_number)}
                                                 className="adm-btn-secondary"
                                                 style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}
                                             >
-                                                <BsReceiptCutoff size={13} /> Download Bill
+                                                <BsReceiptCutoff size={13} /> Download Retail Bill
                                             </button>
                                             <button
                                                 onClick={() => handleDownload(selectedInvoice.id, 'invoice', selectedInvoice.invoice_number)}
@@ -4241,11 +4314,11 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                                 Tax Invoice Format
                                             </button>
                                             <button
-                                                onClick={() => { setPdfDocType('bill'); loadPdfWithStatusCheck(selectedInvoice.id, 'bill', selectedInvoice.invoice_number); }}
-                                                className={pdfDocType === 'bill' ? 'adm-btn-primary' : 'adm-btn-secondary'}
+                                                onClick={() => { setPdfDocType('thermal'); loadPdfWithStatusCheck(selectedInvoice.id, 'thermal', selectedInvoice.invoice_number); }}
+                                                className={pdfDocType === 'thermal' ? 'adm-btn-primary' : 'adm-btn-secondary'}
                                                 style={{ fontSize: 12, padding: '4px 10px' }}
                                             >
-                                                POS Bill Format
+                                                Thermal Bill (80mm)
                                             </button>
                                         </div>
                                         <button
@@ -4570,7 +4643,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
             {showPdfPreviewModal && pdfPreviewInvoice && (
                 <div
                     className="modal-backdrop"
-                    onClick={() => setShowPdfPreviewModal(false)}
+                    onClick={closePdfPreviewModal}
                     style={{
                         position: 'fixed',
                         inset: 0,
@@ -4629,7 +4702,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
 
                             {/* Top Action Controls */}
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                {/* Document Type Toggle (Invoice vs Bill) */}
+                                {/* Document Type Toggle (Tax Invoice vs 80mm Thermal Bill) */}
                                 <div style={{ display: 'flex', background: '#e2e8f0', padding: 3, borderRadius: 8 }}>
                                     <button
                                         id="preview-tab-tax-invoice-btn"
@@ -4654,26 +4727,50 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                     <button
                                         id="preview-tab-pos-bill-btn"
                                         onClick={() => {
-                                            setPdfDocType('bill');
-                                            loadPdfWithStatusCheck(pdfPreviewInvoice.id, 'bill', pdfPreviewInvoice.invoice_number);
+                                            setPdfDocType('thermal');
+                                            loadPdfWithStatusCheck(pdfPreviewInvoice.id, 'thermal', pdfPreviewInvoice.invoice_number);
                                         }}
                                         style={{
                                             padding: '4px 10px',
                                             border: 'none',
                                             borderRadius: 6,
-                                            background: pdfDocType === 'bill' ? '#fff' : 'transparent',
-                                            color: pdfDocType === 'bill' ? '#0f172a' : '#64748b',
-                                            fontWeight: pdfDocType === 'bill' ? 700 : 500,
+                                            background: pdfDocType === 'thermal' ? '#fff' : 'transparent',
+                                            color: pdfDocType === 'thermal' ? '#0f172a' : '#64748b',
+                                            fontWeight: pdfDocType === 'thermal' ? 700 : 500,
                                             fontSize: 11,
                                             cursor: 'pointer',
-                                            boxShadow: pdfDocType === 'bill' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
+                                            boxShadow: pdfDocType === 'thermal' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
                                         }}
                                     >
-                                        POS Bill
+                                        Thermal Bill ({thermalPaperWidth})
                                     </button>
                                 </div>
 
-                                {/* Print Invoice Button (Reliable Print Workflow) */}
+                                {pdfDocType === 'thermal' && (
+                                    <select
+                                        value={thermalPaperWidth}
+                                        onChange={(e) => {
+                                            const nextWidth = e.target.value;
+                                            setThermalPaperWidth(nextWidth);
+                                            loadPdfWithStatusCheck(pdfPreviewInvoice.id, 'thermal', pdfPreviewInvoice.invoice_number, nextWidth);
+                                        }}
+                                        aria-label="Thermal roll paper width"
+                                        style={{
+                                            padding: '5px 8px',
+                                            borderRadius: 7,
+                                            border: '1px solid #cbd5e1',
+                                            fontSize: 11.5,
+                                            fontWeight: 600,
+                                            background: '#fff',
+                                            color: '#334155',
+                                        }}
+                                    >
+                                        <option value="80mm">80mm Roll</option>
+                                        <option value="58mm">58mm Compact</option>
+                                    </select>
+                                )}
+
+                                {/* Print Invoice / Thermal Bill Button */}
                                 <button
                                     id="preview-modal-print-btn"
                                     onClick={handlePrintPdf}
@@ -4689,7 +4786,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                     }}
                                     title="Open Print Dialog"
                                 >
-                                    <BsPrinter size={13} /> Print Invoice
+                                    <BsPrinter size={13} /> {pdfDocType === 'thermal' ? 'Print Bill' : 'Print Invoice'}
                                 </button>
 
                                 {/* Download PDF Button */}
@@ -4714,7 +4811,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
 
                                 {/* Close Button */}
                                 <button
-                                    onClick={() => setShowPdfPreviewModal(false)}
+                                    onClick={closePdfPreviewModal}
                                     style={{
                                         background: 'none',
                                         border: 'none',
@@ -4790,31 +4887,14 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                             }}
                         >
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <span>Official GST Compliant Invoice PDF</span>
-                                <span>·</span>
-                                <button
-                                    onClick={() => {
-                                        setShowPdfPreviewModal(false);
-                                        openThermalModal(pdfPreviewInvoice);
-                                    }}
-                                    style={{
-                                        background: 'none',
-                                        border: 'none',
-                                        color: '#d97706',
-                                        fontWeight: 600,
-                                        cursor: 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 4,
-                                        padding: 0,
-                                        fontSize: 12,
-                                    }}
-                                >
-                                    <BsReceiptCutoff size={12} /> Switch to POS Bill (80mm Thermal)
-                                </button>
-                            </div>
-                            <button
-                                onClick={() => setShowPdfPreviewModal(false)}
+                                        <span>
+                                            {pdfDocType === 'thermal'
+                                                ? `${thermalPaperWidth} ESC/POS Thermal Receipt PDF`
+                                                : 'Official GST Compliant Invoice PDF'}
+                                        </span>
+                                    </div>
+                                    <button
+                                        onClick={closePdfPreviewModal}
                                 className="adm-btn-secondary"
                                 style={{ fontSize: 12, padding: '5px 14px' }}
                             >
@@ -4973,7 +5053,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                                     checked={downloadDocType === 'bill'}
                                                     onChange={() => setDownloadDocType('bill')}
                                                 />
-                                                POS Bill (Compact Receipt)
+                                                Retail Bill (Compact Receipt)
                                             </label>
                                         </div>
                                     </div>
@@ -5139,7 +5219,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                 <div>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                         <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
-                                            POS Bill (80mm ESC/POS Thermal)
+                                            Thermal Bill ({thermalPaperWidth} ESC/POS)
                                         </h3>
                                         {isReprintMode && (
                                             <span style={{ background: '#fef2f2', color: '#dc2626', fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 4 }}>
@@ -5173,15 +5253,26 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                 flexWrap: 'wrap',
                             }}
                         >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                                <span style={{ fontWeight: 600, color: '#475569' }}>Printer:</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, flexWrap: 'wrap' }}>
+                                <span style={{ fontWeight: 600, color: '#475569' }}>Paper:</span>
+                                <select
+                                    value={thermalPaperWidth}
+                                    onChange={(e) => handleThermalPaperWidthChange(e.target.value)}
+                                    aria-label="Thermal paper width"
+                                    style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12 }}
+                                >
+                                    <option value="80mm">80mm Roll</option>
+                                    <option value="58mm">58mm Compact</option>
+                                </select>
+                                <span style={{ fontWeight: 600, color: '#475569', marginLeft: 4 }}>Profile:</span>
                                 <select
                                     value={thermalPrinterType}
                                     onChange={(e) => handleThermalPrinterChange(e.target.value)}
+                                    aria-label="Reprint printer profile"
                                     style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12 }}
                                 >
-                                    <option value="generic">Generic (Standard 80mm)</option>
-                                    <option value="epson">Epson TM-T88 (ESC/POS)</option>
+                                    <option value="generic">Generic</option>
+                                    <option value="epson">Epson TM (ESC/POS)</option>
                                     <option value="tvs">TVS RP Series</option>
                                 </select>
                             </div>
@@ -5222,19 +5313,19 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                             {thermalLoading ? (
                                 <div style={{ padding: 48, textAlign: 'center', color: '#64748b' }}>
                                     <BsArrowRepeat size={28} className="spin" color="#d97706" style={{ marginBottom: 8 }} />
-                                    <div style={{ fontSize: 13, fontWeight: 600 }}>Rendering POS Bill (80mm thermal) preview…</div>
+                                    <div style={{ fontSize: 13, fontWeight: 600 }}>Rendering Thermal Bill ({thermalPaperWidth}) preview…</div>
                                 </div>
                             ) : thermalPreviewUrl ? (
-                                <div style={{ background: '#fff', padding: 12, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.15)', maxWidth: 380 }}>
+                                <div style={{ background: '#fff', padding: 12, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.15)', maxWidth: thermalPaperWidth === '58mm' ? 270 : 380, width: '100%' }}>
                                     <img
                                         src={thermalPreviewUrl}
-                                        alt="POS Bill Preview (80mm)"
+                                        alt={`Thermal Bill Preview (${thermalPaperWidth})`}
                                         style={{ width: '100%', display: 'block', borderRadius: 4 }}
                                     />
                                 </div>
                             ) : (
                                 <div style={{ padding: 48, textAlign: 'center', color: '#94a3b8' }}>
-                                    POS Bill preview could not be generated.
+                                    Thermal Bill preview could not be generated.
                                 </div>
                             )}
                         </div>
@@ -5257,15 +5348,15 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                     onClick={handleDownloadThermalEscPos}
                                     className="adm-btn-secondary"
                                     style={{ fontSize: 12, padding: '5px 10px', display: 'flex', alignItems: 'center', gap: 5 }}
-                                    title="Download raw ESC/POS text stream"
+                                    title={`Download ${thermalPaperWidth} raw ESC/POS stream`}
                                 >
-                                    <BsDownload size={12} /> Download ESC/POS (.txt)
+                                    <BsDownload size={12} /> Download ESC/POS
                                 </button>
                                 <button
                                     onClick={handleDownloadThermalPdf}
                                     className="adm-btn-secondary"
                                     style={{ fontSize: 12, padding: '5px 10px', display: 'flex', alignItems: 'center', gap: 5 }}
-                                    title="Download 80mm receipt PDF"
+                                    title={`Download ${thermalPaperWidth} receipt PDF`}
                                 >
                                     <BsFileEarmarkPdf size={12} /> Download Thermal PDF
                                 </button>
@@ -5283,9 +5374,9 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                     disabled={thermalLoading}
                                     className="adm-btn-primary"
                                     style={{ fontSize: 12, padding: '5px 14px', display: 'flex', alignItems: 'center', gap: 5, opacity: thermalLoading ? 0.6 : 1 }}
-                                    title="Print POS Bill (80mm thermal)"
+                                    title={`Print Thermal Bill (${thermalPaperWidth})`}
                                 >
-                                    <BsPrinter size={12} /> Print POS Bill
+                                    <BsPrinter size={12} /> Print Thermal Bill
                                 </button>
                             </div>
                         </div>

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import "./purchase.css";
 import {
   PageContainer,
@@ -1394,6 +1395,7 @@ const isReceivablePurchase = (purchase) => {
 };
 
 const Purchases = () => {
+  const [searchParams] = useSearchParams();
   const [purchases, setPurchases] =
     useState([]);
 
@@ -1421,8 +1423,10 @@ const Purchases = () => {
   const [search, setSearch] =
     useState("");
 
-  const [filterStatus, setFilterStatus] =
-    useState("All");
+  const [filterStatus, setFilterStatus] = useState(() => {
+    const st = searchParams.get("status");
+    return st ? String(st) : "All";
+  });
 
   const [supplierFilter, setSupplierFilter] =
     useState("All");

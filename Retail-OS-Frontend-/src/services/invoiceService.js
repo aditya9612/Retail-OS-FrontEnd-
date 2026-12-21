@@ -268,14 +268,14 @@ export const getInvoiceByOrderId = async (orderId) => {
  * @param {'invoice'|'bill'} [options.document_type='invoice']
  * @param {string} [options.invoiceNumber]
  */
-export const getInvoicePdf = async (invoiceId, { mode = 'preview', document_type = 'invoice', invoiceNumber = null } = {}) => {
+export const getInvoicePdf = async (invoiceId, { mode = 'preview', document_type = 'invoice', invoiceNumber = null, accept = 'application/pdf, application/json' } = {}) => {
     try {
         if (!invoiceId) throw new Error('Invoice ID is required for PDF retrieval.');
 
         const response = await apiClient.get(`/invoices/${encodeURIComponent(invoiceId)}/pdf`, {
             params: { mode, document_type },
             responseType: 'blob',
-            headers: { Accept: 'application/pdf, application/json' },
+            headers: { Accept: accept },
         });
 
         const blob = response.data instanceof Blob 
@@ -293,10 +293,10 @@ export const getInvoicePdf = async (invoiceId, { mode = 'preview', document_type
             link.click();
             document.body.removeChild(link);
             setTimeout(() => window.URL.revokeObjectURL(blobUrl), 2000);
-            return { success: true, url: blobUrl, blob, filename };
+            return { success: true, url: blobUrl, blob, mimeType: blob.type || 'application/pdf', filename };
         }
 
-        return { success: true, url: blobUrl, blob, filename };
+        return { success: true, url: blobUrl, blob, mimeType: blob.type || 'application/pdf', filename };
     } catch (e) {
         await handleApiError(e);
     }
@@ -310,34 +310,85 @@ export const previewInvoicePdf = async (invoiceId, options = {}) => {
     return getInvoicePdf(invoiceId, { ...options, mode: 'preview' });
 };
 
+const ALLOWED_THERMAL_MODES = ['preview', 'view', 'pdf', 'escpos', 'json'];
+const ALLOWED_THERMAL_PAPER_WIDTHS = ['80mm', '58mm'];
+
 /**
- * 5. GET /api/v1/invoices/{invoice_id}/thermal — Export Invoice / POS Thermal Receipt Slip (80mm ESC/POS)
+ * Normalize thermal paper width to supported OpenAPI enum values ('80mm' | '58mm').
+ * @param {string|null|undefined} paperWidth
+ * @returns {'80mm'|'58mm'}
+ */
+export const normalizeThermalPaperWidth = (paperWidth) => {
+    const normalized = String(paperWidth || '').trim().toLowerCase();
+    return ALLOWED_THERMAL_PAPER_WIDTHS.includes(normalized) ? normalized : '80mm';
+};
+
+/**
+ * Normalize thermal output mode to OpenAPI InvoiceThermalMode enum values.
+ * @param {string|null|undefined} mode
+ * @returns {'preview'|'view'|'pdf'|'escpos'|'json'}
+ */
+const normalizeThermalMode = (mode) => {
+    const raw = String(mode || 'preview').trim().toLowerCase();
+    if (ALLOWED_THERMAL_MODES.includes(raw)) return raw;
+    if (raw === 'download') return 'escpos';
+    if (raw === 'html') return 'view';
+    if (raw === 'text') return 'json';
+    return 'preview';
+};
+
+/**
+ * 5. GET /api/v1/invoices/{invoice_id}/thermal — Export Invoice / POS Thermal Receipt Slip
  * @param {number|string} invoiceId
  * @param {Object} [options]
- * @param {'preview'|'view'|'download'|'pdf'|'html'|'json'|'text'} [options.mode='preview']
- * @param {'generic'|'epson'|'tvs'} [options.printer_type='generic']
+ * @param {'preview'|'view'|'pdf'|'escpos'|'json'} [options.mode='preview']
+ * @param {'80mm'|'58mm'} [options.paper_width='80mm']
  * @param {boolean} [options.is_reprint=false]
+ * @param {boolean} [options.open_cash_drawer=false]
  */
-export const getInvoiceThermal = async (invoiceId, { mode = 'preview', printer_type = 'generic', is_reprint = false } = {}) => {
+export const getInvoiceThermal = async (
+    invoiceId,
+    { mode = 'preview', paper_width = '80mm', is_reprint = false, open_cash_drawer = false } = {}
+) => {
     try {
         if (!invoiceId) throw new Error('Invoice ID is required for thermal receipt export.');
-        
-        const isBinaryMode = mode === 'preview' || mode === 'pdf';
+
+        const normalizedMode = normalizeThermalMode(mode);
+        const normalizedWidth = normalizeThermalPaperWidth(paper_width);
+        const isBinaryMode = normalizedMode === 'preview' || normalizedMode === 'pdf' || normalizedMode === 'escpos';
+
         const response = await apiClient.get(`/invoices/${encodeURIComponent(invoiceId)}/thermal`, {
-            params: { mode, printer_type, is_reprint },
-            responseType: isBinaryMode ? 'blob' : 'json',
+            params: {
+                mode: normalizedMode,
+                paper_width: normalizedWidth,
+                is_reprint: Boolean(is_reprint),
+                open_cash_drawer: Boolean(open_cash_drawer),
+            },
+            responseType: isBinaryMode ? 'blob' : normalizedMode === 'view' ? 'text' : 'json',
         });
 
-        if (mode === 'preview') {
+        if (normalizedMode === 'preview') {
             const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: 'image/png' });
             const url = window.URL.createObjectURL(blob);
-            return { success: true, url, blob, mode };
+            return { success: true, url, blob, mimeType: blob.type || 'image/png', mode: normalizedMode, paper_width: normalizedWidth };
         }
 
-        if (mode === 'pdf') {
+        if (normalizedMode === 'pdf') {
             const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: 'application/pdf' });
             const url = window.URL.createObjectURL(blob);
-            return { success: true, url, blob, mode };
+            return { success: true, url, blob, mimeType: blob.type || 'application/pdf', mode: normalizedMode, paper_width: normalizedWidth };
+        }
+
+        if (normalizedMode === 'escpos') {
+            const blob = response.data instanceof Blob
+                ? response.data
+                : new Blob([typeof response.data === 'string' ? response.data : JSON.stringify(response.data)], { type: 'application/octet-stream' });
+            const url = window.URL.createObjectURL(blob);
+            return { success: true, url, blob, mimeType: blob.type || 'application/octet-stream', mode: normalizedMode, paper_width: normalizedWidth };
+        }
+
+        if (normalizedMode === 'view' && typeof response.data === 'string') {
+            return { success: true, html: response.data, mode: normalizedMode, paper_width: normalizedWidth };
         }
 
         return response.data;
@@ -351,32 +402,48 @@ export const getInvoiceThermalReceipt = getInvoiceThermal;
 /**
  * 6. POST /api/v1/invoices/{invoice_id}/reprint — Reprint Invoice Thermal Receipt
  * @param {number|string} invoiceId
- * @param {Object|string} [payload] - printer_type or { printer_type, mode }
+ * @param {Object|string} [payload] - printer_type or { printer_type, mode, paper_width, open_cash_drawer }
  * @param {Object} [options]
  */
-export const reprintInvoice = async (invoiceId, payload = { printer_type: 'generic' }, options = {}) => {
+export const reprintInvoice = async (invoiceId, payload = { printer_type: 'generic', paper_width: '80mm' }, options = {}) => {
     try {
         if (!invoiceId) throw new Error('Invoice ID is required to reprint.');
         const printer = (typeof payload === 'string' ? payload : payload?.printer_type) || 'generic';
-        const mode = (typeof payload === 'object' && payload?.mode) || options.mode || null;
+        const rawMode = (typeof payload === 'object' && payload?.mode) || options.mode || null;
+        const normalizedMode = rawMode ? normalizeThermalMode(rawMode) : null;
+        const normalizedWidth = normalizeThermalPaperWidth(
+            (typeof payload === 'object' && payload?.paper_width) || options.paper_width
+        );
+        const openCashDrawer = Boolean(
+            (typeof payload === 'object' && payload?.open_cash_drawer) ?? options.open_cash_drawer ?? false
+        );
 
-        const queryParams = {};
-        if (mode) queryParams.mode = mode;
+        const queryParams = {
+            paper_width: normalizedWidth,
+            open_cash_drawer: openCashDrawer,
+        };
+        if (normalizedMode) queryParams.mode = normalizedMode;
 
-        const isBinary = mode === 'preview' || mode === 'pdf';
+        const isBinary = normalizedMode === 'preview' || normalizedMode === 'pdf' || normalizedMode === 'escpos';
         const response = await apiClient.post(
             `/invoices/${encodeURIComponent(invoiceId)}/reprint`,
-            { printer_type: printer, ...(mode ? { mode } : {}) },
-            { 
+            {
+                printer_type: printer,
+                paper_width: normalizedWidth,
+                open_cash_drawer: openCashDrawer,
+                ...(normalizedMode ? { mode: normalizedMode } : {}),
+            },
+            {
                 params: queryParams,
-                responseType: isBinary ? 'blob' : 'json'
+                responseType: isBinary ? 'blob' : normalizedMode === 'view' ? 'text' : 'json',
             }
         );
 
-        if (mode === 'preview') {
-            const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: 'image/png' });
+        if (normalizedMode === 'preview' || normalizedMode === 'pdf') {
+            const defaultMime = normalizedMode === 'pdf' ? 'application/pdf' : 'image/png';
+            const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: defaultMime });
             const url = window.URL.createObjectURL(blob);
-            return { success: true, url, blob, mode: 'preview' };
+            return { success: true, url, blob, mimeType: blob.type || defaultMime, mode: normalizedMode, paper_width: normalizedWidth };
         }
 
         return response.data;

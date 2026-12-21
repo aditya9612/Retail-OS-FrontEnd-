@@ -2,7 +2,10 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import '../../components/Categories/CategoryCards.css';
-import { PageContainer, PageHeader, KpiGrid, KpiCard } from '../../components/Common/PageComponents';
+import { ActionButton } from '../../components/Common';
+import { PageContainer, PageHeader, KpiGrid, KpiCard, Pagination } from '../../components/Common/PageComponents';
+import '../../components/Common/PageComponents.css';
+import { formatCompactCurrency as formatSharedCompactCurrency } from '../../utils/currencyFormat';
 import { useStore } from '../../context/StoreContext';
 import { getCustomerById } from '../../services/customer';
 import {
@@ -40,6 +43,19 @@ import {
     BsX,
     BsCheckCircleFill,
     BsArrowRight,
+    BsXCircleFill,
+    BsHourglassSplit,
+    BsCreditCard2Front,
+    BsQrCode,
+    BsExclamationTriangleFill,
+    BsClockHistory,
+    BsBagCheck,
+    BsTruck,
+    BsArrowUpRight,
+    BsArrowDownRight,
+    BsCurrencyRupee,
+    BsShopWindow,
+    BsCashCoin,
 } from 'react-icons/bs';
 
 import {
@@ -49,15 +65,31 @@ import {
     getTopProducts,
     getRecentTransactions,
     getStores,
+    getStoreSummary,
     getDashboardPayments,
     getDashboardOrders,
     getDashboardInvoices,
+    getDashboardSalesReport,
     getDashboardStoreById,
     getDashboardInvoiceByNumber,
     getDashboardProductById,
     getDashboardStoreInventory,
     getDashboardProductsSearch,
     getSales,
+    getProfitLoss,
+    getInventoryValuationBreakdown,
+    getInventoryDashboardSummary,
+    getInventoryNearExpirySummary,
+    getProductsCatalogSummary,
+    getStoreExpensesSummary,
+    getEcommerceRevenueComparison,
+    getPurchaseOrderStatsDashboard,
+    getPurchaseOrdersDashboard,
+    getOrderReturnsDashboard,
+    getPaymentSummaryDashboard,
+    getMultiStoreRevenueComparison,
+    getMultiStoreProfitComparison,
+    getMultiStoreInventoryComparison,
     buildDateFilterParams,
 } from '../../services/dashboard';
 import { getOrderById } from '../../services/orderService';
@@ -303,7 +335,13 @@ const normalizeDashboardTransaction = (tx, lookups = {}) => {
     const numKey = (tx.invoice_number || tx.order_number || tx.sale_number || '').trim().toLowerCase();
     const matchedInv = (orderIdKey && lookups.invoiceByOrderId?.get(orderIdKey)) || (numKey && lookups.invoiceByNum?.get(numKey));
     const matchedOrd = (orderIdKey && lookups.orderById?.get(orderIdKey)) || (numKey && lookups.orderByNum?.get(numKey));
+    const matchedPayment = (orderIdKey && lookups.paymentByOrderId?.get(orderIdKey)) || (numKey && lookups.paymentByNum?.get(numKey));
     const rawMode = extractTxPaymentModeRaw(tx, lookups);
+    const mergedPayments =
+        (Array.isArray(tx.payments) && tx.payments.length > 0 ? tx.payments : null) ||
+        (Array.isArray(matchedInv?.payments) && matchedInv.payments.length > 0 ? matchedInv.payments : null) ||
+        (Array.isArray(matchedOrd?.payments) && matchedOrd.payments.length > 0 ? matchedOrd.payments : null) ||
+        (matchedPayment ? [matchedPayment] : undefined);
 
     const realName = pickRealCustomerValue(
         tx.customer_name,
@@ -355,6 +393,12 @@ const normalizeDashboardTransaction = (tx, lookups = {}) => {
         customer_phone: realPhone || tx.customer_phone || null,
         customer_address: realAddress || tx.customer_address || null,
         customer_gstin: realGstin || tx.customer_gstin || null,
+        order_status: tx.order_status ?? matchedOrd?.order_status ?? matchedInv?.order_status,
+        payment_status: tx.payment_status ?? matchedInv?.payment_status ?? matchedOrd?.payment_status ?? matchedPayment?.status,
+        paid_amount: tx.paid_amount ?? tx.amount_paid ?? matchedInv?.paid_amount ?? matchedInv?.amount_paid ?? matchedOrd?.paid_amount ?? matchedOrd?.amount_paid,
+        due_amount: tx.due_amount ?? tx.balance_due ?? matchedInv?.due_amount ?? matchedInv?.balance_due ?? matchedOrd?.due_amount ?? matchedOrd?.balance_due,
+        is_paid: tx.is_paid ?? matchedInv?.is_paid ?? matchedOrd?.is_paid,
+        ...(mergedPayments ? { payments: mergedPayments } : {}),
         resolvedPaymentMode: formatPaymentMode(rawMode),
     };
 };
@@ -447,11 +491,15 @@ export const computeRevenueVsCostFinancials = ({
 
     const resolvedMargin = apiMargin !== null
         ? apiMargin
-        : (revNum !== null && revNum > 0 && resolvedGp !== null ? round2((resolvedGp / revNum) * 100) : null);
+        : (revNum !== null && resolvedGp !== null
+            ? (revNum !== 0 ? round2((resolvedGp / revNum) * 100) : (resolvedGp === 0 ? 0 : null))
+            : null);
 
     const resolvedMarkup = apiMarkup !== null
         ? apiMarkup
-        : (costNum !== null && costNum > 0 && resolvedGp !== null ? round2((resolvedGp / costNum) * 100) : null);
+        : (costNum !== null && resolvedGp !== null
+            ? (costNum !== 0 ? round2((resolvedGp / costNum) * 100) : (resolvedGp === 0 ? 0 : null))
+            : null);
 
     return {
         revenue: revNum,
@@ -464,25 +512,7 @@ export const computeRevenueVsCostFinancials = ({
 
 export const formatShortIndianCurrency = (val) => {
     if (val === null || val === undefined || isNaN(Number(val))) return '—';
-    const num = Number(val);
-    if (num === 0) return '₹0';
-    const abs = Math.abs(num);
-    const sign = num < 0 ? '-' : '';
-    const trimDecimals = (n) => Number(n.toFixed(2)).toString();
-
-    if (abs >= 10000000) {
-        return `${sign}₹${trimDecimals(abs / 10000000)}Cr`;
-    }
-    if (abs >= 100000) {
-        return `${sign}₹${trimDecimals(abs / 100000)}L`;
-    }
-    if (abs >= 1000) {
-        return `${sign}₹${trimDecimals(abs / 1000)}K`;
-    }
-    const formattedSmall = Number(abs.toFixed(2)).toLocaleString('en-IN', {
-        maximumFractionDigits: 2,
-    });
-    return `${sign}₹${formattedSmall}`;
+    return formatSharedCompactCurrency(val);
 };
 
 export const formatExactNumber = (val) => {
@@ -938,31 +968,8 @@ const getPaymentStatusClass = (status) => {
     return 'payment-default';
 };
 
-const parseTransactionStatuses = (ord) => {
-    if (!ord) return { order: 'Completed', payment: 'Paid' };
-
-    const rawOrder = ord.order_status || '';
-    const rawPayment = ord.payment_status || '';
-    const rawCombined = String(ord.status || '').toLowerCase().trim();
-
-    const combinedMap = {
-        draftpending: { order: 'Draft', payment: 'Pending' },
-        confirmedpending: { order: 'Confirmed', payment: 'Pending' },
-        partially_returnedpending: { order: 'Partially Returned', payment: 'Pending' },
-        partiallyreturnedpending: { order: 'Partially Returned', payment: 'Pending' },
-        confirmedpaid: { order: 'Confirmed', payment: 'Paid' },
-        completedpaid: { order: 'Completed', payment: 'Paid' },
-        draftpaid: { order: 'Draft', payment: 'Paid' },
-        cancelledpaid: { order: 'Cancelled', payment: 'Paid' },
-        cancelledpending: { order: 'Cancelled', payment: 'Pending' },
-        pendingpending: { order: 'Pending', payment: 'Pending' },
-        returnedpaid: { order: 'Returned', payment: 'Paid' },
-        returnedpending: { order: 'Returned', payment: 'Pending' },
-    };
-
-    if (combinedMap[rawCombined]) {
-        return combinedMap[rawCombined];
-    }
+export const parseTransactionStatuses = (ord) => {
+    if (!ord) return { order: 'Pending', payment: 'Pending' };
 
     const capitalize = (str) => {
         if (!str) return '';
@@ -974,9 +981,111 @@ const parseTransactionStatuses = (ord) => {
             .join(' ');
     };
 
+    const normalizeKey = (str) => String(str || '').toLowerCase().trim().replace(/[\s_-]+/g, '');
+    const normalizeWord = (str) => String(str || '').toLowerCase().trim().replace(/[_-]+/g, ' ');
+
+    const combinedMap = {
+        draftpending: { order: 'Draft', payment: 'Pending' },
+        confirmedpending: { order: 'Confirmed', payment: 'Pending' },
+        completedpending: { order: 'Completed', payment: 'Pending' },
+        processingpending: { order: 'Processing', payment: 'Pending' },
+        partiallyreturnedpending: { order: 'Partially Returned', payment: 'Pending' },
+        confirmedpaid: { order: 'Confirmed', payment: 'Paid' },
+        completedpaid: { order: 'Completed', payment: 'Paid' },
+        draftpaid: { order: 'Draft', payment: 'Paid' },
+        cancelledpaid: { order: 'Cancelled', payment: 'Paid' },
+        canceledpaid: { order: 'Cancelled', payment: 'Paid' },
+        cancelledpending: { order: 'Cancelled', payment: 'Pending' },
+        canceledpending: { order: 'Cancelled', payment: 'Pending' },
+        pendingpending: { order: 'Pending', payment: 'Pending' },
+        returnedpaid: { order: 'Returned', payment: 'Paid' },
+        returnedpending: { order: 'Returned', payment: 'Pending' },
+        partiallyreturnedpaid: { order: 'Partially Returned', payment: 'Paid' },
+    };
+
+    const rawOrder = ord.order_status ? String(ord.order_status).trim() : '';
+    const rawPayment = ord.payment_status ? String(ord.payment_status).trim() : '';
+    const rawStatusStr = ord.status ? String(ord.status).trim() : '';
+    const combinedKey = normalizeKey(rawStatusStr);
+    const matchedCombined = combinedMap[combinedKey] || null;
+
+    // Infer payment state strictly from explicit payment evidence, never from order completion.
+    const resolvePaymentFromEvidence = () => {
+        const paymentsArr = Array.isArray(ord.payments) && ord.payments.length > 0
+            ? ord.payments
+            : (Array.isArray(ord.__payments) && ord.__payments.length > 0 ? ord.__payments : []);
+
+        if (paymentsArr.length > 0) {
+            const payStatuses = paymentsArr
+                .map((p) => normalizeWord(p?.payment_status ?? p?.status))
+                .filter(Boolean);
+            const hasPaidRecord = payStatuses.some((s) => ['paid', 'completed', 'settled', 'success'].includes(s));
+            const hasPendingRecord = payStatuses.some((s) => ['pending', 'unpaid', 'due', 'initiated', 'awaiting payment'].includes(s));
+            const hasFailedRecord = payStatuses.some((s) => ['failed', 'declined', 'rejected', 'error'].includes(s));
+            const hasRefundedRecord = payStatuses.some((s) => ['refunded', 'partially refunded'].includes(s));
+
+            if (hasFailedRecord && !hasPaidRecord && !hasPendingRecord) return 'Failed';
+            if (hasRefundedRecord) return payStatuses.includes('partially refunded') ? 'Partially Refunded' : 'Refunded';
+            if (hasPendingRecord && hasPaidRecord) return 'Partially Paid';
+            if (hasPendingRecord) return 'Pending';
+            if (hasPaidRecord) {
+                const totalAmt = Number(ord.total_amount ?? ord.amount ?? 0);
+                const sumPaid = paymentsArr.reduce((acc, p) => {
+                    const ps = normalizeWord(p?.payment_status ?? p?.status);
+                    return ['paid', 'completed', 'settled', 'success'].includes(ps) ? acc + (Number(p?.amount) || 0) : acc;
+                }, 0);
+                if (totalAmt > 0 && sumPaid > 0 && sumPaid + 0.01 < totalAmt) {
+                    return 'Partially Paid';
+                }
+                return 'Paid';
+            }
+        }
+
+        const dueNum = Number(ord.due_amount ?? ord.balance_due);
+        const paidNum = Number(ord.paid_amount ?? ord.amount_paid);
+        const totalNum = Number(ord.total_amount ?? ord.amount ?? 0);
+        if (Number.isFinite(dueNum) && dueNum > 0.01) {
+            return Number.isFinite(paidNum) && paidNum > 0.01 ? 'Partially Paid' : 'Pending';
+        }
+        if (ord.paid_amount != null || ord.amount_paid != null) {
+            if (Number.isFinite(paidNum) && totalNum > 0) {
+                if (paidNum <= 0.01) return 'Pending';
+                if (paidNum + 0.01 < totalNum) return 'Partially Paid';
+                return 'Paid';
+            }
+        }
+
+        if (ord.is_paid === true) return 'Paid';
+        if (ord.is_paid === false) return 'Pending';
+        return null;
+    };
+
+    const paymentSingleTokens = new Set(['paid', 'pending', 'unpaid', 'partially paid', 'partial', 'partial paid', 'failed', 'refunded', 'partially refunded', 'due']);
+    const statusAsWord = normalizeWord(rawStatusStr);
+
+    let resolvedOrder = rawOrder
+        ? capitalize(rawOrder)
+        : (matchedCombined?.order || (!paymentSingleTokens.has(statusAsWord) && rawStatusStr ? capitalize(rawStatusStr) : '') || (statusAsWord === 'unpaid' ? 'Pending' : 'Pending'));
+
+    let resolvedPayment = rawPayment
+        ? capitalize(rawPayment)
+        : (matchedCombined?.payment || resolvePaymentFromEvidence() || (paymentSingleTokens.has(statusAsWord) ? capitalize(rawStatusStr) : null));
+
+    if (!resolvedPayment) {
+        if (['cancelled', 'canceled', 'void', 'voided'].includes(statusAsWord)) {
+            resolvedPayment = 'Cancelled';
+        } else {
+            // Never infer 'Paid' solely because order_status is 'Completed'
+            resolvedPayment = 'Pending';
+        }
+    }
+
+    if (['canceled', 'cancelled'].includes(normalizeWord(resolvedOrder))) resolvedOrder = 'Cancelled';
+    if (normalizeWord(resolvedPayment) === 'partial') resolvedPayment = 'Partially Paid';
+
     return {
-        order: capitalize(rawOrder) || 'Completed',
-        payment: capitalize(rawPayment) || 'Paid',
+        order: resolvedOrder,
+        payment: resolvedPayment,
     };
 };
 
@@ -1300,6 +1409,407 @@ export const computeAvailableYears = (
     return yearsList.length > 0 ? yearsList : [currentYear];
 };
 
+const CANCELLED_OR_VOID_STATUSES = new Set([
+    'cancelled',
+    'canceled',
+    'void',
+    'voided',
+    'deleted',
+    'failed',
+]);
+
+const extractApiArray = (raw) => {
+    if (!raw) return [];
+    if (Array.isArray(raw)) return raw;
+    if (Array.isArray(raw.items)) return raw.items;
+    if (Array.isArray(raw.data)) return raw.data;
+    if (Array.isArray(raw.results)) return raw.results;
+    return [];
+};
+
+const isWithinYmdBounds = (rawTimestamp, startDate, endDate) => {
+    if (!startDate && !endDate) return true;
+    if (!rawTimestamp) return true;
+    const str = String(rawTimestamp).trim();
+    const ymdMatch = str.match(/^(\d{4}-\d{2}-\d{2})/);
+    let ymd = ymdMatch ? ymdMatch[1] : '';
+    if (!ymd) {
+        const dt = new Date(str);
+        if (isNaN(dt.getTime())) return true;
+        const ist = new Date(dt.getTime() + 5.5 * 60 * 60 * 1000);
+        ymd = ist.toISOString().slice(0, 10);
+    }
+    if (startDate && ymd < startDate) return false;
+    if (endDate && ymd > endDate) return false;
+    return true;
+};
+
+const normalizePaymentBucket = (rawMethod) => {
+    const m = String(rawMethod || '').trim().toLowerCase();
+    if (!m) return null;
+    if (m.includes('cash')) return 'cash';
+    if (m.includes('upi') || m === 'qr' || m.includes('gpay') || m.includes('phonepe') || m.includes('paytm')) return 'upi';
+    if (m.includes('card') || m.includes('credit') || m.includes('debit') || m.includes('pos')) return 'card';
+    return 'other';
+};
+
+export const computeDashboardExtendedMetrics = ({
+    summary = null,
+    profitLoss = null,
+    salesReport = null,
+    prevSalesReport = null,
+    multiStoreRev = null,
+    multiStoreProfit = null,
+    multiStoreInv = null,
+    productsSummary = null,
+    inventoryDashboard = null,
+    inventoryValuation = null,
+    nearExpiryData = null,
+    storeExpensesSummary = null,
+    storeSummaryApi = null,
+    ecommerceRevComparison = null,
+    paymentSummary = null,
+    purchaseOrderStats = null,
+    purchaseOrdersList = [],
+    orderReturnsList = [],
+    ordersList = [],
+    invoicesList = [],
+    paymentsList = [],
+    selectedStore = '',
+    dateFilter = 'this_year',
+    bounds = null,
+    overviewData = [],
+    yearlyOverviewData = [],
+} = {}) => {
+    const storeIdNum = selectedStore ? Number(selectedStore) : null;
+    const isSingleStore = Number.isInteger(storeIdNum) && storeIdNum > 0;
+    const startDate = bounds?.startDate || null;
+    const endDate = bounds?.endDate || null;
+
+    const filterByStoreAndDate = (list, getStoreId, getDate) =>
+        (Array.isArray(list) ? list : []).filter((item) => {
+            if (!item || typeof item !== 'object') return false;
+            if (isSingleStore) {
+                const sid = getStoreId(item);
+                if (sid != null && Number(sid) !== storeIdNum) return false;
+                if (sid == null) return false;
+            }
+            if (!isWithinYmdBounds(getDate(item), startDate, endDate)) return false;
+            return true;
+        });
+
+    const scopedOrders = filterByStoreAndDate(
+        ordersList,
+        (o) => o.store_id ?? o.store?.id,
+        (o) => o.created_at ?? o.order_date ?? o.date
+    );
+    const scopedInvoices = filterByStoreAndDate(
+        invoicesList,
+        (inv) => inv.store_id ?? inv.store?.id,
+        (inv) => inv.created_at ?? inv.invoice_date ?? inv.date
+    );
+
+    const validOrders = scopedOrders.filter((o) => {
+        const st = String(o.status ?? o.order_status ?? '').trim().toLowerCase();
+        return !CANCELLED_OR_VOID_STATUSES.has(st);
+    });
+    const completedOrders = validOrders.filter((o) => {
+        const st = String(o.status ?? o.order_status ?? '').trim().toLowerCase();
+        return st !== 'draft' && st !== 'cancelled' && st !== 'canceled';
+    });
+
+    const multiRevStores = Array.isArray(multiStoreRev?.stores) ? multiStoreRev.stores : [];
+    const matchedMultiRevStore = isSingleStore
+        ? multiRevStores.find((s) => Number(s?.store_id) === storeIdNum) || null
+        : null;
+
+    const multiProfitStores = Array.isArray(multiStoreProfit?.stores) ? multiStoreProfit.stores : [];
+    const matchedMultiProfitStore = isSingleStore
+        ? multiProfitStores.find((s) => Number(s?.store_id) === storeIdNum) || null
+        : null;
+
+    const multiInvStores = Array.isArray(multiStoreInv?.stores) ? multiStoreInv.stores : [];
+    const matchedMultiInvStore = isSingleStore
+        ? multiInvStores.find((s) => Number(s?.store_id) === storeIdNum) || null
+        : null;
+
+    // 1. Net Revenue (Excl. GST)
+    const netRevenue =
+        parseMetric(profitLoss?.net_revenue_tax_exclusive) ??
+        (isSingleStore
+            ? parseMetric(matchedMultiProfitStore?.net_revenue)
+            : parseMetric(multiStoreProfit?.total_tenant_net_revenue)) ??
+        parseMetric(summary?.total_revenue);
+
+    // 2. Gross Profit (Authoritative single source)
+    const grossProfit =
+        parseMetric(summary?.gross_profit) ??
+        parseMetric(profitLoss?.gross_profit) ??
+        (isSingleStore
+            ? parseMetric(matchedMultiProfitStore?.gross_profit)
+            : parseMetric(multiStoreProfit?.total_tenant_gross_profit));
+
+    // 3. Operating Expenses
+    const operatingExpenses =
+        parseMetric(profitLoss?.operating_expenses) ??
+        parseMetric(storeExpensesSummary?.total_expenses) ??
+        (isSingleStore
+            ? parseMetric(matchedMultiProfitStore?.operating_expenses)
+            : parseMetric(multiStoreProfit?.total_tenant_expenses));
+
+    // 4. Net Profit = Gross Profit - Operating Expenses (never clamp negative values)
+    const netProfit =
+        parseMetric(profitLoss?.net_profit) ??
+        (grossProfit !== null && operatingExpenses !== null ? round2(grossProfit - operatingExpenses) : null);
+
+    // 5. Orders Count
+    const ordersCount =
+        (isSingleStore
+            ? parseMetric(matchedMultiRevStore?.order_count)
+            : parseMetric(multiStoreRev?.total_tenant_orders)) ??
+        parseMetric(salesReport?.order_count ?? salesReport?.total_orders) ??
+        (completedOrders.length > 0 ? completedOrders.length : null);
+
+    // 6. Average Order Value = Total Sales / Completed Orders
+    const totalSalesVal = parseMetric(summary?.total_sales);
+    const averageOrderValue =
+        totalSalesVal !== null && ordersCount !== null && ordersCount > 0
+            ? round2(totalSalesVal / ordersCount)
+            : (isSingleStore
+                ? parseMetric(matchedMultiRevStore?.average_order_value)
+                : parseMetric(salesReport?.average_order_value));
+
+    // 7. Sales Growth (%) = ((Current - Previous) / Previous) * 100
+    let salesGrowthPct = parseMetric(salesReport?.growth_rate_pct);
+    if (salesGrowthPct === null) {
+        const currPeriodSales = totalSalesVal ?? parseMetric(salesReport?.total_sales ?? salesReport?.net_sales);
+        let prevPeriodSales = parseMetric(prevSalesReport?.total_sales ?? prevSalesReport?.net_sales);
+
+        if (prevPeriodSales === null && (dateFilter === 'this_month' || dateFilter === 'last_month')) {
+            const yearlyList = Array.isArray(yearlyOverviewData) && yearlyOverviewData.length > 0 ? yearlyOverviewData : overviewData;
+            if (Array.isArray(yearlyList) && yearlyList.length > 0 && bounds?.monthIndex != null && bounds.monthIndex > 0) {
+                const prevIdx = bounds.monthIndex - 1;
+                const foundPrev = yearlyList.find((m) => getCalendarMonthIndex(m?.month ?? m?.name ?? m?.date) === prevIdx);
+                if (foundPrev) {
+                    prevPeriodSales = parseMetric(foundPrev.sales ?? foundPrev.revenue ?? foundPrev.total);
+                }
+            }
+        }
+
+        if (currPeriodSales !== null && prevPeriodSales !== null && prevPeriodSales > 0) {
+            salesGrowthPct = round2(((currPeriodSales - prevPeriodSales) / prevPeriodSales) * 100);
+        }
+    }
+
+    // 8. Sales Channels (POS Sales vs Online Sales)
+    let posSales = parseMetric(ecommerceRevComparison?.summary?.total_offline ?? ecommerceRevComparison?.total_offline);
+    let onlineSales = parseMetric(ecommerceRevComparison?.summary?.total_online ?? ecommerceRevComparison?.total_online);
+
+    if (posSales === null || onlineSales === null) {
+        if (validOrders.length > 0) {
+            let posAgg = 0;
+            let onlineAgg = 0;
+            validOrders.forEach((o) => {
+                const amt = parseMetric(o.total_amount ?? o.amount) ?? 0;
+                const ot = String(o.order_type || '').trim().toLowerCase();
+                if (ot === 'online' || ot === 'ecommerce' || ot === 'web' || ot === 'app') {
+                    onlineAgg += amt;
+                } else {
+                    posAgg += amt;
+                }
+            });
+            if (posSales === null) posSales = round2(posAgg);
+            if (onlineSales === null) onlineSales = round2(onlineAgg);
+        }
+    }
+
+    // 9. Inventory Overview
+    const totalInventoryValue =
+        parseMetric(inventoryValuation?.summary?.total_cost_value) ??
+        parseMetric(inventoryDashboard?.total_stock_value) ??
+        parseMetric(productsSummary?.total_inventory_cost_value) ??
+        (!isSingleStore ? parseMetric(multiStoreInv?.total_tenant_cost_valuation) : parseMetric(matchedMultiInvStore?.cost_valuation));
+
+    const lowStockCount =
+        parseMetric(summary?.low_stock_products) ??
+        parseMetric(productsSummary?.low_stock_count) ??
+        parseMetric(inventoryDashboard?.low_stock_items) ??
+        parseMetric(storeSummaryApi?.low_stock_items_count) ??
+        (isSingleStore
+            ? parseMetric(matchedMultiInvStore?.low_stock_count)
+            : (multiInvStores.length > 0 ? multiInvStores.reduce((s, r) => s + (parseMetric(r?.low_stock_count) ?? 0), 0) : null));
+
+    const outOfStockCount =
+        parseMetric(productsSummary?.out_of_stock_count) ??
+        parseMetric(storeSummaryApi?.out_of_stock_items_count) ??
+        (isSingleStore
+            ? parseMetric(matchedMultiInvStore?.out_of_stock_count)
+            : (multiInvStores.length > 0 ? multiInvStores.reduce((s, r) => s + (parseMetric(r?.out_of_stock_count) ?? 0), 0) : null));
+
+    const nearExpiryCount =
+        parseMetric(nearExpiryData?.count) ??
+        (Array.isArray(nearExpiryData?.data) ? nearExpiryData.data.length : null) ??
+        parseMetric(productsSummary?.expiring_soon_count) ??
+        parseMetric(inventoryDashboard?.expired_products);
+
+    // 10. Payment Summary (Store-isolated, date-filtered, no double counting)
+    const methodTotals = { cash: 0, upi: 0, card: 0, other: 0 };
+    let hasPaymentBreakdown = false;
+
+    const addMethodAmount = (bucket, amt) => {
+        if (!bucket || !Number.isFinite(amt) || amt < 0) return;
+        methodTotals[bucket] = round2(methodTotals[bucket] + amt);
+        hasPaymentBreakdown = true;
+    };
+
+    const paymentSummarySource =
+        !isSingleStore && paymentSummary && typeof paymentSummary === 'object'
+            ? (paymentSummary.payment_methods || paymentSummary.methods || paymentSummary.breakdown || paymentSummary)
+            : (salesReport?.payment_methods && typeof salesReport.payment_methods === 'object' ? salesReport.payment_methods : null);
+
+    if (paymentSummarySource && typeof paymentSummarySource === 'object' && !Array.isArray(paymentSummarySource)) {
+        const ignoreKeys = new Set(['total', 'total_collected', 'total_amount', 'collected_amount', 'pending_amount', 'start_date', 'end_date', 'count']);
+        Object.entries(paymentSummarySource).forEach(([k, v]) => {
+            if (ignoreKeys.has(String(k).toLowerCase())) return;
+            const amt = typeof v === 'object' && v !== null
+                ? parseMetric(v.amount ?? v.total ?? v.total_amount ?? v.collected)
+                : parseMetric(v);
+            if (amt !== null) {
+                addMethodAmount(normalizePaymentBucket(k), amt);
+            }
+        });
+    } else if (Array.isArray(paymentSummarySource) && paymentSummarySource.length > 0) {
+        paymentSummarySource.forEach((entry) => {
+            if (!entry || typeof entry !== 'object') return;
+            const amt = parseMetric(entry.amount ?? entry.total ?? entry.total_amount);
+            const method = entry.payment_method ?? entry.method ?? entry.mode ?? entry.name;
+            if (amt !== null && method) {
+                addMethodAmount(normalizePaymentBucket(method), amt);
+            }
+        });
+    }
+
+    if (!hasPaymentBreakdown) {
+        const orderStoreMap = new Map();
+        (Array.isArray(ordersList) ? ordersList : []).forEach((o) => {
+            if (o?.id != null && o?.store_id != null) orderStoreMap.set(String(o.id), Number(o.store_id));
+        });
+        (Array.isArray(invoicesList) ? invoicesList : []).forEach((inv) => {
+            if (inv?.order_id != null && inv?.store_id != null && !orderStoreMap.has(String(inv.order_id))) {
+                orderStoreMap.set(String(inv.order_id), Number(inv.store_id));
+            }
+        });
+
+        const safePayments = (Array.isArray(paymentsList) ? paymentsList : []).filter((p) => {
+            if (!p || typeof p !== 'object') return false;
+            if (isSingleStore) {
+                const sid = p.store_id ?? (p.order_id != null ? orderStoreMap.get(String(p.order_id)) : null);
+                if (sid == null || Number(sid) !== storeIdNum) return false;
+            }
+            if (!isWithinYmdBounds(p.created_at ?? p.payment_date ?? p.date, startDate, endDate)) return false;
+            const st = String(p.status || '').trim().toLowerCase();
+            return !st || st === 'completed' || st === 'paid' || st === 'success' || st === 'settled';
+        });
+
+        safePayments.forEach((p) => {
+            const amt = parseMetric(p.amount ?? p.total_amount);
+            if (amt !== null) {
+                addMethodAmount(normalizePaymentBucket(p.payment_method ?? p.method ?? p.mode), amt);
+            }
+        });
+    }
+
+    const collectedAmount = hasPaymentBreakdown
+        ? round2(methodTotals.cash + methodTotals.upi + methodTotals.card + methodTotals.other)
+        : (parseMetric(paymentSummary?.total_collected ?? paymentSummary?.collected_amount) ?? null);
+
+    // 11. Unpaid Orders & Pending Amount (strictly store & date scoped, deduplicated across invoices & orders)
+    let unpaidCount = 0;
+    let pendingAmount = 0;
+    const seenOrderIds = new Set();
+
+    scopedInvoices.forEach((inv) => {
+        if (inv.order_id != null) seenOrderIds.add(String(inv.order_id));
+        const st = String(inv.status || '').trim().toLowerCase();
+        if (CANCELLED_OR_VOID_STATUSES.has(st)) return;
+        const paySt = String(inv.payment_status ?? inv.status ?? '').trim().toLowerCase();
+        if (['unpaid', 'partial', 'pending', 'due', 'awaiting payment'].includes(paySt)) {
+            unpaidCount += 1;
+            const due = parseMetric(inv.balance_due ?? inv.due_amount ?? inv.remaining_amount);
+            const total = parseMetric(inv.total_amount ?? inv.amount) ?? 0;
+            const paid = parseMetric(inv.paid_amount ?? inv.amount_paid) ?? 0;
+            pendingAmount += due !== null ? due : Math.max(0, total - paid);
+        }
+    });
+
+    validOrders.forEach((o) => {
+        if (o.id != null && seenOrderIds.has(String(o.id))) return;
+        const paySt = String(o.payment_status || '').trim().toLowerCase();
+        if (['unpaid', 'partial', 'pending', 'due', 'awaiting payment'].includes(paySt)) {
+            unpaidCount += 1;
+            const due = parseMetric(o.balance_due ?? o.due_amount);
+            const total = parseMetric(o.total_amount ?? o.amount) ?? 0;
+            const paid = parseMetric(o.paid_amount ?? o.amount_paid) ?? 0;
+            pendingAmount += due !== null ? due : Math.max(0, total - paid);
+        }
+    });
+    pendingAmount = round2(pendingAmount);
+
+    // 12. Pending Returns Alert Count
+    const orderStoreLookup = new Map();
+    (Array.isArray(ordersList) ? ordersList : []).forEach((o) => {
+        if (o?.id != null && o?.store_id != null) orderStoreLookup.set(String(o.id), Number(o.store_id));
+    });
+    const pendingReturnsCount = (Array.isArray(orderReturnsList) ? orderReturnsList : []).filter((ret) => {
+        if (!ret || typeof ret !== 'object') return false;
+        if (isSingleStore) {
+            const sid = ret.store_id ?? (ret.order_id != null ? orderStoreLookup.get(String(ret.order_id)) : null);
+            if (sid == null || Number(sid) !== storeIdNum) return false;
+        }
+        const st = String(ret.status || '').trim().toLowerCase();
+        return ['requested', 'pending', 'open', 'initiated'].includes(st);
+    }).length;
+
+    // 13. Pending Purchase Orders Alert Count
+    const scopedPOs = (Array.isArray(purchaseOrdersList) ? purchaseOrdersList : []).filter((po) => {
+        if (!po || typeof po !== 'object') return false;
+        if (isSingleStore) {
+            const sid = po.store_id ?? po.store?.id;
+            if (sid == null || Number(sid) !== storeIdNum) return false;
+        }
+        const st = String(po.status || '').trim().toLowerCase();
+        return ['pending', 'draft', 'approved', 'partially_received', 'partial'].includes(st);
+    });
+
+    const pendingPurchaseOrdersCount = isSingleStore
+        ? (parseMetric(inventoryDashboard?.pending_purchase_orders) ?? scopedPOs.length)
+        : (purchaseOrderStats
+            ? ((parseMetric(purchaseOrderStats.draft_orders) ?? 0) + (parseMetric(purchaseOrderStats.approved_orders) ?? 0) + (parseMetric(purchaseOrderStats.partially_received_orders) ?? 0))
+            : (parseMetric(inventoryDashboard?.pending_purchase_orders) ?? scopedPOs.length));
+
+    return {
+        netRevenue,
+        grossProfit,
+        operatingExpenses,
+        netProfit,
+        ordersCount,
+        averageOrderValue,
+        salesGrowthPct,
+        posSales,
+        onlineSales,
+        totalInventoryValue,
+        lowStockCount,
+        outOfStockCount,
+        nearExpiryCount,
+        collectedAmount,
+        pendingAmount,
+        paymentMethods: hasPaymentBreakdown ? methodTotals : null,
+        unpaidOrdersCount: unpaidCount,
+        pendingReturnsCount,
+        pendingPurchaseOrdersCount,
+    };
+};
+
 /* ==========================================================================
    DASHBOARD MAIN COMPONENT
    ========================================================================== */
@@ -1366,6 +1876,8 @@ const Dashboard = () => {
     const [topProducts, setTopProducts] = useState([]);
     const [transactions, setTransactions] = useState([]);
     const [historicalRecords, setHistoricalRecords] = useState([]);
+    const [extendedApiData, setExtendedApiData] = useState({});
+    const [hiddenRevCostSeries, setHiddenRevCostSeries] = useState({ revenue: false, cost: false });
 
     // ── Recent Transactions Server-Side Pagination & Amount Tooltip State ──
     const [txPage, setTxPage] = useState(1);
@@ -1675,6 +2187,7 @@ const Dashboard = () => {
                 setOverviewData([]);
                 setYearlyOverviewData([]);
                 setTopProducts([]);
+                setExtendedApiData({});
             }
         }
 
@@ -1704,7 +2217,7 @@ const Dashboard = () => {
                 runOrCached('summary', () => getDashboardSummary(apiPeriod, storeFilter, targetYear, sharedReqConfig)),
                 runOrCached('overview', () => getDashboardOverview(apiPeriod, storeFilter, targetYear, sharedReqConfig)),
                 runOrCached('revCost', () => getRevenueVsCost(apiPeriod, storeFilter, targetYear, sharedReqConfig)),
-                runOrCached('topProducts', () => getTopProducts(10, storeFilter, apiPeriod, targetYear, sharedReqConfig)),
+                runOrCached('topProducts', () => getTopProducts(5, storeFilter, apiPeriod, targetYear, sharedReqConfig)),
                 runOrCached('orders', () => getDashboardOrders({
                     store_id: storeFilter || undefined,
                     page: 1,
@@ -1733,6 +2246,96 @@ const Dashboard = () => {
                     : Promise.resolve(prevValues.stores ?? null),
             ];
 
+            const reportBounds = getEffectiveReportDateBounds(bounds);
+            const salesReportPeriod = filterKey === 'this_year' ? 'yearly' : 'monthly';
+            const salesReportMonth = bounds?.monthIndex != null ? bounds.monthIndex + 1 : undefined;
+            const prevMonthAnchor = bounds?.monthIndex != null
+                ? new Date(bounds.year, bounds.monthIndex - 1, 1)
+                : null;
+
+            const extFetchers = {
+                profitLoss: () => getProfitLoss({
+                    start_date: reportBounds.startDate,
+                    end_date: reportBounds.endDate,
+                    store_id: storeFilter || undefined,
+                }, optionalReqConfig),
+                salesReport: () => getDashboardSalesReport({
+                    period: salesReportPeriod,
+                    target_date: reportBounds.endDate,
+                    year: bounds.year,
+                    ...(salesReportPeriod === 'monthly' ? { month: salesReportMonth } : {}),
+                    store_id: storeFilter || undefined,
+                }, optionalReqConfig),
+                prevSalesReport: () => {
+                    if (salesReportPeriod === 'yearly') {
+                        return getDashboardSalesReport({
+                            period: 'yearly',
+                            year: Number(bounds.year) - 1,
+                            store_id: storeFilter || undefined,
+                        }, optionalReqConfig);
+                    }
+                    if (prevMonthAnchor) {
+                        return getDashboardSalesReport({
+                            period: 'monthly',
+                            year: prevMonthAnchor.getFullYear(),
+                            month: prevMonthAnchor.getMonth() + 1,
+                            store_id: storeFilter || undefined,
+                        }, optionalReqConfig);
+                    }
+                    return Promise.resolve(null);
+                },
+                paymentSummary: () => (
+                    !storeFilter
+                        ? getPaymentSummaryDashboard({
+                            start_date: reportBounds.startDate,
+                            end_date: reportBounds.endDate,
+                        }, optionalReqConfig)
+                        : Promise.resolve(null)
+                ),
+                inventoryDashboard: () => getInventoryDashboardSummary(storeFilter, optionalReqConfig),
+                inventoryValuation: () => getInventoryValuationBreakdown(storeFilter).catch(() => null),
+                nearExpiryData: () => getInventoryNearExpirySummary({ days: 30, store_id: storeFilter }, optionalReqConfig),
+                productsSummary: () => getProductsCatalogSummary(storeFilter, optionalReqConfig),
+                storeExpensesSummary: () => getStoreExpensesSummary({
+                    store_id: storeFilter || undefined,
+                    start_date: reportBounds.startDate,
+                    end_date: reportBounds.endDate,
+                }, optionalReqConfig),
+                ecommerceRevComparison: () => getEcommerceRevenueComparison({
+                    period: apiPeriod,
+                    store_id: storeFilter || undefined,
+                }, optionalReqConfig),
+                purchaseOrderStats: () => (
+                    !storeFilter ? getPurchaseOrderStatsDashboard(optionalReqConfig) : Promise.resolve(null)
+                ),
+                purchaseOrders: () => getPurchaseOrdersDashboard({
+                    store_id: storeFilter || undefined,
+                    page: 1,
+                    page_size: 100,
+                }, optionalReqConfig),
+                orderReturns: () => getOrderReturnsDashboard({ skip: 0, limit: 100 }, optionalReqConfig),
+                storeSummaryApi: () => (
+                    storeFilter ? getStoreSummary(storeFilter, optionalReqConfig) : Promise.resolve(null)
+                ),
+                multiStoreRev: () => getMultiStoreRevenueComparison({
+                    start_date: reportBounds.startDate,
+                    end_date: reportBounds.endDate,
+                    store_id: storeFilter || undefined,
+                }, optionalReqConfig),
+                multiStoreProfit: () => getMultiStoreProfitComparison({
+                    start_date: reportBounds.startDate,
+                    end_date: reportBounds.endDate,
+                    store_id: storeFilter || undefined,
+                }, optionalReqConfig),
+                multiStoreInv: () => getMultiStoreInventoryComparison(storeFilter || undefined, optionalReqConfig),
+            };
+
+            const mainSettledPromise = Promise.allSettled(requests);
+            const extEntries = Object.entries(extFetchers);
+            const extSettledPromise = Promise.allSettled(
+                extEntries.map(([key, fn]) => runOrCached(key, fn))
+            );
+
             const [
                 summaryResult,
                 overviewResult,
@@ -1743,7 +2346,19 @@ const Dashboard = () => {
                 invoicesResult,
                 salesListResult,
                 storesResult,
-            ] = await Promise.allSettled(requests);
+            ] = await mainSettledPromise;
+
+            const extSettled = await extSettledPromise;
+            const extValues = {};
+            extEntries.forEach(([key], i) => {
+                const res = extSettled[i];
+                if (res?.status === 'fulfilled' && res.value !== undefined) {
+                    extValues[key] = res.value;
+                    lastRawResultsRef.current.values[key] = res.value;
+                } else {
+                    extValues[key] = null;
+                }
+            });
 
             if (signal.aborted || currentSeq !== reqSeqRef.current) return;
 
@@ -2041,7 +2656,7 @@ const Dashboard = () => {
                         storeId: storeFilter,
                         startDate: bounds.startDate,
                         endDate: bounds.endDate,
-                        limit: 10,
+                        limit: 5,
                     });
                     if (txAggregated.length > 0) {
                         sourceProds = txAggregated;
@@ -2187,7 +2802,7 @@ const Dashboard = () => {
                     };
                 });
 
-                setTopProducts(normalized);
+                setTopProducts(normalized.slice(0, 5));
             } else if (!isSilent && !isManual) {
                 setTopProducts([]);
             }
@@ -2198,6 +2813,19 @@ const Dashboard = () => {
                     ? prev.map((tx) => normalizeDashboardTransaction(tx, txLookups))
                     : prev
             );
+
+            // 6. Capture extended backend metrics & store breakdowns for additive KPI / Business Overview / Alerts / Store Summary cards
+            setExtendedApiData({
+                ...extValues,
+                purchaseOrdersList: extractApiArray(extValues.purchaseOrders),
+                orderReturnsList: extractApiArray(extValues.orderReturns),
+                ordersList: rawOrdersList,
+                invoicesList: rawInvoicesList,
+                paymentsList: rawPaymentsList,
+                bounds,
+                dateFilter: filterKey,
+                selectedStore: storeIdVal ? String(storeIdVal) : '',
+            });
 
             if (hadError && errorMsg) {
                 setError(errorMsg);
@@ -2408,23 +3036,27 @@ const Dashboard = () => {
         return found ? found.name : `Store #${selectedStore}`;
     }, [summary, selectedStore, stores]);
 
-    // Financial Metrics (bound directly to GET /api/v1/dashboard without independent recalculation)
+    // Financial Metrics (bound directly to GET /api/v1/dashboard; fills omitted derived metrics safely without overriding backend values)
     const financialMetrics = useMemo(() => {
         const totalSales = summary ? parseMetric(summary.total_sales) : null;
         const revenue = summary ? parseMetric(summary.total_revenue) : null;
         const cost = summary ? parseMetric(summary.total_cost) : null;
-        const grossProfit = summary ? parseMetric(summary.gross_profit) : null;
-        const grossMargin = summary ? parseMetric(summary.gross_margin_percentage) : null;
-        const markup = summary
-            ? (parseMetric(summary.markup_percentage) ?? parseMetric(revenueVsCost?.markup_percentage))
-            : null;
+        const computedFinancials = summary
+            ? computeRevenueVsCostFinancials({
+                revenue,
+                cost,
+                grossProfit: summary.gross_profit,
+                grossMargin: summary.gross_margin_percentage,
+                markup: summary.markup_percentage ?? revenueVsCost?.markup_percentage,
+            })
+            : { revenue: null, cost: null, grossProfit: null, grossMargin: null, markup: null };
 
         return {
             revenue,
             cost,
-            grossProfit,
-            grossMargin,
-            markup,
+            grossProfit: computedFinancials.grossProfit,
+            grossMargin: computedFinancials.grossMargin,
+            markup: computedFinancials.markup,
             totalSales,
             salesTarget: summary ? parseMetric(summary.sales_target) : null,
             salesAchievementPct: summary ? parseMetric(summary.sales_achievement_percentage) : null,
@@ -2689,8 +3321,8 @@ const Dashboard = () => {
                     const c = parseMetric(item.cost ?? item.cogs);
                     const gp = parseMetric(item.gross_profit);
                     const gm = parseMetric(item.gross_margin_percentage);
-                    if (r !== null && r >= 0) dailyData[dayNum - 1].revenue = r;
-                    if (c !== null && c >= 0) dailyData[dayNum - 1].cost = c;
+                    if (r !== null) dailyData[dayNum - 1].revenue = r;
+                    if (c !== null) dailyData[dayNum - 1].cost = c;
                     const bucketFinancials = computeRevenueVsCostFinancials({
                         revenue: dailyData[dayNum - 1].revenue,
                         cost: dailyData[dayNum - 1].cost,
@@ -2892,6 +3524,97 @@ const Dashboard = () => {
     const totalRevenueKpiAmount = useMemo(() => {
         return summary ? parseMetric(summary.total_revenue) : null;
     }, [summary]);
+
+    const storeNameByIdMap = useMemo(() => {
+        const map = new Map();
+        (Array.isArray(stores) ? stores : []).forEach((s) => {
+            if (s?.id != null && s?.name) {
+                map.set(String(s.id), s.name);
+            }
+        });
+        if (Array.isArray(summary?.stores_summary)) {
+            summary.stores_summary.forEach((s) => {
+                if (s?.store_id != null && s?.store_name && !map.has(String(s.store_id))) {
+                    map.set(String(s.store_id), s.store_name);
+                }
+            });
+        }
+        return map;
+    }, [stores, summary]);
+
+    const extendedMetrics = useMemo(() => {
+        return computeDashboardExtendedMetrics({
+            summary,
+            profitLoss: extendedApiData.profitLoss,
+            salesReport: extendedApiData.salesReport,
+            prevSalesReport: extendedApiData.prevSalesReport,
+            multiStoreRev: extendedApiData.multiStoreRev,
+            multiStoreProfit: extendedApiData.multiStoreProfit,
+            multiStoreInv: extendedApiData.multiStoreInv,
+            productsSummary: extendedApiData.productsSummary,
+            inventoryDashboard: extendedApiData.inventoryDashboard,
+            inventoryValuation: extendedApiData.inventoryValuation,
+            nearExpiryData: extendedApiData.nearExpiryData,
+            storeExpensesSummary: extendedApiData.storeExpensesSummary,
+            storeSummaryApi: extendedApiData.storeSummaryApi,
+            ecommerceRevComparison: extendedApiData.ecommerceRevComparison,
+            paymentSummary: extendedApiData.paymentSummary,
+            purchaseOrderStats: extendedApiData.purchaseOrderStats,
+            purchaseOrdersList: extendedApiData.purchaseOrdersList,
+            orderReturnsList: extendedApiData.orderReturnsList,
+            ordersList: extendedApiData.ordersList,
+            invoicesList: extendedApiData.invoicesList,
+            paymentsList: extendedApiData.paymentsList,
+            selectedStore,
+            dateFilter,
+            bounds: activeDateBounds,
+            overviewData,
+            yearlyOverviewData,
+        });
+    }, [summary, extendedApiData, selectedStore, dateFilter, activeDateBounds, overviewData, yearlyOverviewData]);
+
+    const toggleRevCostSeries = useCallback((seriesKey) => {
+        setHiddenRevCostSeries((prev) => ({
+            ...prev,
+            [seriesKey]: !prev[seriesKey],
+        }));
+    }, []);
+
+    const effectiveReportRange = useMemo(() => {
+        return getEffectiveReportDateBounds(activeDateBounds);
+    }, [activeDateBounds]);
+
+    const handleOverviewBarClick = useCallback((barEntry) => {
+        const payload = barEntry?.payload || barEntry;
+        let fromDate = effectiveReportRange.startDate;
+        let toDate = effectiveReportRange.endDate;
+        if (payload?.date) {
+            fromDate = String(payload.date).slice(0, 10);
+            toDate = fromDate;
+        } else if (payload?.month) {
+            const idx = getCalendarMonthIndex(payload.month);
+            if (idx >= 0 && idx < 12) {
+                const yr = Number(selectedYear) || calendarYear;
+                const mm = String(idx + 1).padStart(2, '0');
+                const lastDay = new Date(yr, idx + 1, 0).getDate();
+                fromDate = `${yr}-${mm}-01`;
+                toDate = `${yr}-${mm}-${String(lastDay).padStart(2, '0')}`;
+            }
+        }
+        const qs = new URLSearchParams();
+        if (fromDate) qs.set('date_from', fromDate);
+        if (toDate) qs.set('date_to', toDate);
+        navigate(`/invoices${qs.toString() ? `?${qs.toString()}` : ''}`);
+    }, [effectiveReportRange, selectedYear, calendarYear, navigate]);
+
+    const handleRevCostBarClick = useCallback(() => {
+        const qs = new URLSearchParams();
+        qs.set('tab', 'Sales & Revenue');
+        if (dateFilter) qs.set('period', dateFilter);
+        if (effectiveReportRange.startDate) qs.set('start_date', effectiveReportRange.startDate);
+        if (effectiveReportRange.endDate) qs.set('end_date', effectiveReportRange.endDate);
+        navigate(`/reports?${qs.toString()}`);
+    }, [dateFilter, effectiveReportRange, navigate]);
 
     // ── Server-Side Recent Transactions Pagination Bounds ──
     const totalTxPages = Math.max(1, txTotalPages || (txTotal > 0 ? Math.ceil(txTotal / txPageSize) : 1));
@@ -3259,14 +3982,12 @@ const Dashboard = () => {
                 const qty = Number(it.quantity ?? it.qty ?? 1);
                 const unitPrice = Number(it.unit_price ?? it.price ?? 0);
                 const itemDiscount = Number(it.discount_amount ?? it.discount ?? 0);
-                const itemCgst = isGstReg ? Number(it.cgst_amount ?? 0) : 0;
-                const itemSgst = isGstReg ? Number(it.sgst_amount ?? 0) : 0;
-                const itemIgst = isGstReg ? Number(it.igst_amount ?? 0) : 0;
-                const itemGst = isGstReg ? Number(it.gst_amount ?? it.tax_amount ?? (itemCgst + itemSgst + itemIgst)) : 0;
+                const itemCgst = Number(it.cgst_amount ?? 0);
+                const itemSgst = Number(it.sgst_amount ?? 0);
+                const itemIgst = Number(it.igst_amount ?? 0);
+                const itemGst = Number(it.gst_amount ?? it.tax_amount ?? (itemCgst + itemSgst + itemIgst));
                 const taxableBase = Math.max(0, round2(qty * unitPrice - itemDiscount));
-                const lineTotal = isGstReg
-                    ? Number(it.total_amount ?? (taxableBase + itemGst))
-                    : taxableBase;
+                const lineTotal = Number(it.total_amount ?? (taxableBase + itemGst));
                 acc.cgst += itemCgst;
                 acc.sgst += itemSgst;
                 acc.igst += itemIgst;
@@ -3279,20 +4000,12 @@ const Dashboard = () => {
             { cgst: 0, sgst: 0, igst: 0, gst: 0, itemDiscount: 0, taxable: 0, total: 0 }
         );
 
-        const cgst = isGstReg
-            ? (source.cgst_amount != null ? Number(source.cgst_amount) : round2(itemTotals.cgst))
-            : 0;
-        const sgst = isGstReg
-            ? (source.sgst_amount != null ? Number(source.sgst_amount) : round2(itemTotals.sgst))
-            : 0;
-        const igst = isGstReg
-            ? (source.igst_amount != null ? Number(source.igst_amount) : round2(itemTotals.igst))
-            : 0;
-        const explicitTax = isGstReg
-            ? ((cgst + sgst + igst) > 0
-                ? round2(cgst + sgst + igst)
-                : Number(source.tax_amount ?? itemTotals.gst ?? 0))
-            : 0;
+        const cgst = source.cgst_amount != null ? Number(source.cgst_amount) : round2(itemTotals.cgst);
+        const sgst = source.sgst_amount != null ? Number(source.sgst_amount) : round2(itemTotals.sgst);
+        const igst = source.igst_amount != null ? Number(source.igst_amount) : round2(itemTotals.igst);
+        const explicitTax = (cgst + sgst + igst) > 0
+            ? round2(cgst + sgst + igst)
+            : Number(source.tax_amount ?? itemTotals.gst ?? 0);
 
         const subtotal = source.subtotal != null
             ? Number(source.subtotal)
@@ -3300,9 +4013,7 @@ const Dashboard = () => {
                 ? Number(source.sub_total)
                 : (itemTotals.taxable > 0 ? round2(itemTotals.taxable) : Math.max(0, round2(backendGrandTotal - explicitTax + discount))));
 
-        const grandTotal = isGstReg
-            ? (hasBackendGrandTotal ? backendGrandTotal : round2(subtotal - discount + explicitTax))
-            : Math.max(0, round2(subtotal - discount));
+        const grandTotal = hasBackendGrandTotal ? backendGrandTotal : round2(subtotal - discount + explicitTax);
 
         return {
             subtotal,
@@ -3407,7 +4118,21 @@ const Dashboard = () => {
     ]);
 
     const receiptStatus = useMemo(() => {
-        return parseTransactionStatuses(receiptInvoiceData || selectedReceiptTx);
+        if (!receiptInvoiceData && !selectedReceiptTx) return { order: 'Pending', payment: 'Pending' };
+        const merged = {
+            ...(selectedReceiptTx || {}),
+            ...(receiptInvoiceData || {}),
+            order_status:
+                receiptInvoiceData?.order_status ??
+                receiptInvoiceData?.__order?.order_status ??
+                receiptInvoiceData?.__order?.status ??
+                selectedReceiptTx?.order_status,
+            payment_status:
+                receiptInvoiceData?.payment_status ??
+                receiptInvoiceData?.__order?.payment_status ??
+                selectedReceiptTx?.payment_status,
+        };
+        return parseTransactionStatuses(merged);
     }, [receiptInvoiceData, selectedReceiptTx]);
 
     const openReceiptCustomerEditor = () => {
@@ -3580,15 +4305,24 @@ const Dashboard = () => {
                     subtitleColor="#2563eb"
                     icon={<BsCashStack />}
                     loading={loading}
-                    active={selectedKpiChart === 'sales'}
-                    onClick={() => handleKpiChartSelect('sales')}
-                    aria-pressed={selectedKpiChart === 'sales'}
+                    onMouseEnter={(e) => {
+                        if (totalSalesKpiAmount !== null) {
+                            showAmountTooltip(e, formatExactCurrency(totalSalesKpiAmount));
+                        }
+                    }}
+                    onMouseLeave={hideAmountTooltip}
+                    onFocus={(e) => {
+                        if (totalSalesKpiAmount !== null) {
+                            showAmountTooltip(e, formatExactCurrency(totalSalesKpiAmount));
+                        }
+                    }}
+                    onBlur={hideAmountTooltip}
                     tooltip={
                         `Total Sales: ${formatExactCurrency(totalSalesKpiAmount)}` +
                         (financialMetrics.salesTarget !== null && financialMetrics.salesTarget > 0
                             ? ` • Target: ${formatExactCurrency(financialMetrics.salesTarget)} (${(financialMetrics.salesAchievementPct ?? 0).toFixed(2)}%)`
                             : '') +
-                        ` (${totalSalesSubtitle}) — Click to highlight Sales chart`
+                        ` (${totalSalesSubtitle})`
                     }
                 />
 
@@ -3602,10 +4336,19 @@ const Dashboard = () => {
                     subtitleColor="#10b981"
                     icon={<BsCashStack />}
                     loading={loading}
-                    active={selectedKpiChart === 'revenue'}
-                    onClick={() => handleKpiChartSelect('revenue')}
-                    aria-pressed={selectedKpiChart === 'revenue'}
-                    tooltip={`Total Revenue: ${formatExactCurrency(totalRevenueKpiAmount)} (${totalRevenueSubtitle}) — Click to highlight Revenue vs Cost chart`}
+                    onMouseEnter={(e) => {
+                        if (totalRevenueKpiAmount !== null) {
+                            showAmountTooltip(e, formatExactCurrency(totalRevenueKpiAmount));
+                        }
+                    }}
+                    onMouseLeave={hideAmountTooltip}
+                    onFocus={(e) => {
+                        if (totalRevenueKpiAmount !== null) {
+                            showAmountTooltip(e, formatExactCurrency(totalRevenueKpiAmount));
+                        }
+                    }}
+                    onBlur={hideAmountTooltip}
+                    tooltip={`Total Revenue: ${formatExactCurrency(totalRevenueKpiAmount)} (${totalRevenueSubtitle})`}
                 />
 
                 {/* 3. Total Cost (COGS) */}
@@ -3760,7 +4503,7 @@ const Dashboard = () => {
                 </Link>
 
                 <Link
-                    to="/inventory"
+                    to="/inventory?status=low_stock"
                     className="op-card"
                     title={`Low Stock Products: ${formatExactNumber(summary?.low_stock_products)} items`}
                 >
@@ -3775,6 +4518,104 @@ const Dashboard = () => {
                             )}
                         </span>
                         <span className="op-sub">Manage inventory &rarr;</span>
+                    </div>
+                </Link>
+            </section>
+
+            {/* ── Additional KPI Metrics Strip (Net Revenue, Orders, AOV, Growth, Stock Health) ── */}
+            <section className="operational-strip extended-kpi-strip" aria-label="Extended Store KPIs">
+                <Link
+                    to={`/reports?tab=${encodeURIComponent('Sales & Revenue')}&period=${encodeURIComponent(dateFilter)}`}
+                    className="op-card"
+                    title={`Net Revenue (Excl. GST): ${formatExactCurrency(extendedMetrics.netRevenue)}`}
+                >
+                    <div className="op-icon netrev"><BsCurrencyRupee /></div>
+                    <div className="op-info">
+                        <span className="op-label">Net Revenue</span>
+                        <span className="op-val">
+                            {loading ? (
+                                <span className="skeleton-box" style={{ width: 68, height: 22, display: 'inline-block' }} />
+                            ) : (
+                                formatCompactValue(extendedMetrics.netRevenue, true)
+                            )}
+                        </span>
+                        <span className="op-sub">Excl. GST</span>
+                    </div>
+                </Link>
+
+                <Link
+                    to="/orders"
+                    className="op-card"
+                    title={`Orders Count: ${formatExactNumber(extendedMetrics.ordersCount)} (${activeDateBounds.label})`}
+                >
+                    <div className="op-icon orders"><BsBagCheck /></div>
+                    <div className="op-info">
+                        <span className="op-label">Orders Count</span>
+                        <span className="op-val">
+                            {loading ? (
+                                <span className="skeleton-box" style={{ width: 48, height: 22, display: 'inline-block' }} />
+                            ) : (
+                                formatCompactValue(extendedMetrics.ordersCount, false)
+                            )}
+                        </span>
+                        <span className="op-sub">{activeDateBounds.label}</span>
+                    </div>
+                </Link>
+
+                <Link
+                    to="/orders"
+                    className="op-card"
+                    title={`Average Order Value: ${formatExactCurrency(extendedMetrics.averageOrderValue)}`}
+                >
+                    <div className="op-icon aov"><BsReceiptCutoff /></div>
+                    <div className="op-info">
+                        <span className="op-label">Avg. Order Value</span>
+                        <span className="op-val">
+                            {loading ? (
+                                <span className="skeleton-box" style={{ width: 64, height: 22, display: 'inline-block' }} />
+                            ) : (
+                                formatCompactValue(extendedMetrics.averageOrderValue, true)
+                            )}
+                        </span>
+                        <span className="op-sub">Per completed order</span>
+                    </div>
+                </Link>
+
+                <Link
+                    to="/inventory?status=out_of_stock"
+                    className="op-card"
+                    title={`Out of Stock Products: ${formatExactNumber(extendedMetrics.outOfStockCount)}`}
+                >
+                    <div className="op-icon outofstock"><BsXCircleFill /></div>
+                    <div className="op-info">
+                        <span className="op-label">Out of Stock</span>
+                        <span className="op-val" style={{ color: extendedMetrics.outOfStockCount > 0 ? '#dc2626' : undefined }}>
+                            {loading ? (
+                                <span className="skeleton-box" style={{ width: 44, height: 22, display: 'inline-block' }} />
+                            ) : (
+                                formatCompactValue(extendedMetrics.outOfStockCount, false)
+                            )}
+                        </span>
+                        <span className="op-sub">Restock needed &rarr;</span>
+                    </div>
+                </Link>
+
+                <Link
+                    to="/inventory?view=near_expiry"
+                    className="op-card"
+                    title={`Near Expiry Products (30 days): ${formatExactNumber(extendedMetrics.nearExpiryCount)}`}
+                >
+                    <div className="op-icon expiry"><BsClockHistory /></div>
+                    <div className="op-info">
+                        <span className="op-label">Near Expiry</span>
+                        <span className="op-val" style={{ color: extendedMetrics.nearExpiryCount > 0 ? '#d97706' : undefined }}>
+                            {loading ? (
+                                <span className="skeleton-box" style={{ width: 44, height: 22, display: 'inline-block' }} />
+                            ) : (
+                                formatCompactValue(extendedMetrics.nearExpiryCount, false)
+                            )}
+                        </span>
+                        <span className="op-sub">Next 30 days &rarr;</span>
                     </div>
                 </Link>
             </section>
@@ -3871,7 +4712,7 @@ const Dashboard = () => {
                                         radius={[4, 4, 0, 0]}
                                         maxBarSize={(overviewChartPeriod === 'this_year' || /^\d{4}$/.test(overviewChartPeriod)) ? 32 : 14}
                                         minPointSize={2}
-                                        onClick={() => navigate('/invoices')}
+                                        onClick={handleOverviewBarClick}
                                         style={{ cursor: 'pointer' }}
                                     >
                                         {sortedOverviewData.map((entry, index) => (
@@ -4016,20 +4857,22 @@ const Dashboard = () => {
                                         yAxisId="left"
                                         dataKey="revenue"
                                         fill="#2563eb"
+                                        hide={hiddenRevCostSeries.revenue}
                                         radius={[4, 4, 0, 0]}
                                         maxBarSize={revCostChartLayout.maxBarSize}
                                         minPointSize={revCostChartLayout.minPointSize}
-                                        onClick={() => navigate('/reports')}
+                                        onClick={handleRevCostBarClick}
                                         style={{ cursor: 'pointer' }}
                                     />
                                     <Bar
                                         yAxisId="right"
                                         dataKey="cost"
                                         fill="#ef4444"
+                                        hide={hiddenRevCostSeries.cost}
                                         radius={[4, 4, 0, 0]}
                                         maxBarSize={revCostChartLayout.maxBarSize}
                                         minPointSize={revCostChartLayout.minPointSize}
-                                        onClick={() => navigate('/reports')}
+                                        onClick={handleRevCostBarClick}
                                         style={{ cursor: 'pointer' }}
                                     />
                                 </BarChart>
@@ -4068,14 +4911,26 @@ const Dashboard = () => {
 
                     <div className="rev-cost-footer">
                         <div className="chart-legend">
-                            <span className="legend-item">
+                            <button
+                                type="button"
+                                className={`legend-item legend-toggle-btn ${hiddenRevCostSeries.revenue ? 'is-muted' : ''}`}
+                                onClick={() => toggleRevCostSeries('revenue')}
+                                aria-pressed={!hiddenRevCostSeries.revenue}
+                                title={hiddenRevCostSeries.revenue ? 'Show Revenue series' : 'Hide Revenue series'}
+                            >
                                 <span className="legend-dot" style={{ backgroundColor: '#2563eb' }} />
                                 <span>Revenue: {renderShortAmountTrigger(effectiveRevCostMetrics.revenue)}</span>
-                            </span>
-                            <span className="legend-item">
+                            </button>
+                            <button
+                                type="button"
+                                className={`legend-item legend-toggle-btn ${hiddenRevCostSeries.cost ? 'is-muted' : ''}`}
+                                onClick={() => toggleRevCostSeries('cost')}
+                                aria-pressed={!hiddenRevCostSeries.cost}
+                                title={hiddenRevCostSeries.cost ? 'Show Cost series' : 'Hide Cost series'}
+                            >
                                 <span className="legend-dot" style={{ backgroundColor: '#ef4444' }} />
                                 <span>Cost: {renderShortAmountTrigger(effectiveRevCostMetrics.cost)}</span>
-                            </span>
+                            </button>
                         </div>
 
                         <div className="rev-cost-metrics-row">
@@ -4142,7 +4997,295 @@ const Dashboard = () => {
                 </div>
             </section>
 
-            {/* ── Recent Transactions (Full-Width Section Replacing Store-wise Sales Summary) ── */}
+            {/* ── Business Overview (Sales Channels, Profitability, Inventory Overview, Payment Summary) ── */}
+            <section className="dashboard-section business-overview-section" aria-label="Business Overview">
+                <div className="business-overview-grid">
+                    {/* 1. Sales Channels */}
+                    <div className="dashboard-card bo-card">
+                        <div className="dashboard-card-header bo-card-header">
+                            <div className="card-title-group">
+                                <div className="card-header-icon blue">
+                                    <BsShopWindow />
+                                </div>
+                                <div>
+                                    <h3 className="card-title">Sales Channels</h3>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="bo-list">
+                            <button
+                                type="button"
+                                className="bo-row-btn"
+                                onClick={() => navigate('/invoices')}
+                                title={`POS Sales: ${formatExactCurrency(extendedMetrics.posSales)} — Open Billing Invoices`}
+                            >
+                                <span className="bo-row-label">
+                                    <span className="bo-dot pos" />
+                                    POS Sales
+                                </span>
+                                <span className="bo-row-value">
+                                    {loading ? <span className="skeleton-box" style={{ width: 64, height: 18, display: 'inline-block' }} /> : renderShortAmountTrigger(extendedMetrics.posSales)}
+                                </span>
+                            </button>
+                            <button
+                                type="button"
+                                className="bo-row-btn"
+                                onClick={() => navigate('/ecommerce/orders')}
+                                title={`Online Sales: ${formatExactCurrency(extendedMetrics.onlineSales)} — Open E-Commerce Orders`}
+                            >
+                                <span className="bo-row-label">
+                                    <span className="bo-dot online" />
+                                    Online Sales
+                                </span>
+                                <span className="bo-row-value">
+                                    {loading ? <span className="skeleton-box" style={{ width: 64, height: 18, display: 'inline-block' }} /> : renderShortAmountTrigger(extendedMetrics.onlineSales)}
+                                </span>
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* 2. Profitability */}
+                    <div className="dashboard-card bo-card">
+                        <div className="dashboard-card-header bo-card-header">
+                            <div className="card-title-group">
+                                <div className="card-header-icon emerald">
+                                    <BsGraphUpArrow />
+                                </div>
+                                <div>
+                                    <h3 className="card-title">Profitability</h3>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="bo-list">
+                            <button
+                                type="button"
+                                className="bo-row-btn"
+                                onClick={() => setActiveMetricModal('profit')}
+                                title={`Gross Profit: ${formatExactCurrency(extendedMetrics.grossProfit)} — Open Gross Profit Breakdown`}
+                            >
+                                <span className="bo-row-label">Gross Profit</span>
+                                <span
+                                    className={`bo-row-value ${extendedMetrics.grossProfit === null ? '' : (extendedMetrics.grossProfit >= 0 ? 'profit-positive' : 'profit-negative')}`}
+                                >
+                                    {loading ? <span className="skeleton-box" style={{ width: 64, height: 18, display: 'inline-block' }} /> : renderShortAmountTrigger(extendedMetrics.grossProfit)}
+                                </span>
+                            </button>
+                            <button
+                                type="button"
+                                className="bo-row-btn"
+                                onClick={handleRevCostBarClick}
+                                title={`Operating Expenses: ${formatExactCurrency(extendedMetrics.operatingExpenses)} — View P&L in Reports`}
+                            >
+                                <span className="bo-row-label">Operating Expenses</span>
+                                <span className="bo-row-value">
+                                    {loading ? <span className="skeleton-box" style={{ width: 64, height: 18, display: 'inline-block' }} /> : renderShortAmountTrigger(extendedMetrics.operatingExpenses)}
+                                </span>
+                            </button>
+                            <button
+                                type="button"
+                                className="bo-row-btn bo-row-highlight"
+                                onClick={handleRevCostBarClick}
+                                title={`Net Profit: ${formatExactCurrency(extendedMetrics.netProfit)} — View P&L in Reports`}
+                            >
+                                <span className="bo-row-label"><strong>Net Profit</strong></span>
+                                <span
+                                    className={`bo-row-value ${extendedMetrics.netProfit === null ? '' : (extendedMetrics.netProfit >= 0 ? 'profit-positive' : 'profit-negative')}`}
+                                >
+                                    {loading ? <span className="skeleton-box" style={{ width: 64, height: 18, display: 'inline-block' }} /> : renderShortAmountTrigger(extendedMetrics.netProfit)}
+                                </span>
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* 3. Inventory Overview */}
+                    <div className="dashboard-card bo-card">
+                        <div className="dashboard-card-header bo-card-header">
+                            <div className="card-title-group">
+                                <div className="card-header-icon amber">
+                                    <BsBoxSeam />
+                                </div>
+                                <div>
+                                    <h3 className="card-title">Inventory Overview</h3>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="bo-list">
+                            <button
+                                type="button"
+                                className="bo-row-btn"
+                                onClick={() => navigate('/inventory')}
+                                title={`Total Inventory Value: ${formatExactCurrency(extendedMetrics.totalInventoryValue)} — Open Inventory`}
+                            >
+                                <span className="bo-row-label">Total Inventory Value</span>
+                                <span className="bo-row-value">
+                                    {loading ? <span className="skeleton-box" style={{ width: 64, height: 18, display: 'inline-block' }} /> : renderShortAmountTrigger(extendedMetrics.totalInventoryValue)}
+                                </span>
+                            </button>
+                            <button
+                                type="button"
+                                className="bo-row-btn"
+                                onClick={() => navigate('/inventory?status=low_stock')}
+                                title="View Low Stock products in Inventory"
+                            >
+                                <span className="bo-row-label">Low Stock Products</span>
+                                <span className="bo-row-value bo-count-warn">
+                                    {loading ? <span className="skeleton-box" style={{ width: 32, height: 18, display: 'inline-block' }} /> : formatExactNumber(extendedMetrics.lowStockCount)}
+                                </span>
+                            </button>
+                            <button
+                                type="button"
+                                className="bo-row-btn"
+                                onClick={() => navigate('/inventory?status=out_of_stock')}
+                                title="View Out of Stock products in Inventory"
+                            >
+                                <span className="bo-row-label">Out of Stock Products</span>
+                                <span className="bo-row-value bo-count-danger">
+                                    {loading ? <span className="skeleton-box" style={{ width: 32, height: 18, display: 'inline-block' }} /> : formatExactNumber(extendedMetrics.outOfStockCount)}
+                                </span>
+                            </button>
+                            <button
+                                type="button"
+                                className="bo-row-btn"
+                                onClick={() => navigate('/inventory?view=near_expiry')}
+                                title="View Near Expiry products in Inventory"
+                            >
+                                <span className="bo-row-label">Near Expiry Products</span>
+                                <span className="bo-row-value bo-count-amber">
+                                    {loading ? <span className="skeleton-box" style={{ width: 32, height: 18, display: 'inline-block' }} /> : formatExactNumber(extendedMetrics.nearExpiryCount)}
+                                </span>
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* 4. Payment Summary */}
+                    <div className="dashboard-card bo-card">
+                        <div className="dashboard-card-header bo-card-header">
+                            <div className="card-title-group">
+                                <div className="card-header-icon indigo">
+                                    <BsCreditCard2Front />
+                                </div>
+                                <div>
+                                    <h3 className="card-title">Payment Summary</h3>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="bo-list">
+                            <button
+                                type="button"
+                                className="bo-row-btn"
+                                onClick={() => navigate('/billing/payments?status=completed')}
+                                title={`Collected Amount: ${formatExactCurrency(extendedMetrics.collectedAmount)} — View Payments`}
+                            >
+                                <span className="bo-row-label"><strong>Collected Amount</strong></span>
+                                <span className="bo-row-value profit-positive">
+                                    {loading ? <span className="skeleton-box" style={{ width: 64, height: 18, display: 'inline-block' }} /> : renderShortAmountTrigger(extendedMetrics.collectedAmount)}
+                                </span>
+                            </button>
+                            <button
+                                type="button"
+                                className="bo-row-btn"
+                                onClick={() => navigate('/invoices?payment_status=unpaid')}
+                                title={`Pending Amount: ${formatExactCurrency(extendedMetrics.pendingAmount)} — View Unpaid Invoices`}
+                            >
+                                <span className="bo-row-label">Pending Amount</span>
+                                <span className={`bo-row-value ${extendedMetrics.pendingAmount > 0 ? 'bo-count-danger' : ''}`}>
+                                    {loading ? <span className="skeleton-box" style={{ width: 64, height: 18, display: 'inline-block' }} /> : renderShortAmountTrigger(extendedMetrics.pendingAmount)}
+                                </span>
+                            </button>
+                            <div className="bo-payment-methods-grid">
+                                <button
+                                    type="button"
+                                    className="bo-method-chip"
+                                    onClick={() => navigate('/billing/payments?method=cash')}
+                                    title={`Cash: ${formatExactCurrency(extendedMetrics.paymentMethods?.cash)}`}
+                                >
+                                    <span className="bo-method-name"><BsCashCoin size={12} /> Cash</span>
+                                    <span className="bo-method-val">{loading ? '…' : formatShortIndianCurrency(extendedMetrics.paymentMethods?.cash)}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className="bo-method-chip"
+                                    onClick={() => navigate('/billing/payments?method=upi')}
+                                    title={`UPI: ${formatExactCurrency(extendedMetrics.paymentMethods?.upi)}`}
+                                >
+                                    <span className="bo-method-name"><BsQrCode size={12} /> UPI</span>
+                                    <span className="bo-method-val">{loading ? '…' : formatShortIndianCurrency(extendedMetrics.paymentMethods?.upi)}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className="bo-method-chip"
+                                    onClick={() => navigate('/billing/payments?method=card')}
+                                    title={`Card: ${formatExactCurrency(extendedMetrics.paymentMethods?.card)}`}
+                                >
+                                    <span className="bo-method-name"><BsCreditCard2Front size={12} /> Card</span>
+                                    <span className="bo-method-val">{loading ? '…' : formatShortIndianCurrency(extendedMetrics.paymentMethods?.card)}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className="bo-method-chip"
+                                    onClick={() => navigate('/billing/payments?method=other')}
+                                    title={`Other: ${formatExactCurrency(extendedMetrics.paymentMethods?.other)}`}
+                                >
+                                    <span className="bo-method-name"><BsCashStack size={12} /> Other</span>
+                                    <span className="bo-method-val">{loading ? '…' : formatShortIndianCurrency(extendedMetrics.paymentMethods?.other)}</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            {/* ── Pending Alerts Strip ── */}
+            <section className="dashboard-section pending-alerts-section" aria-label="Pending Alerts">
+                <div className="pending-alerts-grid">
+                    <Link
+                        to="/invoices?payment_status=unpaid"
+                        className="pending-alert-card alert-unpaid"
+                        title={`Unpaid Orders: ${formatExactNumber(extendedMetrics.unpaidOrdersCount)} (${formatExactCurrency(extendedMetrics.pendingAmount)})`}
+                    >
+                        <div className="pending-alert-icon unpaid"><BsExclamationTriangleFill /></div>
+                        <div className="pending-alert-body">
+                            <span className="pending-alert-label">Unpaid Orders</span>
+                            <span className="pending-alert-meta">
+                                {loading ? 'Loading…' : `${formatExactNumber(extendedMetrics.unpaidOrdersCount)} orders • ${formatShortIndianCurrency(extendedMetrics.pendingAmount)} due`}
+                            </span>
+                        </div>
+                        <span className="pending-alert-action">View <BsArrowRight size={12} /></span>
+                    </Link>
+
+                    <Link
+                        to="/billing/returns?status=requested"
+                        className="pending-alert-card alert-returns"
+                        title={`Pending Returns: ${formatExactNumber(extendedMetrics.pendingReturnsCount)}`}
+                    >
+                        <div className="pending-alert-icon returns"><BsHourglassSplit /></div>
+                        <div className="pending-alert-body">
+                            <span className="pending-alert-label">Pending Returns</span>
+                            <span className="pending-alert-meta">
+                                {loading ? 'Loading…' : `${formatExactNumber(extendedMetrics.pendingReturnsCount)} awaiting review`}
+                            </span>
+                        </div>
+                        <span className="pending-alert-action">View <BsArrowRight size={12} /></span>
+                    </Link>
+
+                    <Link
+                        to="/purchases?status=Pending"
+                        className="pending-alert-card alert-po"
+                        title={`Pending Purchase Orders: ${formatExactNumber(extendedMetrics.pendingPurchaseOrdersCount)}`}
+                    >
+                        <div className="pending-alert-icon po"><BsTruck /></div>
+                        <div className="pending-alert-body">
+                            <span className="pending-alert-label">Pending Purchase Orders</span>
+                            <span className="pending-alert-meta">
+                                {loading ? 'Loading…' : `${formatExactNumber(extendedMetrics.pendingPurchaseOrdersCount)} open / pending receipt`}
+                            </span>
+                        </div>
+                        <span className="pending-alert-action">View <BsArrowRight size={12} /></span>
+                    </Link>
+                </div>
+            </section>
+
+            {/* ── Recent Transactions (Full-Width Section) ── */}
             <section className="dashboard-section recent-tx-fullwidth-section" aria-label="Recent Transactions">
                 <div className="dashboard-card">
                     <div className="dashboard-card-header">
@@ -4192,26 +5335,32 @@ const Dashboard = () => {
                             <table className="dashboard-table recent-tx-table">
                                 <thead>
                                     <tr>
-                                        <th style={{ textAlign: 'left', width: '13%' }}>Invoice Number</th>
-                                        <th style={{ textAlign: 'left', width: '10%' }}>Date</th>
-                                        <th style={{ textAlign: 'left', width: '9%' }}>Time</th>
-                                        <th style={{ textAlign: 'left', width: '16%' }}>Customer</th>
-                                        <th style={{ textAlign: 'center', width: '14%' }}>
+                                        <th style={{ textAlign: 'left', width: '12%' }}>Invoice Number</th>
+                                        <th style={{ textAlign: 'left', width: '9%' }}>Date</th>
+                                        <th style={{ textAlign: 'left', width: '8%' }}>Time</th>
+                                        <th style={{ textAlign: 'left', width: '12%' }}>Store</th>
+                                        <th style={{ textAlign: 'left', width: '13%' }}>Customer</th>
+                                        <th style={{ textAlign: 'center', width: '13%' }}>
                                             <div className="two-line-th">
                                                 <span className="th-main-line">Total Amount</span>
                                                 <span className="th-sub-line">(Tax Incl.)</span>
                                             </div>
                                         </th>
-                                        <th style={{ textAlign: 'center', width: '11%' }}>Payment Mode</th>
-                                        <th style={{ textAlign: 'center', width: '10%' }}>Order Status</th>
-                                        <th style={{ textAlign: 'center', width: '10%' }}>Payment Status</th>
-                                        <th style={{ textAlign: 'center', width: '7%' }}>Action</th>
+                                        <th style={{ textAlign: 'center', width: '10%' }}>Payment Mode</th>
+                                        <th style={{ textAlign: 'center', width: '8%' }}>Order Status</th>
+                                        <th style={{ textAlign: 'center', width: '9%' }}>Payment Status</th>
+                                        <th style={{ textAlign: 'center', width: '6%' }}>Action</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {paginatedTransactions.map((ord, idx) => {
                                         const orderId = ord.sale_id || ord.order_id || ord.id || idx;
                                         const invoiceNo = ord.invoice_number || ord.order_number || `ORD-${orderId}`;
+                                        const txStoreName =
+                                            ord.store_name ||
+                                            ord.store?.name ||
+                                            (ord.store_id != null ? storeNameByIdMap.get(String(ord.store_id)) : null) ||
+                                            (selectedStore ? selectedStoreLabel : '—');
                                         const customerName = ord.customer_name || ord.customer?.name || (ord.customer_id ? `Customer #${ord.customer_id}` : 'Walk-in Customer');
                                         const amount = parseMetric(ord.total_amount ?? ord.amount);
                                         const txTimestamp = ord.sale_date || ord.created_at || ord.order_date || ord.date;
@@ -4237,6 +5386,9 @@ const Dashboard = () => {
                                                 </td>
                                                 <td style={{ verticalAlign: 'middle', color: '#64748b', fontSize: 12, whiteSpace: 'nowrap' }}>
                                                     {formatTxTime(txTimestamp)}
+                                                </td>
+                                                <td style={{ verticalAlign: 'middle', fontWeight: 500, color: '#334155' }}>
+                                                    {txStoreName}
                                                 </td>
                                                 <td style={{ verticalAlign: 'middle', fontWeight: 500, color: '#1e293b' }}>
                                                     {customerName}
@@ -4264,15 +5416,14 @@ const Dashboard = () => {
                                                     </span>
                                                 </td>
                                                 <td style={{ verticalAlign: 'middle', textAlign: 'center' }}>
-                                                    <button
-                                                        type="button"
-                                                        className="action-view-btn"
+                                                    <ActionButton
+                                                        intent="view"
+                                                        iconOnly
                                                         onClick={() => handleOpenReceipt(ord)}
                                                         title={`View Receipt for ${invoiceNo}`}
                                                         aria-label={`View Receipt for ${invoiceNo}`}
-                                                    >
-                                                        <BsEye size={14} />
-                                                    </button>
+                                                        icon={<BsEye size={14} />}
+                                                    />
                                                 </td>
                                             </tr>
                                         );
@@ -4282,100 +5433,23 @@ const Dashboard = () => {
                         )}
                     </div>
 
-                    {/* Pagination Bar (Server-Side Pagination Consistent with Product Master) */}
-                    {txTotal > 0 && !txError && (() => {
-                        const txStart = (safeTxPage - 1) * txPageSize + 1;
-                        const txEnd = Math.min((safeTxPage - 1) * txPageSize + paginatedTransactions.length, txTotal);
-                        const txPages = [];
-                        if (totalTxPages <= 7) {
-                            for (let i = 1; i <= totalTxPages; i++) txPages.push(i);
-                        } else {
-                            txPages.push(1);
-                            const left = Math.max(2, safeTxPage - 1);
-                            const right = Math.min(totalTxPages - 1, safeTxPage + 1);
-                            if (left > 2) txPages.push('...');
-                            for (let i = left; i <= right; i++) txPages.push(i);
-                            if (right < totalTxPages - 1) txPages.push('...');
-                            txPages.push(totalTxPages);
-                        }
-
-                        return (
-                            <div className="dashboard-pagination">
-                                <div className="dashboard-pagination-left" style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-                                    <span style={{ fontSize: 12, color: '#6b7280' }}>
-                                        Showing {txStart}&ndash;{txEnd} of {txTotal}
-                                        &nbsp;|&nbsp; Page {safeTxPage} of {totalTxPages}
-                                    </span>
-
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                        <span style={{ fontSize: 12, color: '#6b7280' }}>Entries per page:</span>
-                                        <select
-                                            id="tx-entries-select"
-                                            value={txPageSize}
-                                            disabled={txLoading}
-                                            onChange={(e) => {
-                                                setTxPageSize(Number(e.target.value));
-                                                setTxPage(1);
-                                            }}
-                                            aria-label="Entries per page"
-                                            style={{
-                                                padding: '3px 8px',
-                                                borderRadius: 6,
-                                                border: '1px solid #d1d5db',
-                                                background: '#fff',
-                                                fontSize: 12,
-                                                color: '#374151',
-                                                cursor: 'pointer',
-                                                outline: 'none',
-                                                fontWeight: 500
-                                            }}
-                                        >
-                                            <option value={10}>10</option>
-                                            <option value={20}>20</option>
-                                            <option value={50}>50</option>
-                                            <option value={100}>100</option>
-                                        </select>
-                                    </div>
-                                </div>
-
-                                <div className="dashboard-pagination-controls">
-                                    <button
-                                        type="button"
-                                        className="dashboard-pagination-nav-btn"
-                                        disabled={txLoading || safeTxPage === 1}
-                                        onClick={() => setTxPage((p) => Math.max(1, p - 1))}
-                                        aria-label="Previous Page"
-                                        title="Previous Page"
-                                    >
-                                        <BsChevronLeft size={12} />
-                                    </button>
-                                    {txPages.map((n, idx) => n === '...' ? (
-                                        <span key={`tx-ellipsis-${idx}`} className="dashboard-pagination-ellipsis">&hellip;</span>
-                                    ) : (
-                                        <button
-                                            key={n}
-                                            type="button"
-                                            className={`dashboard-pagination-num-btn ${n === safeTxPage ? 'active' : ''}`}
-                                            disabled={txLoading}
-                                            onClick={() => setTxPage(n)}
-                                        >
-                                            {n}
-                                        </button>
-                                    ))}
-                                    <button
-                                        type="button"
-                                        className="dashboard-pagination-nav-btn"
-                                        disabled={txLoading || safeTxPage === totalTxPages}
-                                        onClick={() => setTxPage((p) => Math.min(totalTxPages, p + 1))}
-                                        aria-label="Next Page"
-                                        title="Next Page"
-                                    >
-                                        <BsChevronRight size={12} />
-                                    </button>
-                                </div>
-                            </div>
-                        );
-                    })()}
+                    {/* Standardized Pagination */}
+                    {txTotal > 0 && !txError && (
+                        <Pagination
+                            page={safeTxPage}
+                            totalPages={totalTxPages}
+                            totalItems={txTotal}
+                            pageSize={txPageSize}
+                            onPageChange={setTxPage}
+                            onPageSizeChange={(sz) => {
+                                setTxPageSize(sz);
+                                setTxPage(1);
+                            }}
+                            pageSizeOptions={[10, 20, 50, 100]}
+                            disabled={txLoading}
+                            itemLabel="records"
+                        />
+                    )}
                 </div>
             </section>
 
@@ -4410,19 +5484,24 @@ const Dashboard = () => {
                             <table className="dashboard-table top-products-table">
                                 <thead>
                                     <tr>
-                                        <th style={{ textAlign: 'left' }}>Product</th>
-                                        <th style={{ textAlign: 'center', width: 165, whiteSpace: 'nowrap' }}>Quantity Sold</th>
-                                        <th style={{ textAlign: 'center', width: 165, whiteSpace: 'nowrap' }}>
+                                        <th style={{ textAlign: 'left', width: '25%' }}>Product</th>
+                                        <th style={{ textAlign: 'center', width: '25%' }}>Quantity Sold</th>
+                                        <th style={{ textAlign: 'center', width: '25%' }}>
                                             <div className="two-line-th">
-                                                <span className="th-main-line">SP</span>
+                                                <span className="th-main-line">Selling Price</span>
                                                 <span className="th-sub-line">(Tax Incl.)</span>
                                             </div>
                                         </th>
-                                        <th style={{ textAlign: 'right', width: 165, whiteSpace: 'nowrap' }}>Revenue</th>
+                                        <th style={{ textAlign: 'right', width: '25%' }}>
+                                            <div className="two-line-th">
+                                                <span className="th-main-line">Revenue</span>
+                                                <span className="th-sub-line">(Tax Incl.)</span>
+                                            </div>
+                                        </th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {topProducts.map((p, idx) => {
+                                    {topProducts.slice(0, 5).map((p, idx) => {
                                         const qtySold = parseMetric(p.quantity_sold);
                                         const totalRev = parseMetric(p.revenue);
                                         const displaySellingPrice = resolveTopProductSellingPrice(p);
@@ -4433,7 +5512,7 @@ const Dashboard = () => {
                                                 style={{ cursor: 'pointer' }}
                                                 title="Click to view in Products module"
                                             >
-                                                <td style={{ textAlign: 'left' }}>
+                                                <td style={{ textAlign: 'left', width: '25%' }}>
                                                     <div className="top-product-row-info">
                                                         <div className="product-thumb">
                                                             <BsBox />
@@ -4444,14 +5523,14 @@ const Dashboard = () => {
                                                         </div>
                                                     </div>
                                                 </td>
-                                                <td style={{ textAlign: 'center', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
+                                                <td style={{ textAlign: 'center', width: '25%', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
                                                     {formatExactNumber(qtySold)}
                                                 </td>
-                                                <td style={{ textAlign: 'center', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
-                                                    {formatExactCurrency(displaySellingPrice)}
+                                                <td style={{ textAlign: 'center', width: '25%', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
+                                                    {renderShortAmountTrigger(displaySellingPrice)}
                                                 </td>
-                                                <td style={{ textAlign: 'right', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
-                                                    {formatExactCurrency(totalRev)}
+                                                <td style={{ textAlign: 'right', width: '25%', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
+                                                    {renderShortAmountTrigger(totalRev)}
                                                 </td>
                                             </tr>
                                         );
@@ -4498,7 +5577,7 @@ const Dashboard = () => {
                                 <BsReceiptCutoff className="receipt-header-icon" />
                                 <div>
                                     <h3 id="receipt-dialog-title" className="receipt-modal-title">
-                                        {receiptMetaDetails.isGstRegistered ? 'Tax Invoice Receipt' : 'Retail Bill / Cash Receipt'}
+                                        Tax Invoice Receipt
                                     </h3>
                                     <span className="receipt-modal-subtitle">
                                         {receiptInvoiceData?.invoice_number || receiptInvoiceData?.order_number || selectedReceiptTx?.order_number || 'Transaction Details'}
@@ -4545,12 +5624,12 @@ const Dashboard = () => {
                                             {receiptMetaDetails.isGstRegistered && receiptMetaDetails.storeGstin ? (
                                                 <span className="receipt-store-gstin">GSTIN: {receiptMetaDetails.storeGstin}</span>
                                             ) : (
-                                                <span className="receipt-gstin-missing">Non-GST Registered Store</span>
+                                                <span className="receipt-gstin-missing">GSTIN: Not Provided</span>
                                             )}
                                         </div>
                                         <div className="receipt-dashed-line" />
                                         <div className="receipt-badge-title">
-                                            {receiptMetaDetails.isGstRegistered ? 'TAX INVOICE / CASH RECEIPT' : 'BILL OF SUPPLY / CASH RECEIPT'}
+                                            TAX INVOICE / CASH RECEIPT
                                         </div>
                                     </div>
 
@@ -4566,13 +5645,29 @@ const Dashboard = () => {
                                             <div className="receipt-meta-row">
                                                 <span className="receipt-label">Date:</span>
                                                 <span className="receipt-val">
-                                                    {formatTxDate(receiptInvoiceData?.created_at || selectedReceiptTx?.created_at)}
+                                                    {formatTxDate(
+                                                        receiptInvoiceData?.sale_date ||
+                                                        receiptInvoiceData?.created_at ||
+                                                        receiptInvoiceData?.invoice_date ||
+                                                        selectedReceiptTx?.sale_date ||
+                                                        selectedReceiptTx?.created_at ||
+                                                        selectedReceiptTx?.order_date ||
+                                                        selectedReceiptTx?.date
+                                                    )}
                                                 </span>
                                             </div>
                                             <div className="receipt-meta-row">
                                                 <span className="receipt-label">Time:</span>
                                                 <span className="receipt-val">
-                                                    {formatTxTime(receiptInvoiceData?.created_at || selectedReceiptTx?.created_at)}
+                                                    {formatTxTime(
+                                                        receiptInvoiceData?.sale_date ||
+                                                        receiptInvoiceData?.created_at ||
+                                                        receiptInvoiceData?.invoice_date ||
+                                                        selectedReceiptTx?.sale_date ||
+                                                        selectedReceiptTx?.created_at ||
+                                                        selectedReceiptTx?.order_date ||
+                                                        selectedReceiptTx?.date
+                                                    )}
                                                 </span>
                                             </div>
                                             <div className="receipt-meta-row">
@@ -4612,14 +5707,12 @@ const Dashboard = () => {
                                                     {receiptMetaDetails.customerAddress || 'Not Provided'}
                                                 </span>
                                             </div>
-                                            {receiptMetaDetails.isGstRegistered && (
-                                                <div className="receipt-meta-row">
-                                                    <span className="receipt-label">Customer GSTIN:</span>
-                                                    <span className="receipt-val font-mono">
-                                                        {receiptMetaDetails.customerGstin || 'Not Provided'}
-                                                    </span>
-                                                </div>
-                                            )}
+                                            <div className="receipt-meta-row">
+                                                <span className="receipt-label">Customer GSTIN:</span>
+                                                <span className="receipt-val font-mono">
+                                                    {receiptMetaDetails.customerGstin || 'Not Provided'}
+                                                </span>
+                                            </div>
                                         </div>
                                     </div>
 
@@ -4708,18 +5801,10 @@ const Dashboard = () => {
                                                     <th style={{ textAlign: 'center' }}>SKU</th>
                                                     <th style={{ textAlign: 'center' }}>Barcode</th>
                                                     <th style={{ textAlign: 'center' }}>Qty</th>
-                                                    <th style={{ textAlign: 'right' }}>
-                                                        {receiptMetaDetails.isGstRegistered ? 'Unit Price (Excl. GST)' : 'Unit Price'}
-                                                    </th>
-                                                    {receiptMetaDetails.isGstRegistered && (
-                                                        <>
-                                                            <th style={{ textAlign: 'center' }}>GST Rate</th>
-                                                            <th style={{ textAlign: 'right' }}>Taxable Amount</th>
-                                                        </>
-                                                    )}
-                                                    <th style={{ textAlign: 'right' }}>
-                                                        {receiptMetaDetails.isGstRegistered ? 'Total Amount (Incl. GST)' : 'Total Amount'}
-                                                    </th>
+                                                    <th style={{ textAlign: 'right' }}>Unit Price (Excl. GST)</th>
+                                                    <th style={{ textAlign: 'center' }}>GST Rate</th>
+                                                    <th style={{ textAlign: 'right' }}>Taxable Amount</th>
+                                                    <th style={{ textAlign: 'right' }}>Total Amount (Incl. GST)</th>
                                                 </tr>
                                             </thead>
                                             <tbody>
@@ -4728,20 +5813,14 @@ const Dashboard = () => {
                                                     const unitPrice = Number(item.unit_price ?? item.price ?? 0);
                                                     const itemDisc = Number(item.discount_amount ?? item.discount ?? 0);
                                                     const taxableAmt = Math.max(0, round2(qty * unitPrice - itemDisc));
-                                                    const itemGstRate = receiptMetaDetails.isGstRegistered
-                                                        ? Number(item.gst_rate ?? item.tax_rate ?? 0)
-                                                        : 0;
-                                                    const itemGstAmt = receiptMetaDetails.isGstRegistered
-                                                        ? Number(
-                                                            item.gst_amount ??
-                                                            item.tax_amount ??
-                                                            ((Number(item.cgst_amount ?? 0) + Number(item.sgst_amount ?? 0) + Number(item.igst_amount ?? 0)) ||
-                                                                round2((taxableAmt * itemGstRate) / 100))
-                                                        )
-                                                        : 0;
-                                                    const total = receiptMetaDetails.isGstRegistered
-                                                        ? Number(item.total_amount ?? item.total ?? round2(taxableAmt + itemGstAmt))
-                                                        : taxableAmt;
+                                                    const itemGstRate = Number(item.gst_rate ?? item.tax_rate ?? 0);
+                                                    const itemGstAmt = Number(
+                                                        item.gst_amount ??
+                                                        item.tax_amount ??
+                                                        ((Number(item.cgst_amount ?? 0) + Number(item.sgst_amount ?? 0) + Number(item.igst_amount ?? 0)) ||
+                                                            round2((taxableAmt * itemGstRate) / 100))
+                                                    );
+                                                    const total = Number(item.total_amount ?? item.total ?? round2(taxableAmt + itemGstAmt));
                                                     const itemHsn = item.hsn_code || item.product?.hsn_code || null;
                                                     const itemSku = item.sku || item.variant_rel?.sku || item.product?.sku || null;
                                                     const itemBarcode =
@@ -4776,12 +5855,8 @@ const Dashboard = () => {
                                                             </td>
                                                             <td className="receipt-num-cell" style={{ textAlign: 'center', fontWeight: 600 }}>{qty}</td>
                                                             <td className="receipt-num-cell" style={{ textAlign: 'right' }}>{formatExactCurrency(unitPrice)}</td>
-                                                            {receiptMetaDetails.isGstRegistered && (
-                                                                <>
-                                                                    <td className="receipt-num-cell" style={{ textAlign: 'center' }}>{itemGstRate}%</td>
-                                                                    <td className="receipt-num-cell" style={{ textAlign: 'right' }}>{formatExactCurrency(taxableAmt)}</td>
-                                                                </>
-                                                            )}
+                                                            <td className="receipt-num-cell" style={{ textAlign: 'center' }}>{itemGstRate}%</td>
+                                                            <td className="receipt-num-cell" style={{ textAlign: 'right' }}>{formatExactCurrency(taxableAmt)}</td>
                                                             <td className="receipt-num-cell" style={{ textAlign: 'right', fontWeight: 600 }}>{formatExactCurrency(total)}</td>
                                                         </tr>
                                                     );
@@ -4809,31 +5884,27 @@ const Dashboard = () => {
                                                     <span>- {formatExactCurrency(receiptAmounts.discount)}</span>
                                                 </div>
                                             )}
-                                            {receiptMetaDetails.isGstRegistered && (
+                                            {receiptAmounts.igst > 0 ? (
+                                                <div className="receipt-totals-line tax">
+                                                    <span>IGST:</span>
+                                                    <span>{formatExactCurrency(receiptAmounts.igst)}</span>
+                                                </div>
+                                            ) : (
                                                 <>
-                                                    {receiptAmounts.igst > 0 ? (
-                                                        <div className="receipt-totals-line tax">
-                                                            <span>IGST:</span>
-                                                            <span>{formatExactCurrency(receiptAmounts.igst)}</span>
-                                                        </div>
-                                                    ) : (
-                                                        <>
-                                                            <div className="receipt-totals-line tax">
-                                                                <span>CGST:</span>
-                                                                <span>{formatExactCurrency(receiptAmounts.cgst)}</span>
-                                                            </div>
-                                                            <div className="receipt-totals-line tax">
-                                                                <span>SGST:</span>
-                                                                <span>{formatExactCurrency(receiptAmounts.sgst)}</span>
-                                                            </div>
-                                                        </>
-                                                    )}
-                                                    <div className="receipt-totals-line tax" style={{ fontWeight: 600, color: '#334155' }}>
-                                                        <span>Total GST:</span>
-                                                        <span>{formatExactCurrency(receiptAmounts.totalTax)}</span>
+                                                    <div className="receipt-totals-line tax">
+                                                        <span>CGST:</span>
+                                                        <span>{formatExactCurrency(receiptAmounts.cgst)}</span>
+                                                    </div>
+                                                    <div className="receipt-totals-line tax">
+                                                        <span>SGST:</span>
+                                                        <span>{formatExactCurrency(receiptAmounts.sgst)}</span>
                                                     </div>
                                                 </>
                                             )}
+                                            <div className="receipt-totals-line tax" style={{ fontWeight: 600, color: '#334155' }}>
+                                                <span>Total GST:</span>
+                                                <span>{formatExactCurrency(receiptAmounts.totalTax)}</span>
+                                            </div>
                                             <div className="receipt-solid-line" />
                                             <div className="receipt-totals-line grand-total">
                                                 <span>Grand Total:</span>

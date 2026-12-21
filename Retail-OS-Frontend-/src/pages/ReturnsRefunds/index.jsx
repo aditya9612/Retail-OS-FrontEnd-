@@ -60,6 +60,10 @@ import {
     BillingPagination,
 } from '../../components/BillingGst/BillingGstCommon';
 import {
+    ActionButton,
+    ActionButtonGroup,
+} from '../../components/Common';
+import {
     formatCompactCurrency,
     formatExactCurrency,
     COMPACT_AMOUNT_CELL_STYLE,
@@ -202,7 +206,10 @@ export const ReturnsRefundsPage = () => {
 
     // ── Search & Filter States ────────────────────────────────────────────────
     const [search, setSearch] = useState('');
-    const [statusFilter, setStatusFilter] = useState('all');
+    const [statusFilter, setStatusFilter] = useState(() => {
+        const st = String(searchParams.get('status') || '').trim().toLowerCase();
+        return ['requested', 'pending', 'approved', 'completed', 'rejected'].includes(st) ? st : 'all';
+    });
     const [pageReturns, setPageReturns] = useState(1);
     const [pageSizeReturns, setPageSizeReturns] = useState(10);
     const [pageRefunds, setPageRefunds] = useState(1);
@@ -1267,132 +1274,57 @@ export const ReturnsRefundsPage = () => {
                                                     {formatDateOnly(row.created_at)}
                                                 </td>
                                                 <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                    <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+                                                    <ActionButtonGroup align="center">
                                                         {/* Manager Actions */}
                                                         {(status === 'requested' || status === 'pending') && (
                                                             <>
-                                                                <button
-                                                                    type="button"
+                                                                <ActionButton
+                                                                    intent="approve"
+                                                                    iconOnly
                                                                     onClick={() => handleApproveReturn(row.id)}
                                                                     disabled={isActionLoading}
                                                                     title="Approve Return"
-                                                                    style={{
-                                                                        width: 28,
-                                                                        height: 28,
-                                                                        borderRadius: 6,
-                                                                        border: '1px solid #e5e7eb',
-                                                                        background: '#ffffff',
-                                                                        color: '#059669',
-                                                                        cursor: 'pointer',
-                                                                        display: 'inline-flex',
-                                                                        alignItems: 'center',
-                                                                        justifyContent: 'center',
-                                                                        transition: 'all 0.15s ease'
-                                                                    }}
-                                                                    onMouseEnter={e => { e.currentTarget.style.background = '#ecfdf5'; e.currentTarget.style.borderColor = '#a7f3d0'; }}
-                                                                    onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                                >
-                                                                    <BsCheckLg size={13} />
-                                                                </button>
-                                                                <button
-                                                                    type="button"
+                                                                    icon={<BsCheckLg size={13} />}
+                                                                />
+                                                                <ActionButton
+                                                                    intent="delete"
+                                                                    iconOnly
                                                                     onClick={() => openRejectModal(row.id, 'return')}
                                                                     disabled={isActionLoading}
                                                                     title="Reject Return"
-                                                                    style={{
-                                                                        width: 28,
-                                                                        height: 28,
-                                                                        borderRadius: 6,
-                                                                        border: '1px solid #e5e7eb',
-                                                                        background: '#ffffff',
-                                                                        color: '#dc2626',
-                                                                        cursor: 'pointer',
-                                                                        display: 'inline-flex',
-                                                                        alignItems: 'center',
-                                                                        justifyContent: 'center',
-                                                                        transition: 'all 0.15s ease'
-                                                                    }}
-                                                                    onMouseEnter={e => { e.currentTarget.style.background = '#fef2f2'; e.currentTarget.style.borderColor = '#fca5a5'; }}
-                                                                    onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                                >
-                                                                    <BsX size={15} />
-                                                                </button>
+                                                                    icon={<BsX size={15} />}
+                                                                />
                                                             </>
                                                         )}
 
                                                         {status === 'approved' && (
-                                                            <button
-                                                                type="button"
+                                                            <ActionButton
+                                                                intent="info"
+                                                                iconOnly
                                                                 onClick={() => handleCompleteReturn(row.id)}
                                                                 disabled={isActionLoading}
                                                                 title="Complete & Restock Inventory"
-                                                                style={{
-                                                                    width: 28,
-                                                                    height: 28,
-                                                                    borderRadius: 6,
-                                                                    border: '1px solid #e5e7eb',
-                                                                    background: '#ffffff',
-                                                                    color: '#2563eb',
-                                                                    cursor: 'pointer',
-                                                                    display: 'inline-flex',
-                                                                    alignItems: 'center',
-                                                                    justifyContent: 'center',
-                                                                    transition: 'all 0.15s ease'
-                                                                }}
-                                                                onMouseEnter={e => { e.currentTarget.style.background = '#eff6ff'; e.currentTarget.style.borderColor = '#bfdbfe'; }}
-                                                                onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                            >
-                                                                <BsBoxSeam size={12} />
-                                                            </button>
+                                                                icon={<BsBoxSeam size={12} />}
+                                                            />
                                                         )}
 
                                                         {/* Details and Slip Buttons */}
-                                                        <button
-                                                            type="button"
+                                                        <ActionButton
+                                                            intent="view"
+                                                            iconOnly
                                                             onClick={() => handleViewDetails(row.id)}
                                                             title="View Return Details"
-                                                            style={{
-                                                                width: 28,
-                                                                height: 28,
-                                                                borderRadius: 6,
-                                                                border: '1px solid #e5e7eb',
-                                                                background: '#ffffff',
-                                                                color: '#4f46e5',
-                                                                cursor: 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center',
-                                                                transition: 'all 0.15s ease'
-                                                            }}
-                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                            onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                        >
-                                                            <BsEyeFill size={13} />
-                                                        </button>
+                                                            icon={<BsEyeFill size={13} />}
+                                                        />
 
-                                                        <button
-                                                            type="button"
+                                                        <ActionButton
+                                                            intent="info"
+                                                            iconOnly
                                                             onClick={() => handleDownloadSlip(row.id)}
                                                             title="Print/Preview RMA Slip"
-                                                            style={{
-                                                                width: 28,
-                                                                height: 28,
-                                                                borderRadius: 6,
-                                                                border: '1px solid #e5e7eb',
-                                                                background: '#ffffff',
-                                                                color: '#2563eb',
-                                                                cursor: 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center',
-                                                                transition: 'all 0.15s ease'
-                                                            }}
-                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                            onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                        >
-                                                            <BsPrinter size={13} />
-                                                        </button>
-                                                    </div>
+                                                            icon={<BsPrinter size={13} />}
+                                                        />
+                                                    </ActionButtonGroup>
                                                 </td>
                                             </tr>
                                         );
@@ -1529,127 +1461,52 @@ export const ReturnsRefundsPage = () => {
                                                     {formatDateOnly(row.created_at)}
                                                 </td>
                                                 <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                    <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
-                                                        <button
-                                                            type="button"
+                                                    <ActionButtonGroup align="center">
+                                                        <ActionButton
+                                                            intent="view"
+                                                            iconOnly
                                                             onClick={() => handleViewRefundDetails(row.id)}
                                                             disabled={isActionLoading}
                                                             title="View Refund Details"
-                                                            style={{
-                                                                width: 28,
-                                                                height: 28,
-                                                                borderRadius: 6,
-                                                                border: '1px solid #e5e7eb',
-                                                                background: '#ffffff',
-                                                                color: '#4f46e5',
-                                                                cursor: 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center',
-                                                                transition: 'all 0.15s ease',
-                                                            }}
-                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                            onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                        >
-                                                            <BsEyeFill size={13} />
-                                                        </button>
+                                                            icon={<BsEyeFill size={13} />}
+                                                        />
                                                         {(status === 'pending' || status === 'requested') && (
                                                             <>
-                                                                <button
-                                                                    type="button"
+                                                                <ActionButton
+                                                                    intent="approve"
+                                                                    iconOnly
                                                                     onClick={() => handleApproveRefund(row.id)}
                                                                     disabled={isActionLoading}
                                                                     title="Approve Refund"
-                                                                    style={{
-                                                                        width: 28,
-                                                                        height: 28,
-                                                                        borderRadius: 6,
-                                                                        border: '1px solid #e5e7eb',
-                                                                        background: '#ffffff',
-                                                                        color: '#059669',
-                                                                        cursor: 'pointer',
-                                                                        display: 'inline-flex',
-                                                                        alignItems: 'center',
-                                                                        justifyContent: 'center',
-                                                                        transition: 'all 0.15s ease',
-                                                                    }}
-                                                                    onMouseEnter={e => { e.currentTarget.style.background = '#ecfdf5'; e.currentTarget.style.borderColor = '#10b981'; }}
-                                                                    onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                                >
-                                                                    <BsCheckCircleFill size={13} />
-                                                                </button>
-                                                                <button
-                                                                    type="button"
+                                                                    icon={<BsCheckCircleFill size={13} />}
+                                                                />
+                                                                <ActionButton
+                                                                    intent="delete"
+                                                                    iconOnly
                                                                     onClick={() => openRejectModal(row.id, 'refund')}
                                                                     disabled={isActionLoading}
                                                                     title="Reject Refund"
-                                                                    style={{
-                                                                        width: 28,
-                                                                        height: 28,
-                                                                        borderRadius: 6,
-                                                                        border: '1px solid #e5e7eb',
-                                                                        background: '#ffffff',
-                                                                        color: '#dc2626',
-                                                                        cursor: 'pointer',
-                                                                        display: 'inline-flex',
-                                                                        alignItems: 'center',
-                                                                        justifyContent: 'center',
-                                                                        transition: 'all 0.15s ease',
-                                                                    }}
-                                                                    onMouseEnter={e => { e.currentTarget.style.background = '#fef2f2'; e.currentTarget.style.borderColor = '#ef4444'; }}
-                                                                    onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                                >
-                                                                    <BsXCircleFill size={13} />
-                                                                </button>
+                                                                    icon={<BsXCircleFill size={13} />}
+                                                                />
                                                             </>
                                                         )}
-                                                        <button
-                                                            type="button"
+                                                        <ActionButton
+                                                            intent="info"
+                                                            iconOnly
                                                             onClick={() => handleDownloadRefundPdf(row.id)}
                                                             disabled={isActionLoading}
                                                             title="Download Credit Note / Refund PDF"
-                                                            style={{
-                                                                width: 28,
-                                                                height: 28,
-                                                                borderRadius: 6,
-                                                                border: '1px solid #e5e7eb',
-                                                                background: '#ffffff',
-                                                                color: '#2563eb',
-                                                                cursor: 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center',
-                                                                transition: 'all 0.15s ease',
-                                                            }}
-                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                            onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                        >
-                                                            <BsFileEarmarkPdf size={13} />
-                                                        </button>
-                                                        <button
-                                                            type="button"
+                                                            icon={<BsFileEarmarkPdf size={13} />}
+                                                        />
+                                                        <ActionButton
+                                                            intent="neutral"
+                                                            iconOnly
                                                             onClick={() => handleDownloadRefundThermal(row.id)}
                                                             disabled={isActionLoading}
                                                             title="Preview 80mm ESC/POS Thermal Slip"
-                                                            style={{
-                                                                width: 28,
-                                                                height: 28,
-                                                                borderRadius: 6,
-                                                                border: '1px solid #e5e7eb',
-                                                                background: '#ffffff',
-                                                                color: '#475569',
-                                                                cursor: 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center',
-                                                                transition: 'all 0.15s ease',
-                                                            }}
-                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                            onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                        >
-                                                            <BsPrinter size={13} />
-                                                        </button>
-                                                    </div>
+                                                            icon={<BsPrinter size={13} />}
+                                                        />
+                                                    </ActionButtonGroup>
                                                 </td>
                                             </tr>
                                         );

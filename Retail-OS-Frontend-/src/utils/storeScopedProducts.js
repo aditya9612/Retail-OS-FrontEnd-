@@ -74,8 +74,7 @@ export const buildStoreInventoryMap = async (storeId) => {
         (rows || []).forEach((row) => {
             const pid = row?.product_id ?? row?.productId ?? row?.product?.id;
             const sid = row?.store_id ?? row?.storeId ?? row?.store?.id;
-            if (pid == null) return;
-            if (sid != null && Number(sid) !== Number(activeStoreId)) return;
+            if (pid == null || sid == null || Number(sid) !== Number(activeStoreId)) return;
             const qty = getInventoryRowQty(row);
             const key = String(pid);
             inventoryMap[key] = (inventoryMap[key] ?? 0) + qty;
@@ -84,14 +83,20 @@ export const buildStoreInventoryMap = async (storeId) => {
 
     let invLoaded = false;
     try {
-        const invRes = await listInventory(activeStoreId);
+        const invRes = await inventoryService.getAllByStore(activeStoreId, { bypassCache: true });
         populate(extractArray(invRes, ['inventory', 'records', 'stocks']));
         invLoaded = true;
     } catch (_) {
-        // fall through to full inventory list filtered by store
+        try {
+            const invRes = await listInventory(activeStoreId);
+            populate(extractArray(invRes, ['inventory', 'records', 'stocks']));
+            invLoaded = true;
+        } catch (__) {
+            // fall through to full inventory list filtered strictly by store
+        }
     }
 
-    if (Object.keys(inventoryMap).length === 0) {
+    if (!invLoaded) {
         try {
             const allInv = await inventoryService.getAll();
             const allRows = extractArray(allInv, ['inventory', 'records', 'stocks']).filter((row) => {
@@ -113,7 +118,7 @@ export const buildStoreInventoryMap = async (storeId) => {
 
 /**
  * Load catalog products that have an inventory record for the selected store.
- * Does not invent availability — stock qty is taken from inventory rows as-is.
+ * Does not invent availability — stock qty is taken from inventory rows / store-scoped available_stock as-is.
  *
  * @returns {Promise<{ storeId: number|null, products: Array, inventoryMap: Object, invLoaded: boolean }>}
  */
@@ -130,14 +135,18 @@ export const fetchStoreScopedProducts = async (storeId = null) => {
 
     let rawList = [];
     try {
-        // Active products only — inactive items must not appear in billing product pickers
-        const prodRes = await productService.getAllPages(false);
+        // Active products stocked in the selected store
+        const prodRes = await productService.getAllPages(false, {
+            storeId: activeStoreId,
+            inStoreOnly: true,
+            bypassCache: true,
+        });
         const body = prodRes?.data ?? prodRes;
-        if (Array.isArray(body?.items)) rawList = body.items;
-        else if (Array.isArray(body)) rawList = body;
-        else if (Array.isArray(body?.data)) rawList = body.data;
-        else if (Array.isArray(body?.products)) rawList = body.products;
-        else if (Array.isArray(prodRes?.items)) rawList = prodRes.items;
+        if (Array.isArray(body?.items)) rawList = body.items.map((item) => ({ ...item, _fromStoreScopedQuery: true }));
+        else if (Array.isArray(body)) rawList = body.map((item) => ({ ...item, _fromStoreScopedQuery: true }));
+        else if (Array.isArray(body?.data)) rawList = body.data.map((item) => ({ ...item, _fromStoreScopedQuery: true }));
+        else if (Array.isArray(body?.products)) rawList = body.products.map((item) => ({ ...item, _fromStoreScopedQuery: true }));
+        else if (Array.isArray(prodRes?.items)) rawList = prodRes.items.map((item) => ({ ...item, _fromStoreScopedQuery: true }));
     } catch (_) {
         rawList = [];
     }
@@ -155,7 +164,7 @@ export const fetchStoreScopedProducts = async (storeId = null) => {
             const prod = res.value?.data ?? res.value;
             if (prod?.id != null && !rawIdSet.has(String(prod.id))) {
                 rawIdSet.add(String(prod.id));
-                rawList = [...rawList, prod];
+                rawList = [...rawList, { ...prod, _fromStoreScopedQuery: false }];
             }
         });
     }
@@ -172,12 +181,19 @@ export const fetchStoreScopedProducts = async (storeId = null) => {
     const products = rawList
         .filter((p) => {
             if (!isProductActive(p)) return false;
+            if (p.store_id != null && Number(p.store_id) !== Number(activeStoreId)) return false;
             const key = String(p?.id ?? p?.product_id ?? '');
             return key !== '' && Object.prototype.hasOwnProperty.call(inventoryMap, key);
         })
         .map((p) => {
             const key = String(p.id ?? p.product_id);
-            const stockVal = inventoryMap[key] ?? 0;
+            const invQty = inventoryMap[key] ?? 0;
+            const backendAvail =
+                p._fromStoreScopedQuery && p.available_stock != null && p.available_stock !== '' && Number.isFinite(Number(p.available_stock))
+                    ? Math.max(0, Number(p.available_stock))
+                    : null;
+            const isOutStatus = String(p.stock_status || '').trim().toLowerCase() === 'out_of_stock';
+            const stockVal = isOutStatus ? 0 : (backendAvail != null ? Math.min(invQty, backendAvail) : invQty);
             return {
                 ...p,
                 id: p.id ?? p.product_id,

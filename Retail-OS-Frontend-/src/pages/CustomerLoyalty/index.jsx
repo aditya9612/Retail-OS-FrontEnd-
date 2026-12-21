@@ -32,6 +32,10 @@ import { useStore } from '../../context/StoreContext';
 import CustomerDetailPanel from '../../components/customers/CustomerDetailPanel';
 import { EditCustomerModal } from '../Customers';
 import {
+    ActionButton,
+    ActionButtonGroup,
+} from '../../components/Common';
+import {
     BillingPageShell,
     BillingPageHeader,
     BillingKpiGrid,
@@ -1678,7 +1682,7 @@ export const CustomerLoyaltyPage = () => {
 
                                             {/* Actions Column */}
                                             <td style={{ padding: '9px 14px', textAlign: 'center', borderBottom: '1px solid #f3f4f6', whiteSpace: 'nowrap' }}>
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+                                                <ActionButtonGroup align="center">
                                                     {/* Status Toggle */}
                                                     <span title={cust.status === 'Active' ? 'Deactivate customer account' : 'Activate customer account'}>
                                                         <CustomerStatusToggle
@@ -1689,126 +1693,51 @@ export const CustomerLoyaltyPage = () => {
                                                     </span>
 
                                                     {/* View Profile Details */}
-                                                    <button
-                                                        type="button"
+                                                    <ActionButton
+                                                        intent="view"
+                                                        iconOnly
                                                         title="View customer profile and loyalty details"
                                                         onClick={() => handleViewCustomerProfile(custId)}
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#6366f1',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease'
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    >
-                                                        <BsEye size={14} />
-                                                    </button>
+                                                        icon={<BsEye size={14} />}
+                                                    />
 
                                                     {/* Edit Customer */}
-                                                    <button
-                                                        type="button"
+                                                    <ActionButton
+                                                        intent="edit"
+                                                        iconOnly
                                                         title="Edit customer information"
                                                         onClick={() => setEditingCustomer(cust)}
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#374151',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease'
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    >
-                                                        <BsPencilSquare size={13} />
-                                                    </button>
+                                                        icon={<BsPencilSquare size={13} />}
+                                                    />
 
                                                     {/* Earn Loyalty Points */}
-                                                    <button
-                                                        type="button"
+                                                    <ActionButton
+                                                        intent="whatsapp"
+                                                        iconOnly
                                                         title="Credit / Add loyalty points to customer"
                                                         onClick={() => handleOpenModal('earn', cust)}
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#059669',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease'
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#ecfdf5'; e.currentTarget.style.borderColor = '#10b981'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    >
-                                                        <BsPlusCircle size={14} />
-                                                    </button>
+                                                        icon={<BsPlusCircle size={14} />}
+                                                    />
 
                                                     {/* Redeem Loyalty Points */}
-                                                    <button
-                                                        type="button"
+                                                    <ActionButton
+                                                        intent="view"
+                                                        iconOnly
                                                         title={points > 0 ? `Redeem ${points.toLocaleString('en-IN')} loyalty points` : 'No loyalty points available to redeem'}
                                                         onClick={() => handleOpenModal('redeem', cust)}
                                                         disabled={points <= 0}
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: points > 0 ? '#ffffff' : '#f9fafb',
-                                                            color: points > 0 ? '#4f46e5' : '#cbd5e1',
-                                                            cursor: points > 0 ? 'pointer' : 'not-allowed',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease'
-                                                        }}
-                                                        onMouseEnter={e => { if (points > 0) { e.currentTarget.style.background = '#eef2ff'; e.currentTarget.style.borderColor = '#c7d2fe'; } }}
-                                                        onMouseLeave={e => { if (points > 0) { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; } }}
-                                                    >
-                                                        <BsGift size={13} />
-                                                    </button>
+                                                        icon={<BsGift size={13} />}
+                                                    />
 
                                                     {/* Points Transaction Ledger */}
-                                                    <button
-                                                        type="button"
+                                                    <ActionButton
+                                                        intent="neutral"
+                                                        iconOnly
                                                         title="View loyalty points transaction history"
                                                         onClick={() => handleOpenHistory(cust)}
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#475569',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease'
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    >
-                                                        <BsClockHistory size={13} />
-                                                    </button>
-                                                </div>
+                                                        icon={<BsClockHistory size={13} />}
+                                                    />
+                                                </ActionButtonGroup>
                                             </td>
                                         </tr>
                                     );

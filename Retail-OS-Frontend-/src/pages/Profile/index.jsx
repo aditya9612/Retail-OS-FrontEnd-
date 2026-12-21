@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
     BsPerson,
     BsEnvelope,
@@ -17,15 +17,19 @@ import {
 import { getInitials, resolveUserInfo } from '../../utils/userHelpers';
 import { auth } from '../../services/auth';
 import { updateUser } from '../../services/user';
+import { Button, PageContainer, PageHeader } from '../../components/Common';
 
 const Profile = () => {
     const navigate = useNavigate();
+    const location = useLocation();
+    const isManagerPortal = location.pathname.startsWith('/manager');
+    const fallbackDashboardRoute = isManagerPortal ? '/manager/dashboard' : '/dashboard';
 
     const handleClose = () => {
         if (window.history.length > 1) {
             navigate(-1);
         } else {
-            navigate('/dashboard');
+            navigate(fallbackDashboardRoute);
         }
     };
 
@@ -258,53 +262,26 @@ const Profile = () => {
     };
 
     return (
-        <div className="dash-page dash-page--full" style={{ paddingBottom: 40 }}>
-            {/* Page Header */}
-            <div className="adm-page-header" style={{ marginBottom: 20, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16 }}>
-                <div>
-                    <h1 className="adm-page-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <span style={{ background: '#eef2ff', color: '#6366f1', padding: '8px 12px', borderRadius: 10, fontSize: 20 }}>
-                            <BsPersonBadge />
-                        </span>
-                        Admin Profile
-                    </h1>
-                    <p className="adm-page-sub">Manage your administrator account details and security credentials.</p>
-                </div>
-
-                <div className="adm-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <button
-                        type="button"
+        <PageContainer>
+            <PageHeader
+                icon={<BsPersonBadge />}
+                title={isManagerPortal ? 'Manager Profile' : 'Admin Profile'}
+                subtitle={
+                    isManagerPortal
+                        ? 'Manage your store manager account details and security credentials.'
+                        : 'Manage your administrator account details and security credentials.'
+                }
+                actions={
+                    <Button
+                        variant="secondary"
                         onClick={handleClose}
-                        className="adm-btn-secondary"
-                        style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            padding: '8px 16px',
-                            borderRadius: 8,
-                            border: '1px solid #d1d5db',
-                            background: '#ffffff',
-                            color: '#374151',
-                            fontSize: 13,
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            transition: 'all 0.15s ease',
-                        }}
-                        onMouseEnter={e => {
-                            e.currentTarget.style.background = '#f9fafb';
-                            e.currentTarget.style.borderColor = '#9ca3af';
-                        }}
-                        onMouseLeave={e => {
-                            e.currentTarget.style.background = '#ffffff';
-                            e.currentTarget.style.borderColor = '#d1d5db';
-                        }}
-                        title="Close Admin Profile and return back"
+                        icon={<BsX size={18} />}
+                        title={isManagerPortal ? 'Close Manager Profile and return back' : 'Close Admin Profile and return back'}
                     >
-                        <BsX size={18} />
-                        <span>Close</span>
-                    </button>
-                </div>
-            </div>
+                        Close
+                    </Button>
+                }
+            />
 
             {/* Main Profile & Details Card */}
             <div style={{ background: '#ffffff', border: '1px solid #e5e7eb', borderRadius: 16, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', marginBottom: 20 }}>
@@ -701,7 +678,7 @@ const Profile = () => {
                     </div>
                 </div>
             )}
-        </div>
+        </PageContainer>
     );
 };
 

@@ -1,22 +1,11 @@
 @import "tailwindcss";
+@import "./styles/design-system.css";
 
 /* ─────────────────────────────────────────
    Global tokens & base
 ───────────────────────────────────────── */
 :root {
-  --sidebar-w: 242px;
-  --sidebar-w-collapsed: 68px;
-  --header-h: 58px;
-
-  --color-bg: #f5f6fa;
-  --color-surface: #ffffff;
-  --color-border: #e8eaf0;
-  --color-text: #374151;
-  --color-text-muted: #9ca3af;
-  --color-primary: #6366f1;
-  --color-primary-light: #eef2ff;
-
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-family: var(--ros-font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -30,6 +19,7 @@ body {
   background: var(--color-bg);
   color: var(--color-text);
   min-height: 100vh;
+  overflow-x: clip;
 }
 
 /* ─────────────────────────────────────────
@@ -77,6 +67,8 @@ body {
   bottom: 0;
   height: 100vh;
   height: 100dvh;
+  width: var(--ros-sidebar-mobile-w, 260px) !important;
+  max-width: calc(100vw - 44px);
   z-index: 120 !important;
   transform: translateX(-100%);
   box-shadow: 0 20px 45px rgba(15, 23, 42, 0.22);
@@ -90,14 +82,73 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: 8px;
   border: 1px solid #e2e8f0;
   background: #f8fafc;
   color: #475569;
   cursor: pointer;
   flex-shrink: 0;
+}
+
+@media (max-width: 767px) {
+  .header-search-wrap {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .header-search {
+    font-size: 12.5px;
+    padding: 6px 26px 6px 28px;
+  }
+  .header-store-selector-center {
+    padding: 0 4px !important;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .store-selector-wrapper,
+  .header-store-readonly {
+    max-width: 100%;
+    padding: 5px 8px !important;
+    gap: 5px !important;
+  }
+  .dashboard-header-select {
+    min-width: 0 !important;
+    max-width: 145px !important;
+    font-size: 12px !important;
+  }
+  .header-store-readonly span {
+    max-width: 135px !important;
+    font-size: 12px !important;
+  }
+  .header-right {
+    gap: 6px !important;
+  }
+  .dashboard-notification-panel {
+    position: fixed !important;
+    top: calc(var(--ros-header-h, 56px) + 6px) !important;
+    left: 10px !important;
+    right: 10px !important;
+    width: auto !important;
+    max-width: calc(100vw - 20px) !important;
+  }
+  .header-search-dropdown {
+    position: fixed !important;
+    top: calc(var(--ros-header-h, 56px) + 6px) !important;
+    left: 10px !important;
+    right: 10px !important;
+    width: auto !important;
+    max-width: calc(100vw - 20px) !important;
+  }
+}
+
+@media (max-width: 420px) {
+  .dashboard-header-select {
+    max-width: 112px !important;
+  }
+  .header-store-readonly span {
+    max-width: 105px !important;
+  }
 }
 
 .sidebar-logo {
@@ -111,16 +162,22 @@ body {
 }
 
 .sidebar-logo-icon {
-  width: 36px;
-  height: 36px;
-  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
-  color: #fff;
-  border-radius: 9px;
+  width: 34px;
+  height: 34px;
+  background: transparent;
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 4px 10px rgba(99, 102, 241, 0.25);
+  overflow: hidden;
+}
+
+.sidebar-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 .sidebar-brand-wrap {
@@ -132,11 +189,22 @@ body {
 }
 
 .sidebar-brand {
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 800;
-  color: #111827;
-  letter-spacing: -0.3px;
+  color: #021f78;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.sidebar-brand-retail {
+  color: #021f78;
+}
+
+.sidebar-brand-os {
+  color: #fc6504;
 }
 
 .sidebar-pro-pill {
@@ -1466,13 +1534,15 @@ body {
   flex-direction: column;
   justify-content: space-between;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-  transition: box-shadow 0.2s ease, transform 0.2s ease;
-  min-height: 102px;
+  transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+  height: 100%;
+  min-height: var(--ros-kpi-min-h, 104px);
   box-sizing: border-box;
 }
 
 .adm-kpi-card:hover {
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.07);
+  box-shadow: var(--ros-shadow-kpi-hover, 0 6px 18px -4px rgba(15, 23, 42, 0.08));
+  border-color: var(--ros-border-input, #cbd5e1);
   transform: translateY(-2px);
 }
 
@@ -3429,17 +3499,17 @@ body {
     display: none !important;
   }
 
-  /* 3. Strip layout constraints on ancestor tree to prevent clipping */
-  #root,
-  #root > div,
-  #root > div > div,
-  .dashboard-shell,
-  .dashboard-main-col,
-  .dashboard-container,
-  .page-container,
-  main,
-  .custom-scrollbar,
-  .pos-shell {
+  /* 3. Strip layout constraints on ancestor tree for POS printing without overriding Dashboard Tax Invoice portal isolation */
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) #root,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) #root > div,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) #root > div > div,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) .dashboard-shell,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) .dashboard-main-col,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) .dashboard-container,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) .page-container,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) main,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) .custom-scrollbar,
+  body:not(.dashboard-receipt-modal-open):not(.printing-dashboard-receipt) .pos-shell {
     display: block !important;
     position: static !important;
     height: auto !important;
@@ -3489,17 +3559,18 @@ body {
     animation: none !important;
   }
 
-  /* 5. Render receipt in normal document flow */
+  /* 5. Render receipt in normal document flow without horizontal clipping */
   #invoice,
   .pos-receipt-body {
     display: block !important;
     visibility: visible !important;
     position: static !important;
     width: 100% !important;
-    max-width: 480px !important;
+    max-width: 100% !important;
     margin: 0 auto !important;
-    padding: 16px 20px !important;
+    padding: 8px 10px !important;
     overflow: visible !important;
+    overflow-wrap: break-word !important;
     height: auto !important;
     min-height: 0 !important;
     background: #ffffff !important;

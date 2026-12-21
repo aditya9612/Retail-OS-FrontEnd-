@@ -26,6 +26,8 @@ import { auth } from "../../services/auth.js";
 import { getCurrentUser } from "../../services/user.js";
 import { getAccessToken, decodeToken } from "../../utils/tokenStorage.js";
 import { resolveUserInfo } from "../../utils/userHelpers.js";
+import { useAuth } from "../../context/AuthContext.jsx";
+import { getDefaultHomeRoute, getStoredUser, normalizeAuthenticatedUser, syncManagerStoreLockStorage } from "../../utils/authSession.js";
 
 // Reusable 6-digit OTP Box Input Component
 const OtpInput = ({ value, onChange, disabled }) => {
@@ -98,6 +100,7 @@ const OtpInput = ({ value, onChange, disabled }) => {
 
 const Login = () => {
     const navigate = useNavigate();
+    const { applyAuthenticatedUser } = useAuth();
 
     // Main views: 'LOGIN' | 'FORGOT_PASSWORD' | 'FORGOT_PIN' | 'SETUP_PIN'
     const [viewMode, setViewMode] = useState("LOGIN");
@@ -287,49 +290,72 @@ const Login = () => {
             console.warn("Could not fetch current user details on login:", e);
         }
 
-        const apiUser = loginData?.user || loginData?.data?.user || fetchedUser || {};
-
-        // Restore any persistent custom profile settings saved for this account (keyed by email/identifier)
-        const userKey = (identifier || apiUser?.email || '').toLowerCase().trim();
-        let savedProfile = null;
-        try {
-            const raw = (userKey && localStorage.getItem(`retail_profile_${userKey}`)) || localStorage.getItem('retail_last_saved_profile');
-            if (raw) savedProfile = JSON.parse(raw);
-        } catch (_) {}
-
-        const mergedUser = {
-            ...apiUser,
-            ...(savedProfile || {}),
-            identifier,
-            role: apiUser?.role || tokenPayload?.role,
+        const loginUser = loginData?.user || loginData?.data?.user || {};
+        // Always prefer hydrated GET /api/v1/users/me payload so store_id and role.permissions are preserved
+        const authoritativeUser = {
+            ...loginUser,
+            ...(fetchedUser || {}),
         };
 
-        const { name: resolvedName, email: resolvedEmail, role: resolvedRole } = resolveUserInfo(
-            mergedUser,
+        // Restore custom display profile preferences ONLY if they belong to this exact account
+        const userKey = (identifier || authoritativeUser?.email || '').toLowerCase().trim();
+        let savedProfile = null;
+        try {
+            const perUserRaw = userKey ? localStorage.getItem(`retail_profile_${userKey}`) : null;
+            if (perUserRaw) {
+                savedProfile = JSON.parse(perUserRaw);
+            } else {
+                const lastRaw = localStorage.getItem('retail_last_saved_profile');
+                if (lastRaw) {
+                    const parsedLast = JSON.parse(lastRaw);
+                    const lastKey = (parsedLast?.email || parsedLast?.identifier || '').toLowerCase().trim();
+                    if (userKey && lastKey === userKey) {
+                        savedProfile = parsedLast;
+                    }
+                }
+            }
+        } catch (_) {}
+
+        const {
+            store_id: _ignoredSavedStoreId,
+            role: _ignoredSavedRole,
+            role_id: _ignoredSavedRoleId,
+            permissions: _ignoredSavedPerms,
+            ...safeSavedProfile
+        } = savedProfile || {};
+
+        const mergedForDisplay = {
+            ...authoritativeUser,
+            ...safeSavedProfile,
+            identifier,
+        };
+
+        const { name: resolvedName, email: resolvedEmail } = resolveUserInfo(
+            mergedForDisplay,
             identifier
         );
 
-        const userDataToStore = {
-            ...mergedUser,
-            id: apiUser?.id || tokenPayload?.sub || 1,
-            tenant_id: apiUser?.tenant_id || tokenPayload?.tenant_id || 1,
-            store_id: apiUser?.store_id || tokenPayload?.store_id || 1,
+        const normalizedUser = normalizeAuthenticatedUser({
+            ...mergedForDisplay,
+            id: authoritativeUser?.id ?? tokenPayload?.sub ?? null,
+            tenant_id: authoritativeUser?.tenant_id ?? tokenPayload?.tenant_id ?? null,
+            store_id: authoritativeUser?.store_id !== undefined
+                ? authoritativeUser.store_id
+                : (tokenPayload?.store_id !== undefined ? tokenPayload.store_id : null),
             email: resolvedEmail,
             full_name: resolvedName,
             name: resolvedName,
-            phone: savedProfile?.phone || apiUser?.phone || '',
-            address: savedProfile?.address || apiUser?.address || '',
-            is_custom_name: Boolean(savedProfile?.is_custom_name || mergedUser?.is_custom_name),
-            role: typeof resolvedRole === "object" ? resolvedRole : { name: resolvedRole },
+            phone: safeSavedProfile?.phone || authoritativeUser?.phone || '',
+            address: safeSavedProfile?.address || authoritativeUser?.address || '',
+            is_custom_name: Boolean(safeSavedProfile?.is_custom_name || mergedForDisplay?.is_custom_name),
+            role: authoritativeUser?.role ?? tokenPayload?.role ?? null,
             identifier,
             logged_at: new Date().toISOString(),
-        };
+        });
 
-        localStorage.setItem("user", JSON.stringify(userDataToStore));
-        window.dispatchEvent(new Event("storage"));
-        window.dispatchEvent(new CustomEvent("userProfileUpdated", { detail: userDataToStore }));
-
-        navigate("/dashboard");
+        const storedUser = applyAuthenticatedUser(normalizedUser) || getStoredUser() || normalizedUser;
+        syncManagerStoreLockStorage(storedUser);
+        navigate(getDefaultHomeRoute(storedUser), { replace: true });
     };
 
     // Reset error and success on tab/view switch
@@ -888,7 +914,7 @@ const Login = () => {
                 .brand-header-box {
                     display: inline-flex;
                     align-items: center;
-                    gap: 10px;
+                    gap: 14px;
                     background: transparent !important;
                     border: none !important;
                     box-shadow: none !important;
@@ -896,19 +922,21 @@ const Login = () => {
                     margin: 0 !important;
                 }
                 .brand-header-logo-img {
-                    height: clamp(30px, 3.6vh, 40px);
+                    height: clamp(50px, 6.2vh, 66px);
                     width: auto;
                     object-fit: contain;
                     background: transparent !important;
                 }
                 .brand-header-text {
-                    font-size: clamp(20px, 2.6vh, 26px);
+                    font-size: clamp(30px, 4vh, 42px);
                     font-weight: 800;
-                    letter-spacing: -0.03em;
+                    letter-spacing: -0.025em;
                     line-height: 1;
+                    display: inline-flex;
+                    align-items: baseline;
                 }
-                .brand-dark { color: #0F172A; }
-                .brand-orange { color: #FF5500; }
+                .brand-dark { color: #021f78; }
+                .brand-orange { color: #fc6504; }
 
                 .left-main-heading {
                     font-size: clamp(26px, 3.4vh, 40px);
@@ -1115,15 +1143,26 @@ const Login = () => {
 
                 .card-logo-box {
                     display: flex;
+                    align-items: center;
                     justify-content: center;
-                    margin-bottom: clamp(8px, 1.3vh, 14px);
+                    gap: 10px;
+                    margin-bottom: clamp(10px, 1.4vh, 16px);
                 }
 
                 .card-logo-img {
-                    height: clamp(48px, 5.8vh, 60px);
+                    height: clamp(42px, 5vh, 52px);
                     width: auto;
                     object-fit: contain;
                     background: transparent !important;
+                }
+
+                .card-logo-brand {
+                    font-size: clamp(24px, 3vh, 29px);
+                    font-weight: 800;
+                    letter-spacing: -0.025em;
+                    line-height: 1;
+                    display: inline-flex;
+                    align-items: baseline;
                 }
 
                 .login-card-header {
@@ -1657,9 +1696,13 @@ const Login = () => {
 
                     .card-logo-box {
                         margin-bottom: 12px;
+                        gap: 9px;
                     }
                     .card-logo-img {
-                        height: 52px;
+                        height: 44px;
+                    }
+                    .card-logo-brand {
+                        font-size: 25px;
                     }
                     .welcome-headline {
                         font-size: 26px;
@@ -1727,7 +1770,10 @@ const Login = () => {
                         border-radius: 20px;
                     }
                     .card-logo-img {
-                        height: 46px;
+                        height: 40px;
+                    }
+                    .card-logo-brand {
+                        font-size: 23px;
                     }
                     .welcome-headline {
                         font-size: 23px;
@@ -1773,7 +1819,10 @@ const Login = () => {
                         border-radius: 16px;
                     }
                     .card-logo-img {
-                        height: 40px;
+                        height: 36px;
+                    }
+                    .card-logo-brand {
+                        font-size: 21px;
                     }
                     .welcome-headline {
                         font-size: 21px;
@@ -2008,13 +2057,17 @@ const Login = () => {
                         {/* ==================================================== */}
                         {viewMode === "LOGIN" && (
                             <>
-                                {/* Centered RetailOS Logo */}
+                                {/* Centered RetailOS Logo & Brand */}
                                 <div className="card-logo-box">
                                     <img
                                         src="/retailos-logo-transparent.png"
                                         alt="Retail OS Logo"
                                         className="card-logo-img"
                                     />
+                                    <span className="card-logo-brand" aria-label="RetailOS">
+                                        <span className="brand-dark">Retail</span>
+                                        <span className="brand-orange">OS</span>
+                                    </span>
                                 </div>
 
                                 {/* Welcome Header */}
@@ -2022,8 +2075,8 @@ const Login = () => {
                                     <h2 className="welcome-headline">Welcome Back!</h2>
                                     <p className="welcome-subtext">
                                         Login to continue to{" "}
-                                        <span style={{ color: "#0F172A", fontWeight: 700 }}>Retail</span>
-                                        <span style={{ color: "#FF5500", fontWeight: 700 }}>OS</span>
+                                        <span className="brand-dark" style={{ fontWeight: 700 }}>Retail</span>
+                                        <span className="brand-orange" style={{ fontWeight: 700 }}>OS</span>
                                     </p>
                                 </div>
 
@@ -2398,6 +2451,10 @@ const Login = () => {
                                             alt="Retail OS Logo"
                                             className="card-logo-img"
                                         />
+                                        <span className="card-logo-brand" aria-label="RetailOS">
+                                            <span className="brand-dark">Retail</span>
+                                            <span className="brand-orange">OS</span>
+                                        </span>
                                     </div>
 
                                     <h3 className="sub-flow-title">
@@ -2595,6 +2652,10 @@ const Login = () => {
                                             alt="Retail OS Logo"
                                             className="card-logo-img"
                                         />
+                                        <span className="card-logo-brand" aria-label="RetailOS">
+                                            <span className="brand-dark">Retail</span>
+                                            <span className="brand-orange">OS</span>
+                                        </span>
                                     </div>
 
                                     <h3 className="sub-flow-title">
@@ -2799,6 +2860,10 @@ const Login = () => {
                                             alt="Retail OS Logo"
                                             className="card-logo-img"
                                         />
+                                        <span className="card-logo-brand" aria-label="RetailOS">
+                                            <span className="brand-dark">Retail</span>
+                                            <span className="brand-orange">OS</span>
+                                        </span>
                                     </div>
 
                                     <h3 className="sub-flow-title">Setup PIN</h3>
