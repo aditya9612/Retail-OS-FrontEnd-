@@ -1658,7 +1658,8 @@ const PurchaseOrderReturns = () => {
       />
 
       {/* DASHBOARD STATS SUMMARY CARDS */}
-      <KpiGrid columns={3} ariaLabel="Purchase Order Returns Summary Indicators">
+      <div className="grn-kpi-grid-wrap">
+      <KpiGrid columns={6} ariaLabel="Purchase Order Returns Summary Indicators">
         <KpiCard
           title="Total Returns"
           value={statsLoading ? "..." : String(totalCount ?? 0)}
@@ -1761,6 +1762,7 @@ const PurchaseOrderReturns = () => {
           tooltip="Total cumulative debit amount"
         />
       </KpiGrid>
+      </div>
 
       {statsError && (
         <div className="purchase-order-returns-error" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
@@ -1783,26 +1785,35 @@ const PurchaseOrderReturns = () => {
           icon={<BsReceipt />}
           iconVariant="yellow"
         >
-          <div className="top-reasons-list">
-            {stats.top_reasons.map((item, idx) => (
-              <div key={idx} className="top-reason-item">
-                <div className="top-reason-left">
-                  <span className="top-reason-rank">#{idx + 1}</span>
-                  <div className="top-reason-text-group">
-                    <span className="top-reason-title">{item.reason || "Unspecified"}</span>
-                    <span className="top-reason-count-text">
-                      Return Count: <strong>{item.count ?? 0}</strong>
-                    </span>
-                  </div>
-                </div>
-                <div className="top-reason-amount">
-                  <span className="top-reason-amount-label">Total Amount</span>
-                  <span className="top-reason-amount-value">
-                    {formatCurrency(item.total_amount ?? item.amount ?? 0)}
-                  </span>
-                </div>
-              </div>
-            ))}
+          <div className="dashboard-table-wrap" style={{ overflowX: "auto" }}>
+            <table className="dashboard-table" style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead>
+                <tr>
+                  <th style={{ width: 70, textAlign: "left" }}>Rank</th>
+                  <th style={{ textAlign: "left" }}>Return Reason</th>
+                  <th style={{ width: 140, textAlign: "center" }}>Return Count</th>
+                  <th style={{ width: 160, textAlign: "right" }}>Total Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stats.top_reasons.map((item, idx) => (
+                  <tr key={idx}>
+                    <td>
+                      <span className="top-reason-rank">#{idx + 1}</span>
+                    </td>
+                    <td style={{ fontWeight: 600, color: "#0f172a" }}>
+                      {item.reason || "Unspecified"}
+                    </td>
+                    <td style={{ textAlign: "center", color: "#334155" }}>
+                      <strong>{item.count ?? 0}</strong>
+                    </td>
+                    <td style={{ textAlign: "right", fontWeight: 700, color: "#4f46e5" }}>
+                      {formatCurrency(item.total_amount ?? item.amount ?? 0)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </SectionCard>
       )}
@@ -2704,19 +2715,21 @@ const PurchaseOrderReturns = () => {
         </div>
 
         {/* PAGINATION INTEGRATED IN TABLE CARD FOOTER */}
-        <Pagination
-          page={page}
-          totalPages={effectiveTotalPages}
-          totalItems={effectiveTotal}
-          pageSize={pageSize}
-          onPageChange={setPage}
-          onPageSizeChange={(newSize) => {
-            setPageSize(newSize);
-            setPage(1);
-          }}
-          pageSizeOptions={[10, 20, 50, 100]}
-          itemLabel={effectiveTotal === 1 ? "record" : "records"}
-        />
+        {!loading && effectiveTotal > 0 && (
+          <Pagination
+            page={page}
+            totalPages={effectiveTotalPages}
+            totalItems={effectiveTotal}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setPage(1);
+            }}
+            pageSizeOptions={[10, 20, 50, 100]}
+            itemLabel={effectiveTotal === 1 ? "record" : "records"}
+          />
+        )}
       </SectionCard>
 
       {/* PURCHASE ORDER RETURN DETAILS MODAL / CARD */}
