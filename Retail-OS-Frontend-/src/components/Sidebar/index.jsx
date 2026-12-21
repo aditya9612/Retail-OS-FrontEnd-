@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import { resolveUserInfo } from '../../utils/userHelpers';
 import { useStore } from '../../context/StoreContext';
+import { AppSidebar } from '../ui';
 import {
     BsGrid1X2Fill,
     BsCartCheck,
@@ -342,42 +343,21 @@ const Sidebar = ({ collapsed, onToggle, isMobile = false, mobileOpen = false, on
     };
 
     return (
-        <aside
-            className={`sidebar ${isEffectiveCollapsed ? 'sidebar--collapsed' : ''} ${isMobile ? 'sidebar--mobile' : ''} ${isMobile && mobileOpen ? 'sidebar--mobile-open' : ''}`.trim()}
-            style={{ width: isEffectiveCollapsed ? '68px' : '242px' }}
-            aria-hidden={isMobile && !mobileOpen ? true : undefined}
-        >
-            {/* Sidebar Brand Header */}
-            <div
-                className="sidebar-logo"
-                style={{ cursor: isEffectiveCollapsed ? 'pointer' : 'default' }}
-                onClick={isEffectiveCollapsed ? onToggle : undefined}
-                title={isEffectiveCollapsed ? 'Expand sidebar rail' : undefined}
-            >
-                <div className="sidebar-logo-icon">
-                    <BsShop size={18} />
-                </div>
-                {!isEffectiveCollapsed && (
-                    <div className="sidebar-brand-wrap">
-                        <span className="sidebar-brand">RetailOS</span>
-                        <span className="sidebar-pro-pill">PRO</span>
-                    </div>
-                )}
-                {isMobile && onCloseMobile && (
-                    <button
-                        type="button"
-                        className="sidebar-mobile-close-btn"
-                        onClick={onCloseMobile}
-                        title="Close navigation menu"
-                        aria-label="Close navigation menu"
-                    >
-                        <BsX size={18} />
-                    </button>
-                )}
-            </div>
-
-            {/* Quick Filter Search Bar (when expanded) */}
-            {!isEffectiveCollapsed && (
+        <AppSidebar
+            collapsed={collapsed}
+            onToggle={onToggle}
+            isMobile={isMobile}
+            mobileOpen={mobileOpen}
+            onCloseMobile={onCloseMobile}
+            brandTitle="RetailOS"
+            roleBadge={null}
+            footerTo="/profile"
+            userName={userInfo.name}
+            userInitials={userInfo.initials}
+            userSubtitle={userInfo.role || 'Admin'}
+            userTitle={`${userInfo.name} (${userInfo.role || 'Admin'})`}
+            ariaLabel="Admin Navigation"
+            searchSlot={
                 <div className="sidebar-search-box">
                     <div className="sidebar-search-inner">
                         <BsSearch className="sidebar-search-icon" />
@@ -400,10 +380,8 @@ const Sidebar = ({ collapsed, onToggle, isMobile = false, mobileOpen = false, on
                         )}
                     </div>
                 </div>
-            )}
-
-            {/* Navigation Groups */}
-            <nav className="sidebar-nav custom-scrollbar">
+            }
+        >
                 {filteredGroups.length === 0 ? (
                     <div style={{ padding: '24px 12px', textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>
                         <p style={{ margin: 0 }}>No modules found</p>
@@ -438,7 +416,6 @@ const Sidebar = ({ collapsed, onToggle, isMobile = false, mobileOpen = false, on
                                     >
                                         <div className="sidebar-group-label-wrap">
                                             <span className="sidebar-group-label">{group.label}</span>
-                                            <span className="sidebar-group-count">{group.items.length}</span>
                                         </div>
                                         <BsChevronDown
                                             className={`sidebar-group-chevron ${!isCollapsed ? 'sidebar-group-chevron--open' : ''}`}
@@ -529,102 +506,7 @@ const Sidebar = ({ collapsed, onToggle, isMobile = false, mobileOpen = false, on
                         );
                     })
                 )}
-            </nav>
-
-            {/* Sidebar Footer Info */}
-            {!isEffectiveCollapsed ? (
-                <div className="sidebar-footer">
-                    <Link
-                        to="/profile"
-                        className="sidebar-footer-admin"
-                        title="View Admin Profile"
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 9,
-                            textDecoration: 'none',
-                            overflow: 'hidden',
-                            minWidth: 0,
-                            flex: 1,
-                        }}
-                    >
-                        <div
-                            className="sidebar-footer-avatar"
-                            style={{
-                                width: 32,
-                                height: 32,
-                                borderRadius: '50%',
-                                background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
-                                color: '#ffffff',
-                                fontSize: 11.5,
-                                fontWeight: 700,
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                flexShrink: 0,
-                                boxShadow: '0 2px 4px rgba(79, 70, 229, 0.25)',
-                            }}
-                        >
-                            {userInfo.initials}
-                        </div>
-                        <div className="sidebar-footer-admin-details" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
-                            <span
-                                className="sidebar-footer-admin-name"
-                                style={{
-                                    fontSize: 12,
-                                    fontWeight: 700,
-                                    color: '#0f172a',
-                                    whiteSpace: 'nowrap',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    lineHeight: 1.3,
-                                }}
-                            >
-                                {userInfo.name}
-                            </span>
-                            <span
-                                className="sidebar-footer-admin-role"
-                                style={{
-                                    fontSize: 10.5,
-                                    color: '#059669',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 4,
-                                    fontWeight: 600,
-                                    lineHeight: 1.2,
-                                }}
-                            >
-                                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
-                                {userInfo.role || 'Admin'}
-                            </span>
-                        </div>
-                    </Link>
-                </div>
-            ) : (
-                <div style={{ padding: '12px 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, borderTop: '1px solid var(--color-border)', background: '#fafafa' }}>
-                    <Link
-                        to="/profile"
-                        style={{
-                            width: 32,
-                            height: 32,
-                            borderRadius: '50%',
-                            background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
-                            color: '#ffffff',
-                            fontSize: 11.5,
-                            fontWeight: 700,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            textDecoration: 'none',
-                            boxShadow: '0 2px 4px rgba(79, 70, 229, 0.25)',
-                        }}
-                        title={`${userInfo.name} (${userInfo.role || 'Admin'})`}
-                    >
-                        {userInfo.initials}
-                    </Link>
-                </div>
-            )}
-        </aside>
+        </AppSidebar>
     );
 };
 

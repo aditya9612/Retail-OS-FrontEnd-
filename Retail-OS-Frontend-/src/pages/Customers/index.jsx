@@ -34,6 +34,10 @@ import { useStore } from '../../context/StoreContext';
 import CustomerDetailPanel from '../../components/customers/CustomerDetailPanel';
 import ExportDirectoryModal from '../../components/customers/ExportDirectoryModal';
 import {
+    ActionButton,
+    ActionButtonGroup,
+} from '../../components/Common';
+import {
     BillingPageShell,
     BillingPageHeader,
     BillingKpiGrid,
@@ -1794,55 +1798,29 @@ const Customers = () => {
                                             </td>
 
                                             <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+                                                <ActionButtonGroup align="center">
                                                     <CustomerStatusToggle
                                                         isActive={cust.status === 'Active'}
                                                         loading={updatingStatusId === custId}
                                                         onToggle={() => handleStatusToggle(custId, cust.status)}
                                                     />
 
-                                                    <button
-                                                        type="button"
+                                                    <ActionButton
+                                                        intent="view"
+                                                        iconOnly
                                                         title="View Profile Details"
                                                         onClick={() => handleViewCustomerProfile(custId)}
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#6366f1',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease'
-                                                        }}
-                                                    >
-                                                        <BsEye size={14} />
-                                                    </button>
+                                                        icon={<BsEye size={14} />}
+                                                    />
 
-                                                    <button
-                                                        type="button"
+                                                    <ActionButton
+                                                        intent="edit"
+                                                        iconOnly
                                                         title="Edit Customer"
                                                         onClick={() => setEditingCustomer(cust)}
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#374151',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease'
-                                                        }}
-                                                    >
-                                                        <BsPencilSquare size={13} />
-                                                    </button>
-                                                </div>
+                                                        icon={<BsPencilSquare size={13} />}
+                                                    />
+                                                </ActionButtonGroup>
                                             </td>
                                         </tr>
                                     );

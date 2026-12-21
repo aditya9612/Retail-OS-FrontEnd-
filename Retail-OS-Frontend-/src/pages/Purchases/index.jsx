@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import "./purchase.css";
 import {
@@ -221,7 +221,7 @@ const EMPTY_FORM = {
   gst: "",
   discount: "",
   total: "",
-  paymentStatus: "Pending",
+  paymentStatus: "",
   status: "Pending",
   remarks: "",
 };
@@ -353,9 +353,9 @@ const PurchaseFormModal = ({
         storeId: defaultStoreId,
         productId: defaultProductId,
         purchaseDate: new Date().toISOString().split("T")[0],
-        items: "1",
-        subtotal: "1000",
-        total: "1000",
+        items: "",
+        subtotal: "",
+        total: "",
       };
     }
 
@@ -471,7 +471,7 @@ const PurchaseFormModal = ({
 
         <div className="ec-form-row">
           <div className="ec-field">
-            <label>Supplier *</label>
+            <label>Supplier <span style={{ color: "#ef4444" }}>*</span></label>
 
             <select
               className="ec-input"
@@ -491,15 +491,14 @@ const PurchaseFormModal = ({
                   key={supplier.id}
                   value={supplier.id}
                 >
-                  {supplier.name} (Supplier ID:{" "}
-                  {supplier.id})
+                  {supplier.name}
                 </option>
               ))}
             </select>
           </div>
 
           <div className="ec-field">
-            <label>Store / Destination *</label>
+            <label>Store / Destination <span style={{ color: "#ef4444" }}>*</span></label>
 
             {stores && stores.length > 0 ? (
               <select
@@ -568,7 +567,7 @@ const PurchaseFormModal = ({
         {isNew && products && products.length > 0 && (
           <div className="ec-form-row">
             <div className="ec-field">
-              <label>Product *</label>
+              <label>Product <span style={{ color: "#ef4444" }}>*</span></label>
               <select
                 className="ec-input"
                 value={form.productId}
@@ -598,7 +597,7 @@ const PurchaseFormModal = ({
 
         <div className="ec-form-row">
           <div className="ec-field">
-            <label>Total Items *</label>
+            <label>Total Items <span style={{ color: "#ef4444" }}>*</span></label>
 
             <input
               className="ec-input"
@@ -699,6 +698,9 @@ const PurchaseFormModal = ({
                 )
               }
             >
+              <option value="">
+                Select payment status
+              </option>
               <option value="Pending">
                 Pending
               </option>
@@ -1523,8 +1525,16 @@ const Purchases = () => {
   const handleViewPurchase = async (
     purchase
   ) => {
-    if (!purchase?.backendId) {
-      alert("Purchase ID not found.");
+    const poId = Number(
+      purchase?.backendId ||
+        purchase?.id ||
+        purchase?.purchase_order_id ||
+        purchase?.rawData?.id ||
+        purchase?.rawData?.purchase_order_id
+    );
+
+    if (!Number.isSafeInteger(poId) || poId <= 0) {
+      alert("Valid Purchase Order ID not found.");
       return;
     }
 
@@ -1549,8 +1559,8 @@ const Purchases = () => {
 
     try {
       const [poRes, grnsRes] = await Promise.allSettled([
-        getPurchaseOrderById(purchase.backendId),
-        getPurchaseOrderGRNs(purchase.backendId),
+        getPurchaseOrderById(poId),
+        getPurchaseOrderGRNs(poId),
       ]);
 
       if (poRes.status === "rejected") {
@@ -2486,9 +2496,7 @@ const Purchases = () => {
         purchase
       );
 
-      alert(
-        "This purchase is already received and can't be edited."
-      );
+      setError("This purchase is already received and can't be edited.");
 
       return;
     }
@@ -2499,9 +2507,7 @@ const Purchases = () => {
         purchase
       );
 
-      alert(
-        "Only draft purchase orders can be updated."
-      );
+      setError("Only draft purchase orders can be updated.");
 
       return;
     }
@@ -2754,9 +2760,32 @@ const Purchases = () => {
     }
   };
 
+  const [poStats, setPoStats] = useState(null);
+
+  const loadPurchaseStats = useCallback(() => {
+    const storeId = Number(localStorage.getItem("selectedStoreId")) || undefined;
+    getPurchaseOrderStats(storeId ? { store_id: storeId } : {})
+      .then((res) => {
+        const data = res?.data ?? res;
+        if (data && typeof data === "object") {
+          setPoStats(data);
+        }
+      })
+      .catch(() => null);
+  }, []);
+
   useEffect(() => {
     fetchPurchases();
-  }, []);
+    loadPurchaseStats();
+
+    const handleStoreChange = () => loadPurchaseStats();
+    window.addEventListener("storeChanged", handleStoreChange);
+    window.addEventListener("storage", handleStoreChange);
+    return () => {
+      window.removeEventListener("storeChanged", handleStoreChange);
+      window.removeEventListener("storage", handleStoreChange);
+    };
+  }, [loadPurchaseStats]);
 
   /* =====================================================
      DELETE PURCHASE ORDER
@@ -2904,7 +2933,7 @@ const Purchases = () => {
         setError("");
         setModal(null);
         notificationService.success("Purchase order created successfully!");
-        alert("Purchase created successfully!");
+        // Purchase created successfully
         await fetchPurchases();
         return;
       }
@@ -3153,7 +3182,7 @@ const Purchases = () => {
               ? "Cancelled"
               : finalBackendStatus ===
                 "draft"
-              ? "Pending"
+              ? "Draft"
               : form.status ||
                 "Pending",
 
@@ -3195,9 +3224,7 @@ const Purchases = () => {
 
         setModal(null);
 
-        alert(
-          "Purchase updated successfully!"
-        );
+        // Purchase updated successfully
       }
     } catch (err) {
       console.error(
@@ -3239,16 +3266,6 @@ const Purchases = () => {
           : null) ||
         err?.message ||
         "Failed to save purchase";
-
-      alert(
-        typeof message === "string"
-          ? message
-          : JSON.stringify(
-              message,
-              null,
-              2
-            )
-      );
 
       setError(
         typeof message === "string"
@@ -3379,7 +3396,7 @@ const Purchases = () => {
   const kpis = [
     {
       label: "Total Purchases",
-      value: purchases.length,
+      value: poStats?.total_orders ?? 0,
       color: "#4f46e5",
       icon: <BsCart3 size={17} />,
       iconBg: "#eef2ff",
@@ -3387,10 +3404,39 @@ const Purchases = () => {
       sub: "Recorded purchase orders",
       filterStatus: "All",
     },
-
     {
-      label: "Received",
-      value: receivedCount,
+      label: "Draft Orders",
+      value: poStats?.draft_orders ?? 0,
+      color: "#64748b",
+      icon: <BsClockHistory size={17} />,
+      iconBg: "#f1f5f9",
+      iconColor: "#64748b",
+      sub: "Draft purchase orders",
+      filterStatus: "Draft",
+    },
+    {
+      label: "Approved Orders",
+      value: poStats?.approved_orders ?? 0,
+      color: "#2563eb",
+      icon: <BsBoxSeam size={17} />,
+      iconBg: "#eff6ff",
+      iconColor: "#2563eb",
+      sub: "Approved for delivery",
+      filterStatus: "Approved",
+    },
+    {
+      label: "Partially Received",
+      value: poStats?.partially_received_orders ?? 0,
+      color: "#d97706",
+      icon: <BsClockHistory size={17} />,
+      iconBg: "#fffbeb",
+      iconColor: "#d97706",
+      sub: "Partial stock inwarded",
+      filterStatus: "Partially Received",
+    },
+    {
+      label: "Received Orders",
+      value: poStats?.received_orders ?? 0,
       color: "#059669",
       icon: <BsBoxSeam size={17} />,
       iconBg: "#ecfdf5",
@@ -3398,21 +3444,9 @@ const Purchases = () => {
       sub: "Inwarded to inventory",
       filterStatus: "Received",
     },
-
     {
-      label: "Pending",
-      value: pendingCount,
-      color: "#d97706",
-      icon: <BsClockHistory size={17} />,
-      iconBg: "#fffbeb",
-      iconColor: "#d97706",
-      sub: "Awaiting approval / delivery",
-      filterStatus: "Pending",
-    },
-
-    {
-      label: "Cancelled",
-      value: cancelledCount,
+      label: "Cancelled Orders",
+      value: poStats?.cancelled_orders ?? 0,
       color: "#e11d48",
       icon: <BsXCircleFill size={17} />,
       iconBg: "#fff1f2",
@@ -3420,17 +3454,34 @@ const Purchases = () => {
       sub: "Voided or rejected",
       filterStatus: "Cancelled",
     },
-
     {
       label: "Purchase Value",
-      value: fmt(
-        totalPurchaseAmount
-      ),
+      value: fmt(Number(poStats?.total_order_value ?? 0)),
       color: "#7c3aed",
       icon: <BsCashStack size={17} />,
       iconBg: "#f5f3ff",
       iconColor: "#7c3aed",
-      sub: "Cumulative expenditure",
+      sub: "Cumulative order value",
+      filterStatus: null,
+    },
+    {
+      label: "Received Value",
+      value: fmt(Number(poStats?.total_received_value ?? 0)),
+      color: "#0d9488",
+      icon: <BsCashStack size={17} />,
+      iconBg: "#f0fdfa",
+      iconColor: "#0d9488",
+      sub: "Total received value",
+      filterStatus: null,
+    },
+    {
+      label: "Expected Deliveries This Week",
+      value: poStats?.expected_deliveries_this_week ?? 0,
+      color: "#0284c7",
+      icon: <BsClockHistory size={17} />,
+      iconBg: "#f0f9ff",
+      iconColor: "#0284c7",
+      sub: "Scheduled this week",
       filterStatus: null,
     },
   ];
@@ -3480,6 +3531,7 @@ const Purchases = () => {
       )}
 
       {/* KPI SUMMARY CARDS */}
+      <div className="purchases-kpi-grid-wrap">
       <KpiGrid columns={5} ariaLabel="Purchase Summary Indicators">
         {kpis.map((k, i) => {
           const isClickable = Boolean(k.filterStatus);
@@ -3510,6 +3562,7 @@ const Purchases = () => {
           );
         })}
       </KpiGrid>
+      </div>
 
       {/* UNIFIED PURCHASE ORDERS & FILTERS */}
       <SectionCard
@@ -3920,6 +3973,19 @@ const Purchases = () => {
                                   )}
                                 </button>
                               )}
+
+                              {/* VIEW PO & GRNs */}
+                              <button
+                                type="button"
+                                className="adm-btn-action adm-btn-view"
+                                data-tooltip="View Purchase Order & GRNs"
+                                aria-label="View Purchase Order & GRNs"
+                                onClick={() =>
+                                  handleViewPurchase(purchase)
+                                }
+                              >
+                                <BsBoxSeam size={14} />
+                              </button>
 
                               {/* PREVIEW PDF */}
                               {showDownload && (

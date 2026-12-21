@@ -1,0 +1,146 @@
+/* ==========================================================================
+   Retail OS Centralized Design System Tokens
+   Single source of truth for Typography, Colors, Spacing, Radii, Shadows,
+   and App Shell Dimensions shared across ALL Admin & Manager portals.
+   ========================================================================== */
+
+:root {
+  /* ── Typography ── */
+  --ros-font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --ros-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --ros-text-xs: 11px;
+  --ros-text-sm: 12px;
+  --ros-text-base: 13px;
+  --ros-text-md: 14px;
+  --ros-text-lg: 16px;
+  --ros-text-xl: 20px;
+  --ros-text-2xl: 24px;
+  --ros-text-page-title: 26px;
+  --ros-text-page-title-mobile: 22px;
+
+  /* ── App Shell Dimensions ── */
+  --ros-sidebar-w: 242px;
+  --ros-sidebar-w-collapsed: 68px;
+  --ros-sidebar-mobile-w: 260px;
+  --ros-header-h: 58px;
+
+  /* ── Core Surface & Text Palette ── */
+  --ros-shell-bg: #f5f6fa;
+  --ros-page-bg: #f8fafc;
+  --ros-surface: #ffffff;
+  --ros-surface-subtle: #f8fafc;
+  --ros-surface-hover: #f1f5f9;
+
+  --ros-border: #e2e8f0;
+  --ros-border-subtle: #f1f5f9;
+  --ros-border-input: #cbd5e1;
+  --ros-border-shell: #e8eaf0;
+
+  --ros-text: #0f172a;
+  --ros-text-secondary: #334155;
+  --ros-text-muted: #64748b;
+  --ros-text-faint: #94a3b8;
+
+  /* ── Brand & Semantic Colors ── */
+  --ros-primary: #6366f1;
+  --ros-primary-hover: #4f46e5;
+  --ros-primary-soft: #eef2ff;
+  --ros-primary-border: #c7d2fe;
+
+  --ros-success: #059669;
+  --ros-success-bright: #10b981;
+  --ros-success-soft: #ecfdf5;
+  --ros-success-border: #a7f3d0;
+
+  --ros-warning: #d97706;
+  --ros-warning-soft: #fffbeb;
+  --ros-warning-border: #fde68a;
+
+  --ros-danger: #dc2626;
+  --ros-danger-bright: #ef4444;
+  --ros-danger-soft: #fef2f2;
+  --ros-danger-border: #fecaca;
+
+  --ros-info: #2563eb;
+  --ros-info-soft: #eff6ff;
+  --ros-info-border: #bfdbfe;
+
+  --ros-purple: #8b5cf6;
+  --ros-purple-soft: #f5f3ff;
+
+  --ros-orange: #ea580c;
+  --ros-orange-soft: #fff7ed;
+
+  /* ── Spacing Scale ── */
+  --ros-space-1: 4px;
+  --ros-space-2: 8px;
+  --ros-space-3: 12px;
+  --ros-space-4: 16px;
+  --ros-space-5: 20px;
+  --ros-space-6: 24px;
+  --ros-space-7: 28px;
+
+  --ros-page-pad-top: 16px;
+  --ros-page-pad-x: 24px;
+  --ros-page-pad-bottom: 28px;
+  --ros-page-gap: 16px;
+
+  /* ── Control Sizes ── */
+  --ros-control-h: 36px;
+  --ros-control-h-sm: 30px;
+  --ros-input-h: 38px;
+  --ros-kpi-min-h: 104px;
+  --ros-kpi-icon-size: 44px;
+
+  /* ── Border Radii ── */
+  --ros-radius-sm: 6px;
+  --ros-radius-md: 8px;
+  --ros-radius-lg: 12px;
+  --ros-radius-kpi: 14px;
+  --ros-radius-pill: 999px;
+
+  /* ── Elevation Shadows ── */
+  --ros-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --ros-shadow-card: 0 1px 3px rgba(15, 23, 42, 0.04);
+  --ros-shadow-kpi: 0 2px 8px -2px rgba(15, 23, 42, 0.04);
+  --ros-shadow-kpi-hover: 0 6px 18px -4px rgba(15, 23, 42, 0.08);
+  --ros-shadow-focus: 0 0 0 3px rgba(99, 102, 241, 0.14);
+
+  /* ── Legacy Variable Aliases (Preserves existing modules cleanly) ── */
+  --sidebar-w: var(--ros-sidebar-w);
+  --sidebar-w-collapsed: var(--ros-sidebar-w-collapsed);
+  --header-h: var(--ros-header-h);
+
+  --color-bg: var(--ros-shell-bg);
+  --color-surface: var(--ros-surface);
+  --color-border: var(--ros-border-shell);
+  --color-text: #374151;
+  --color-text-muted: #9ca3af;
+  --color-primary: var(--ros-primary);
+  --color-primary-light: var(--ros-primary-soft);
+}
+
+/* Tablet (768px - 1023px) */
+@media (max-width: 1023px) {
+  :root {
+    --ros-page-pad-top: 14px;
+    --ros-page-pad-x: 18px;
+    --ros-page-pad-bottom: 24px;
+    --ros-page-gap: 14px;
+  }
+}
+
+/* Mobile (0 - 767px) */
+@media (max-width: 767px) {
+  :root {
+    --ros-page-pad-top: 12px;
+    --ros-page-pad-x: 14px;
+    --ros-page-pad-bottom: 20px;
+    --ros-page-gap: 12px;
+    --ros-text-page-title: 22px;
+    --ros-header-h: 56px;
+    --ros-kpi-min-h: 92px;
+    --ros-kpi-icon-size: 38px;
+  }
+}

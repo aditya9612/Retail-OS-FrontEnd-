@@ -9,9 +9,10 @@ import {
     BsWhatsapp, BsGeoAlt, BsInstagram, BsFacebook, BsTwitterX
 } from 'react-icons/bs';
 import apiClient, { extractApiError } from '../../services/api';
+import DocumentInvoiceTab from './DocumentInvoiceTab';
 import './ECommerce.css';
 
-const tabs = ['Branding', 'SEO & Domain', 'Store Pages', 'Contact & Social', 'Advanced', 'Public Storefront'];
+const tabs = ['Branding', 'SEO & Domain', 'Store Pages', 'Contact & Social', 'Advanced', 'Public Storefront', 'Document & Invoice'];
 
 const getAssetPreviewUrl = (url) => {
     if (!url) return '';
@@ -277,6 +278,7 @@ const StoreManagement = () => {
     const [subdomainQuery, setSubdomainQuery] = useState('maharashtra-super-mart');
     const [storeIdQuery, setStoreIdQuery] = useState(() => String(resolveActiveStoreId() ?? ''));
     const attemptedTabsRef = useRef(new Set());
+    const documentSaveRef = useRef(null);
 
     const [branding, setBranding] = useState(INITIAL_BRANDING);
 
@@ -1056,7 +1058,7 @@ const StoreManagement = () => {
                         <BsEye size={14} />
                         Public Profile
                     </button>
-                    <button className="adm-btn-primary" onClick={handleSave} disabled={saving} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <button className="adm-btn-primary" onClick={() => activeTab === 'Document & Invoice' ? documentSaveRef.current?.() : handleSave()} disabled={saving} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                         <BsSave size={14} />
                         {saving ? 'Saving...' : (saved ? '✓ Saved!' : 'Save Changes')}
                     </button>
@@ -1170,13 +1172,14 @@ const StoreManagement = () => {
                         {tab === 'Contact & Social' && <BsEnvelope size={13} />}
                         {tab === 'Advanced' && <BsGlobe size={13} />}
                         {tab === 'Public Storefront' && <BsEye size={13} />}
+                        {tab === 'Document & Invoice' && <BsFileText size={13} />}
                         {tab}
                     </button>
                 ))}
             </div>
 
             {/* Content */}
-            <div className="ec-form-grid">
+            <div className="ec-form-grid" data-storefront-tab={activeTab} style={activeTab === 'Branding' ? { gridTemplateColumns: 'minmax(0, 1.05fr) minmax(0, 1.05fr) minmax(220px, .8fr)' } : undefined}>
                 {/* === BRANDING === */}
                 {activeTab === 'Branding' && (
                     <>
@@ -1351,6 +1354,24 @@ const StoreManagement = () => {
                                     </button>
                                 ))}
                             </div>
+                        </div>
+                        <div className="ec-form-card storefront-live-preview">
+                            <div className="ec-form-card-header">
+                                <BsEye size={16} color="#6366f1" />
+                                <div><h3 style={{ margin: 0 }}>Storefront Preview</h3><span className="storefront-preview-caption">Live preview of your branding and theme</span></div>
+                            </div>
+                            <div className="storefront-preview-browser">
+                                <div className="storefront-preview-address"><span /><span /><span /><small>{seo.domain || 'yourstore.mystore.in'}</small></div>
+                                <div className="storefront-preview-nav">
+                                    {branding.logo ? <img src={getAssetPreviewUrl(branding.logo)} alt="Store logo" /> : <BsShopWindow size={18} />}
+                                    <strong>{branding.storeName || 'Your Store'}</strong><span>⌕　♧</span>
+                                </div>
+                                <div className="storefront-preview-hero" style={{ backgroundImage: branding.banner ? `linear-gradient(90deg, rgba(255,255,255,.97) 0%, rgba(255,255,255,.8) 52%, rgba(255,255,255,0) 100%), url("${getAssetPreviewUrl(branding.banner)}")` : `linear-gradient(135deg, ${branding.primaryColor}, ${branding.accentColor})` }}>
+                                    <div><strong>{branding.tagline || 'Fresh groceries at best prices'}</strong><p>Fresh Products. Smart Prices. Everyday Savings.</p><button type="button" style={{ background: branding.primaryColor }}>Shop now</button></div>
+                                </div>
+                                <div className="storefront-preview-perks"><span>♧　Delivery</span><span>♢　Quality</span><span>◇　Best offers</span></div>
+                            </div>
+                            <div className="storefront-preview-legend"><span><i style={{ background: branding.primaryColor }} /> Primary</span><span><i style={{ background: branding.accentColor }} /> Accent</span><span>{themes.find(theme => theme.id === branding.theme)?.label}</span></div>
                         </div>
                     </>
                 )}
@@ -2517,6 +2538,11 @@ const StoreManagement = () => {
                         </div>
                     </>
                 )}
+                {activeTab === 'Document & Invoice' && (
+                    <div className="storefront-document-tab">
+                        <DocumentInvoiceTab onSaveReady={documentSaveRef} />
+                    </div>
+                )}
             </div>
 
             {/* Bottom Save Bar */}
@@ -2629,7 +2655,7 @@ const StoreManagement = () => {
                         </button>
                     )}
 
-                    <button className="adm-btn-primary" onClick={handleSave} disabled={saving} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <button className="adm-btn-primary" onClick={() => activeTab === 'Document & Invoice' ? documentSaveRef.current?.() : handleSave()} disabled={saving} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                         <BsSave size={14} />
                         {saving ? 'Saving...' : (saved ? '✓ Saved!' : 'Save Changes')}
                     </button>

@@ -132,22 +132,11 @@ const InventoryFilters = ({
       {/* =================================================
           SEARCH & FILTERS GRID
       ================================================= */}
-      <div
-        className="filters-row-top-search"
-        style={{
-          display: "flex",
-          justifyContent: "flex-end",
-          marginBottom: 12,
-          width: "100%",
-        }}
-      >
+      <div className="filters-row filters-row-middle">
         {/* =====================
             Search Product / SKU
         ===================== */}
-        <div
-          className="filter-group search-product-group"
-          style={{ width: "100%", maxWidth: 340 }}
-        >
+        <div className="filter-group search-product-group">
           <label htmlFor="inventory-search">
             Search Product / SKU
           </label>
@@ -155,7 +144,7 @@ const InventoryFilters = ({
             <SearchInput
               id="inventory-search"
               className="inv-filter-search"
-              style={{ paddingLeft: 36 }}
+              style={{ paddingLeft: 14 }}
               value={search || ""}
               onChange={(e) => setSearch && setSearch(e.target.value)}
               onKeyDown={(e) => {
@@ -164,7 +153,6 @@ const InventoryFilters = ({
                 }
               }}
               placeholder="Search by product name or SKU..."
-              icon={<FiSearch size={14} />}
             />
             {search && (
               <button
@@ -179,9 +167,6 @@ const InventoryFilters = ({
             )}
           </div>
         </div>
-      </div>
-
-      <div className="filters-row filters-row-middle">
 
         {/* =====================
             Stock Status

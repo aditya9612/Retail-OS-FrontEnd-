@@ -6,6 +6,13 @@ import {
     getEffectiveBranding,
     updateDocumentSetting,
 } from '../../services/documentSettingsService';
+import {
+    Button,
+    InlineAlert,
+    PageContainer,
+    PageHeader,
+    SelectInput,
+} from '../../components/Common';
 
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 
@@ -171,77 +178,50 @@ const Settings = () => {
     };
 
     return (
-        <div style={{ padding: '24px 28px', maxWidth: '1000px', margin: '0 auto' }}>
-            <div style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                paddingBottom: 20, marginBottom: 24, borderBottom: '1px solid #e5e7eb',
-                flexWrap: 'wrap', gap: 12
-            }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                    <div style={{
-                        width: 44, height: 44, borderRadius: 12, background: '#eef2ff', color: '#6366f1',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22
-                    }}>
-                        <BsGearFill />
-                    </div>
-                    <div>
-                        <h1 style={{ fontSize: 22, fontWeight: 800, color: '#111827', margin: 0 }}>Business &amp; Store Settings</h1>
-                        <p style={{ fontSize: 13, color: '#6b7280', margin: '3px 0 0 0' }}>
-                            Configure store profile, GST registration status, GSTIN, and invoice printing defaults
-                        </p>
-                    </div>
-                </div>
+        <PageContainer>
+            <div style={{ maxWidth: 1080, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <PageHeader
+                icon={<BsGearFill />}
+                title="Business & Store Settings"
+                subtitle="Configure store profile, GST registration status, GSTIN, and invoice printing defaults"
+                actions={
+                    <>
+                        {stores.length > 0 && (
+                            <SelectInput
+                                value={selectedStoreId}
+                                onChange={(e) => setSelectedStoreId(e.target.value)}
+                                aria-label="Select store for settings"
+                                style={{ width: 'auto', minWidth: 180, height: 36 }}
+                            >
+                                {stores.map((s) => (
+                                    <option key={s.id} value={String(s.id)}>
+                                        {s.name} {s.is_main ? '(Main)' : ''}
+                                    </option>
+                                ))}
+                            </SelectInput>
+                        )}
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    {stores.length > 0 && (
-                        <select
-                            value={selectedStoreId}
-                            onChange={(e) => setSelectedStoreId(e.target.value)}
-                            aria-label="Select store for settings"
-                            style={{
-                                height: 38, padding: '0 12px', borderRadius: 8,
-                                border: '1px solid #d1d5db', fontSize: 13, background: '#fff'
-                            }}
+                        <Button
+                            variant="primary"
+                            onClick={handleSave}
+                            loading={saving}
+                            disabled={loading}
+                            icon={<BsSave size={15} />}
                         >
-                            {stores.map((s) => (
-                                <option key={s.id} value={String(s.id)}>
-                                    {s.name} {s.is_main ? '(Main)' : ''}
-                                </option>
-                            ))}
-                        </select>
-                    )}
-
-                    <button
-                        onClick={handleSave}
-                        disabled={saving || loading}
-                        style={{
-                            background: '#6366f1', color: '#fff', border: 'none', padding: '10px 20px',
-                            borderRadius: 8, fontWeight: 600, fontSize: 13.5, cursor: saving ? 'wait' : 'pointer',
-                            display: 'flex', alignItems: 'center', gap: 8, opacity: saving ? 0.7 : 1
-                        }}
-                    >
-                        <BsSave size={16} /> {saving ? 'Saving...' : 'Save Changes'}
-                    </button>
-                </div>
-            </div>
+                            {saving ? 'Saving...' : 'Save Changes'}
+                        </Button>
+                    </>
+                }
+            />
 
             {saved && (
-                <div style={{
-                    background: '#ecfdf5', color: '#065f46', border: '1px solid #a7f3d0',
-                    padding: '12px 16px', borderRadius: 8, marginBottom: 20, display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600
-                }}>
-                    <BsCheckCircleFill size={18} /> Store GST &amp; document settings updated successfully!
-                </div>
+                <InlineAlert
+                    variant="success"
+                    message="Store GST & document settings updated successfully!"
+                />
             )}
 
-            {errorMsg && (
-                <div style={{
-                    background: '#fef2f2', color: '#991b1b', border: '1px solid #fecaca',
-                    padding: '12px 16px', borderRadius: 8, marginBottom: 20, display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600
-                }}>
-                    <BsExclamationTriangleFill size={18} /> {errorMsg}
-                </div>
-            )}
+            <InlineAlert variant="error" message={errorMsg} />
 
             <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                 <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', padding: 24 }}>
@@ -341,7 +321,8 @@ const Settings = () => {
                     </div>
                 </div>
             </form>
-        </div>
+            </div>
+        </PageContainer>
     );
 };
 

@@ -712,6 +712,23 @@
   box-sizing: border-box;
 }
 
+.inventory-filters .inv-search-input-container {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.inventory-filters .inv-search-input-container .common-search-icon,
+.inventory-filters .inv-search-input-container > svg {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  z-index: 2;
+}
+
 
 /* =========================================================
    MOBILE

@@ -58,7 +58,7 @@
 
 .inventory-table {
   width: 100%;
-  min-width: 1040px;
+  min-width: 100%;
   margin: 0;
   border-collapse: collapse;
   table-layout: auto;
@@ -89,7 +89,7 @@
   color: #64748b;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  padding: 12px 14px;
+  padding: 10px 8px;
 }
 
 .inventory-table tbody tr {
@@ -102,9 +102,9 @@
 }
 
 .inventory-table td {
-  padding: 12px 14px;
+  padding: 10px 8px;
   color: #334155;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 
@@ -114,12 +114,12 @@
 
 .inventory-table th:first-child,
 .inventory-table td:first-child {
-  padding-left: 16px !important;
+  padding-left: 12px !important;
 }
 
 .inventory-table th:last-child,
 .inventory-table td:last-child {
-  padding-right: 16px !important;
+  padding-right: 12px !important;
 }
 
 

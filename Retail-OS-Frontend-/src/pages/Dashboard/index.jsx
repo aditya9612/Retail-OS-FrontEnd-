@@ -2,9 +2,10 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import '../../components/Categories/CategoryCards.css';
+import { ActionButton } from '../../components/Common';
 import { PageContainer, PageHeader, KpiGrid, KpiCard, Pagination } from '../../components/Common/PageComponents';
 import '../../components/Common/PageComponents.css';
-import { formatCompactCurrency as formatSharedCompactCurrency } from '../../utils/currencyFormat';
+import { formatCompactCurrency as formatSharedCompactCurrency, formatCompactDashboardValue } from '../../utils/currencyFormat';
 import { useStore } from '../../context/StoreContext';
 import { getCustomerById } from '../../services/customer';
 import {
@@ -436,29 +437,7 @@ export const formatCompactCurrency = (val) => {
 };
 
 export const formatCompactValue = (val, isCurrency = true) => {
-    if (val === null || val === undefined || isNaN(Number(val))) return '—';
-    const num = Number(val);
-    if (num === 0) return isCurrency ? '₹0' : '0';
-    const abs = Math.abs(num);
-    const sign = num < 0 ? '-' : '';
-    const prefix = isCurrency ? '₹' : '';
-
-    if (abs >= 10000000) {
-        const cr = abs / 10000000;
-        const crStr = Number(cr.toFixed(2)).toString();
-        return `${sign}${prefix}${crStr}Cr`;
-    }
-    if (abs >= 100000) {
-        const l = abs / 100000;
-        const lStr = Number(l.toFixed(2)).toString();
-        return `${sign}${prefix}${lStr}L`;
-    }
-    if (abs >= 1000) {
-        const k = abs / 1000;
-        const kStr = Number(k.toFixed(1)).toString();
-        return `${sign}${prefix}${kStr}K`;
-    }
-    return `${sign}${prefix}${Math.round(abs).toLocaleString('en-IN')}`;
+    return formatCompactDashboardValue(val, isCurrency);
 };
 
 export const formatExactCurrency = (val) => {
@@ -5415,15 +5394,14 @@ const Dashboard = () => {
                                                     </span>
                                                 </td>
                                                 <td style={{ verticalAlign: 'middle', textAlign: 'center' }}>
-                                                    <button
-                                                        type="button"
-                                                        className="action-view-btn"
+                                                    <ActionButton
+                                                        intent="view"
+                                                        iconOnly
                                                         onClick={() => handleOpenReceipt(ord)}
                                                         title={`View Receipt for ${invoiceNo}`}
                                                         aria-label={`View Receipt for ${invoiceNo}`}
-                                                    >
-                                                        <BsEye size={14} />
-                                                    </button>
+                                                        icon={<BsEye size={14} />}
+                                                    />
                                                 </td>
                                             </tr>
                                         );

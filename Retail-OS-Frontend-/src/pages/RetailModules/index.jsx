@@ -43,7 +43,7 @@ import {
 
 
 /* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
-   Shared Module Header & Wrapper Ã¢â‚¬â€ Standardized against Dashboard
+   Shared Module Header & Wrapper — Standardized against Dashboard
 Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */
 
 
@@ -1198,7 +1198,7 @@ export const BarcodePage = () => {
                             </div>
 
                             <p style={{ fontSize: 11, fontFamily: 'monospace', fontWeight: 600, color: '#334155', margin: '4px 0 0 0' }}>
-                                {previewBarcodeNumber || (selectedProduct ? 'Pending Generation' : 'Ã¢â‚¬â€')}
+                                {previewBarcodeNumber || (selectedProduct ? 'Pending Generation' : '—')}
                             </p>
                             <p style={{ fontSize: 15, fontWeight: 900, color: '#111827', margin: '6px 0 0 0' }}>
                                 {priceLabel}: ₹{previewPriceFormatted} <span style={{ fontSize: 10, fontWeight: 500, color: '#64748b' }}>(Incl. of GST)</span>
@@ -2190,7 +2190,7 @@ export const WarehousesPage = () => {
         const rawCode = wh.code ?? wh.warehouse_code ?? wh.warehouseCode ?? wh.wh_code ?? "";
         setEditFormData({
             name: wh.name || wh.warehouse_name || "",
-            code: (rawCode !== undefined && rawCode !== null && String(rawCode).trim() !== "Ã¢â‚¬â€") ? String(rawCode).trim() : "",
+            code: (rawCode !== undefined && rawCode !== null && String(rawCode).trim() !== "—") ? String(rawCode).trim() : "",
             store_id: wh.store_id ?? wh.storeId ?? "",
             address: wh.address || wh.location || "",
             is_active: wh.is_active !== false && wh.status !== 'Inactive' && wh.status !== 'inactive',
@@ -2837,7 +2837,7 @@ export const WarehousesPage = () => {
                                         const rawCode = wh.code ?? wh.warehouse_code ?? wh.warehouseCode ?? wh.wh_code;
                                         const code = (rawCode !== undefined && rawCode !== null && String(rawCode).trim() !== "")
                                             ? String(rawCode).trim()
-                                            : "Ã¢â‚¬â€";
+                                            : "—";
                                         const name = wh.warehouse_name || wh.name || `Warehouse #${wh.id || (i + 1)}`;
                                         const address = wh.address || wh.location || "Address not provided";
                                         const storeId = wh.store_id ?? wh.storeId;
@@ -2848,10 +2848,10 @@ export const WarehousesPage = () => {
                                         return (
                                             <tr key={wh.id || i} className="wh-tbody-row">
                                                 <td className="wh-col-code" style={{ textAlign: 'left' }}>
-                                                    {code !== "Ã¢â‚¬â€" ? (
+                                                    {code !== "—" ? (
                                                         <span className="wh-code-badge">{code}</span>
                                                     ) : (
-                                                        <span className="wh-empty-dash">Ã¢â‚¬â€</span>
+                                                        <span className="wh-empty-dash">—</span>
                                                     )}
                                                 </td>
                                                 <td className="wh-col-name" style={{ textAlign: 'left' }}>
@@ -2872,11 +2872,11 @@ export const WarehousesPage = () => {
                                                     {tenantId !== undefined && tenantId !== null ? (
                                                         <span className="wh-tenant-badge">#{tenantId}</span>
                                                     ) : (
-                                                        <span className="wh-empty-dash">Ã¢â‚¬â€</span>
+                                                        <span className="wh-empty-dash">—</span>
                                                     )}
                                                 </td>)}
                                                 <td className="wh-col-date wh-td-date" style={{ textAlign: 'center' }}>
-                                                    {wh.created_at ? new Date(wh.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'Ã¢â‚¬â€'}
+                                                    {wh.created_at ? new Date(wh.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—'}
                                                 </td>
                                                 <td className="wh-col-status" style={{ textAlign: 'center' }}>
                                                     <button
@@ -2971,7 +2971,7 @@ export const WarehousesPage = () => {
                             const rawCode = wh.code ?? wh.warehouse_code ?? wh.warehouseCode ?? wh.wh_code;
                             const code = (rawCode !== undefined && rawCode !== null && String(rawCode).trim() !== "")
                                 ? String(rawCode).trim()
-                                : "Ã¢â‚¬â€";
+                                : "—";
                             const isActive = wh.is_active === true || wh.status === "Active" || wh.status === "active";
                             const name = wh.warehouse_name || wh.name || `Warehouse #${wh.id || (i + 1)}`;
                             const address = wh.address || wh.location || "Address not provided";
@@ -2995,8 +2995,8 @@ export const WarehousesPage = () => {
                                             <span style={{
                                                 fontSize: 11,
                                                 fontWeight: 700,
-                                                color: code !== "Ã¢â‚¬â€" ? '#6366f1' : '#9ca3af',
-                                                background: code !== "Ã¢â‚¬â€" ? '#eef2ff' : '#f3f4f6',
+                                                color: code !== "—" ? '#6366f1' : '#9ca3af',
+                                                background: code !== "—" ? '#eef2ff' : '#f3f4f6',
                                                 padding: '2px 8px',
                                                 borderRadius: 4
                                             }}>
@@ -3275,13 +3275,13 @@ export const WarehousesPage = () => {
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                         {(() => {
                                             const rawModalCode = selectedWarehouse.code ?? selectedWarehouse.warehouse_code ?? selectedWarehouse.warehouseCode;
-                                            const modalCode = (rawModalCode && String(rawModalCode).trim() !== "") ? String(rawModalCode).trim() : "Ã¢â‚¬â€";
+                                            const modalCode = (rawModalCode && String(rawModalCode).trim() !== "") ? String(rawModalCode).trim() : "—";
                                             return (
                                                 <span style={{
                                                     fontSize: 12,
                                                     fontWeight: 700,
-                                                    color: modalCode !== "Ã¢â‚¬â€" ? '#6366f1' : '#9ca3af',
-                                                    background: modalCode !== "Ã¢â‚¬â€" ? '#eef2ff' : '#f3f4f6',
+                                                    color: modalCode !== "—" ? '#6366f1' : '#9ca3af',
+                                                    background: modalCode !== "—" ? '#eef2ff' : '#f3f4f6',
                                                     padding: '3px 10px',
                                                     borderRadius: 6
                                                 }}>
@@ -3316,7 +3316,7 @@ export const WarehousesPage = () => {
                                             <strong style={{ fontSize: 14, color: '#4f46e5' }}>
                                                 {(() => {
                                                     const rawModalCode = selectedWarehouse.code ?? selectedWarehouse.warehouse_code ?? selectedWarehouse.warehouseCode;
-                                                    return (rawModalCode && String(rawModalCode).trim() !== "") ? String(rawModalCode).trim() : "Ã¢â‚¬â€";
+                                                    return (rawModalCode && String(rawModalCode).trim() !== "") ? String(rawModalCode).trim() : "—";
                                                 })()}
                                             </strong>
                                         </div>
@@ -4866,6 +4866,7 @@ export const GRNPage = () => {
     const [receivingGrnId, setReceivingGrnId] = useState(null);
     const [receiveGrnError, setReceiveGrnError] = useState(null);
     const [receiveGrnSuccess, setReceiveGrnSuccess] = useState(null);
+    const [receiveGrnModalRecord, setReceiveGrnModalRecord] = useState(null);
 
     // Reject GRN State (strictly POST /api/v1/grn/{grn_id}/reject?reason=...)
     const [grnToReject, setGrnToReject] = useState(null);
@@ -4875,7 +4876,7 @@ export const GRNPage = () => {
     const [rejectGrnSuccess, setRejectGrnSuccess] = useState(null);
 
     const formatGrnDate = (val, withTime = false) => {
-        if (!val) return 'Ã¢â‚¬â€';
+        if (!val) return '—';
         try {
             const raw = String(val).trim();
             if (!withTime && /^\d{4}-\d{2}-\d{2}/.test(raw)) {
@@ -6230,15 +6231,28 @@ export const GRNPage = () => {
             return;
         }
 
-        const grnLabel = record.grn_number || `GRN-${grnId}`;
-        const confirmed = window.confirm(`Are you sure you want to receive ${grnLabel} into inventory? This will update stock quantities.`);
-        if (!confirmed) {
+        setReceiveGrnError(null);
+        setReceiveGrnSuccess(null);
+        setReceiveGrnModalRecord(record);
+    };
+
+    const executeReceiveGrn = async (record) => {
+        if (!record) return;
+        const rawId = record.id ?? record.grn_id;
+        const grnId = Number(rawId);
+        if (!Number.isSafeInteger(grnId) || grnId <= 0) {
+            setReceiveGrnError("Invalid GRN ID.");
             return;
         }
+        if (receivingGrnId) {
+            return;
+        }
+        const grnLabel = record.grn_number || `GRN-${grnId}`;
 
         setReceivingGrnId(grnId);
         setReceiveGrnError(null);
         setReceiveGrnSuccess(null);
+        setReceiveGrnModalRecord(null);
 
         // Pre-receive validation: validate expiry dates for all items
         const todayStr = new Date().toISOString().split('T')[0];
@@ -7460,6 +7474,17 @@ export const GRNPage = () => {
                     top: 0;
                     background: #fafafa;
                     z-index: 2;
+                    font-size: 11px;
+                    font-weight: 700;
+                    padding: 12px 16px;
+                    color: #64748b;
+                    text-transform: uppercase;
+                    letter-spacing: 0.04em;
+                }
+                .grn-page-root .grn-table tbody td {
+                    font-size: 13px;
+                    padding: 12px 16px;
+                    color: #334155;
                 }
 
                 /* Page-level and table custom scrollbars */
@@ -8439,13 +8464,13 @@ export const GRNPage = () => {
                 icon={<BsFunnel />}
                 iconVariant="blue"
             >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+                <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, flex: '1 1 220px', maxWidth: 280 }}>
                         {/* Search Input: query param `search` */}
-                        <form onSubmit={handleSearchSubmit} className="grn-search-input-container" style={{ margin: 0, flex: '1 1 320px', maxWidth: 520 }}>
+                        <form onSubmit={handleSearchSubmit} className="grn-search-input-container" style={{ margin: 0, width: '100%' }}>
                             <SearchInput
                                 className="grn-search-input-wrap"
-                                placeholder="Search by name, contact, email, status, GRN #..."
+                                placeholder="Search by name, contact, email, status, GRN..."
                                 value={search}
                                 onChange={e => setSearch(e.target.value)}
                                 icon={<BsSearch size={14} />}
@@ -8555,7 +8580,7 @@ export const GRNPage = () => {
                                 >
                                     <option value="">All Warehouses</option>
                                     {warehouses.map(wh => (
-                                        <option key={wh.id} value={wh.id}>{wh.name || `Warehouse #${wh.id}`}</option>
+                                        <option key={wh.id} value={wh.id}>{wh.name || `Warehouse ${wh.id}`}</option>
                                     ))}
                                 </select>
                                 <BsChevronDown size={11} className="grn-filter-select-icon" />
@@ -8942,7 +8967,7 @@ export const GRNPage = () => {
                             setPageSize(newSize);
                             setCurrentPage(1);
                         }}
-                        pageSizeOptions={[5, 8, 10, 20, 50, 100]}
+                        pageSizeOptions={[10, 20, 50, 100]}
                         itemLabel={grns.length === 1 ? 'GRN' : 'GRNs'}
                     />
                 )}
@@ -9185,8 +9210,14 @@ export const GRNPage = () => {
                                                             {it.product_name}
                                                             <div style={{ fontSize: 11, color: '#64748b', fontWeight: 400 }}>ID: {it.product_id}</div>
                                                         </td>
-                                                        <td style={{ padding: '8px', textAlign: 'right', fontWeight: 600, color: '#475569' }}>
-                                                            {it.ordered_quantity}
+                                                        <td style={{ padding: '8px' }}>
+                                                            <input
+                                                                type="number"
+                                                                min="0"
+                                                                value={it.ordered_quantity}
+                                                                onChange={e => handleItemChange(idx, 'ordered_quantity', e.target.value)}
+                                                                style={{ width: '100%', padding: '6px 8px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 12, textAlign: 'right', boxSizing: 'border-box' }}
+                                                            />
                                                         </td>
                                                         <td style={{ padding: '8px' }}>
                                                             <input
@@ -9550,45 +9581,45 @@ export const GRNPage = () => {
 
                                     {/* GRN Overview Attributes Grid */}
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, background: '#f8fafc', padding: 14, borderRadius: 8, border: '1px solid #f1f5f9' }}>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>GRN #</span><strong>{selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : 'Ã¢â‚¬â€')}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>System ID</span><strong>{selectedGrn.id != null ? `#${selectedGrn.id}` : 'Ã¢â‚¬â€'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>GRN #</span><strong>{selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : '—')}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>System ID</span><strong>{selectedGrn.id != null ? `#${selectedGrn.id}` : '—'}</strong></div>
                                         <div>
                                             <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>PO Reference</span>
-                                            <strong>{selectedGrn.purchase_order_number || (selectedGrn.purchase_order_id ? `PO-${selectedGrn.purchase_order_id}` : 'Ã¢â‚¬â€')}</strong>
+                                            <strong>{selectedGrn.purchase_order_number || (selectedGrn.purchase_order_id ? `PO-${selectedGrn.purchase_order_id}` : '—')}</strong>
                                             {selectedGrn.purchase_order_id != null && <span style={{ fontSize: 10.5, color: '#94a3b8', display: 'block' }}>ID: #{selectedGrn.purchase_order_id}</span>}
                                         </div>
                                         <div>
                                             <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Supplier</span>
-                                            <strong>{selectedGrn.supplier_name || selectedGrn.supplier?.name || 'Ã¢â‚¬â€'}</strong>
+                                            <strong>{selectedGrn.supplier_name || selectedGrn.supplier?.name || '—'}</strong>
                                             {selectedGrn.supplier_id != null && <span style={{ fontSize: 10.5, color: '#94a3b8', display: 'block' }}>ID: #{selectedGrn.supplier_id}</span>}
                                         </div>
                                         <div>
                                             <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Warehouse</span>
-                                            <strong>{selectedGrn.warehouse_name || selectedGrn.warehouse?.name || (selectedGrn.warehouse_id ? `WH #${selectedGrn.warehouse_id}` : 'Ã¢â‚¬â€')}</strong>
+                                            <strong>{selectedGrn.warehouse_name || selectedGrn.warehouse?.name || (selectedGrn.warehouse_id ? `WH #${selectedGrn.warehouse_id}` : '—')}</strong>
                                             {selectedGrn.warehouse_id != null && <span style={{ fontSize: 10.5, color: '#94a3b8', display: 'block' }}>ID: #{selectedGrn.warehouse_id}</span>}
                                         </div>
                                         <div>
                                             <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Store</span>
-                                            <strong>{selectedGrn.store_name || selectedGrn.store?.name || (selectedGrn.store_id ? `Store #${selectedGrn.store_id}` : 'Ã¢â‚¬â€')}</strong>
+                                            <strong>{selectedGrn.store_name || selectedGrn.store?.name || (selectedGrn.store_id ? `Store #${selectedGrn.store_id}` : '—')}</strong>
                                             {selectedGrn.store_id != null && <span style={{ fontSize: 10.5, color: '#94a3b8', display: 'block' }}>ID: #{selectedGrn.store_id}</span>}
                                         </div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Status</span><div>{renderStatusBadge(selectedGrn.status)}</div></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Invoice Number</span><strong>{selectedGrn.invoice_number || 'Ã¢â‚¬â€'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Invoice Number</span><strong>{selectedGrn.invoice_number || '—'}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Invoice Date</span><strong>{formatGrnDate(selectedGrn.invoice_date)}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Transporter</span><strong>{selectedGrn.transporter_name || 'Ã¢â‚¬â€'}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Vehicle #</span><strong>{selectedGrn.vehicle_number || 'Ã¢â‚¬â€'}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Created By</span><strong>{selectedGrn.created_by_name || 'Ã¢â‚¬â€'}</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received By</span><strong>{selectedGrn.received_by_name || 'Ã¢â‚¬â€'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Transporter</span><strong>{selectedGrn.transporter_name || '—'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Vehicle #</span><strong>{selectedGrn.vehicle_number || '—'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Created By</span><strong>{selectedGrn.created_by_name || '—'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received By</span><strong>{selectedGrn.received_by_name || '—'}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Total Items Count</span><strong>{selectedGrn.total_items_count ?? (Array.isArray(selectedGrn.items) ? selectedGrn.items.length : 0)} items</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Ordered Quantity</span><strong>{selectedGrn.total_ordered_quantity ?? 0} pcs</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received Quantity</span><strong style={{ color: '#059669' }}>{selectedGrn.total_received_quantity ?? 0} pcs</strong></div>
-                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Accepted Quantity</span><strong style={{ color: '#059669' }}>{selectedGrn.total_accepted_quantity != null ? `${selectedGrn.total_accepted_quantity} pcs` : 'Ã¢â‚¬â€'}</strong></div>
+                                        <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Accepted Quantity</span><strong style={{ color: '#059669' }}>{selectedGrn.total_accepted_quantity != null ? `${selectedGrn.total_accepted_quantity} pcs` : '—'}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Rejected Quantity</span><strong style={{ color: Number(selectedGrn.total_rejected_quantity) > 0 ? '#dc2626' : '#64748b' }}>{selectedGrn.total_rejected_quantity ?? 0} pcs</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Total Cost Value</span><strong>{selectedGrn.total_cost_value != null ? `₹${Number(selectedGrn.total_cost_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '₹0.00'}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Received At</span><strong>{formatGrnDate(selectedGrn.received_at, true)}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Created At</span><strong>{formatGrnDate(selectedGrn.created_at, true)}</strong></div>
                                         <div><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Updated At</span><strong>{formatGrnDate(selectedGrn.updated_at, true)}</strong></div>
-                                        <div style={{ gridColumn: '1 / -1' }}><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Remarks</span><strong>{selectedGrn.remarks || 'Ã¢â‚¬â€'}</strong></div>
+                                        <div style={{ gridColumn: '1 / -1' }}><span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Remarks</span><strong>{selectedGrn.remarks || '—'}</strong></div>
                                         {selectedGrn.rejection_reason && (
                                             <div style={{ gridColumn: '1 / -1', background: '#fef2f2', padding: '8px 12px', borderRadius: 6, border: '1px solid #fecaca' }}>
                                                 <span style={{ fontSize: 11, color: '#dc2626', display: 'block', fontWeight: 600 }}>Rejection Reason</span>
@@ -9624,16 +9655,16 @@ export const GRNPage = () => {
                                                     </thead>
                                                     <tbody>
                                                         {selectedGrn.items.map((it, idx) => {
-                                                            const prodName = it.product_name || (it.product_id != null ? `Product #${it.product_id}` : 'Ã¢â‚¬â€');
-                                                            const prodSku = it.product_sku || 'Ã¢â‚¬â€';
-                                                            const ordQty = it.ordered_quantity != null ? String(it.ordered_quantity) : 'Ã¢â‚¬â€';
-                                                            const recQty = it.received_quantity != null ? String(it.received_quantity) : 'Ã¢â‚¬â€';
-                                                            const accQty = it.accepted_quantity != null ? String(it.accepted_quantity) : 'Ã¢â‚¬â€';
+                                                            const prodName = it.product_name || (it.product_id != null ? `Product #${it.product_id}` : '—');
+                                                            const prodSku = it.product_sku || '—';
+                                                            const ordQty = it.ordered_quantity != null ? String(it.ordered_quantity) : '—';
+                                                            const recQty = it.received_quantity != null ? String(it.received_quantity) : '—';
+                                                            const accQty = it.accepted_quantity != null ? String(it.accepted_quantity) : '—';
                                                             const rejQty = it.rejected_quantity != null ? String(it.rejected_quantity) : '0';
-                                                            const costFormatted = it.unit_cost != null ? `₹${Number(it.unit_cost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Ã¢â‚¬â€';
-                                                            const batchNo = it.batch_number || 'Ã¢â‚¬â€';
+                                                            const costFormatted = it.unit_cost != null ? `₹${Number(it.unit_cost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—';
+                                                            const batchNo = it.batch_number || '—';
                                                             const expDate = formatGrnDate(it.expiry_date);
-                                                            const itemRemarks = it.remarks || 'Ã¢â‚¬â€';
+                                                            const itemRemarks = it.remarks || '—';
 
                                                             return (
                                                                 <tr key={it.id || idx} style={{ borderBottom: '1px solid #e2e8f0' }}>
@@ -9688,38 +9719,13 @@ export const GRNPage = () => {
                                                     Chronological record of status transitions, inwarding actions, and operator details
                                                 </p>
                                             </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    const rawId = selectedGrn.id ?? selectedGrn.grn_id;
-                                                    fetchGrnHistory(rawId, selectedGrn);
-                                                }}
-                                                disabled={historyLoading}
-                                                style={{
-                                                    background: '#ffffff',
-                                                    border: '1px solid #d1d5db',
-                                                    borderRadius: 6,
-                                                    padding: '6px 12px',
-                                                    fontSize: 12,
-                                                    fontWeight: 600,
-                                                    color: '#374151',
-                                                    cursor: historyLoading ? 'not-allowed' : 'pointer',
-                                                    display: 'inline-flex',
-                                                    alignItems: 'center',
-                                                    gap: 6,
-                                                    boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
-                                                }}
-                                            >
-                                                <BsArrowRepeat size={13} style={{ animation: historyLoading ? 'spin 1s linear infinite' : 'none' }} />
-                                                {historyLoading ? 'Refreshing...' : 'Refresh Timeline'}
-                                            </button>
                                         </div>
 
                                         {/* Overview Metadata Grid */}
                                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, paddingTop: 6, borderTop: '1px solid #edf2f7' }}>
                                             <div>
                                                 <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>GRN Number</span>
-                                                <strong>{historyData?.grn_number || selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : 'Ã¢â‚¬â€')}</strong>
+                                                <strong>{historyData?.grn_number || selectedGrn.grn_number || (selectedGrn.id ? `GRN-${selectedGrn.id}` : '—')}</strong>
                                             </div>
                                             <div>
                                                 <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Current Status</span>
@@ -10523,6 +10529,112 @@ export const GRNPage = () => {
                             >
                                 <BsTrash size={14} />
                                 {deletingGrnId ? 'Deleting...' : 'Delete GRN'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* RECEIVE GRN INFORMATION MODAL (POST /api/v1/grn/{grn_id}/receive) */}
+            {receiveGrnModalRecord && (
+                <div style={{
+                    position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+                    backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(3px)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1260, padding: 16
+                }}>
+                    <div style={{
+                        background: '#ffffff', borderRadius: 14, width: '100%', maxWidth: 520,
+                        display: 'flex', flexDirection: 'column',
+                        boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+                        border: '1px solid #e2e8f0', overflow: 'hidden'
+                    }}>
+                        {/* Header */}
+                        <div style={{
+                            padding: '16px 20px', borderBottom: '1px solid #e2e8f0',
+                            background: '#f8fafc', display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                <div style={{
+                                    width: 36, height: 36, borderRadius: '50%', background: '#ecfdf5',
+                                    color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center'
+                                }}>
+                                    <BsBoxSeam size={16} />
+                                </div>
+                                <div>
+                                    <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                                        Receive GRN {receiveGrnModalRecord.grn_number || `#${receiveGrnModalRecord.id ?? receiveGrnModalRecord.grn_id}`}
+                                    </h3>
+                                    <p style={{ margin: 0, fontSize: 12, color: '#64748b' }}>
+                                        Confirm GRN details before receiving into inventory
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setReceiveGrnModalRecord(null)}
+                                disabled={Boolean(receivingGrnId)}
+                                style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', padding: 4 }}
+                            >
+                                <BsX size={22} />
+                            </button>
+                        </div>
+
+                        {/* Body */}
+                        <div style={{ padding: 20, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, fontSize: 13 }}>
+                            <div>
+                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>PO Reference</div>
+                                <div style={{ color: '#0f172a', fontWeight: 600, marginTop: 2 }}>{receiveGrnModalRecord.po_number || receiveGrnModalRecord.purchase_order_number || receiveGrnModalRecord.po_reference || '—'}</div>
+                            </div>
+                            <div>
+                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Status</div>
+                                <div style={{ color: '#0f172a', fontWeight: 600, marginTop: 2 }}>{receiveGrnModalRecord.status || receiveGrnModalRecord.grn_status || '—'}</div>
+                            </div>
+                            <div>
+                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Supplier</div>
+                                <div style={{ color: '#0f172a', fontWeight: 500, marginTop: 2 }}>{receiveGrnModalRecord.supplier_name || receiveGrnModalRecord.supplier || '—'}</div>
+                            </div>
+                            <div>
+                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Warehouse</div>
+                                <div style={{ color: '#0f172a', fontWeight: 500, marginTop: 2 }}>{receiveGrnModalRecord.warehouse_name || receiveGrnModalRecord.warehouse || '—'}</div>
+                            </div>
+                            <div>
+                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Invoice Number</div>
+                                <div style={{ color: '#0f172a', fontWeight: 500, marginTop: 2 }}>{receiveGrnModalRecord.invoice_number || '—'}</div>
+                            </div>
+                            <div>
+                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Items</div>
+                                <div style={{ color: '#0f172a', fontWeight: 500, marginTop: 2 }}>
+                                    {Array.isArray(receiveGrnModalRecord.items) ? `${receiveGrnModalRecord.items.length} Item(s)` : (receiveGrnModalRecord.items_count ?? receiveGrnModalRecord.total_items ?? '—')}
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Footer */}
+                        <div style={{
+                            padding: '14px 20px', borderTop: '1px solid #e2e8f0',
+                            background: '#f8fafc', display: 'flex', justifyContent: 'flex-end', gap: 10
+                        }}>
+                            <button
+                                type="button"
+                                onClick={() => setReceiveGrnModalRecord(null)}
+                                disabled={Boolean(receivingGrnId)}
+                                style={{
+                                    padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1',
+                                    background: '#ffffff', color: '#334155', fontSize: 13, fontWeight: 600, cursor: 'pointer'
+                                }}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => executeReceiveGrn(receiveGrnModalRecord)}
+                                disabled={Boolean(receivingGrnId)}
+                                style={{
+                                    padding: '8px 16px', borderRadius: 8, border: 'none',
+                                    background: '#059669', color: '#ffffff', fontSize: 13, fontWeight: 600, cursor: 'pointer'
+                                }}
+                            >
+                                {receivingGrnId ? 'Receiving...' : 'Confirm Receive GRN'}
                             </button>
                         </div>
                     </div>
@@ -13088,19 +13200,7 @@ export const StoreTransfersPage = () => {
                 iconVariant="blue"
             >
                 <div className="store-transfers-table-container dashboard-table-wrap custom-scrollbar">
-                    <table className="store-transfers-table dashboard-table">
-                        <colgroup>
-                            <col className="st-col-tr-num" style={{ width: '14%' }} />
-                            <col className="st-col-src-store" style={{ width: '11%' }} />
-                            <col className="st-col-dst-store" style={{ width: '12%' }} />
-                            <col className="st-col-product" style={{ width: '14%' }} />
-                            <col className="st-col-items" style={{ width: '6%' }} />
-                            <col className="st-col-qty" style={{ width: '8%' }} />
-                            <col className="st-col-status" style={{ width: '9%' }} />
-                            <col className="st-col-date" style={{ width: '10%' }} />
-                            <col className="st-col-approver" style={{ width: '8%' }} />
-                            <col className="st-col-actions" style={{ width: '8%' }} />
-                        </colgroup>
+                    <table className="store-transfers-table dashboard-table" style={{ width: '100%', tableLayout: 'auto' }}>
                         <thead className="st-thead">
                             <tr className="st-thead-row">
                                 <th className="st-th st-col-tr-num">Transfer Number</th>
@@ -13476,7 +13576,7 @@ export const StoreTransfersPage = () => {
                             setPageSize(newSize);
                             setPage(1);
                         }}
-                        pageSizeOptions={[8, 10, 20, 50, 100]}
+                        pageSizeOptions={[10, 20, 50, 100]}
                         itemLabel={filteredTransfers.length === 1 ? 'record' : 'records'}
                     />
                 )}

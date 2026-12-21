@@ -10,6 +10,7 @@ import {
 
 import { NotificationProvider } from './context/NotificationContext';
 import { StoreProvider } from './context/StoreContext';
+import { AuthProvider } from './context/AuthContext';
 import DashboardLayout from './layouts/DashboardLayout';
 
 // Core Pages
@@ -64,12 +65,26 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import ProtectedRoute from './components/ProtectedRoute';
 import GuestRoute from './components/GuestRoute';
+import RootRoute from './components/RootRoute';
 import ErrorBoundary from './components/ErrorBoundary';
+import ManagerGuard from './routes/ManagerGuard';
+import ManagerPermissionRoute from './routes/ManagerPermissionRoute';
+import ManagerLayout from './layouts/ManagerLayout';
+import ManagerDashboardPage from './features/manager/dashboard/ManagerDashboardPage';
+import ManagerShiftsPage from './features/manager/shifts/ManagerShiftsPage';
+import ManagerApprovalsPage from './features/manager/approvals/ManagerApprovalsPage';
+import ManagerInventoryPage from './features/manager/inventory/ManagerInventoryPage';
+import ManagerSalesPage from './features/manager/sales/ManagerSalesPage';
+import ManagerStaffPage from './features/manager/staff/ManagerStaffPage';
+import ManagerFinancePage from './features/manager/finance/ManagerFinancePage';
+import ManagerCustomersPage from './features/manager/customers/ManagerCustomersPage';
+import ManagerReportsPage from './features/manager/reports/ManagerReportsPage';
 
 function App() {
     return (
         <ErrorBoundary>
             <Router>
+                <AuthProvider>
                 <StoreProvider>
                 <NotificationProvider>
                     <Routes>
@@ -93,6 +108,87 @@ function App() {
                         </GuestRoute>
                     }
                 />
+
+                {/* Isolated Store Manager Portal routes (/manager/*) */}
+                <Route path="/manager" element={<ManagerGuard />}>
+                    <Route element={<ManagerLayout />}>
+                        <Route index element={<Navigate to="/manager/dashboard" replace />} />
+                        <Route
+                            path="dashboard"
+                            element={
+                                <ManagerPermissionRoute anyOf={['dashboard:read', 'dashboard:view']}>
+                                    <ManagerDashboardPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="shifts"
+                            element={
+                                <ManagerPermissionRoute anyOf={['pos:shift_manage']}>
+                                    <ManagerShiftsPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="approvals"
+                            element={
+                                <ManagerPermissionRoute anyOf={['billing:refund', 'inventory:update']}>
+                                    <ManagerApprovalsPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="inventory"
+                            element={
+                                <ManagerPermissionRoute anyOf={['inventory:read', 'grn:read']}>
+                                    <ManagerInventoryPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="sales"
+                            element={
+                                <ManagerPermissionRoute anyOf={['sales:read', 'orders:read', 'invoices:read']}>
+                                    <ManagerSalesPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="staff"
+                            element={
+                                <ManagerPermissionRoute anyOf={['users:read']}>
+                                    <ManagerStaffPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="finance"
+                            element={
+                                <ManagerPermissionRoute anyOf={['store_expenses:read', 'stores:read', 'store_targets:read']}>
+                                    <ManagerFinancePage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="customers"
+                            element={
+                                <ManagerPermissionRoute anyOf={['customers:read', 'reviews:read']}>
+                                    <ManagerCustomersPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="reports"
+                            element={
+                                <ManagerPermissionRoute anyOf={['reports:read', 'analytics:read']}>
+                                    <ManagerReportsPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route path="profile" element={<Profile />} />
+                        <Route path="*" element={<Navigate to="/manager/dashboard" replace />} />
+                    </Route>
+                </Route>
 
                 {/* Protected dashboard routes */}
                 <Route element={<ProtectedRoute />}>
@@ -167,40 +263,19 @@ function App() {
                         <Route path="/settings/integrations" element={<IntegrationsPage />} />
                         <Route path="/settings/devices" element={<DevicesPage />} />
 
-                        {/* Fallback route */}
-                        <Route
-                            path="*"
-                            element={
-                                <Navigate
-                                    to="/dashboard"
-                                    replace
-                                />
-                            }
-                        />
-
                     </Route>
                 </Route>
 
                 {/* Default root */}
                 <Route
                     path="/"
-                    element={
-                        <Navigate
-                            to="/login"
-                            replace
-                        />
-                    }
+                    element={<RootRoute />}
                 />
 
-                {/* Unknown public route */}
+                {/* Unknown routes resolve through RootRoute (login if unauthenticated, role landing page if validated) */}
                 <Route
                     path="*"
-                    element={
-                        <Navigate
-                            to="/login"
-                            replace
-                        />
-                    }
+                    element={<RootRoute />}
                 />
 
                 </Routes>
@@ -216,6 +291,7 @@ function App() {
                 />
             </NotificationProvider>
             </StoreProvider>
+            </AuthProvider>
         </Router>
         </ErrorBoundary>
     );

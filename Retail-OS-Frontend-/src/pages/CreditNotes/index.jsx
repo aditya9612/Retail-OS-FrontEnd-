@@ -28,6 +28,10 @@ import {
     BsFileEarmarkMinus,
 } from 'react-icons/bs';
 import {
+    ActionButton,
+    ActionButtonGroup,
+} from '../../components/Common';
+import {
     BillingPageShell,
     BillingPageHeader,
     BillingKpiGrid,
@@ -1963,62 +1967,34 @@ export const CreditNotesPage = () => {
 
                                             {/* Available Actions (Matching Invoice Page) */}
                                             <td style={{ padding: '9px 14px', textAlign: 'center', position: 'relative' }}>
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, justifyContent: 'center' }}>
+                                                <ActionButtonGroup align="center">
                                                     {/* 1. View Details */}
-                                                    <button
+                                                    <ActionButton
                                                         id={`btn-view-${cn.id}`}
-                                                        type="button"
+                                                        intent="view"
+                                                        iconOnly
                                                         onClick={() => handleViewDetails(cn.id)}
                                                         title="View Credit Note Details"
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#4f46e5',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease',
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    >
-                                                        <BsEye size={13} />
-                                                    </button>
+                                                        icon={<BsEye size={13} />}
+                                                    />
 
                                                     {/* 2. Print / Preview Thermal Slip & PDF */}
-                                                    <button
+                                                    <ActionButton
                                                         id={`btn-thermal-${cn.id}`}
-                                                        type="button"
+                                                        intent="info"
+                                                        iconOnly
                                                         onClick={() => handleThermalSlip(cn.id, cn.credit_note_no || cn.credit_note_number)}
                                                         title="Preview & Print Credit Note"
-                                                        style={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            borderRadius: 6,
-                                                            border: '1px solid #e5e7eb',
-                                                            background: '#ffffff',
-                                                            color: '#2563eb',
-                                                            cursor: 'pointer',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            transition: 'all 0.15s ease',
-                                                        }}
-                                                        onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                    >
-                                                        <BsPrinter size={13} />
-                                                    </button>
+                                                        icon={<BsPrinter size={13} />}
+                                                    />
 
                                                     {/* 3. More Actions Dropdown Menu */}
                                                     <div className="action-dropdown-wrap" style={{ position: 'relative', display: 'inline-block' }}>
-                                                        <button
+                                                        <ActionButton
                                                             id={`btn-more-${cn.id}`}
-                                                            type="button"
+                                                            intent="more"
+                                                            iconOnly
+                                                            active={openActionMenuId === cn.id}
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
                                                                 if (openActionMenuId === cn.id) {
@@ -2029,24 +2005,8 @@ export const CreditNotesPage = () => {
                                                                 }
                                                             }}
                                                             title="More Actions"
-                                                            style={{
-                                                                width: 28,
-                                                                height: 28,
-                                                                borderRadius: 6,
-                                                                border: '1px solid #e5e7eb',
-                                                                background: openActionMenuId === cn.id ? '#f1f5f9' : '#ffffff',
-                                                                color: '#475569',
-                                                                cursor: 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center',
-                                                                transition: 'all 0.15s ease',
-                                                            }}
-                                                            onMouseEnter={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                                            onMouseLeave={e => { e.currentTarget.style.background = openActionMenuId === cn.id ? '#f1f5f9' : '#ffffff'; e.currentTarget.style.borderColor = '#e5e7eb'; }}
-                                                        >
-                                                            <BsThreeDotsVertical size={13} />
-                                                        </button>
+                                                            icon={<BsThreeDotsVertical size={13} />}
+                                                        />
 
                                                         <BillingActionMenu
                                                             isOpen={openActionMenuId === cn.id}
@@ -2198,7 +2158,7 @@ export const CreditNotesPage = () => {
                                                                 </button>
                                                         </BillingActionMenu>
                                                     </div>
-                                                </div>
+                                                </ActionButtonGroup>
                                             </td>
                                         </tr>
                                     );

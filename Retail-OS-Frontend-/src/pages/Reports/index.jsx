@@ -330,7 +330,7 @@ const Reports = () => {
         const [storesRes, invRes, ordRes, prodRes] = await Promise.allSettled([
             getStores(),
             getInvoices(storeParam),
-            getOrders({ ...storeParam, page: 1, page_size: 200 }),
+            getOrders({ ...storeParam, page: 1, page_size: 100 }),
             productService.getAll(),
         ]);
 
@@ -1073,30 +1073,6 @@ const Reports = () => {
                 <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                         <h1 className="adm-page-title" style={{ margin: 0 }}>📊 Sales & Revenue Reports</h1>
-                        <span
-                            style={{
-                                fontSize: 11,
-                                fontWeight: 700,
-                                padding: '3px 9px',
-                                borderRadius: 12,
-                                background: apiSynced ? '#ecfdf5' : '#f0f9ff',
-                                color: apiSynced ? '#059669' : '#0284c7',
-                                border: `1px solid ${apiSynced ? '#a7f3d0' : '#bae6fd'}`,
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 5,
-                            }}
-                        >
-                            <span
-                                style={{
-                                    width: 6,
-                                    height: 6,
-                                    borderRadius: '50%',
-                                    background: loading ? '#f59e0b' : (apiSynced ? '#10b981' : '#0ea5e9'),
-                                }}
-                            />
-                            {loading ? 'Syncing...' : (apiSynced ? 'Synced' : 'Live Invoices')}
-                        </span>
                     </div>
                     <p className="adm-page-sub" style={{ margin: '4px 0 0 0' }}>
                         Sales performance, payment collections, product rankings & exports · {dateWindow.label}
@@ -1171,16 +1147,6 @@ const Reports = () => {
                             </select>
                         </div>
                     )}
-
-                    <button
-                        type="button"
-                        className="adm-btn-secondary"
-                        onClick={handleRefresh}
-                        disabled={loading}
-                        title="Refresh reports"
-                    >
-                        <BsArrowRepeat size={14} /> Refresh
-                    </button>
 
                     <div className="rep-export-menu-wrap" ref={exportMenuRef}>
                         <button
