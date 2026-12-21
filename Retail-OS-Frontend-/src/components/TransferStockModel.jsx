@@ -65,7 +65,7 @@ const extractErrorMessage = (err, fallback = "Failed to create stock transfer.")
 const emptyItem = () => ({
   rowId: `row-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
   product_id: "",
-  quantity: 1,
+  quantity: "",
 });
 
 export const TransferStockModal = ({
@@ -768,12 +768,12 @@ export const TransferStockModal = ({
                 onClick={handleAddItem}
                 disabled={submitting}
                 style={{
-                  background: "#eef2ff",
-                  color: "#4f46e5",
-                  border: "1px solid #c7d2fe",
-                  borderRadius: 6,
-                  padding: "4px 10px",
-                  fontSize: 12,
+                  background: "#6366f1",
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: 8,
+                  padding: "7px 14px",
+                  fontSize: 12.5,
                   fontWeight: 600,
                   cursor: submitting ? "not-allowed" : "pointer",
                   display: "flex",
@@ -848,13 +848,7 @@ export const TransferStockModal = ({
                               value={p.id}
                               disabled={isAlreadyAdded}
                             >
-                              {p.name || p.product_name} (ID: {p.id})
-                              {p.sku ? ` [${p.sku}]` : ""}
-                              {sourceStoreId
-                                ? storeStock !== null
-                                  ? ` — Stock: ${storeStock}`
-                                  : " — Stock: 0"
-                                : ""}
+                              {p.name || p.product_name}
                               {isAlreadyAdded ? " (Already in transfer)" : ""}
                             </option>
                           );

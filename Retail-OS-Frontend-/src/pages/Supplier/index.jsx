@@ -251,13 +251,11 @@ const SupplierFormModal = ({ supplier, onClose, onSave }) => {
             <p className="sup-modal-subtitle">
               {isNew
                 ? "Enter supplier information to create a new vendor record"
-                : `Supplier ID: #${supplier.id}${
-                    supplierDetails?.is_active !== undefined
-                      ? supplierDetails.is_active
-                        ? " · Active"
-                        : " · Inactive"
-                      : ""
-                  }`}
+                : supplierDetails?.is_active !== undefined
+                  ? supplierDetails.is_active
+                    ? "Active"
+                    : "Inactive"
+                  : ""}
             </p>
           </div>
 
@@ -297,7 +295,7 @@ const SupplierFormModal = ({ supplier, onClose, onSave }) => {
           {/* Supplier Name */}
           <div className="sup-form-group">
             <label className="sup-form-label">
-              Supplier Name <span className="sup-req">*</span>
+              Supplier Name <span className="sup-req" style={{ color: "#ef4444" }}>*</span>
             </label>
             <input
               className="sup-form-input"
@@ -1780,7 +1778,7 @@ const Supplier = () => {
     try {
       setLoading(true);
       setSuppliersError(null);
-      const response = await supplierService.getAll();
+      const response = await supplierService.getAll({ include_inactive: true, page_size: 100 });
       setSuppliers(extractSuppliers(response));
     } catch (error) {
       console.error("Failed to load suppliers:", error);
@@ -2020,14 +2018,14 @@ const Supplier = () => {
         // Close modal first
         setModal(null);
 
-        alert("Supplier updated successfully!");
+        // Supplier updated successfully
 
         // Refresh list and stats from server
         await Promise.allSettled([loadSuppliers(), loadStats()]);
       } else {
         await supplierService.create(payload);
         setModal(null);
-        alert("Supplier created successfully!");
+        // Supplier created successfully
         await Promise.allSettled([loadSuppliers(), loadStats()]);
       }
     } catch (error) {
@@ -2062,7 +2060,7 @@ const Supplier = () => {
         message = getErrorMessage(error, "Supplier operation failed");
       }
 
-      alert(message);
+      console.error(message);
     }
   };
 
@@ -2158,7 +2156,7 @@ const Supplier = () => {
                 }));
               }
               await loadStats();
-              alert("Supplier deactivated successfully.");
+              // Supplier deactivated successfully
               return;
             } catch (statusErr) {
               alert(
@@ -2176,7 +2174,7 @@ const Supplier = () => {
         message = getErrorMessage(error, "Failed to delete supplier");
       }
 
-      alert(message);
+      console.error(message);
     } finally {
       setDeletingId(null);
     }
@@ -2338,7 +2336,7 @@ const Supplier = () => {
                   })
                 }
               >
-                <span className="sup-rank-pill">#{idx + 1}</span>
+                <span className="sup-rank-pill">#{ts.supplier_id ?? idx + 1}</span>
                 <span className="sup-top-name">
                   {ts.supplier_name || `Supplier #${ts.supplier_id}`}
                 </span>

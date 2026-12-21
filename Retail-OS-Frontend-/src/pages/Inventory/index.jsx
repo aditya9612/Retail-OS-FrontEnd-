@@ -1015,7 +1015,7 @@ const StockUpdateModal = ({
 
                     <div className="ec-field">
                         <label>
-                            Product
+                            Product <span style={{ color: '#ef4444' }}>*</span>
                         </label>
 
                         <select
@@ -1059,7 +1059,7 @@ const StockUpdateModal = ({
                                 {action ===
                                 "transfer"
                                     ? "From Store"
-                                    : "Store"}
+                                    : "Store"} <span style={{ color: '#ef4444' }}>*</span>
                             </label>
 
                         <select
@@ -1121,7 +1121,7 @@ const StockUpdateModal = ({
                         "transfer" && (
                         <div className="ec-field">
                             <label>
-                                To Store
+                                To Store <span style={{ color: '#ef4444' }}>*</span>
                             </label>
 
                             <select
@@ -1219,7 +1219,7 @@ const StockUpdateModal = ({
                     <div className="ec-form-row">
                         <div className="ec-field">
                             <label>
-                                Quantity
+                                Quantity <span style={{ color: '#ef4444' }}>*</span>
                             </label>
 
                             <input
@@ -5546,6 +5546,21 @@ if (action === "transfer") {
                 if (
                     action === "add"
                 ) {
+                    if (!Number.isSafeInteger(payload.store_id) || payload.store_id <= 0) {
+                        setModalError("Please select a valid store.");
+                        setSubmitting(false);
+                        return;
+                    }
+                    if (!Number.isSafeInteger(payload.product_id) || payload.product_id <= 0) {
+                        setModalError("Please select a valid product.");
+                        setSubmitting(false);
+                        return;
+                    }
+                    if (!Number.isFinite(payload.quantity) || payload.quantity <= 0) {
+                        setModalError("Please enter a valid quantity greater than 0.");
+                        setSubmitting(false);
+                        return;
+                    }
                     await stockIn(
                         payload
                     );
@@ -6047,7 +6062,7 @@ if (action === "transfer") {
             )}
 
             {/* KPI SUMMARY CARDS */}
-            <KpiGrid columns={3} ariaLabel="Stock Summary Indicators">
+            <KpiGrid columns={5} ariaLabel="Stock Summary Indicators">
                 {kpis.map((item) => {
                     const isClickable = Boolean(item.filterKey);
                     const isActive = isClickable && filterStatus === item.filterKey;

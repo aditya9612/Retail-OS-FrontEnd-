@@ -1495,3 +1495,11 @@ main:has(.grn-page-root) {
     max-width: 100% !important;
     table-layout: auto !important;
 }
+
+@media (min-width: 1100px) {
+    .warehouse-page-root .dashboard-kpi-grid,
+    .warehouse-page-root .common-kpi-grid {
+        grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+        gap: 14px !important;
+    }
+}

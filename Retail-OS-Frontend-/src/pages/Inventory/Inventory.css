@@ -27,6 +27,16 @@ main:has(.inv-page) {
     overflow-y: visible !important;
 }
 
+@media (min-width: 1100px) {
+    .inv-page .kpi-grid,
+    .inv-page .inv-kpi-grid,
+    .inv-page .dashboard-kpi-grid,
+    .inv-page .common-kpi-grid {
+        grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+        gap: 14px !important;
+    }
+}
+
 .inv-page .dashboard-card {
     width: 100%;
     max-width: 100%;
