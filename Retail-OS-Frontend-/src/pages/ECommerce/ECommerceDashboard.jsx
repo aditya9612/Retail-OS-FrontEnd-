@@ -2,6 +2,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import { getOrders } from '../../services/orderService';
 import { getCustomers } from '../../services/customer';
 import { useNavigate } from 'react-router-dom';
+import { KpiGrid, KpiCard } from '../../components/Common/PageComponents';
+import '../../components/Common/PageComponents.css';
+import '../../components/Categories/CategoryCards.css';
+import '../Dashboard/dashboard.css';
 import {
     AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid,
     Tooltip, ResponsiveContainer, PieChart, Pie, Cell,
@@ -11,9 +15,14 @@ import {
     BsArrowUpRight, BsArrowDownRight, BsBoxSeam, BsShopWindow,
     BsTagFill, BsTruck, BsStarFill,
     BsClockHistory, BsCheckCircleFill, BsXCircleFill, BsHourglassSplit,
-    BsFileEarmarkText,
+    BsShieldCheck, BsFileEarmarkText, BsTelephone, BsEye,
+    BsPencilFill, BsSave, BsX,
+    BsEnvelope, BsWhatsapp, BsGeoAlt, BsInstagram, BsFacebook, BsTwitterX,
+    BsShop, BsCalendar3, BsStar, BsStarHalf,
 } from 'react-icons/bs';
 import apiClient, { extractApiError } from '../../services/api';
+import { getEcommerceDashboard } from '../../services/ecommerceService';
+import { formatCompactDashboardValue } from '../../utils/currencyFormat';
 import './ECommerce.css';
 
 
@@ -46,18 +55,52 @@ const orderStatusData = [
 const recentOrders = [];
 const topProducts = [];
 
-const statusConfig = {
-    Delivered: { color: '#10b981', bg: '#ecfdf5', icon: <BsCheckCircleFill size={11} /> },
-    Shipped: { color: '#6366f1', bg: '#eef2ff', icon: <BsTruck size={11} /> },
-    Processing: { color: '#f59e0b', bg: '#fffbeb', icon: <BsHourglassSplit size={11} /> },
-    Confirmed: { color: '#0ea5e9', bg: '#f0f9ff', icon: <BsCheckCircleFill size={11} /> },
-    Packed: { color: '#8b5cf6', bg: '#f5f3ff', icon: <BsBoxSeam size={11} /> },
-    Pending: { color: '#f59e0b', bg: '#fffbeb', icon: <BsClockHistory size={11} /> },
-    Cancelled: { color: '#ef4444', bg: '#fef2f2', icon: <BsXCircleFill size={11} /> },
-    Returned: { color: '#8b5cf6', bg: '#f5f3ff', icon: <BsArrowDownRight size={11} /> },
+const fmt = (n) => formatCompactDashboardValue(n ?? 0, true);
+const fmtNumber = (n) => formatCompactDashboardValue(n ?? 0, false);
+
+const formatPaymentMode = (payment) => {
+    const raw = typeof payment === 'string'
+        ? payment
+        : payment && typeof payment === 'object'
+            ? (payment.name || payment.label || payment.mode || payment.method || payment.payment_mode || payment.payment_method)
+            : '';
+    if (!raw || typeof raw !== 'string') return '—';
+    const normalized = raw.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+    const labels = {
+        upi: 'UPI', cash: 'Cash', card: 'Card', 'credit card': 'Card', 'debit card': 'Card',
+        'bank transfer': 'Bank Transfer', 'net banking': 'Bank Transfer', netbanking: 'Bank Transfer', wallet: 'Wallet',
+    };
+    return labels[normalized] || normalized.replace(/\b\w/g, (letter) => letter.toUpperCase());
 };
 
-const fmt = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const getPaymentModeClass = (mode) => {
+    const value = String(mode || '').toLowerCase();
+    if (value.includes('cash')) return 'mode-cash';
+    if (value.includes('upi') || value.includes('qr')) return 'mode-upi';
+    if (value.includes('card')) return 'mode-card';
+    if (value.includes('net') || value.includes('bank')) return 'mode-netbanking';
+    if (value.includes('wallet')) return 'mode-wallet';
+    return 'mode-default';
+};
+
+const orderStatusClass = (status) => {
+    const value = String(status || '').toLowerCase().trim();
+    if (['paid', 'completed', 'active', 'delivered', 'confirmed'].includes(value)) return 'status-success';
+    if (['pending', 'draft', 'in_progress', 'processing'].includes(value)) return 'status-warning';
+    if (['failed', 'cancelled', 'canceled', 'returned', 'void', 'inactive'].includes(value)) return 'status-danger';
+    return 'status-default';
+};
+
+const paymentStatusClass = (status) => {
+    const value = String(status || '').toLowerCase().trim().replace(/[_-]+/g, ' ');
+    if (['paid', 'completed', 'settled', 'success'].includes(value)) return 'payment-paid';
+    if (['pending', 'unpaid', 'due', 'awaiting payment', 'initiated'].includes(value)) return 'payment-pending';
+    if (['failed', 'declined', 'rejected', 'error'].includes(value)) return 'payment-failed';
+    if (['partially paid', 'partial', 'partial paid'].includes(value)) return 'payment-partially-paid';
+    if (['refunded', 'partially refunded', 'returned'].includes(value)) return 'payment-refunded';
+    if (['cancelled', 'canceled', 'void', 'voided'].includes(value)) return 'payment-cancelled';
+    return 'payment-default';
+};
 
 const CustomTooltip = ({ active, payload, label, year }) => {
     if (!active || !payload?.length) return null;
@@ -105,6 +148,11 @@ const parseOrderDate = (raw) => {
     const d = new Date(str);
     if (!isNaN(d.getTime())) return d;
     return null;
+};
+
+const formatOrderTime = (raw) => {
+    const date = parseOrderDate(raw);
+    return date ? date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : '—';
 };
 
 // Hare-Niemeyer largest-remainder algorithm to ensure percentages always sum to exactly 100%
@@ -374,6 +422,46 @@ const normalizeTopProducts = (raw) => {
     return null;
 };
 
+const getProductQuantitySold = (product) => {
+    const value = product?.quantitySold
+        ?? product?.quantity_sold
+        ?? product?.total_quantity_sold
+        ?? product?.units_sold
+        ?? product?.qty_sold
+        ?? product?.sold_count
+        ?? product?.sales_count
+        ?? product?.total_sold
+        ?? product?.quantity
+        ?? product?.qty;
+    const quantity = Number(value);
+    return Number.isFinite(quantity) && quantity > 0 ? quantity : 0;
+};
+
+const getCatalogUnitsSold = (product) => {
+    const value = product?.quantity_sold
+        ?? product?.total_quantity_sold
+        ?? product?.units_sold
+        ?? product?.qty_sold
+        ?? product?.sold_count
+        ?? product?.sales_count
+        ?? product?.total_sold;
+    const quantity = Number(value);
+    return Number.isFinite(quantity) && quantity > 0 ? quantity : 0;
+};
+
+const getProductImage = (product) => {
+    const firstImage = Array.isArray(product?.images) ? product.images[0] : null;
+    const candidate = product?.image_url
+        ?? product?.thumbnail_url
+        ?? product?.image?.url
+        ?? product?.thumbnail?.url
+        ?? (typeof product?.image === 'string' ? product.image : null)
+        ?? (typeof product?.thumbnail === 'string' ? product.thumbnail : null)
+        ?? firstImage?.url
+        ?? firstImage;
+    return typeof candidate === 'string' && candidate.trim() ? candidate : null;
+};
+
 // Dedicated API service for GET /api/v1/ecommerce/dashboard/top-products (Get top selling products online with visual progress rankings)
 export const getEcommerceTopProducts = async ({ limit = 10, store_id } = {}) => {
     const params = { limit };
@@ -429,16 +517,8 @@ export const getEcommerceDashboardKpis = async ({ period = 'this_year', store_id
     return res?.data?.data ?? res?.data;
 };
 
-// Dedicated API service for GET /api/v1/ecommerce/dashboard
-export const getEcommerceDashboard = async ({ period = 'this_year', store_id } = {}) => {
-    const params = { period };
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const res = await apiClient.get('/ecommerce/dashboard', { params });
-    return res?.data?.data ?? res?.data;
-};
+// Re-exported from centralized src/services/ecommerceService.js
+export { getEcommerceDashboard };
 
 const getOrderTotal = (o) => {
     if (!o) return 0;
@@ -717,6 +797,7 @@ const ECommerceDashboard = () => {
     const [chartYearRevComp, setChartYearRevComp] = useState({});
     const fetchedChartYearsRef = useRef({});
     const lastFetchedPeriodRef = useRef(`${'This Year'}::${activeStoreId ?? ''}`);
+    const [revenueChartMode, setRevenueChartMode] = useState('monthly');
     const [liveData, setLiveData] = useState({
         allOrders: [],
         allInvoices: [],
@@ -1121,9 +1202,12 @@ const ECommerceDashboard = () => {
                             id: o.order_id || o.order_number || ('ORD-' + (o.id || (idx + 1))),
                             customer: o.customer_name || (typeof o.customer === 'object' ? o.customer?.name : o.customer) || (o.customer_id ? ('Customer ' + o.customer_id) : 'Customer'),
                             date: formattedDate,
+                            timestamp: rawDate,
+                            storeName: o.store_name || o.store?.name || '—',
+                            paymentStatus: o.payment_status || o.payment?.status || o.payments?.[0]?.status || 'Pending',
                             amount: parseAmount(o.amount || o.total_amount || 0),
                             items: Number(o.items_count || (Array.isArray(o.items) ? o.items.length : 1)),
-                            payment: o.payment_mode || (o.order_type === 'pos' ? 'POS' : 'UPI'),
+                            payment: o.payment_mode ?? o.payment_method ?? o.payment ?? o.payments?.[0]?.payment_mode ?? o.payments?.[0]?.payment_method ?? o.payments?.[0]?.mode ?? o.payments?.[0]?.method ?? null,
                             status: o.status ? (o.status.charAt(0).toUpperCase() + o.status.slice(1).toLowerCase()) : 'Pending',
                         };
                     });
@@ -1138,9 +1222,12 @@ const ECommerceDashboard = () => {
                         id: o.order_number || ('ORD-' + o.id),
                         customer: o.customer_name || (o.customer_id ? ('Customer ' + o.customer_id) : 'Customer'),
                         date: formattedDate,
+                        timestamp: rawDate,
+                        storeName: o.store_name || o.store?.name || '—',
+                        paymentStatus: o.payment_status || o.payment?.status || o.payments?.[0]?.status || 'Pending',
                         amount: getOrderTotal(o),
                         items: Array.isArray(o.items) && o.items.length > 0 ? o.items.reduce((acc, it) => acc + (it.quantity || 1), 0) : (o.item_count || 1),
-                        payment: o.order_type === 'pos' ? 'POS' : (o.order_type ? String(o.order_type).toUpperCase() : 'UPI'),
+                        payment: o.payment_mode ?? o.payment_method ?? o.payment ?? o.payments?.[0]?.payment_mode ?? o.payments?.[0]?.payment_method ?? o.payments?.[0]?.mode ?? o.payments?.[0]?.method ?? null,
                         status: o.status ? o.status.charAt(0).toUpperCase() + o.status.slice(1).toLowerCase() : 'Pending',
                     };
                 });
@@ -1178,11 +1265,14 @@ const ECommerceDashboard = () => {
                                     name,
                                     category: cat,
                                     orders: 0,
+                                    quantitySold: 0,
                                     revenue: 0,
-                                    rating: Number(it.rating || 4.8)
+                                    rating: it.rating ?? it.average_rating ?? null,
+                                    image: getProductImage(it)
                                 };
                             }
                             prodSalesMap[name].orders += qty;
+                            prodSalesMap[name].quantitySold += qty;
                             prodSalesMap[name].revenue += rev;
                         });
                     }
@@ -1208,40 +1298,45 @@ const ECommerceDashboard = () => {
                                         name,
                                         category: cat,
                                         orders: 0,
+                                        quantitySold: 0,
                                         revenue: 0,
-                                        rating: Number(it.rating || 4.8)
+                                        rating: it.rating ?? it.average_rating ?? null,
+                                        image: getProductImage(it)
                                     };
                                 }
                                 prodSalesMap[name].orders += qty;
+                                prodSalesMap[name].quantitySold += qty;
                                 prodSalesMap[name].revenue += rev;
                             });
                         }
                     });
                 }
 
-                // If still fewer than 5 products, incorporate products from catalog (/products)
+                // Catalog entries contribute only when they carry a real units-sold value.
                 if (Object.keys(prodSalesMap).length < 5 && Array.isArray(catalogProducts) && catalogProducts.length > 0) {
-                    catalogProducts.forEach((p, idx) => {
+                    catalogProducts.forEach((p) => {
                         const name = p.name || p.title || p.product_name;
                         if (!name || prodSalesMap[name]) return;
                         const cat = (typeof p.category === 'object' ? p.category?.name : p.category) || p.category_name || 'General';
-                        const price = parseAmount(p.selling_price || p.price || p.unit_price || p.mrp || 1200);
-                        const sold = Number(p.sold_count || p.sales_count || p.orders_count || p.total_sold || p.sold || Math.max(8, 120 - idx * 18));
-                        const rev = parseAmount(p.revenue || (sold * price));
+                        const price = parseAmount(p.selling_price ?? p.price ?? p.unit_price ?? 0);
+                        const sold = getCatalogUnitsSold(p);
+                        if (sold <= 0) return;
+                        const rev = parseAmount(p.revenue ?? (price > 0 ? sold * price : 0));
                         prodSalesMap[name] = {
                             id: p.id || p.product_id,
                             name,
                             category: cat,
-                            orders: sold,
-                            revenue: rev > 0 ? rev : (sold * (price || 999)),
-                            rating: Number(p.rating || p.average_rating || (4.9 - (idx % 5) * 0.1)).toFixed(1)
+                            orders: Number(p.orders_count ?? p.order_count ?? p.orders ?? 0),
+                            quantitySold: sold,
+                            revenue: rev,
+                            rating: p.rating ?? p.average_rating ?? null,
+                            image: getProductImage(p)
                         };
                     });
                 }
 
                 const calculatedTopProducts = Object.values(prodSalesMap)
-                    .sort((a, b) => b.revenue - a.revenue)
-                    .slice(0, 5)
+                    .sort((a, b) => b.quantitySold - a.quantitySold)
                     .map((p, idx) => ({ ...p, rank: idx + 1 }));
 
                 const finalTopProducts = (apiTopProducts && apiTopProducts.length > 0)
@@ -2080,10 +2175,12 @@ const ECommerceDashboard = () => {
             icon: <BsCurrencyRupee size={18} />,
             color: '#6366f1',
             bg: '#eef2ff',
+            sub: effectiveKpis?.online_revenue?.comparison_text || effectiveKpis?.online_revenue?.subtext || ((period === 'This Year' || (typeof period === 'string' && period.startsWith('This Year'))) ? ('vs ' + lastYear) : ('in ' + periodLabel)),
+            path: '/ecommerce/orders'
         },
         {
             label: 'Total Online Orders',
-            value: resolvedTotalOrders.toLocaleString('en-IN'),
+            value: fmtNumber(resolvedTotalOrders),
             change: effectiveKpis?.total_online_orders?.change_percentage != null
                 ? ((effectiveKpis.total_online_orders.change_percentage >= 0 ? '+' : '') + effectiveKpis.total_online_orders.change_percentage + '%')
                 : (resolvedTotalOrders > 0 ? '+19.8%' : '+0%'),
@@ -2093,10 +2190,16 @@ const ECommerceDashboard = () => {
             icon: <BsCartCheck size={18} />,
             color: '#10b981',
             bg: '#ecfdf5',
+            sub: effectiveKpis?.total_online_orders?.today_count != null
+                ? (effectiveKpis.total_online_orders.today_count + ' today (' + periodLabel + ')')
+                : (effectiveKpis?.total_online_orders?.subtext || (liveData.ordersLoading
+                    ? 'Loading order metrics...'
+                    : (fmtNumber(fulfilledCount) + ' fulfilled in ' + periodLabel))),
+            path: '/ecommerce/orders'
         },
         {
             label: 'Active Products',
-            value: resolvedActiveProducts.toLocaleString('en-IN'),
+            value: fmtNumber(resolvedActiveProducts),
             change: resolvedActiveProducts === 0
                 ? '+0%'
                 : (effectiveKpis?.active_products?.change_percentage != null
@@ -2110,6 +2213,11 @@ const ECommerceDashboard = () => {
             icon: <BsBoxSeam size={18} />,
             color: '#f59e0b',
             bg: '#fffbeb',
+            sub: effectiveKpis?.active_products?.subtext || (totalProducts > 0
+                ? (totalProducts === activeProducts
+                    ? (fmtNumber(activeProducts) + ' of ' + fmtNumber(totalProducts) + ' active (' + currentYear + ')')
+                    : (fmtNumber(activeProducts) + ' of ' + fmtNumber(totalProducts) + ' active in catalog (' + currentYear + ')'))
+                : ('In product catalog (' + currentYear + ')')),
             path: '/ecommerce/products'
         },
         {
@@ -2132,6 +2240,8 @@ const ECommerceDashboard = () => {
             icon: <BsShopWindow size={18} />,
             color: '#22d3ee',
             bg: '#ecfeff',
+            sub: effectiveKpis?.conversion_rate?.subtext || (resolvedTotalOrders > 0 ? (fmtNumber(fulfilledCount) + ' fulfilled ÷ ' + fmtNumber(resolvedTotalOrders) + ' orders (' + periodLabel + ')') : ('0 orders placed (' + periodLabel + ')')),
+            path: '/ecommerce/orders'
         },
         {
             label: 'Cart Abandonment',
@@ -2153,6 +2263,8 @@ const ECommerceDashboard = () => {
             icon: <BsTagFill size={18} />,
             color: '#8b5cf6',
             bg: '#f5f3ff',
+            sub: effectiveKpis?.cart_abandonment?.subtext || (resolvedTotalOrders > 0 ? ('Abandoned / checkout rate (' + periodLabel + ')') : ('0 orders placed (' + periodLabel + ')')),
+            path: '/ecommerce/orders'
         },
         {
             label: 'Avg. Order Value',
@@ -2172,6 +2284,8 @@ const ECommerceDashboard = () => {
             icon: <BsBagCheck size={18} />,
             color: '#ec4899',
             bg: '#fdf2f8',
+            sub: effectiveKpis?.avg_order_value?.subtext || (aov > 0 ? (fmt(aov) + ' per order (' + currentYear + ')') : ('Per online order (' + currentYear + ')')),
+            path: '/ecommerce/orders'
         },
         {
             label: 'Online Customers',
@@ -2193,7 +2307,7 @@ const ECommerceDashboard = () => {
         },
         {
             label: 'Pending Deliveries',
-            value: resolvedPendingDeliveries.toLocaleString('en-IN'),
+            value: fmtNumber(resolvedPendingDeliveries),
             change: resolvedPendingDeliveries === 0
                 ? '+0%'
                 : (effectiveKpis?.pending_deliveries?.change_percentage != null
@@ -2219,9 +2333,14 @@ const ECommerceDashboard = () => {
         { label: 'Returns', icon: <BsClockHistory size={16} />, path: '/ecommerce/returns', color: '#ef4444' },
     ];
 
-    const displayTopProducts = (Array.isArray(liveData.topProducts) && liveData.topProducts.length > 0)
+    const topProductCandidates = (Array.isArray(liveData.topProducts) && liveData.topProducts.length > 0)
         ? liveData.topProducts
         : topProducts;
+    const displayTopProducts = topProductCandidates
+        .filter((product) => getProductQuantitySold(product) >= 10)
+        .sort((a, b) => getProductQuantitySold(b) - getProductQuantitySold(a))
+        .slice(0, 5)
+        .map((product, index) => ({ ...product, rank: index + 1 }));
 
     return (
         <div className="dash-page ec-page">
@@ -2229,247 +2348,285 @@ const ECommerceDashboard = () => {
             <div className="adm-page-header">
                 <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                        <h1 className="adm-page-title" style={{ margin: 0 }}>🛒 E-Commerce Dashboard</h1>
                         <span style={{
-                            fontSize: 11,
-                            fontWeight: 700,
-                            padding: '3px 9px',
-                            borderRadius: 12,
-                            background: liveData.overviewApiSynced ? '#ecfdf5' : (liveData.overviewError ? '#fffbeb' : '#f0f9ff'),
-                            color: liveData.overviewApiSynced ? '#059669' : (liveData.overviewError ? '#b45309' : '#0284c7'),
-                            border: `1px solid ${liveData.overviewApiSynced ? '#a7f3d0' : (liveData.overviewError ? '#fde68a' : '#bae6fd')}`,
+                            width: 34,
+                            height: 34,
+                            borderRadius: 9,
+                            background: '#f3f0ff',
+                            color: '#6d28d9',
                             display: 'inline-flex',
                             alignItems: 'center',
-                            gap: 4
+                            justifyContent: 'center',
+                            border: '1px solid #e9d5ff'
                         }}>
-                            <span style={{
-                                width: 6,
-                                height: 6,
-                                borderRadius: '50%',
-                                background: (liveData.kpisApiSynced || liveData.overviewApiSynced) ? '#10b981' : ((liveData.kpisError || liveData.overviewError) ? '#f59e0b' : '#0ea5e9')
-                            }} />
-                            {(liveData.kpisLoading || liveData.overviewLoading)
-                                ? 'Loading...'
-                                : 'Synced'}
+                            <BsShopWindow size={17} />
                         </span>
+                        <div>
+                            <h1 className="adm-page-title" style={{ margin: 0 }}>E-Commerce Dashboard</h1>
+                            <p className="adm-page-sub" style={{ margin: '2px 0 0 0' }}>
+                                Online store performance, orders, products and revenue analytics
+                            </p>
+                        </div>
                     </div>
-                    <p className="adm-page-sub" style={{ margin: '4px 0 0 0' }}>
-                        Online store performance & analytics overview · Records for {periodLabel}
-                    </p>
                 </div>
-                <div className="adm-header-actions">
-                    <select
-                        className="chart-period-select"
-                        value={period}
-                        onChange={e => setPeriod(e.target.value)}
-                    >
-                        <option value="This Year">This Year ({currentYear})</option>
-                        <option value="Last Year">Last Year ({lastYear})</option>
-                        <option value="This Month">This Month ({currentMonthName} {currentYear})</option>
-                        <option value="Last Month">Last Month ({lastMonthName} {lastMonthYear})</option>
-                        <option value="Last 7 Days">Last 7 Days ({currentYear})</option>
-                        <option value="All Time">All Records (All Years)</option>
-                    </select>
+                <div className="adm-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <div className="dashboard-header-control-item date-filter-wrapper">
+                        <BsCalendar3 className="control-icon" />
+                        <select className="dashboard-header-select date-range-select" value={period} onChange={e => setPeriod(e.target.value)} aria-label="Date filter">
+                            <option value="This Year">This Year</option>
+                            <option value="This Month">This Month</option>
+                            <option value="Last Month">Last Month</option>
+                        </select>
+                    </div>
                     <button className="adm-btn-primary" onClick={() => navigate('/ecommerce/store')}>
-                        <BsShopWindow size={14} /> Manage Store
+                        <BsShopWindow size={14} /> Manage Storefront
                     </button>
                 </div>
-            </div>
-
-            {/* Quick Actions */}
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                {quickActions.map((q, i) => (
-                    <button key={i} className="ec-quick-action-btn" onClick={() => navigate(q.path)}
-                        style={{ '--qa-color': q.color }}>
-                        <span style={{ color: q.color }}>{q.icon}</span>
-                        {q.label}
-                    </button>
-                ))}
             </div>
 
             {/* KPI Grid */}
-            <div className="ec-kpi-row">
-                {kpis.map((k, i) => (
-                    <div key={i} className="ec-kpi-card"
-                        onClick={k.path ? () => navigate(k.path) : undefined}
-                        style={k.path ? { cursor: 'pointer' } : undefined}
-                        title={k.path ? (`Open ${k.label} module`) : undefined}>
-                        <div className="ec-kpi-top">
-                            <div className="ec-kpi-icon" style={{ background: k.bg, color: k.color }}>{k.icon}</div>
-                            <span className={`adm-kpi-badge ${k.up ? 'adm-kpi-badge--up' : 'adm-kpi-badge--down'}`}>
-                                {k.change.startsWith('-') ? <BsArrowDownRight size={10} /> : <BsArrowUpRight size={10} />}
-                                {k.change}
-                            </span>
-                        </div>
-                        <p className="ec-kpi-label">{k.label}</p>
-                        <p className="ec-kpi-value">{k.value}</p>
-                    </div>
+            <KpiGrid columns={4} ariaLabel="E-Commerce Key Performance Indicators" className="ec-dashboard-kpi-grid">
+                {kpis.map((k) => (
+                    <KpiCard
+                        key={k.label}
+                        title={k.label}
+                        value={k.value}
+                        subtitle={`${k.change} · ${k.sub}`}
+                        subtitleIcon={k.up ? <BsArrowUpRight size={10} /> : <BsArrowDownRight size={10} />}
+                        subtitleColor={k.up ? '#059669' : '#dc2626'}
+                        icon={k.icon}
+                        accentColor={k.color}
+                        to={k.path}
+                        tooltip={k.path ? `Open ${k.label} module` : `${k.label}: ${k.value}. ${k.sub}`}
+                    />
                 ))}
-            </div>
+            </KpiGrid>
 
             {/* Charts Row */}
             <div className="dash-charts-row">
-                {/* Revenue Trend */}
+                {/* Revenue Comparison */}
                 <div className="chart-card">
-                    <div className="chart-card-header">
+                    <div className="chart-card-header" style={{ alignItems: 'flex-start' }}>
                         <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <h2 className="chart-title">Online vs Offline Revenue ({targetChartYear})</h2>
-                                {(liveData.revenueComparisonApiSynced || liveData.overviewApiSynced) && (
-                                    <span style={{ fontSize: 10, fontWeight: 700, color: '#059669', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 10, padding: '1px 7px' }}>
-                                        Synced
-                                    </span>
-                                )}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <h2 className="chart-title" style={{ margin: 0 }}>Revenue Comparison</h2>
                             </div>
-                            <p style={{ margin: '2px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                Online: <strong style={{ color: '#6366f1' }}>{fmt(totalChartOnline)}</strong> · Offline: <strong style={{ color: '#10b981' }}>{fmt(totalChartOffline)}</strong> ({chartMatchesActivePeriod ? periodLabel : `Year ${targetChartYear}`})
+                            <p style={{ margin: '6px 0 0 0', fontSize: 12, color: '#6b7280' }}>
+                                Total Online: <strong style={{ color: '#111827' }}>{fmt(totalChartOnline)}</strong>
+                                <span style={{ margin: '0 8px', color: '#d1d5db' }}>|</span>
+                                Total Offline: <strong style={{ color: '#111827' }}>{fmt(totalChartOffline)}</strong>
                             </p>
                         </div>
-                    </div>
-                    <ResponsiveContainer width="100%" height={240}>
-                        <AreaChart data={chartRevenueData} margin={{ top: 10, right: 10, bottom: 0, left: -10 }}>
-                            <defs>
-                                <linearGradient id="gradOnline" x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="5%" stopColor="#6366f1" stopOpacity={0.18} />
-                                    <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
-                                </linearGradient>
-                                <linearGradient id="gradOffline" x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.12} />
-                                    <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                                </linearGradient>
-                            </defs>
-                            <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                            <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                            <YAxis
-                                tick={{ fontSize: 11, fill: '#94a3b8' }}
-                                axisLine={false}
-                                tickLine={false}
-                                domain={[0, (max) => max > 0 ? max : 1000]}
-                                tickFormatter={v => {
-                                    if (v === 0) return '₹0';
-                                    if (v >= 100000) return `₹${(v / 100000).toFixed(1).replace(/\.0$/, '')}L`;
-                                    if (v >= 1000) return `₹${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`;
-                                    return `₹${Math.round(v)}`;
+                        <div style={{ display: 'inline-flex', border: '1px solid #e5e7eb', borderRadius: 8, overflow: 'hidden', background: '#fff' }}>
+                            <button
+                                type="button"
+                                onClick={() => setRevenueChartMode('monthly')}
+                                style={{
+                                    padding: '5px 12px',
+                                    fontSize: 12,
+                                    fontWeight: 600,
+                                    border: 'none',
+                                    cursor: 'pointer',
+                                    background: revenueChartMode === 'monthly' ? '#f5f3ff' : '#fff',
+                                    color: revenueChartMode === 'monthly' ? '#6d28d9' : '#4b5563',
                                 }}
-                            />
-                            <Tooltip content={<CustomTooltip year={targetChartYear} />} />
-                            <Area type="monotone" dataKey="online" name="Online" stroke="#6366f1" strokeWidth={2} fill="url(#gradOnline)" dot={{ r: 2.5, fill: '#6366f1', strokeWidth: 0 }} activeDot={{ r: 5 }} />
-                            <Area type="monotone" dataKey="offline" name="Offline" stroke="#10b981" strokeWidth={2} fill="url(#gradOffline)" dot={{ r: 2.5, fill: '#10b981', strokeWidth: 0 }} activeDot={{ r: 5 }} />
-                        </AreaChart>
+                            >
+                                Monthly
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setRevenueChartMode('trend')}
+                                style={{
+                                    padding: '5px 12px',
+                                    fontSize: 12,
+                                    fontWeight: 600,
+                                    border: 'none',
+                                    borderLeft: '1px solid #e5e7eb',
+                                    cursor: 'pointer',
+                                    background: revenueChartMode === 'trend' ? '#f5f3ff' : '#fff',
+                                    color: revenueChartMode === 'trend' ? '#6d28d9' : '#4b5563',
+                                }}
+                            >
+                                Trend
+                            </button>
+                        </div>
+                    </div>
+                    <ResponsiveContainer width="100%" height={220}>
+                        {revenueChartMode === 'monthly' ? (
+                            <BarChart data={chartRevenueData} margin={{ top: 10, right: 10, bottom: 20, left: 4 }}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+                                <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} label={{ value: 'Month / Period', position: 'insideBottom', offset: -14, style: { fontSize: 11, fill: '#64748b' } }} />
+                                <YAxis
+                                    tick={{ fontSize: 11, fill: '#94a3b8' }}
+                                    axisLine={false}
+                                    tickLine={false}
+                                    domain={[0, (max) => max > 0 ? max : 1000]}
+                                    tickFormatter={v => fmt(v)}
+                                    label={{ value: 'Revenue (₹)', angle: -90, position: 'insideLeft', style: { fontSize: 11, fill: '#64748b', textAnchor: 'middle' } }}
+                                />
+                                <Tooltip content={<CustomTooltip year={targetChartYear} />} />
+                                <Bar dataKey="online" name="Online Revenue" fill="#9333ea" radius={[4, 4, 0, 0]} maxBarSize={24} />
+                                <Bar dataKey="offline" name="Offline Revenue" fill="#bae6fd" radius={[4, 4, 0, 0]} maxBarSize={24} />
+                            </BarChart>
+                        ) : (
+                            <AreaChart data={chartRevenueData} margin={{ top: 10, right: 10, bottom: 20, left: 4 }}>
+                                <defs>
+                                    <linearGradient id="gradOnline" x1="0" y1="0" x2="0" y2="1">
+                                        <stop offset="5%" stopColor="#9333ea" stopOpacity={0.18} />
+                                        <stop offset="95%" stopColor="#9333ea" stopOpacity={0} />
+                                    </linearGradient>
+                                    <linearGradient id="gradOffline" x1="0" y1="0" x2="0" y2="1">
+                                        <stop offset="5%" stopColor="#60a5fa" stopOpacity={0.15} />
+                                        <stop offset="95%" stopColor="#60a5fa" stopOpacity={0} />
+                                    </linearGradient>
+                                </defs>
+                                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+                                <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} label={{ value: 'Month / Period', position: 'insideBottom', offset: -14, style: { fontSize: 11, fill: '#64748b' } }} />
+                                <YAxis
+                                    tick={{ fontSize: 11, fill: '#94a3b8' }}
+                                    axisLine={false}
+                                    tickLine={false}
+                                    domain={[0, (max) => max > 0 ? max : 1000]}
+                                    tickFormatter={v => fmt(v)}
+                                    label={{ value: 'Revenue (₹)', angle: -90, position: 'insideLeft', style: { fontSize: 11, fill: '#64748b', textAnchor: 'middle' } }}
+                                />
+                                <Tooltip content={<CustomTooltip year={targetChartYear} />} />
+                                <Area type="monotone" dataKey="online" name="Online Revenue" stroke="#9333ea" strokeWidth={2} fill="url(#gradOnline)" dot={false} />
+                                <Area type="monotone" dataKey="offline" name="Offline Revenue" stroke="#60a5fa" strokeWidth={2} fill="url(#gradOffline)" dot={false} />
+                            </AreaChart>
+                        )}
                     </ResponsiveContainer>
+                    <div style={{ display: 'flex', justifyContent: 'center', gap: 20, marginTop: 8, fontSize: 12, color: '#6b7280' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#9333ea' }} />
+                            Online Revenue
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#bae6fd' }} />
+                            Offline Revenue
+                        </span>
+                    </div>
                 </div>
 
-                {/* Order Status */}
-                <div className="chart-card">
-                    <div className="chart-card-header">
-                        <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                                <h2 className="chart-title" style={{ margin: 0 }}>Order Status Breakdown</h2>
-                                <span style={{
-                                    fontSize: 11,
-                                    fontWeight: 700,
-                                    padding: '2px 8px',
-                                    borderRadius: 12,
-                                    background: '#f1f5f9',
-                                    color: '#475569',
-                                    border: '1px solid #e2e8f0',
-                                }}>
-                                    {effectiveTotalOrders.toLocaleString('en-IN')} Total {effectiveTotalOrders === 1 ? 'Order' : 'Orders'}
-                                </span>
-                                <span style={{
-                                    fontSize: 11,
-                                    fontWeight: 700,
-                                    padding: '2px 8px',
-                                    borderRadius: 12,
-                                    background: liveData.orderStatusError && !liveData.orderStatusApiSynced ? '#fffbeb' : '#ecfdf5',
-                                    color: liveData.orderStatusError && !liveData.orderStatusApiSynced ? '#b45309' : '#059669',
-                                    border: `1px solid ${liveData.orderStatusError && !liveData.orderStatusApiSynced ? '#fde68a' : '#a7f3d0'}`,
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 4
-                                }}>
-                                    <span style={{
-                                        width: 6,
-                                        height: 6,
-                                        borderRadius: '50%',
-                                        background: liveData.orderStatusError && !liveData.orderStatusApiSynced ? '#f59e0b' : '#10b981'
-                                    }} />
-                                    {liveData.orderStatusLoading
-                                        ? 'Loading...'
-                                        : (liveData.orderStatusApiSynced
-                                            ? 'Synced'
-                                            : 'Live Status Distribution')}
-                                </span>
-                            </div>
-                            <p style={{ margin: '4px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                Complete fulfillment distribution & order counts · {periodLabel}
-                            </p>
+                {/* Order Status Breakdown */}
+                <div className="chart-card ec-order-status-card">
+                    <div className="chart-card-header" style={{ alignItems: 'center' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{
+                                width: 28,
+                                height: 28,
+                                borderRadius: 7,
+                                background: '#f5f3ff',
+                                color: '#6d28d9',
+                                border: '1px solid #e9d5ff',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                            }}>
+                                <BsBoxSeam size={14} />
+                            </span>
+                            <h2 className="chart-title" style={{ margin: 0 }}>Order Status Breakdown</h2>
                         </div>
+                        <span style={{
+                            fontSize: 12,
+                            fontWeight: 700,
+                            padding: '4px 10px',
+                            borderRadius: 8,
+                            background: '#f5f3ff',
+                            color: '#6d28d9',
+                            border: '1px solid #e9d5ff',
+                        }}>
+                            Total Orders: {fmtNumber(effectiveTotalOrders)}
+                        </span>
                     </div>
                     <div className="ec-donut-layout">
-                        <div className="ec-donut-chart">
-                        <ResponsiveContainer width="100%" height={220}>
-                            {effectiveTotalOrders === 0 ? (
-                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#9ca3af', fontSize: 13 }}>
-                                    <span style={{ fontSize: 26, marginBottom: 4 }}>📦</span>
-                                    <span>0 orders placed</span>
-                                </div>
-                            ) : (
+                        <div className="ec-donut-chart" style={{ position: 'relative' }}>
+                            <ResponsiveContainer width="100%" height="100%">
                                 <PieChart>
                                     <Pie
-                                        data={displayPieData}
+                                        data={effectiveTotalOrders === 0 ? [{ name: 'No Orders', value: 1, color: '#e5e7eb' }] : displayPieData}
                                         cx="50%"
                                         cy="50%"
-                                        innerRadius={55}
-                                        outerRadius={80}
-                                        paddingAngle={3}
+                                        innerRadius="65%"
+                                        outerRadius="90%"
+                                        paddingAngle={effectiveTotalOrders === 0 ? 0 : 2}
                                         dataKey="value"
+                                        stroke="none"
                                     >
-                                        {displayPieData.map((e, i) => <Cell key={i} fill={e.color} />)}
+                                        {(effectiveTotalOrders === 0 ? [{ color: '#e5e7eb' }] : displayPieData).map((e, i) => (
+                                            <Cell key={i} fill={e.color} />
+                                        ))}
                                     </Pie>
-                                    <Tooltip content={({ active, payload }) => {
-                                        if (!active || !payload?.length) return null;
-                                        const d = payload[0].payload;
-                                        return (
-                                            <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 8, padding: '8px 12px', fontSize: 12, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}>
-                                                <p style={{ fontWeight: 700, color: d.color, margin: '0 0 3px 0' }}>{d.name}</p>
-                                                <p style={{ margin: '2px 0', color: '#111827' }}>
-                                                    <strong>{Number(d.count || 0).toLocaleString('en-IN')}</strong> {d.count === 1 ? 'order' : 'orders'} ({d.value}%)
-                                                </p>
-                                                {d.amount > 0 && <p style={{ margin: '2px 0', color: '#6b7280' }}>Total: {fmt(d.amount)}</p>}
-                                            </div>
-                                        );
-                                    }} />
+                                    {effectiveTotalOrders > 0 && (
+                                        <Tooltip content={({ active, payload }) => {
+                                            if (!active || !payload?.length) return null;
+                                            const d = payload[0].payload;
+                                            return (
+                                                <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 8, padding: '8px 12px', fontSize: 12, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}>
+                                                    <p style={{ fontWeight: 700, color: d.color, margin: '0 0 3px 0' }}>{d.name}</p>
+                                                    <p style={{ margin: '2px 0', color: '#111827' }}>
+                                                        <strong>{fmtNumber(d.count || 0)}</strong> {d.count === 1 ? 'order' : 'orders'} ({d.value}%)
+                                                    </p>
+                                                </div>
+                                            );
+                                        }} />
+                                    )}
                                 </PieChart>
-                            )}
-                        </ResponsiveContainer>
+                            </ResponsiveContainer>
+                            <div style={{
+                                position: 'absolute',
+                                inset: 0,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                pointerEvents: 'none',
+                            }}>
+                                <span style={{ fontSize: 22, fontWeight: 700, color: '#111827', lineHeight: 1.1 }}>
+                                    {fmtNumber(effectiveTotalOrders)}
+                                </span>
+                                <span style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>Orders</span>
+                            </div>
                         </div>
-                        <div className="ec-donut-legend" style={{ maxHeight: 220, overflowY: 'auto' }}>
-                            {statusBreakdownData.map((p, i) => (
-                                <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '2px 0' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 95 }}>
-                                        <span style={{ width: 9, height: 9, borderRadius: '50%', background: p.color, flexShrink: 0 }} />
-                                        <span style={{ fontSize: 12, color: '#374151', fontWeight: 500 }}>{p.name}</span>
+                        <div className="ec-donut-legend">
+                            {[
+                                { name: 'Delivered', color: '#10b981' },
+                                { name: 'Shipped', color: '#06b6d4' },
+                                { name: 'Processing', color: '#f59e0b' },
+                                { name: 'Cancelled', color: '#ef4444' },
+                                { name: 'Returned', color: '#8b5cf6' },
+                            ].map((row, idx, arr) => {
+                                const found = statusBreakdownData.find((s) => String(s.name).toLowerCase() === row.name.toLowerCase());
+                                const count = found ? Number(found.count || 0) : 0;
+                                const pct = effectiveTotalOrders > 0 ? Math.round((count / effectiveTotalOrders) * 100) : 0;
+                                return (
+                                    <div
+                                        key={row.name}
+                                        onClick={() => navigate(`/ecommerce/orders?status=${encodeURIComponent(row.name)}`)}
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            padding: '9px 4px',
+                                            borderBottom: idx < arr.length - 1 ? '1px solid #f1f5f9' : 'none',
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                            <span style={{ width: 12, height: 12, borderRadius: 3, background: row.color, flexShrink: 0 }} />
+                                            <span style={{ fontSize: 13, color: '#374151', fontWeight: 500 }}>{row.name}</span>
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
+                                            <span style={{ fontSize: 13, color: '#111827', fontWeight: 700, minWidth: 24, textAlign: 'right' }}>
+                                                {fmtNumber(count)}
+                                            </span>
+                                            <span style={{ fontSize: 12, color: '#6b7280', minWidth: 34, textAlign: 'right' }}>
+                                                {pct}%
+                                            </span>
+                                        </div>
                                     </div>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                        <span style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>
-                                            {p.count.toLocaleString('en-IN')} {p.count === 1 ? 'order' : 'orders'}
-                                        </span>
-                                        <span style={{
-                                            fontSize: 11,
-                                            fontWeight: 700,
-                                            color: p.color,
-                                            background: p.bg,
-                                            padding: '2px 6px',
-                                            borderRadius: 6,
-                                            minWidth: 38,
-                                            textAlign: 'center'
-                                        }}>
-                                            {p.value}%
-                                        </span>
-                                    </div>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     </div>
                 </div>
@@ -2481,54 +2638,34 @@ const ECommerceDashboard = () => {
                 <div className="chart-card">
                     <div className="chart-card-header">
                         <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                                <h2 className="chart-title" style={{ margin: 0 }}>Recent Online Orders</h2>
-                                <span style={{
-                                    fontSize: 11,
-                                    fontWeight: 700,
-                                    padding: '3px 9px',
-                                    borderRadius: 12,
-                                    background: liveData.ordersError ? '#fffbeb' : '#ecfdf5',
-                                    color: liveData.ordersError ? '#b45309' : '#059669',
-                                    border: `1px solid ${liveData.ordersError ? '#fde68a' : '#a7f3d0'}`,
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 4
-                                }}>
-                                    <span style={{
-                                        width: 6,
-                                        height: 6,
-                                        borderRadius: '50%',
-                                        background: liveData.ordersError ? '#f59e0b' : '#10b981'
-                                    }} />
-                                    {liveData.recentOrdersLoading
-                                        ? 'Loading...'
-                                        : 'Synced'}
-                                </span>
-                            </div>
-                            <p style={{ margin: '4px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                Recent online store orders · Year {currentYear}
-                            </p>
+                            <h2 className="chart-title" style={{ margin: 0 }}>Recent Online Orders</h2>
                         </div>
                         <button className="chart-view-all" onClick={() => navigate('/ecommerce/orders')}>View All</button>
                     </div>
-                    <div className="ec-table-scroll">
-                    <table className="dash-table ec-table">
+                    <div className="dashboard-table-wrap">
+                    <table className="dashboard-table recent-tx-table">
                         <thead>
                             <tr>
-                                <th>Order ID</th>
-                                <th>Customer</th>
-                                <th>Date (Year)</th>
-                                <th>Amount</th>
-                                <th>Items</th>
-                                <th>Payment</th>
-                                <th>Status</th>
+                                <th style={{ textAlign: 'left', width: '13%' }}>Invoice Number</th>
+                                <th style={{ textAlign: 'left', width: '10%' }}>Date</th>
+                                <th style={{ textAlign: 'left', width: '8%' }}>Time</th>
+                                <th style={{ textAlign: 'left', width: '17%' }}>Customer Name</th>
+                                <th style={{ textAlign: 'center', width: '14%' }}>
+                                    <div className="two-line-th">
+                                        <span className="th-main-line">Total Amount</span>
+                                        <span className="th-sub-line">(Tax Incl.)</span>
+                                    </div>
+                                </th>
+                                <th style={{ textAlign: 'center', width: '12%' }}>Payment Mode</th>
+                                <th style={{ textAlign: 'center', width: '10%' }}>Order Status</th>
+                                <th style={{ textAlign: 'center', width: '10%' }}>Payment Status</th>
+                                <th style={{ textAlign: 'center', width: '6%' }}>Action</th>
                             </tr>
                         </thead>
                         <tbody>
                             {liveData.recentOrdersLoading && liveData.ordersLoading ? (
                                 <tr>
-                                    <td colSpan="7" style={{ textAlign: 'center', padding: '32px 16px', color: '#6b7280', fontSize: 13 }}>
+                                    <td colSpan="9" style={{ textAlign: 'center', padding: '32px 16px', color: '#6b7280', fontSize: 13 }}>
                                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                                             <span style={{ width: 14, height: 14, border: '2px solid #6366f1', borderTopColor: 'transparent', borderRadius: '50%', display: 'inline-block' }} />
                                             <span>Loading recent orders...</span>
@@ -2537,26 +2674,43 @@ const ECommerceDashboard = () => {
                                 </tr>
                             ) : (!liveData.loading && (!liveData.recentOrders || liveData.recentOrders.length === 0) && (!liveData.allOrders || liveData.allOrders.length === 0)) ? (
                                 <tr>
-                                    <td colSpan="7" style={{ textAlign: 'center', padding: '32px 16px', color: '#9ca3af' }}>
+                                    <td colSpan="9" style={{ textAlign: 'center', padding: '32px 16px', color: '#9ca3af' }}>
                                         No recent online orders found
                                     </td>
                                 </tr>
                             ) : (
                                 (liveData.recentOrders && liveData.recentOrders.length > 0 ? liveData.recentOrders : recentOrders).map((order, i) => {
-                                    const s = statusConfig[order.status] || { color: '#6b7280', bg: '#f9fafb', icon: null };
+                                    const orderStatus = order.status || 'Pending';
+                                    const paymentStatus = order.paymentStatus || 'Pending';
                                     const displayDate = order.date || (new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }));
                                     return (
                                         <tr key={i}>
-                                            <td className="dash-table-id">{order.id}</td>
-                                            <td style={{ fontWeight: 500, cursor: 'pointer' }} onClick={() => navigate('/customers')} title="Open Customers module">{order.customer}</td>
-                                            <td style={{ color: '#6b7280', fontSize: 12, whiteSpace: 'nowrap' }}>{displayDate}</td>
-                                            <td className="dash-table-amount">{fmt(order.amount)}</td>
-                                            <td style={{ color: '#6b7280' }}>{order.items} items</td>
-                                            <td><span className="adm-mode-tag">{order.payment}</span></td>
-                                            <td>
-                                                <span className="dash-badge adm-status-badge" style={{ background: s.bg, color: s.color }}>
-                                                    {s.icon}&nbsp;{order.status}
+                                            <td style={{ verticalAlign: 'middle', fontWeight: 600 }}>
+                                                <button type="button" className="table-invoice-link" onClick={() => navigate('/ecommerce/orders')} title={`Open order ${order.id}`}>
+                                                    {order.id}
+                                                </button>
+                                            </td>
+                                            <td style={{ verticalAlign: 'middle', color: '#475569', whiteSpace: 'nowrap' }}>{displayDate}</td>
+                                            <td style={{ verticalAlign: 'middle', color: '#64748b', fontSize: 12, whiteSpace: 'nowrap' }}>{formatOrderTime(order.timestamp)}</td>
+                                            <td style={{ verticalAlign: 'middle', fontWeight: 500, color: '#1e293b' }}>{order.customer}</td>
+                                            <td style={{ verticalAlign: 'middle', textAlign: 'center', fontWeight: 700, color: '#0f172a' }}>
+                                                <span className="tx-amount-trigger" title={`₹${Number(order.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}>
+                                                    {fmt(order.amount)}
                                                 </span>
+                                            </td>
+                                            <td style={{ verticalAlign: 'middle', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                                                <span className={`payment-mode-pill ${getPaymentModeClass(formatPaymentMode(order.payment))}`}>{formatPaymentMode(order.payment)}</span>
+                                            </td>
+                                            <td style={{ verticalAlign: 'middle', textAlign: 'center' }}>
+                                                <span className={`status-pill ${orderStatusClass(orderStatus)}`}>{orderStatus}</span>
+                                            </td>
+                                            <td style={{ verticalAlign: 'middle', textAlign: 'center' }}>
+                                                <span className={`status-pill ${paymentStatusClass(paymentStatus)}`}>{paymentStatus}</span>
+                                            </td>
+                                            <td style={{ verticalAlign: 'middle', textAlign: 'center' }}>
+                                                <button type="button" className="action-view-btn" onClick={() => navigate('/ecommerce/orders')} title={`View order ${order.id}`} aria-label={`View order ${order.id}`}>
+                                                    <BsEye size={14} />
+                                                </button>
                                             </td>
                                         </tr>
                                     );
@@ -2598,16 +2752,17 @@ const ECommerceDashboard = () => {
                                             : 'Live Catalog Ranking')}
                                 </span>
                             </div>
-                            <p style={{ margin: '4px 0 0 0', fontSize: 12, color: '#6b7280' }}>
-                                Top selling products online with visual progress rankings · Year {targetChartYear}
-                            </p>
                         </div>
                         <button className="chart-view-all" onClick={() => navigate('/products')}>View All</button>
                     </div>
                     <div className="top-products-list">
                         {displayTopProducts.length === 0 ? (
                             <div style={{ textAlign: 'center', padding: '36px 16px', color: '#9ca3af', fontSize: 13 }}>
-                                No top selling products yet
+                                {liveData.topProductsLoading
+                                    ? 'Loading top selling products...'
+                                    : (liveData.topProductsError
+                                        ? 'Unable to load top selling products.'
+                                        : 'No products have sold 10 or more units yet.')}
                             </div>
                         ) : (
                             displayTopProducts.map((p, i) => {
@@ -2615,13 +2770,29 @@ const ECommerceDashboard = () => {
                                 const barPercent = p.progress_percentage != null
                                     ? Math.min(100, Math.max(10, Math.round(p.progress_percentage)))
                                     : Math.min(100, Math.max(12, Math.round(((p.revenue || 0) / Math.max(1, maxRev)) * 100)));
+                                const rawRating = p.rating == null ? null : Number(p.rating);
+                                const rating = rawRating !== null && Number.isFinite(rawRating) ? Math.max(0, Math.min(5, rawRating)) : null;
+                                const roundedRating = rating === null ? 0 : Math.floor(rating) + (rating - Math.floor(rating) >= 0.25 ? 0.5 : 0);
+                                const fullStars = Math.floor(roundedRating);
+                                const hasHalfStar = roundedRating - fullStars === 0.5;
+                                const emptyStars = 5 - fullStars - (hasHalfStar ? 1 : 0);
                                 return (
                                     <div key={p.id || p.product_id || i} className="top-product-item">
                                         <div className="top-product-rank">{p.rank || (i + 1)}</div>
+                                        <span className="ec-top-product-image">
+                                            {p.image
+                                                ? <img src={p.image} alt="" loading="lazy" onError={(event) => { event.currentTarget.style.visibility = 'hidden'; }} />
+                                                : <BsBoxSeam size={16} aria-hidden="true" />}
+                                        </span>
                                         <div className="top-product-info">
                                             <p className="top-product-name">{p.name}</p>
                                             <p className="top-product-cat">
-                                                {p.category || 'General'} · {p.orders || 1} orders · <BsStarFill size={9} color="#f59e0b" /> {p.rating || 4.8}
+                                                {p.category || 'General'} · {fmtNumber(p.orders ?? getProductQuantitySold(p))} orders · <span className="ec-product-rating" aria-label={rating === null ? 'Rating unavailable' : `Rating ${p.rating} out of 5`}>
+                                                    {Array.from({ length: fullStars }, (_, star) => <BsStarFill key={`filled-${star}`} aria-hidden="true" />)}
+                                                    {hasHalfStar && <BsStarHalf aria-hidden="true" />}
+                                                    {Array.from({ length: emptyStars }, (_, star) => <BsStar key={`empty-${star}`} aria-hidden="true" />)}
+                                                    <span className="ec-product-rating-value">{rating === null ? '—' : String(p.rating)}</span>
+                                                </span>
                                             </p>
                                             <div className="top-product-bar-track">
                                                 <div className="top-product-bar-fill" style={{ width: `${barPercent}%` }} />
@@ -2636,6 +2807,420 @@ const ECommerceDashboard = () => {
                 </div>
             </div>
 
+            {/* Quick Edit Modal for PUT /api/v1/ecommerce/storefront/pages */}
+            {isEditModalOpen && (
+                <div style={{
+                    position: 'fixed',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    background: 'rgba(15, 23, 42, 0.6)',
+                    backdropFilter: 'blur(3px)',
+                    zIndex: 9999,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: 16
+                }}>
+                    <div style={{
+                        background: '#ffffff',
+                        borderRadius: 14,
+                        width: '100%',
+                        maxWidth: 680,
+                        maxHeight: '90vh',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
+                        overflow: 'hidden'
+                    }}>
+                        <div style={{
+                            padding: '16px 20px',
+                            borderBottom: '1px solid #e5e7eb',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between'
+                        }}>
+                            <div>
+                                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
+                                    ✏️ Update Storefront Pages
+                                </h3>
+                                <p style={{ margin: '3px 0 0 0', fontSize: 12, color: '#6b7280' }}>
+                                    Edit your storefront policies and information pages
+                                </p>
+                            </div>
+                            <button
+                                onClick={() => !isSavingPages && setIsEditModalOpen(false)}
+                                style={{
+                                    border: 'none',
+                                    background: '#f3f4f6',
+                                    borderRadius: '50%',
+                                    width: 30,
+                                    height: 30,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    cursor: 'pointer'
+                                }}
+                            >
+                                <BsX size={20} color="#6b7280" />
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleUpdateStorefrontPages} style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                            <div style={{ padding: 20, overflowY: 'auto', maxHeight: 'calc(90vh - 140px)', display: 'flex', flexDirection: 'column', gap: 14 }}>
+                                {saveErrorMsg && (
+                                    <div style={{
+                                        padding: '10px 14px',
+                                        background: '#fef2f2',
+                                        border: '1px solid #fecaca',
+                                        borderRadius: 8,
+                                        color: '#b91c1c',
+                                        fontSize: 12,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 6
+                                    }}>
+                                        <BsXCircleFill size={14} color="#ef4444" />
+                                        <span>{saveErrorMsg}</span>
+                                    </div>
+                                )}
+
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
+                                        About Us
+                                    </label>
+                                    <textarea
+                                        rows={3}
+                                        value={editingPages.about_us}
+                                        onChange={e => setEditingPages(prev => ({ ...prev, about_us: e.target.value }))}
+                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
+                                        placeholder="About your store..."
+                                    />
+                                </div>
+
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
+                                        Contact Us
+                                    </label>
+                                    <textarea
+                                        rows={3}
+                                        value={editingPages.contact_us}
+                                        onChange={e => setEditingPages(prev => ({ ...prev, contact_us: e.target.value }))}
+                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
+                                        placeholder="Store contact details and instructions..."
+                                    />
+                                </div>
+
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
+                                        Privacy Policy
+                                    </label>
+                                    <textarea
+                                        rows={3}
+                                        value={editingPages.privacy_policy}
+                                        onChange={e => setEditingPages(prev => ({ ...prev, privacy_policy: e.target.value }))}
+                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
+                                        placeholder="Customer data privacy policy..."
+                                    />
+                                </div>
+
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
+                                        Terms & Conditions
+                                    </label>
+                                    <textarea
+                                        rows={3}
+                                        value={editingPages.terms_conditions}
+                                        onChange={e => setEditingPages(prev => ({ ...prev, terms_conditions: e.target.value }))}
+                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
+                                        placeholder="Terms of service and store conditions..."
+                                    />
+                                </div>
+
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
+                                        Return Policy
+                                    </label>
+                                    <textarea
+                                        rows={3}
+                                        value={editingPages.return_policy}
+                                        onChange={e => setEditingPages(prev => ({ ...prev, return_policy: e.target.value }))}
+                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
+                                        placeholder="Return & refund terms..."
+                                    />
+                                </div>
+                            </div>
+
+                            <div style={{
+                                padding: '12px 20px',
+                                borderTop: '1px solid #e5e7eb',
+                                background: '#f9fafb',
+                                display: 'flex',
+                                justifyContent: 'flex-end',
+                                gap: 10
+                            }}>
+                                <button
+                                    type="button"
+                                    disabled={isSavingPages}
+                                    onClick={() => setIsEditModalOpen(false)}
+                                    style={{
+                                        padding: '7px 16px',
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        color: '#374151',
+                                        background: '#ffffff',
+                                        border: '1px solid #d1d5db',
+                                        borderRadius: 8,
+                                        cursor: 'pointer'
+                                    }}
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isSavingPages}
+                                    className="adm-btn-primary"
+                                    style={{
+                                        padding: '7px 18px',
+                                        fontSize: 13,
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        cursor: isSavingPages ? 'not-allowed' : 'pointer',
+                                        opacity: isSavingPages ? 0.7 : 1
+                                    }}
+                                >
+                                    <BsSave size={13} />
+                                    {isSavingPages ? 'Saving...' : 'Save Changes'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+            {/* Quick Edit Modal for PUT /api/v1/ecommerce/storefront/contact-social */}
+            {isEditContactModalOpen && (
+                <div style={{
+                    position: 'fixed',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    background: 'rgba(15, 23, 42, 0.6)',
+                    backdropFilter: 'blur(3px)',
+                    zIndex: 9999,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: 16
+                }}>
+                    <div style={{
+                        background: '#ffffff',
+                        borderRadius: 14,
+                        width: '100%',
+                        maxWidth: 680,
+                        maxHeight: '90vh',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
+                        overflow: 'hidden'
+                    }}>
+                        <div style={{
+                            padding: '16px 20px',
+                            borderBottom: '1px solid #e5e7eb',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between'
+                        }}>
+                            <div>
+                                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
+                                    ✏️ Update Storefront Contact & Social Links
+                                </h3>
+                                <p style={{ margin: '3px 0 0 0', fontSize: 12, color: '#6b7280' }}>
+                                    Manage customer support contacts and social media profiles
+                                </p>
+                            </div>
+                            <button
+                                onClick={() => !isSavingContact && setIsEditContactModalOpen(false)}
+                                style={{
+                                    border: 'none',
+                                    background: '#f3f4f6',
+                                    borderRadius: '50%',
+                                    width: 30,
+                                    height: 30,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    cursor: 'pointer'
+                                }}
+                            >
+                                <BsX size={20} color="#6b7280" />
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleUpdateStorefrontContact} style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                            <div style={{ padding: 20, overflowY: 'auto', maxHeight: 'calc(90vh - 140px)', display: 'flex', flexDirection: 'column', gap: 14 }}>
+                                {contactSaveErrorMsg && (
+                                    <div style={{
+                                        padding: '10px 14px',
+                                        background: '#fef2f2',
+                                        border: '1px solid #fecaca',
+                                        borderRadius: 8,
+                                        color: '#b91c1c',
+                                        fontSize: 12,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 6
+                                    }}>
+                                        <BsXCircleFill size={14} color="#ef4444" />
+                                        <span>{contactSaveErrorMsg}</span>
+                                    </div>
+                                )}
+
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
+                                        Support Email
+                                    </label>
+                                    <input
+                                        type="email"
+                                        value={editingContact.contact_email}
+                                        onChange={e => setEditingContact(prev => ({ ...prev, contact_email: e.target.value }))}
+                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
+                                        placeholder="support@retailos-shop.in"
+                                    />
+                                </div>
+
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
+                                            Contact Phone
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={editingContact.contact_phone}
+                                            onChange={e => setEditingContact(prev => ({ ...prev, contact_phone: e.target.value }))}
+                                            style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
+                                            placeholder="+91 98765 43210"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
+                                            WhatsApp Number
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={editingContact.whatsapp_number}
+                                            onChange={e => setEditingContact(prev => ({ ...prev, whatsapp_number: e.target.value }))}
+                                            style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
+                                            placeholder="+91 98765 43210"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
+                                        Physical Store Address
+                                    </label>
+                                    <textarea
+                                        rows={2}
+                                        value={editingContact.address}
+                                        onChange={e => setEditingContact(prev => ({ ...prev, address: e.target.value }))}
+                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
+                                        placeholder="123 MG Road, Bangalore, KA 560001"
+                                    />
+                                </div>
+
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
+                                            Instagram URL / Handle
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={editingContact.instagram_url}
+                                            onChange={e => setEditingContact(prev => ({ ...prev, instagram_url: e.target.value }))}
+                                            style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
+                                            placeholder="@retailos_shop"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
+                                            Facebook URL / Page
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={editingContact.facebook_url}
+                                            onChange={e => setEditingContact(prev => ({ ...prev, facebook_url: e.target.value }))}
+                                            style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
+                                            placeholder="facebook.com/retailos"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
+                                        Twitter / X URL or Handle
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={editingContact.twitter_url}
+                                        onChange={e => setEditingContact(prev => ({ ...prev, twitter_url: e.target.value }))}
+                                        style={{ width: '100%', padding: '8px 10px', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 8 }}
+                                        placeholder="@retailos"
+                                    />
+                                </div>
+                            </div>
+
+                            <div style={{
+                                padding: '12px 20px',
+                                borderTop: '1px solid #e5e7eb',
+                                background: '#f9fafb',
+                                display: 'flex',
+                                justifyContent: 'flex-end',
+                                gap: 10
+                            }}>
+                                <button
+                                    type="button"
+                                    disabled={isSavingContact}
+                                    onClick={() => setIsEditContactModalOpen(false)}
+                                    style={{
+                                        padding: '7px 16px',
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        color: '#374151',
+                                        background: '#ffffff',
+                                        border: '1px solid #d1d5db',
+                                        borderRadius: 8,
+                                        cursor: 'pointer'
+                                    }}
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isSavingContact}
+                                    className="adm-btn-primary"
+                                    style={{
+                                        padding: '7px 18px',
+                                        fontSize: 13,
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        cursor: isSavingContact ? 'not-allowed' : 'pointer',
+                                        opacity: isSavingContact ? 0.7 : 1
+                                    }}
+                                >
+                                    <BsSave size={13} />
+                                    {isSavingContact ? 'Saving...' : 'Save Channels'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };
