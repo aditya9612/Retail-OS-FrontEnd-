@@ -10,6 +10,19 @@ const toFiniteNumber = (value) => {
     return Number.isFinite(parsed) ? parsed : 0;
 };
 
+export const formatCompactDashboardValue = (value, isCurrency = true) => {
+    if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) return '—';
+    const num = Number(value);
+    if (num === 0) return isCurrency ? '₹0' : '0';
+    const abs = Math.abs(num);
+    const sign = num < 0 ? '-' : '';
+    const prefix = isCurrency ? '₹' : '';
+    if (abs >= 10000000) return `${sign}${prefix}${Number((abs / 10000000).toFixed(2))}Cr`;
+    if (abs >= 100000) return `${sign}${prefix}${Number((abs / 100000).toFixed(2))}L`;
+    if (abs >= 1000) return `${sign}${prefix}${Number((abs / 1000).toFixed(1))}K`;
+    return `${sign}${prefix}${Math.round(abs).toLocaleString('en-IN')}`;
+};
+
 /**
  * Format currency in compact Indian notation matching UI standards:
  *   ₹1,18,000   -> ₹1.18L
