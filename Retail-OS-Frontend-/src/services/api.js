@@ -87,30 +87,6 @@ apiClient.interceptors.request.use(
             delete config.headers["X-Store-Id"];
         }
 
-        // Validate coupon_code on order creation or update (POST/PATCH /orders or //api/v1/orders)
-        const rawUrl = (config.url || "").split("?")[0];
-        const cleanUrl = rawUrl.replace(/\/+/g, "/");
-        const isOrderMutation = (
-            cleanUrl === "/orders" ||
-            cleanUrl.endsWith("/orders") ||
-            cleanUrl.includes("/api/v1/orders") ||
-            cleanUrl.match(/^\/?orders(\/\d+)?$/)
-        ) && ["post", "patch", "put"].includes((config.method || "").toLowerCase());
-
-        if (isOrderMutation && config.data) {
-            let data = config.data;
-            if (typeof data === "string") {
-                try { data = JSON.parse(data); } catch (_) {}
-            }
-            if (data && data.coupon_code) {
-                await validateOrderCoupon(data);
-                // If data was JSON string, update it
-                if (typeof config.data === "string") {
-                    config.data = JSON.stringify(data);
-                }
-            }
-        }
-
         return config;
     },
     (error) => {

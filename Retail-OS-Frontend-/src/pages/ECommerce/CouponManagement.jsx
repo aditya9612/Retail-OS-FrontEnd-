@@ -9,6 +9,7 @@ import {
 } from 'react-icons/bs';
 import { extractApiError } from '../../services/api';
 import './ECommerce.css';
+import { Pagination } from '../../components/Common/PageComponents';
 import {
     getCoupons, createCoupon, updateCoupon, deleteCoupon,
     getActiveCoupons, getExpiredCoupons, getCouponStats,
@@ -67,7 +68,6 @@ const getReconciledCoupon = (c) => {
     };
 };
 
-const PAGE_SIZE = 9;
 
 const mapBackendToFrontend = (b) => {
     if (!b) return { ...EMPTY };
@@ -1177,6 +1177,7 @@ const CouponManagement = () => {
     const [redemptionCoupon, setRedemptionCoupon] = useState(null);
     const [exportSuccessBanner, setExportSuccessBanner] = useState(null);
     const [page, setPage] = useState(1);
+    const [pageSize, setPageSize] = useState(10);
     const couponsRef = useRef(coupons);
     couponsRef.current = coupons;
 
@@ -1310,9 +1311,9 @@ const CouponManagement = () => {
         return matchSearch && matchType && matchStatus;
     }), [coupons, search, filterType, filterStatus]);
 
-    const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+    const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
     const currentPage = Math.min(page, totalPages);
-    const paginated = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+    const paginated = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
     const openAdd = () => { setError(''); setEditCoupon(null); setForm(EMPTY); setShowModal(true); };
 
@@ -1706,7 +1707,7 @@ const CouponManagement = () => {
         <div className="dash-page ec-page">
             <div className="adm-page-header">
                 <div>
-                    <h1 className="adm-page-title">🏷️ Coupons</h1>
+                    <h1 className="adm-page-title">🏷️ Coupon Management</h1>
                     <p className="adm-page-sub">Create and manage discount coupons for your online store</p>
                 </div>
                 <div className="adm-header-actions">
@@ -1794,24 +1795,6 @@ const CouponManagement = () => {
                     ⚠️ {error}
                 </div>
             )}
-
-            {/* Tab bar */}
-            <div className="adm-tab-bar ec-tabs-scroll">
-                {[
-                    { id: 'all', label: '📋 All Coupons' },
-                    { id: 'active', label: '✅ Active Coupons' },
-                    { id: 'expired', label: '⏰ Expired Coupons' },
-                    { id: 'applicable', label: '🎯 Cart Recommendations' },
-                ].map(t => (
-                    <button
-                        key={t.id}
-                        className={`adm-tab ${activeTab === t.id ? 'adm-tab--active' : ''}`}
-                        onClick={() => setActiveTab(t.id)}
-                    >
-                        {t.label}
-                    </button>
-                ))}
-            </div>
 
             {/* ── Active Coupons panel ── */}
             {activeTab === 'active' && (
@@ -2239,26 +2222,16 @@ const CouponManagement = () => {
                             <p>No coupons found</p>
                         </div>
                     ) : (
-                        <div className="ec-pagination ec-pagination--standalone">
-                            <span className="ec-pagination-info">
-                                Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filtered.length)} of {filtered.length} coupons
-                            </span>
-                            {totalPages > 1 && (
-                                <div className="ec-pagination-controls">
-                                    <button className="ec-pg-btn" disabled={currentPage === 1} onClick={() => setPage(p => Math.max(1, p - 1))}>
-                                        <BsChevronLeft size={11} /> Prev
-                                    </button>
-                                    {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-                                        <button key={p} onClick={() => setPage(p)} className={`ec-pg-btn ${p === currentPage ? 'ec-pg-btn--active' : ''}`}>
-                                            {p}
-                                        </button>
-                                    ))}
-                                    <button className="ec-pg-btn" disabled={currentPage === totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>
-                                        Next <BsChevronRight size={11} />
-                                    </button>
-                                </div>
-                            )}
-                        </div>
+                        <Pagination
+                            page={currentPage}
+                            totalPages={totalPages}
+                            totalItems={filtered.length}
+                            pageSize={pageSize}
+                            onPageChange={setPage}
+                            onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
+                            pageSizeOptions={[10, 20, 50, 100]}
+                            itemLabel="records"
+                        />
                     )}
                 </>
             )}

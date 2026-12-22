@@ -4,13 +4,16 @@ import {
     BsImage, BsCheckCircleFill, BsInfoCircle,
     BsSearch, BsFileText, BsToggleOn, BsToggleOff, BsSave,
     BsCodeSlash, BsExclamationTriangleFill, BsShieldLock,
-    BsUpload, BsTrash, BsEye, BsArrowRepeat
+    BsUpload, BsTrash, BsEye, BsArrowRepeat,
+    BsShieldCheck, BsTelephone, BsFileEarmarkText, BsClockHistory,
+    BsWhatsapp, BsGeoAlt, BsInstagram, BsFacebook, BsTwitterX, BsPrinter
 } from 'react-icons/bs';
 import apiClient, { extractApiError } from '../../services/api';
 import DocumentInvoiceTab from './DocumentInvoiceTab';
+import PrinterSettings from '../Settings/PrinterSettings';
 import './ECommerce.css';
 
-const tabs = ['Branding', 'SEO & Domain', 'Store Pages', 'Contact & Social', 'Advanced', 'Public Storefront', 'Document & Invoice'];
+const tabs = ['Branding', 'SEO & Domain', 'Store Pages', 'Contact & Social', 'Advanced', 'Public Storefront', 'Document & Invoice', 'Printer Settings'];
 
 const getAssetPreviewUrl = (url) => {
     if (!url) return '';
@@ -1116,6 +1119,7 @@ const StoreManagement = () => {
                         {tab === 'Advanced' && <BsGlobe size={13} />}
                         {tab === 'Public Storefront' && <BsEye size={13} />}
                         {tab === 'Document & Invoice' && <BsFileText size={13} />}
+                        {tab === 'Printer Settings' && <BsPrinter size={13} />}
                         {tab}
                     </button>
                 ))}
@@ -1134,8 +1138,9 @@ const StoreManagement = () => {
                             <div className="ec-form-row">
                                 <div className="ec-field">
                                     <label>Store Name</label>
-                                    <input className="ec-input" value={branding.storeName}
-                                        onChange={e => setBranding({ ...branding, storeName: e.target.value })} />
+                                    <input className="ec-input" value={branding.storeName} readOnly disabled
+                                        style={{ background: '#f8fafc', color: '#475569', cursor: 'not-allowed' }}
+                                        title="Store Name is managed from the Main Dashboard store selector" />
                                 </div>
                                 <div className="ec-field">
                                     <label>Tagline</label>
@@ -1288,7 +1293,7 @@ const StoreManagement = () => {
                             <p style={{ fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 10 }}>Select Theme</p>
                             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                                 {themes.map(t => (
-                                    <button key={t.id} onClick={() => setBranding({ ...branding, theme: t.id })}
+                                    <button key={t.id} onClick={() => setBranding({ ...branding, theme: t.id, primaryColor: t.colors?.[0] || branding.primaryColor, accentColor: t.colors?.[1] || branding.accentColor })}
                                         className={`ec-theme-swatch ${branding.theme === t.id ? 'ec-theme-swatch--active' : ''}`}>
                                         <div style={{ display: 'flex', gap: 3, marginBottom: 6 }}>
                                             {t.colors.map((c, ci) => (
@@ -2191,6 +2196,11 @@ const StoreManagement = () => {
                 {activeTab === 'Document & Invoice' && (
                     <div className="storefront-document-tab">
                         <DocumentInvoiceTab onSaveReady={documentSaveRef} />
+                    </div>
+                )}
+                {activeTab === 'Printer Settings' && (
+                    <div style={{ gridColumn: '1 / -1' }}>
+                        <PrinterSettings />
                     </div>
                 )}
             </div>

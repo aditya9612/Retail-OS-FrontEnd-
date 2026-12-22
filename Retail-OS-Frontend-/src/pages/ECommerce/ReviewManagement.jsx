@@ -6,6 +6,7 @@ import {
     BsArrowClockwise, BsCheckLg, BsExclamationTriangle, BsPencilSquare,
 } from 'react-icons/bs';
 import apiClient, { extractApiError } from '../../services/api';
+import { Pagination } from '../../components/Common/PageComponents';
 import './ECommerce.css';
 
 /* ── Helper to normalize review status ── */
@@ -1310,7 +1311,7 @@ const ReviewManagement = () => {
             {/* Header */}
             <div className="adm-page-header">
                 <div>
-                    <h1 className="adm-page-title">💬 Reviews & Ratings</h1>
+                    <h1 className="adm-page-title">💬 Review Management</h1>
                     <p className="adm-page-sub">Moderate customer product and store reviews</p>
                 </div>
                 <div className="adm-header-actions">
@@ -1370,47 +1371,9 @@ const ReviewManagement = () => {
                 ))}
             </div>
 
-            {/* Status Quick-Tabs */}
-            <div className="ec-tabs-scroll" style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12 }}>
-                {[
-                    { key: 'All', label: 'All Reviews', count: counts.all, color: '#6366f1', bg: '#eef2ff' },
-                    { key: 'Approved', label: 'Approved', count: counts.approved, color: '#10b981', bg: '#ecfdf5' },
-                    { key: 'Pending', label: 'Pending', count: counts.pending, color: '#f59e0b', bg: '#fffbeb' },
-                    { key: 'Rejected', label: 'Rejected', count: counts.rejected, color: '#ef4444', bg: '#fef2f2' },
-                    { key: 'Hidden', label: 'Hidden', count: counts.hidden, color: '#6b7280', bg: '#f3f4f6' },
-                ].map(t => {
-                    const isActive = filterStatus === t.key;
-                    return (
-                        <button
-                            key={t.key}
-                            onClick={() => { setFilterStatus(t.key); setPage(1); }}
-                            style={{
-                                flex: 1, minWidth: 115, padding: '11px 14px', border: 'none', cursor: 'pointer',
-                                background: isActive ? t.bg : 'transparent',
-                                borderBottom: isActive ? `3px solid ${t.color}` : '3px solid transparent',
-                                fontWeight: isActive ? 700 : 500,
-                                fontSize: 13,
-                                color: isActive ? t.color : '#6b7280',
-                                transition: 'all 0.15s',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-                                whiteSpace: 'nowrap',
-                            }}
-                        >
-                            <span>{t.label}</span>
-                            <span style={{
-                                padding: '2px 8px', borderRadius: 12, fontSize: 11, fontWeight: 700,
-                                background: isActive ? t.color : '#f3f4f6',
-                                color: isActive ? '#fff' : '#6b7280'
-                            }}>
-                                {t.count}
-                            </span>
-                        </button>
-                    );
-                })}
-            </div>
-
+            <div className="ec-table-card">
             {/* Filters */}
-            <div className="ec-toolbar-card">
+            <div className="ec-toolbar-card" style={{ border: 0, borderRadius: 0, borderBottom: '1px solid #e5e7eb' }}>
                 <div style={{ position: 'relative', flex: '1 1 200px', minWidth: 180 }}>
                     <BsSearch size={13} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#9ca3af' }} />
                     <input
@@ -1472,18 +1435,7 @@ const ReviewManagement = () => {
                     <option value="Rejected">Rejected</option>
                     <option value="Hidden">Hidden</option>
                 </select>
-                <select
-                    className="ec-input"
-                    style={{ width: 'auto', minWidth: 105, height: 36, cursor: 'pointer' }}
-                    value={pageSize}
-                    onChange={e => { setPageSize(Number(e.target.value)); setPage(1); }}
-                    title="Items per page"
-                >
-                        <option value={10}>10 / page</option>
-                        <option value={20}>20 / page</option>
-                        <option value={50}>50 / page</option>
-                        <option value={100}>100 / page</option>
-                    </select>
+
                 {isFiltered && (
                     <button
                         type="button"
@@ -1673,6 +1625,7 @@ const ReviewManagement = () => {
                 isSubmitting={isUpdating}
                 isDeleting={isDeleting}
             />
+            </div>
         </div>
     );
 };

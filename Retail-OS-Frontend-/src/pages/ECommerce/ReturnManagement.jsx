@@ -8,6 +8,7 @@ import {
 } from 'react-icons/bs';
 import { extractApiError } from '../../services/api';
 import './ECommerce.css';
+import { Pagination } from '../../components/Common/PageComponents';
 import {
     getOrderReturns,
     getOrderReturnById,
@@ -21,7 +22,31 @@ import {
     getOrderReturnSlip,
 } from '../../services/returnRefundService';
 
-const PAGE_SIZE = 6;
+const resolveActiveStoreId = () => {
+    try {
+        const storageCandidate =
+            localStorage.getItem('selected_store_id') ||
+            sessionStorage.getItem('selectedStoreId') ||
+            localStorage.getItem('selectedStoreId');
+        if (storageCandidate !== null && String(storageCandidate).trim() !== '') {
+            const parsedStorage = parseInt(storageCandidate, 10);
+            if (!isNaN(parsedStorage) && parsedStorage > 0) {
+                return parsedStorage;
+            }
+        }
+        const savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
+        const userCandidate = savedUser?.store_id ?? savedUser?.storeId ?? savedUser?.store?.id;
+        if (userCandidate !== null && userCandidate !== undefined && String(userCandidate).trim() !== '') {
+            const parsedUserStore = parseInt(userCandidate, 10);
+            if (!isNaN(parsedUserStore) && parsedUserStore > 0) {
+                return parsedUserStore;
+            }
+        }
+    } catch (_) {
+        // ignore storage parse errors
+    }
+    return undefined;
+};
 const fmt = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');
 
 const defaultStatusCfg = { color: '#6b7280', bg: '#f3f4f6', icon: <BsClockHistory size={10} /> };
@@ -271,13 +296,8 @@ const ReturnModal = ({
 /* ── Create Return Modal (POST /api/v1/order-returns) ──────────────── */
 const CreateReturnModal = ({ onClose, onSuccess }) => {
     const [orderId, setOrderId] = useState('');
-    const [customerId, setCustomerId] = useState('');
     const [reason, setReason] = useState('Incorrect size');
     const [customReason, setCustomReason] = useState('');
-    const [returnType, setReturnType] = useState('refund');
-    const [orderItemId, setOrderItemId] = useState('');
-    const [quantity, setQuantity] = useState(1);
-    const [condition, setCondition] = useState('sellable');
     const [remarks, setRemarks] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState('');
@@ -286,10 +306,6 @@ const CreateReturnModal = ({ onClose, onSuccess }) => {
         e.preventDefault();
         if (!orderId) {
             setError('Order ID is required.');
-            return;
-        }
-        if (!customerId) {
-            setError('Customer ID is required.');
             return;
         }
         const finalReason = reason === 'Other' ? (customReason.trim() || 'Other reason') : reason;
@@ -303,19 +319,9 @@ const CreateReturnModal = ({ onClose, onSuccess }) => {
         try {
             const payload = {
                 order_id: Number(orderId),
-                customer_id: Number(customerId),
                 reason: finalReason,
-                return_type: returnType,
                 remarks: remarks.trim(),
             };
-            if (orderItemId) {
-                payload.items = [{
-                    order_item_id: Number(orderItemId),
-                    quantity: Number(quantity) || 1,
-                    reason: finalReason,
-                    condition: condition,
-                }];
-            }
             await createOrderReturn(payload);
             onSuccess('Return request created successfully!');
             onClose();
@@ -332,7 +338,7 @@ const CreateReturnModal = ({ onClose, onSuccess }) => {
                 <div className="ec-modal-header">
                     <div>
                         <h3 style={{ fontWeight: 700, fontSize: 16, color: '#111827' }}>Create New Return Request</h3>
-                        <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>Submit a customer order return or exchange</p>
+                        <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>Submit a full order return request</p>
                     </div>
                     <button className="ec-modal-close" onClick={onClose}>✕</button>
                 </div>
@@ -344,49 +350,19 @@ const CreateReturnModal = ({ onClose, onSuccess }) => {
                         </div>
                     )}
 
-                    <div className="ec-form-row" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
-                        <div className="ec-field">
-                            <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Order ID *</label>
-                            <input
-                                className="ec-input"
-                                type="number"
-                                placeholder="e.g. 60"
-                                value={orderId}
-                                onChange={e => setOrderId(e.target.value)}
-                                required
-                            />
-                        </div>
-                        <div className="ec-field">
-                            <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Customer ID *</label>
-                            <input
-                                className="ec-input"
-                                type="number"
-                                placeholder="e.g. 1"
-                                value={customerId}
-                                onChange={e => setCustomerId(e.target.value)}
-                                required
-                            />
-                        </div>
+                    <div className="ec-field" style={{ marginBottom: 12 }}>
+                        <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Backend Order ID *</label>
+                        <input className="ec-input" type="number" min="1" placeholder="Order ID" value={orderId} onChange={e => setOrderId(e.target.value)} required />
                     </div>
-
-                    <div className="ec-form-row" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
-                        <div className="ec-field">
-                            <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Return Type</label>
-                            <select className="ec-input" value={returnType} onChange={e => setReturnType(e.target.value)}>
-                                <option value="refund">Refund</option>
-                                <option value="exchange">Exchange</option>
-                            </select>
-                        </div>
-                        <div className="ec-field">
-                            <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Reason *</label>
-                            <select className="ec-input" value={reason} onChange={e => setReason(e.target.value)}>
-                                <option value="Incorrect size">Incorrect size</option>
-                                <option value="Defective Product">Defective Product</option>
-                                <option value="Wrong Product">Wrong Product</option>
-                                <option value="Damaged in transit">Damaged in transit</option>
-                                <option value="Other">Other Reason</option>
-                            </select>
-                        </div>
+                    <div className="ec-field" style={{ marginBottom: 12 }}>
+                        <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Return reason *</label>
+                        <select className="ec-input" value={reason} onChange={e => setReason(e.target.value)}>
+                            <option value="Incorrect size">Incorrect size</option>
+                            <option value="Defective Product">Defective Product</option>
+                            <option value="Wrong Product">Wrong Product</option>
+                            <option value="Damaged in transit">Damaged in transit</option>
+                            <option value="Other">Other Reason</option>
+                        </select>
                     </div>
 
                     {reason === 'Other' && (
@@ -401,39 +377,7 @@ const CreateReturnModal = ({ onClose, onSuccess }) => {
                         </div>
                     )}
 
-                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px', marginBottom: 12 }}>
-                        <p style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase', marginBottom: 8 }}>Item Details (Optional)</p>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
-                            <div className="ec-field">
-                                <label style={{ fontSize: 10, color: '#64748b' }}>Order Item ID</label>
-                                <input
-                                    className="ec-input"
-                                    type="number"
-                                    placeholder="e.g. 59"
-                                    value={orderItemId}
-                                    onChange={e => setOrderItemId(e.target.value)}
-                                />
-                            </div>
-                            <div className="ec-field">
-                                <label style={{ fontSize: 10, color: '#64748b' }}>Quantity</label>
-                                <input
-                                    className="ec-input"
-                                    type="number"
-                                    min="1"
-                                    value={quantity}
-                                    onChange={e => setQuantity(e.target.value)}
-                                />
-                            </div>
-                            <div className="ec-field">
-                                <label style={{ fontSize: 10, color: '#64748b' }}>Condition</label>
-                                <select className="ec-input" value={condition} onChange={e => setCondition(e.target.value)}>
-                                    <option value="sellable">Sellable</option>
-                                    <option value="defective">Defective</option>
-                                    <option value="damaged">Damaged</option>
-                                </select>
-                            </div>
-                        </div>
-                    </div>
+                    <p style={{ fontSize: 11, color: '#64748b', margin: '0 0 12px' }}>The current backend API processes a full order return using the order ID and remarks.</p>
 
                     <div className="ec-field" style={{ marginBottom: 16 }}>
                         <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Remarks / Notes</label>
@@ -723,7 +667,8 @@ const ReturnManagement = () => {
         if (!raw) return 'Pending';
         const s = String(raw).trim().toLowerCase().replace(/[_-]/g, ' ');
         if (s.includes('pickup') || s.includes('schedule')) return 'Pickup Scheduled';
-        if (s.includes('refund') || s.includes('complete') || s.includes('return')) return 'Refunded';
+        if (s.includes('return')) return 'Returned';
+        if (s.includes('refund') || s.includes('complete')) return 'Refunded';
         if (s.includes('reject') || s.includes('declin') || s.includes('cancel')) return 'Rejected';
         if (s.includes('approv') || s.includes('accept')) return 'Approved';
         if (s.includes('process') || s.includes('progress')) return 'Processing';
@@ -793,7 +738,7 @@ const ReturnManagement = () => {
                 const unitPrice = firstItem.unit_price || item.unit_price || null;
 
                 // Prefer concise reason from item (e.g. "Incorrect size") or top-level reason
-                const rawReason = firstItem.reason || item.reason || item.return_reason || 'Wrong Product';
+                const rawReason = firstItem.reason || item.reason || item.return_reason || item.notes || item.remarks || '?';
                 const reasonText = (rawReason && typeof rawReason === 'string') ? rawReason : 'Wrong Product';
 
                 const notesOrDesc = item.notes || item.description || item.remarks || (item.reason && item.reason !== reasonText ? item.reason : '') || '—';
@@ -964,19 +909,8 @@ const ReturnManagement = () => {
         win.document.close();
     };
 
-    const handlePrintSlip = async (r) => {
-        try {
-            showToast(`Generating Return Slip for ${r.id}...`);
-            await getOrderReturnSlip(r.rawId, 'view');
-        } catch (err) {
-            const msg = extractApiError(err, 'Failed to generate return slip.');
-            if (msg.includes('404') || msg.toLowerCase().includes('not found')) {
-                openPrintableReturnSlip(r);
-                showToast(`Opened printable return slip for ${r.id}.`);
-            } else {
-                showToast(msg, 'error');
-            }
-        }
+    const handlePrintSlip = (r) => {
+        openPrintableReturnSlip(r);
     };
 
     const mapReturnUiStatusToApi = (uiStatus) => {
@@ -1091,7 +1025,7 @@ const ReturnManagement = () => {
             {/* Header */}
             <div className="adm-page-header">
                 <div>
-                    <h1 className="adm-page-title">↩️ Return Requests</h1>
+                    <h1 className="adm-page-title">↩️ Order Returns</h1>
                     <p className="adm-page-sub">Process customer return requests and manage refunds</p>
                 </div>
                 <div className="adm-header-actions">
@@ -1177,7 +1111,7 @@ const ReturnManagement = () => {
                             </div>
                             <p className="ec-kpi-label">{k.label}</p>
                             <p className="ec-kpi-value">{k.value}</p>
-                            <p className="ec-kpi-sub">{k.sub}</p>
+
                         </div>
                     );
                 })}
@@ -1419,80 +1353,24 @@ const ReturnManagement = () => {
                 </div>
 
                 {/* Pagination */}
-                <div className="ec-pagination">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-                        <span className="ec-pagination-info">
-                            {filtered.length === 0
-                                ? 'No return requests'
-                                : <>Showing <strong>{(page - 1) * pageSize + 1}–{Math.min(page * pageSize, filtered.length)}</strong> of <strong>{filtered.length}</strong> entries</>
-                            }
-                        </span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ fontSize: 11, color: '#94a3b8' }}>Rows per page:</span>
-                            <select
-                                value={pageSize}
-                                onChange={e => { setPageSize(Number(e.target.value)); setPage(1); }}
-                                style={{
-                                    padding: '3px 8px',
-                                    borderRadius: 6,
-                                    border: '1px solid #cbd5e1',
-                                    background: '#fff',
-                                    fontSize: 12,
-                                    color: '#334155',
-                                    cursor: 'pointer',
-                                    outline: 'none'
-                                }}
-                            >
-                                {[5, 10, 20, 50].map(sz => (
-                                    <option key={sz} value={sz}>{sz}</option>
-                                ))}
-                            </select>
-                        </div>
-                    </div>
-                    {totalPages > 1 && (
-                        <div className="ec-pagination-controls">
-                            <button
-                                type="button"
-                                className="ec-pg-btn"
-                                disabled={page === 1}
-                                onClick={() => setPage(p => Math.max(1, p - 1))}
-                            >
-                                <BsChevronLeft size={11} /> Prev
-                            </button>
-                            {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-                                <button
-                                    key={p}
-                                    type="button"
-                                    onClick={() => setPage(p)}
-                                    className={`ec-pg-btn ${p === page ? 'ec-pg-btn--active' : ''}`}
-                                >
-                                    {p}
-                                </button>
-                            ))}
-                            <button
-                                type="button"
-                                className="ec-pg-btn"
-                                disabled={page >= totalPages}
-                                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                            >
-                                Next <BsChevronRight size={11} />
-                            </button>
-                        </div>
-                    )}
-                </div>
+                {filtered.length > 0 && <Pagination
+                    page={page}
+                    totalPages={totalPages}
+                    totalItems={filtered.length}
+                    pageSize={pageSize}
+                    onPageChange={setPage}
+                    onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
+                    pageSizeOptions={[10, 20, 50, 100]}
+                    itemLabel="records"
+                    disabled={loading}
+                />}
             </div>
 
             {selected && (
                 <ReturnModal
                     request={selected}
                     onClose={() => setSelected(null)}
-                    onAction={handleAction}
-                    onApprove={handleApprove}
-                    onComplete={handleComplete}
-                    onReject={setRejectTarget}
                     onPrintSlip={handlePrintSlip}
-                    onExchange={setExchangeTarget}
-                    onEdit={setEditTarget}
                 />
             )}
 

@@ -231,6 +231,17 @@ export const searchInvoices = async (params = {}) => {
 
 export const getInvoices = searchInvoices;
 
+/** List invoices using the documented unfiltered invoice endpoint. */
+export const listInvoices = async () => {
+    try {
+        const response = await apiClient.get('/invoices');
+        const body = response?.data?.data ?? response?.data;
+        return Array.isArray(body) ? body : (Array.isArray(body?.items) ? body.items : []);
+    } catch (e) {
+        await handleApiError(e);
+    }
+};
+
 /**
  * 3. GET /api/v1/invoices/{invoice_id} — Get Invoice Details
  * @param {number|string} invoiceId
