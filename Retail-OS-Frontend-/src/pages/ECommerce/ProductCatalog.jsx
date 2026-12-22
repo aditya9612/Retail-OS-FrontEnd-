@@ -11,12 +11,12 @@ import productService from '../../services/product';
 import categoryService from '../../services/categoryService';
 import { resolveProductImage } from '../../utils/productImages';
 import { extractApiError } from '../../services/api';
+import { PageContainer, PageHeader, KpiGrid, KpiCard, Pagination } from '../../components/Common/PageComponents';
 import './ECommerce.css';
 
-const PAGE_SIZE = 10;
 const fmt = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');
 
-const STATUS_ALL = ['All', 'In Stock', 'Active', 'Inactive', 'Out of Stock'];
+const STATUS_ALL = ['All', 'In Stock', 'Active', 'Inactive', 'Out of Stock', 'Featured'];
 
 const statusCfg = {
     'In Stock': { color: '#10b981', bg: '#ecfdf5', icon: <BsCheckCircleFill size={10} />, label: 'In Stock' },
@@ -442,6 +442,7 @@ const ProductCatalog = () => {
     const [filterCat, setFilterCat] = useState('All Categories');
     const [filterStatus, setFilterStatus] = useState('All');
     const [page, setPage] = useState(1);
+    const [pageSize, setPageSize] = useState(10);
     const [modal, setModal] = useState(null); // null | 'new' | product object
     const [apiError, setApiError] = useState('');
     const [categoryIdMap, setCategoryIdMap] = useState({});
@@ -451,7 +452,7 @@ const ProductCatalog = () => {
         setApiError('');
         try {
             const [prodRes, catRes] = await Promise.allSettled([
-                productService.getAll(1, 100, true),
+                productService.getAllPages(true),
                 categoryService.getAll(),
             ]);
 
@@ -655,8 +656,8 @@ const ProductCatalog = () => {
         return matchSearch && matchCat && matchStatus;
     }), [products, search, filterCat, filterStatus]);
 
-    const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-    const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+    const paginated = filtered.slice((page - 1) * pageSize, page * pageSize);
 
     const handleSave = async (form) => {
         const errs = validateProductForm(form);
@@ -689,39 +690,10 @@ const ProductCatalog = () => {
             };
             if (form.id) {
                 await productService.update(form.id, payload);
-                setProducts(prev => prev.map(p => p.id === form.id ? {
-                    ...p,
-                    ...form,
-                    price: Number(form.price || 0),
-                    selling_price: Number(form.price || 0),
-                    mrp: form.mrp ? Number(form.mrp) : 0,
-                    cost_price: Number(form.cost_price || 0),
-                    sku: standardizedSku,
-                    status,
-                    stock_status: status === 'Out of Stock' ? 'out of stock' : 'in stock',
-                    stock,
-                } : p));
             } else {
-                const res = await productService.create(payload);
-                const created = res?.data || res;
-                const newId = created?.id || `PRD-${Date.now().toString().slice(-4)}`;
-                setProducts(prev => [...prev, {
-                    ...form,
-                    id: newId,
-                    price: Number(form.price || 0),
-                    selling_price: Number(form.price || 0),
-                    mrp: form.mrp ? Number(form.mrp) : 0,
-                    cost_price: Number(form.cost_price || 0),
-                    sku: standardizedSku,
-                    status,
-                    stock_status: status === 'Out of Stock' ? 'out of stock' : 'in stock',
-                    stock,
-                    sold: 0,
-                    rating: 0,
-                    reviews: 0,
-                    is_active: status === 'Active' || status === 'In Stock',
-                }]);
+                await productService.create(payload);
             }
+            await fetchProducts();
             setPage(1);
         } catch (err) {
             const msg = extractApiError(err, 'Failed to save product.');
@@ -735,7 +707,7 @@ const ProductCatalog = () => {
             setApiError('');
             try {
                 await productService.delete(id);
-                setProducts(prev => prev.filter(p => p.id !== id));
+                await fetchProducts();
             } catch (err) {
                 console.error('[ProductCatalog] Delete failed:', err);
                 setApiError(extractApiError(err, 'Failed to delete product.'));
@@ -755,7 +727,7 @@ const ProductCatalog = () => {
                 status: next,
                 stock_status: next === 'In Stock' ? 'in_stock' : 'out_of_stock',
             });
-            setProducts(prev => prev.map(p => p.id === id ? { ...p, status: next, stock_status: next === 'In Stock' ? 'in stock' : 'out of stock' } : p));
+            await fetchProducts();
         } catch (err) {
             setApiError(extractApiError(err, 'Failed to update product status.'));
         }
@@ -771,7 +743,7 @@ const ProductCatalog = () => {
                 status: 'In Stock',
                 stock_status: 'in_stock',
             });
-            setProducts(prev => prev.map(p => p.id === id ? { ...p, status: 'In Stock', stock_status: 'in stock' } : p));
+            await fetchProducts();
         } catch (err) {
             setApiError(extractApiError(err, 'Failed to activate product.'));
         }
@@ -781,7 +753,7 @@ const ProductCatalog = () => {
         setApiError('');
         try {
             await productService.update(id, { is_active: false, status: 'Inactive' });
-            setProducts(prev => prev.map(p => p.id === id ? { ...p, status: 'Inactive' } : p));
+            await fetchProducts();
         } catch (err) {
             setApiError(extractApiError(err, 'Failed to deactivate product.'));
         }
@@ -795,14 +767,6 @@ const ProductCatalog = () => {
         outOfStock: products.filter(p => p.status === 'Out of Stock').length,
         featured: products.filter(p => p.featured).length,
     };
-
-    const kpis = [
-        { label: 'Total Products', value: counts.all, color: '#6366f1', bg: '#eef2ff', icon: '📦', badge: 'Total' },
-        { label: 'Active Listings', value: counts.active, color: '#10b981', bg: '#ecfdf5', icon: '✅', badge: 'Active' },
-        { label: 'Inactive Listings', value: counts.inactive, color: '#6b7280', bg: '#f3f4f6', icon: '⏸️', badge: 'Inactive' },
-        { label: 'Out of Stock', value: counts.outOfStock, color: '#f59e0b', bg: '#fffbeb', icon: '⚠️', badge: 'Out of Stock' },
-        { label: 'Featured Products', value: counts.featured, color: '#8b5cf6', bg: '#f5f3ff', icon: '⭐', badge: 'Featured' },
-    ];
 
     const handleTabClick = (status) => {
         setFilterStatus(status);
@@ -857,135 +821,60 @@ const ProductCatalog = () => {
     };
 
     return (
-        <div className="dash-page ec-page">
-            {/* Header */}
-            <div className="adm-page-header">
-                <div>
-                    <h1 className="adm-page-title">📦 Product Catalog</h1>
-                    <p className="adm-page-sub">Manage online store products, pricing, and stock visibility — {counts.all} total listings</p>
-                </div>
-                <div className="adm-header-actions">
-                    <button
-                        className="adm-btn-secondary"
-                        onClick={exportCsv}
-                        title={
-                            filtered.length === 0
-                                ? 'No products to export (empty list)'
-                                : filtered.every(p => Number(p.stock || 0) <= 0)
-                                ? `Warning: All ${filtered.length} products are Out of Stock`
-                                : 'Export catalog CSV'
-                        }
-                    >
-                        <BsDownload size={14} /> Export
-                    </button>
-                    <button className="adm-btn-primary" onClick={() => setModal('new')} title="Add product">
-                        <BsPlus size={16} /> Add
-                    </button>
-                </div>
-            </div>
+        <PageContainer className="ec-page">
+            <PageHeader
+                title="Online Catalog"
+                subtitle={`Manage online store products, pricing, and stock visibility ? ${counts.all} total listings`}
+                icon={<BsBoxSeam />}
+                actions={(
+                    <>
+                        <button className="adm-btn-secondary" onClick={exportCsv} title="Export catalog CSV">
+                            <BsDownload size={14} /> Export
+                        </button>
+                        <button className="adm-btn-primary" onClick={() => setModal('new')} title="Add product">
+                            <BsPlus size={16} /> Add Product
+                        </button>
+                    </>
+                )}
+            />
 
             {apiError && (
-                <div style={{
-                    background: '#fef2f2',
-                    border: '1px solid #fecaca',
-                    color: '#b91c1c',
-                    padding: '10px 14px',
-                    borderRadius: 10,
-                    fontSize: 13,
-                    fontWeight: 500,
-                    marginBottom: 14,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                }}>
-                    <span>⚠️ {apiError}</span>
-                    <button
-                        type="button"
-                        onClick={() => setApiError('')}
-                        style={{ background: 'none', border: 'none', color: '#b91c1c', cursor: 'pointer', fontWeight: 700 }}
-                    >
-                        Dismiss
-                    </button>
+                <div role="alert" style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '10px 14px', borderRadius: 10, fontSize: 13, marginBottom: 14 }}>
+                    {apiError}
+                    <button type="button" onClick={() => setApiError('')} style={{ float: 'right', background: 'none', border: 0, color: '#b91c1c', cursor: 'pointer' }}>Dismiss</button>
                 </div>
             )}
 
-            {/* KPI Metric Overview Cards */}
-            <div className="ec-kpi-row--5">
-                {kpis.map((k, i) => (
-                    <div
-                        key={i}
-                        className="ec-kpi-card"
-                        style={{ cursor: 'pointer' }}
-                        onClick={() => {
-                            if (k.label === 'Total Products') handleTabClick('All');
-                            else if (k.label === 'Active Listings') handleTabClick('Active');
-                            else if (k.label === 'Inactive Listings') handleTabClick('Inactive');
-                            else if (k.label === 'Out of Stock') handleTabClick('Out of Stock');
-                        }}
-                    >
-                        <div className="ec-kpi-top">
-                            <span style={{ fontSize: 18 }}>{k.icon}</span>
-                            <span style={{ fontSize: 11, fontWeight: 700, color: k.color, background: k.bg, padding: '2px 8px', borderRadius: 20 }}>
-                                {k.badge}
-                            </span>
-                        </div>
-                        <p className="ec-kpi-label">{k.label}</p>
-                        <p className="ec-kpi-value" style={{ color: k.color }}>{k.value}</p>
-                    </div>
-                ))}
-            </div>
+            <KpiGrid columns={4}>
+                <KpiCard variant="revenue" icon={<BsBoxSeam />} title="Total Products" value={counts.all} active={filterStatus === 'All'} onClick={() => handleTabClick('All')} />
+                <KpiCard variant="profit" icon={<BsCheckCircleFill />} title="Active Listings" value={counts.active} active={filterStatus === 'Active'} onClick={() => handleTabClick('Active')} />
+                <KpiCard variant="margin" icon={<BsStarFill />} title="Featured Products" value={counts.featured} active={filterStatus === 'Featured'} onClick={() => handleTabClick('Featured')} />
+                <KpiCard variant="cost" icon={<BsExclamationTriangleFill />} title="Out of Stock" value={counts.outOfStock} active={filterStatus === 'Out of Stock'} onClick={() => handleTabClick('Out of Stock')} />
+            </KpiGrid>
 
-            {/* Filters */}
-            <div className="ec-toolbar-card">
-                <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
-                    <BsSearch size={13} style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: '#9ca3af' }} />
-                    <input className="ec-input" style={{ paddingLeft: 32 }} placeholder="Search by product name, SKU or brand..."
-                        value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} />
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <label htmlFor="filter-category" style={{ fontSize: 12, fontWeight: 600, color: '#64748b', whiteSpace: 'nowrap' }}>
-                        Category:
-                    </label>
-                    <select
-                        id="filter-category"
-                        className="ec-input"
-                        style={{ width: 'auto', minWidth: 150 }}
-                        value={filterCat}
-                        onChange={e => { setFilterCat(e.target.value); setPage(1); }}
-                    >
+            <div style={{ background: '#fff', borderRadius: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.05)', overflow: 'hidden', border: '1px solid #e5e7eb', width: '100%' }}>
+                <div style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '10px 16px', borderBottom: '1px solid #f3f4f6', flexWrap: 'wrap', width: '100%', boxSizing: 'border-box' }}>
+                    <div style={{ flex: '1 1 300px', minWidth: 220, display: 'flex', alignItems: 'center', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 10, padding: '0 14px', height: 42, boxShadow: '0 1px 2px rgba(0,0,0,0.03)', boxSizing: 'border-box' }}>
+                        <BsSearch style={{ color: '#9ca3af', marginRight: 10, flexShrink: 0 }} size={15} />
+                        <input value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} placeholder="Search products, SKU or brand..." aria-label="Search online catalog" style={{ border: 'none', outline: 'none', width: '100%', fontSize: 13, color: '#111827', background: 'transparent' }} />
+                        {search && <button type="button" onClick={() => { setSearch(''); setPage(1); }} title="Clear search" aria-label="Clear search" style={{ border: 0, background: 'none', cursor: 'pointer', color: '#9ca3af' }}>?</button>}
+                    </div>
+                    <select aria-label="Filter by category" value={filterCat} onChange={e => { setFilterCat(e.target.value); setPage(1); }} className="ec-input" style={{ width: 'auto', minWidth: 150, height: 42 }}>
                         {categories.map(c => <option key={c} value={c}>{c}</option>)}
                     </select>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <label htmlFor="filter-status" style={{ fontSize: 12, fontWeight: 600, color: '#64748b', whiteSpace: 'nowrap' }}>
-                        Status:
-                    </label>
-                    <select
-                        id="filter-status"
-                        className="ec-input"
-                        style={{ width: 'auto', minWidth: 140 }}
-                        value={filterStatus}
-                        onChange={e => { setFilterStatus(e.target.value); setPage(1); }}
-                    >
-                        {STATUS_ALL.map(s => (
-                            <option key={s} value={s}>{s === 'All' ? 'All Statuses' : s}</option>
-                        ))}
+                    <select aria-label="Filter by status" value={filterStatus} onChange={e => { setFilterStatus(e.target.value); setPage(1); }} className="ec-input" style={{ width: 'auto', minWidth: 140, height: 42 }}>
+                        {STATUS_ALL.map(s => <option key={s} value={s}>{s === 'All' ? 'All Statuses' : s}</option>)}
                     </select>
+                    {(filterStatus !== 'All' || filterCat !== 'All Categories' || search) && <button className="adm-btn-secondary" onClick={() => { setFilterStatus('All'); setFilterCat('All Categories'); setSearch(''); setPage(1); }}>Clear Filters</button>}
                 </div>
-                {(filterStatus !== 'All' || filterCat !== 'All Categories' || search) && (
-                    <button
-                        className="adm-btn-secondary"
-                        style={{ fontSize: 12 }}
-                        onClick={() => { setFilterStatus('All'); setFilterCat('All Categories'); setSearch(''); setPage(1); }}
-                    >
-                        ✕ Clear Filters
-                    </button>
-                )}
-            </div>
-
+                <div className="ec-tabs-scroll" style={{ borderBottom: '1px solid #f3f4f6' }}>
+                    {STATUS_ALL.map(s => {
+                        const active = filterStatus === s;
+                        const count = s === 'All' ? counts.all : s === 'Featured' ? counts.featured : (s === 'Active' || s === 'In Stock') ? counts.active : s === 'Inactive' ? counts.inactive : counts.outOfStock;
+                        return <button key={s} type="button" aria-pressed={active} onClick={() => handleTabClick(s)} style={{ flex: 1, minWidth: 110, padding: '11px 14px', border: 0, borderBottom: active ? '3px solid #6366f1' : '3px solid transparent', background: active ? '#eef2ff' : 'transparent', color: active ? '#6366f1' : '#6b7280', fontWeight: active ? 700 : 500, cursor: 'pointer', whiteSpace: 'nowrap' }}>{s}<span style={{ marginLeft: 7, fontSize: 11, color: '#64748b' }}>{count}</span></button>;
+                    })}
+                </div>
             {/* Table */}
-            <div className="ec-table-card">
                 <div className="ec-table-scroll">
                 <table className="ec-table">
                     <thead>
@@ -1207,8 +1096,8 @@ const ProductCatalog = () => {
                                     </td>
                                     <td style={{ textAlign: 'right' }}>
                                         <div className="ec-row-actions">
-                                            {/* Activate / Deactivate toggle */}
-                                            {p.status === 'Inactive' || p.status === 'Out of Stock' ? (
+                                            {/* Activate / Deactivate toggle (hidden for Out of Stock products) */}
+                                            {p.status === 'Inactive' ? (
                                                 <button
                                                     title="Activate listing"
                                                     onClick={() => activateProduct(p.id)}
@@ -1217,7 +1106,7 @@ const ProductCatalog = () => {
                                                     <BsToggleOff size={16} color="#f59e0b" />
                                                     <span style={{ fontSize: 10, color: '#c2410c', fontWeight: 700 }}>Activate</span>
                                                 </button>
-                                            ) : (
+                                            ) : p.status !== 'Out of Stock' ? (
                                                 <button
                                                     title="Deactivate listing"
                                                     onClick={() => deactivateProduct(p.id)}
@@ -1226,7 +1115,7 @@ const ProductCatalog = () => {
                                                     <BsToggleOn size={16} color="#10b981" />
                                                     <span style={{ fontSize: 10, color: '#059669', fontWeight: 700 }}>{p.status === 'Active' ? 'Active' : 'In Stock'}</span>
                                                 </button>
-                                            )}
+                                            ) : null}
 
                                             {/* Edit */}
                                             <button
@@ -1291,35 +1180,16 @@ const ProductCatalog = () => {
                 </table>
                 </div>
 
-                {/* Footer: count info + pagination */}
-                <div className="ec-pagination">
-                    <span className="ec-pagination-info">
-                        {filtered.length === 0
-                            ? 'No products'
-                            : `Showing ${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, filtered.length)} of ${filtered.length} products`
-                        }
-                        {filterStatus !== 'All' && (
-                            <span style={{ marginLeft: 8, fontSize: 11, color: statusCfg[filterStatus]?.color || '#6366f1', fontWeight: 700 }}>
-                                [{filterStatus}]
-                            </span>
-                        )}
-                    </span>
-                    {totalPages > 1 && (
-                        <div className="ec-pagination-controls">
-                            <button className="ec-pg-btn" disabled={page === 1} onClick={() => setPage(p => p - 1)}>
-                                <BsChevronLeft size={11} /> Prev
-                            </button>
-                            {Array.from({ length: totalPages }, (_, i) => i + 1).map(pg => (
-                                <button key={pg} onClick={() => setPage(pg)} className={`ec-pg-btn ${pg === page ? 'ec-pg-btn--active' : ''}`}>
-                                    {pg}
-                                </button>
-                            ))}
-                            <button className="ec-pg-btn" disabled={page === totalPages} onClick={() => setPage(p => p + 1)}>
-                                Next <BsChevronRight size={11} />
-                            </button>
-                        </div>
-                    )}
-                </div>
+                <Pagination
+                    page={page}
+                    totalPages={totalPages}
+                    totalItems={filtered.length}
+                    pageSize={pageSize}
+                    onPageChange={setPage}
+                    onPageSizeChange={size => { setPageSize(size); setPage(1); }}
+                    itemLabel="products"
+                    disabled={loading}
+                />
             </div>
 
             {/* Modal */}
@@ -1331,7 +1201,7 @@ const ProductCatalog = () => {
                     onSave={handleSave}
                 />
             )}
-        </div>
+        </PageContainer>
     );
 };
 
