@@ -1165,9 +1165,6 @@ const SupplierProductsModal = ({ supplier, onClose }) => {
               <BsBoxSeam style={{ color: "#4f46e5" }} size={20} />
               <span>Supplier Products: {supplierName}</span>
             </h3>
-            <p className="sup-modal-subtitle">
-              Supplier ID: #{supplier.id} · Total Products: <strong>{loading ? "..." : totalProducts}</strong>
-            </p>
           </div>
           <button
             type="button"
@@ -1351,9 +1348,6 @@ const SupplierDetailsModal = ({
               <BsBuilding style={{ color: "#4f46e5" }} size={20} />
               <span>{s?.name || s?.supplier_name || "Supplier Details"}</span>
             </h3>
-            <p className="sup-modal-subtitle">
-              Supplier ID: #{s?.id} · {active ? "Active Vendor" : "Inactive Vendor"}
-            </p>
           </div>
           <button
             type="button"
@@ -2323,34 +2317,48 @@ const Supplier = () => {
           icon={<BsBuilding />}
           iconVariant="yellow"
         >
-          <div className="sup-top-chips">
-            {stats.top_suppliers.map((ts, idx) => (
-              <div
-                key={ts.supplier_id}
-                className="sup-top-chip"
-                title="Click to view purchase history"
-                onClick={() =>
-                  setHistorySupplier({
-                    id: ts.supplier_id,
-                    name: ts.supplier_name,
-                  })
-                }
-              >
-                <span className="sup-rank-pill">#{ts.supplier_id ?? idx + 1}</span>
-                <span className="sup-top-name">
-                  {ts.supplier_name || `Supplier #${ts.supplier_id}`}
-                </span>
-                <span className="sup-top-orders">
-                  {ts.total_orders ?? 0} orders
-                </span>
-                <span className="sup-top-spend">
-                  ₹{Number(ts.total_spend || 0).toLocaleString("en-IN", {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
-                </span>
-              </div>
-            ))}
+          <div className="dashboard-table-wrap" style={{ overflowX: "auto" }}>
+            <table className="dashboard-table" style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead>
+                <tr>
+                  <th style={{ width: 70, textAlign: "left" }}>Rank</th>
+                  <th style={{ textAlign: "left" }}>Supplier</th>
+                  <th style={{ width: 140, textAlign: "center" }}>Total Orders</th>
+                  <th style={{ width: 160, textAlign: "right" }}>Total Spend</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stats.top_suppliers.map((ts, idx) => (
+                  <tr
+                    key={ts.supplier_id ?? idx}
+                    title="Click to view purchase history"
+                    onClick={() =>
+                      setHistorySupplier({
+                        id: ts.supplier_id,
+                        name: ts.supplier_name,
+                      })
+                    }
+                    style={{ cursor: "pointer" }}
+                  >
+                    <td>
+                      <span className="sup-rank-pill">#{idx + 1}</span>
+                    </td>
+                    <td style={{ fontWeight: 600, color: "#0f172a" }}>
+                      {ts.supplier_name || `Supplier ${ts.supplier_id ?? idx + 1}`}
+                    </td>
+                    <td style={{ textAlign: "center", color: "#334155" }}>
+                      <strong>{ts.total_orders ?? 0}</strong> orders
+                    </td>
+                    <td style={{ textAlign: "right", fontWeight: 700, color: "#4f46e5" }}>
+                      ₹{Number(ts.total_spend || 0).toLocaleString("en-IN", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </SectionCard>
       )}
@@ -2549,6 +2557,18 @@ const Supplier = () => {
 
                       <td style={{ textAlign: "right", width: "150px", minWidth: "140px", whiteSpace: "nowrap" }}>
                         <div className="sup-actions">
+                          {/* VIEW */}
+                          <button
+                            type="button"
+                            className="sup-btn-action sup-btn-view"
+                            data-tooltip="View Details"
+                            title="View Details"
+                            aria-label={`View ${supplierName}`}
+                            onClick={() => setDetailsSupplier(supplier)}
+                          >
+                            <BsEye size={15} />
+                          </button>
+
                           {/* PURCHASE HISTORY */}
                           <button
                             type="button"
@@ -2663,7 +2683,7 @@ const Supplier = () => {
               setPageSize(newSize);
               setPage(1);
             }}
-            pageSizeOptions={[8, 10, 20, 50, 100]}
+            pageSizeOptions={[10, 20, 50, 100]}
             itemLabel={filteredSuppliers.length === 1 ? "supplier" : "suppliers"}
           />
         )}

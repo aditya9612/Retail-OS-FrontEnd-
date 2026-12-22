@@ -19,6 +19,9 @@ import {
     getRetentionReport,
     getLifetimeValue,
     getLoyaltyReport,
+    getLoyaltyStats,
+    getLoyaltySettings,
+    updateLoyaltySettings,
     getCustomerLoyalty,
     addLoyalty,
     earnLoyalty,
@@ -221,6 +224,8 @@ export const CustomerLoyaltyPage = () => {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [customerStats, setCustomerStats] = useState(null);
+    const [loyaltyStats, setLoyaltyStats] = useState(null);
+    const [loyaltySettings, setLoyaltySettings] = useState(null);
     const [birthdayCustomers, setBirthdayCustomers] = useState([]);
     const [customerInsights, setCustomerInsights] = useState({});
 
@@ -278,12 +283,20 @@ export const CustomerLoyaltyPage = () => {
         const storeParams = hasStore ? { store_id: activeStoreId } : {};
 
         try {
-            const [customersRes, statsRes, insightsRes, storeRefs] = await Promise.all([
+            const [customersRes, statsRes, loyaltyStatsRes, loyaltySettingsRes, insightsRes, storeRefs] = await Promise.all([
                 Promise.resolve(getCustomers(storeParams)).then(
                     value => ({ status: 'fulfilled', value }),
                     reason => ({ status: 'rejected', reason })
                 ),
                 Promise.resolve(getCustomerStats(storeParams)).then(
+                    value => ({ status: 'fulfilled', value }),
+                    reason => ({ status: 'rejected', reason })
+                ),
+                Promise.resolve(getLoyaltyStats(storeParams)).then(
+                    value => ({ status: 'fulfilled', value }),
+                    reason => ({ status: 'rejected', reason })
+                ),
+                Promise.resolve(getLoyaltySettings(storeParams)).then(
                     value => ({ status: 'fulfilled', value }),
                     reason => ({ status: 'rejected', reason })
                 ),
@@ -324,6 +337,18 @@ export const CustomerLoyaltyPage = () => {
                 setCustomerStats(null);
             }
 
+            if (loyaltyStatsRes.status === 'fulfilled') {
+                setLoyaltyStats(loyaltyStatsRes.value);
+            } else {
+                setLoyaltyStats(null);
+            }
+
+            if (loyaltySettingsRes.status === 'fulfilled') {
+                setLoyaltySettings(loyaltySettingsRes.value);
+            } else {
+                setLoyaltySettings(null);
+            }
+
             if (insightsRes.status === 'fulfilled') {
                 const [topRes, retRes, ltvRes, loyRes, bdayRes] = insightsRes.value;
                 const filterAnalyticsByStore = (rawVal) => {
@@ -361,6 +386,8 @@ export const CustomerLoyaltyPage = () => {
     useEffect(() => {
         setCustomers([]);
         setCustomerStats(null);
+        setLoyaltyStats(null);
+        setLoyaltySettings(null);
         setBirthdayCustomers([]);
         setCustomerInsights({});
         setSelectedCustomer(null);
@@ -920,6 +947,66 @@ export const CustomerLoyaltyPage = () => {
                     </>
                 )}
             </BillingKpiGrid>
+
+            {/* ── Loyalty Program Statistics ── */}
+            {(!loading && loyaltyStats) && (
+                <div style={{ background: '#ffffff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '14px 16px', marginBottom: 16, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                    <div style={{ background: '#f9fafb', border: '1px solid #f3f4f6', borderRadius: 10, padding: '12px 14px' }}>
+                        <p style={{ fontSize: 11, color: '#6b7280', fontWeight: 700, textTransform: 'uppercase', margin: '0 0 6px 0' }}>Enrolled Members</p>
+                        <p style={{ fontSize: 20, fontWeight: 800, color: '#111827', margin: 0 }}>
+                            {formatAnalyticsVal(loyaltyStats?.enrolled_members ?? loyaltyStats?.total_enrolled ?? loyaltyStats?.enrolled ?? 0)}
+                        </p>
+                    </div>
+                    <div style={{ background: '#f9fafb', border: '1px solid #f3f4f6', borderRadius: 10, padding: '12px 14px' }}>
+                        <p style={{ fontSize: 11, color: '#6b7280', fontWeight: 700, textTransform: 'uppercase', margin: '0 0 6px 0' }}>Points Earned</p>
+                        <p style={{ fontSize: 20, fontWeight: 800, color: '#059669', margin: 0 }}>
+                            {formatAnalyticsVal(loyaltyStats?.total_points_earned ?? loyaltyStats?.points_earned ?? loyaltyStats?.earned_points ?? 0)} pts
+                        </p>
+                    </div>
+                    <div style={{ background: '#f9fafb', border: '1px solid #f3f4f6', borderRadius: 10, padding: '12px 14px' }}>
+                        <p style={{ fontSize: 11, color: '#6b7280', fontWeight: 700, textTransform: 'uppercase', margin: '0 0 6px 0' }}>Points Redeemed</p>
+                        <p style={{ fontSize: 20, fontWeight: 800, color: '#dc2626', margin: 0 }}>
+                            {formatAnalyticsVal(loyaltyStats?.total_points_redeemed ?? loyaltyStats?.points_redeemed ?? loyaltyStats?.redeemed_points ?? 0)} pts
+                        </p>
+                    </div>
+                    <div style={{ background: '#f9fafb', border: '1px solid #f3f4f6', borderRadius: 10, padding: '12px 14px' }}>
+                        <p style={{ fontSize: 11, color: '#6b7280', fontWeight: 700, textTransform: 'uppercase', margin: '0 0 6px 0' }}>Available Balance</p>
+                        <p style={{ fontSize: 20, fontWeight: 800, color: '#d97706', margin: 0 }}>
+                            {formatAnalyticsVal(loyaltyStats?.available_points ?? loyaltyStats?.points_balance ?? loyaltyStats?.balance ?? 0)} pts
+                        </p>
+                    </div>
+                </div>
+            )}
+
+            {/* ── Loyalty Program Settings ── */}
+            {(!loading && loyaltySettings) && (
+                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 12, padding: '14px 16px', marginBottom: 16, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+                    <div style={{ background: '#ffffff', border: '1px solid #e5e7eb', borderRadius: 10, padding: '12px 14px' }}>
+                        <p style={{ fontSize: 11, color: '#6b7280', fontWeight: 700, textTransform: 'uppercase', margin: '0 0 6px 0' }}>Points per ₹100</p>
+                        <p style={{ fontSize: 18, fontWeight: 800, color: '#111827', margin: 0 }}>
+                            {formatAnalyticsVal(loyaltySettings?.points_per_100 ?? loyaltySettings?.earn_rate ?? loyaltySettings?.rate ?? '—')}
+                        </p>
+                    </div>
+                    <div style={{ background: '#ffffff', border: '1px solid #e5e7eb', borderRadius: 10, padding: '12px 14px' }}>
+                        <p style={{ fontSize: 11, color: '#6b7280', fontWeight: 700, textTransform: 'uppercase', margin: '0 0 6px 0' }}>Redemption Rate</p>
+                        <p style={{ fontSize: 18, fontWeight: 800, color: '#111827', margin: 0 }}>
+                            {formatAnalyticsVal(loyaltySettings?.redemption_rate ?? loyaltySettings?.redeem_rate ?? '—')}
+                        </p>
+                    </div>
+                    <div style={{ background: '#ffffff', border: '1px solid #e5e7eb', borderRadius: 10, padding: '12px 14px' }}>
+                        <p style={{ fontSize: 11, color: '#6b7280', fontWeight: 700, textTransform: 'uppercase', margin: '0 0 6px 0' }}>Min Redeem Points</p>
+                        <p style={{ fontSize: 18, fontWeight: 800, color: '#111827', margin: 0 }}>
+                            {formatAnalyticsVal(loyaltySettings?.min_redeem_points ?? loyaltySettings?.min_points ?? '—')}
+                        </p>
+                    </div>
+                    <div style={{ background: '#ffffff', border: '1px solid #e5e7eb', borderRadius: 10, padding: '12px 14px' }}>
+                        <p style={{ fontSize: 11, color: '#6b7280', fontWeight: 700, textTransform: 'uppercase', margin: '0 0 6px 0' }}>Points Expiry</p>
+                        <p style={{ fontSize: 18, fontWeight: 800, color: '#111827', margin: 0 }}>
+                            {formatAnalyticsVal(loyaltySettings?.points_expiry_days ?? loyaltySettings?.expiry_days ?? '—')} days
+                        </p>
+                    </div>
+                </div>
+            )}
 
             {/* ── Birthday Reminders Banner (Matching Customer Directory) ── */}
             {birthdayCustomers.length > 0 && (

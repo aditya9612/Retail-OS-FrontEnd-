@@ -579,6 +579,7 @@ export const BarcodePage = () => {
 
     // 4. Print Barcode Labels (Single or Batch)
     const handlePrintWithCopies = (copiesToPrint = null) => {
+        if (isPrinting) return;
         if (!selectedProduct) {
             setStatusMessage({ type: 'error', text: 'Please select a product to print barcode labels.' });
             return;
@@ -632,7 +633,7 @@ export const BarcodePage = () => {
 
             setStatusMessage({
                 type: 'success',
-                text: `Sent ${requestedCopies} barcode ${requestedCopies === 1 ? 'label' : 'labels'} to printer.`
+                text: `Opened the browser print dialog for ${requestedCopies} barcode ${requestedCopies === 1 ? 'label' : 'labels'}. Select an available printer to continue.`
             });
         } catch (err) {
             console.error('Print error:', err);
@@ -2961,7 +2962,7 @@ export const WarehousesPage = () => {
                                     setPage(1);
                                     fetchWarehouses({ page: 1, pageSize: newSize });
                                 }}
-                                pageSizeOptions={[8, 10, 20, 50, 100]}
+                                pageSizeOptions={[10, 20, 50, 100]}
                                 itemLabel={effectiveTotalItems === 1 ? 'warehouse' : 'warehouses'}
                             />
                         )}
@@ -3142,7 +3143,7 @@ export const WarehousesPage = () => {
                             setPage(1);
                             fetchWarehouses({ page: 1, pageSize: newSize });
                         }}
-                        pageSizeOptions={[8, 10, 20, 50, 100]}
+                        pageSizeOptions={[10, 20, 50, 100]}
                         itemLabel={effectiveTotalItems === 1 ? 'warehouse' : 'warehouses'}
                     />
                 )}
@@ -8464,8 +8465,8 @@ export const GRNPage = () => {
                 icon={<BsFunnel />}
                 iconVariant="blue"
             >
-                <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, flex: '1 1 220px', maxWidth: 280 }}>
+                <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-end', flexWrap: 'nowrap', gap: 12, overflowX: 'auto' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'nowrap', gap: 12, flex: '1 1 240px', minWidth: 220 }}>
                         {/* Search Input: query param `search` */}
                         <form onSubmit={handleSearchSubmit} className="grn-search-input-container" style={{ margin: 0, width: '100%' }}>
                             <SearchInput
@@ -12403,6 +12404,45 @@ export const StoreTransfersPage = () => {
                 </>
             }
         >
+            {/* Summary KPI Cards */}
+            <KpiGrid columns={5} ariaLabel="Store Transfer Summary">
+                <KpiCard
+                    title="Total Transfers"
+                    value={totalTransfersVal}
+                    subtitle="All store transfers"
+                    icon={<BsArrowLeftRight size={18} />}
+                    variant="indigo"
+                />
+                <KpiCard
+                    title="Pending"
+                    value={pendingTransfersVal}
+                    subtitle="Awaiting approval"
+                    icon={<BsClockHistory size={18} />}
+                    variant="amber"
+                />
+                <KpiCard
+                    title="Approved"
+                    value={approvedTransfersVal}
+                    subtitle="Ready to dispatch"
+                    icon={<BsCheckCircle size={18} />}
+                    variant="blue"
+                />
+                <KpiCard
+                    title="In Transit"
+                    value={inTransitTransfersVal}
+                    subtitle="Dispatched transfers"
+                    icon={<BsTruck size={18} />}
+                    variant="purple"
+                />
+                <KpiCard
+                    title="Received"
+                    value={receivedTransfersVal}
+                    subtitle="Completed transfers"
+                    icon={<BsBoxSeam size={18} />}
+                    variant="emerald"
+                />
+            </KpiGrid>
+
             {/* Create Success Banner */}
             {createSuccessMsg && (
                 <div style={{
@@ -13195,7 +13235,6 @@ export const StoreTransfersPage = () => {
             {/* Store Transfers Table Container */}
             <SectionCard
                 title="Store Transfer Directory"
-                subtitle={`Showing ${filteredTransfers.length} ${filteredTransfers.length === 1 ? 'transfer' : 'transfers'}`}
                 icon={<BsArrowLeftRight />}
                 iconVariant="blue"
             >
@@ -13869,7 +13908,7 @@ export const StoreTransfersPage = () => {
                                         <table style={{ width: '100%', minWidth: '650px', borderCollapse: 'collapse', fontSize: 12.5, textAlign: 'left' }}>
                                             <thead>
                                                 <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
-                                                    <th style={{ padding: '8px 12px' }}>Product ID</th>
+                                                    <th style={{ padding: '8px 12px' }}>Product Name</th>
                                                     <th style={{ padding: '8px 12px' }}>Product Details</th>
                                                     <th style={{ padding: '8px 12px' }}>SKU</th>
                                                     {(detailsData.has_discrepancy || detailsData.items?.some(it => it.damaged_quantity > 0 || it.missing_quantity > 0)) ? (
@@ -13889,8 +13928,8 @@ export const StoreTransfersPage = () => {
                                                 {Array.isArray(detailsData.items) && detailsData.items.length > 0 ? (
                                                     detailsData.items.map((item, idx) => (
                                                         <tr key={item.product_id || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                                            <td style={{ padding: '8px 12px', fontWeight: 600, color: '#6366f1' }}>
-                                                                #{item.product_id}
+                                                            <td style={{ padding: '8px 12px', fontWeight: 600, color: '#0f172a' }}>
+                                                                {item.product_name || '—'}
                                                             </td>
                                                             <td style={{ padding: '8px 12px', fontWeight: 500, color: '#0f172a' }}>
                                                                 {item.product_name || '—'}

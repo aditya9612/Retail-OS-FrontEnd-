@@ -6,7 +6,6 @@ import {
     BsArrowClockwise, BsCopy, BsPerson, BsPhone, BsEnvelope,
     BsExclamationTriangle, BsPrinter, BsFileEarmarkArrowUp,
     BsPinMapFill, BsCheckLg, BsXLg, BsInfoCircle,
-    BsChevronLeft, BsChevronRight,
 } from 'react-icons/bs';
 import {
     getDeliveries,
@@ -39,9 +38,10 @@ import {
 } from '../../services/deliveryService';
 
 import { getOrders } from '../../services/orderService';
+import { getCustomers } from '../../services/customer';
 import { extractApiError } from '../../services/api';
+import { Pagination } from '../../components/Common/PageComponents';
 import './ECommerce.css';
-const PAGE_SIZE = 10;
 // Standardized status color mapping for backend delivery status enum
 const statusConfig = {
     pending: { label: 'Pending', color: '#6366f1', bg: '#eef2ff', icon: <BsClockFill size={11} /> },
@@ -205,6 +205,19 @@ const getDeliveryChargeLabel = (delivery) => {
     const charge = delivery.delivery_charge ?? delivery.shipping_charge ?? delivery.delivery_charges;
     if (charge === null || charge === undefined || charge === '') return null;
     return fmtCurrency(charge);
+};
+
+const getDeliveryCustomerDetails = (delivery, customersById = {}) => {
+    if (!delivery) return { name: 'Customer details unavailable', phone: '' };
+    const customerId = delivery.customer_id ?? delivery.order?.customer_id;
+    const customer = delivery.customer || delivery.order?.customer || customersById[String(customerId)] || {};
+    const name = delivery.customer_name
+        || delivery.order?.customer_name
+        || customer.name
+        || customer.full_name
+        || `${customer.first_name || ''} ${customer.last_name || ''}`.trim()
+        || 'Customer details unavailable';
+    return { name, phone: delivery.customer_phone || customer.phone || '' };
 };
 
 // ==========================================
@@ -1610,6 +1623,22 @@ const DeliveryManagement = () => {
     const [sortBy, setSortBy] = useState('created_desc');
     const [selectedIds, setSelectedIds] = useState([]);
     const [page, setPage] = useState(1);
+    const [pageSize, setPageSize] = useState(10);
+    const [customersById, setCustomersById] = useState({});
+
+    useEffect(() => {
+        let active = true;
+        getCustomers().then(response => {
+            const payload = response?.data ?? response;
+            const rows = Array.isArray(payload) ? payload : (payload?.items || payload?.customers || payload?.results || payload?.data || []);
+            const customers = Array.isArray(rows) ? rows : [];
+            if (!active) return;
+            setCustomersById(Object.fromEntries(customers.filter(c => c?.id != null).map(c => [String(c.id), c])));
+        }).catch(err => {
+            showNotification(extractApiError(err, 'Failed to load customer details.'), true);
+        });
+        return () => { active = false; };
+    }, []);
 
     const searchRef = useRef(search);
     const statusFilterRef = useRef(statusFilter);
@@ -1743,11 +1772,6 @@ const DeliveryManagement = () => {
         setSortBy('created_desc');
         setPage(1);
         loadDeliveries('', 'All');
-    };
-
-    const handleRefreshDeliveries = () => {
-        loadDeliveries(search, statusFilter);
-        loadStats();
     };
 
     // Load Stats
@@ -1965,6 +1989,7 @@ const DeliveryManagement = () => {
                     String(d.id || '').toLowerCase().includes(query) ||
                     String(d.order_id || '').toLowerCase().includes(query) ||
                     String(d.delivery_person || '').toLowerCase().includes(query) ||
+                    getDeliveryCustomerDetails(d, customersById).name.toLowerCase().includes(query) ||
                     String(d.tracking_number || '').toLowerCase().includes(query) ||
                     effStatus.includes(query) ||
                     rawStatus.includes(query) ||
@@ -2003,11 +2028,11 @@ const DeliveryManagement = () => {
             }
             return 0;
         });
-    }, [deliveries, search, statusFilter, sortBy]);
+    }, [deliveries, search, statusFilter, sortBy, customersById]);
 
-    const totalDeliveryPages = Math.max(1, Math.ceil(filteredDeliveries.length / PAGE_SIZE));
+    const totalDeliveryPages = Math.max(1, Math.ceil(filteredDeliveries.length / pageSize));
     const currentDeliveryPage = Math.min(page, totalDeliveryPages);
-    const paginatedDeliveries = filteredDeliveries.slice((currentDeliveryPage - 1) * PAGE_SIZE, currentDeliveryPage * PAGE_SIZE);
+    const paginatedDeliveries = filteredDeliveries.slice((currentDeliveryPage - 1) * pageSize, currentDeliveryPage * pageSize);
 
     const tabs = ['Deliveries', 'Delivery Methods', 'Delivery Zones', 'Delivery Partners', 'Pincode Serviceability'];
 
@@ -2034,21 +2059,6 @@ const DeliveryManagement = () => {
                 </div>
 
                 <div className="adm-header-actions">
-                    <button
-                        type="button"
-                        className="adm-btn-secondary"
-                        onClick={() => {
-                            if (activeTab === 'Deliveries') handleRefreshDeliveries();
-                            else if (activeTab === 'Delivery Methods') loadMethods();
-                            else if (activeTab === 'Delivery Zones') loadZones();
-                            else if (activeTab === 'Delivery Partners') loadPartners();
-                        }}
-                        disabled={loadingDeliveries || loadingStats || loadingMethods || loadingZones || loadingPartners}
-                        title="Refresh active view"
-                    >
-                        <BsArrowClockwise size={14} className={loadingDeliveries || loadingStats || loadingMethods || loadingZones || loadingPartners ? 'spin' : ''} />
-                        Refresh
-                    </button>
 
                     {activeTab === 'Deliveries' && (
                         <>
@@ -2257,15 +2267,6 @@ const DeliveryManagement = () => {
                                             </button>
                                         )}
                                     </div>
-                                    <button
-                                        type="submit"
-                                        className="adm-btn-primary"
-                                        disabled={loadingDeliveries}
-                                        style={{ height: 38, padding: '0 14px', fontSize: 12, fontWeight: 700, borderRadius: 8, gap: 6, display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}
-                                        title="Search shipments via API"
-                                    >
-                                        <BsSearch size={12} /> Search
-                                    </button>
                                 </form>
 
                                 {/* All Statuses dropdown immediately to right of search */}
@@ -2326,38 +2327,9 @@ const DeliveryManagement = () => {
                                         </button>
                                     )}
 
-                                    {/* Dedicated Table Refresh button */}
-                                    <button
-                                        type="button"
-                                        className="adm-btn-secondary"
-                                        onClick={handleRefreshDeliveries}
-                                        disabled={loadingDeliveries}
-                                        title="Refresh shipments from API with active search and status filter"
-                                        style={{
-                                            height: 38,
-                                            fontSize: 12,
-                                            padding: '0 12px',
-                                            borderRadius: 8,
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: 6
-                                        }}
-                                    >
-                                        <BsArrowClockwise size={13} className={loadingDeliveries ? 'spin' : ''} />
-                                        {loadingDeliveries ? 'Refreshing...' : 'Refresh'}
-                                    </button>
                                 </div>
                             </div>
 
-                            {/* Counter & Status Filter Indicator on the right */}
-                            <div style={{ fontSize: 12, color: '#6b7280', fontWeight: 500, flexShrink: 0 }}>
-                                Showing <strong style={{ color: '#111827', fontWeight: 700 }}>{filteredDeliveries.length}</strong> of <strong style={{ color: '#111827', fontWeight: 700 }}>{deliveries.length}</strong> shipments
-                                {(search || (statusFilter && statusFilter !== 'All')) && (
-                                    <span style={{ marginLeft: 8, background: '#eef2ff', color: '#6366f1', padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700 }}>
-                                        Filtered
-                                    </span>
-                                )}
-                            </div>
                         </div>
                     </div>
 
@@ -2386,9 +2358,10 @@ const DeliveryManagement = () => {
                                             </span>
                                         </span>
                                     </th>
-                                    <th style={{ padding: '12px 16px' }}>Assigned Person / Partner</th>
-                                    <th style={{ padding: '12px 16px' }}>Tracking Number</th>
-                                    <th style={{ padding: '12px 16px' }}>Status Pipeline</th>
+                                    <th style={{ padding: '12px 14px', width: '16%', textAlign: 'left' }}>Customer</th>
+                                    <th style={{ padding: '12px 14px', width: '15%', textAlign: 'left' }}>Assigned Person / Partner</th>
+                                    <th style={{ padding: '12px 14px', width: '13%', textAlign: 'left' }}>Tracking Number</th>
+                                    <th style={{ padding: '12px 14px', width: '14%', textAlign: 'left' }}>Status Pipeline</th>
                                     <th
                                         style={{ padding: '12px 16px', cursor: 'pointer', userSelect: 'none' }}
                                         onClick={() => setSortBy(prev => prev === 'created_desc' ? 'created_asc' : 'created_desc')}
@@ -2402,20 +2375,20 @@ const DeliveryManagement = () => {
                                         </span>
                                     </th>
                                     <th style={{ padding: '12px 16px' }}>Delivered At</th>
-                                    <th style={{ padding: '12px 16px', textAlign: 'right', minWidth: 230 }}>Actions</th>
+                                    <th style={{ padding: '12px 14px', width: 132, textAlign: 'center' }}>Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {loadingDeliveries ? (
                                     <tr>
-                                        <td colSpan={8} style={{ padding: 40, textAlign: 'center', color: '#6366f1', fontSize: 13, fontWeight: 600 }}>
+                                        <td colSpan={9} style={{ padding: 40, textAlign: 'center', color: '#6366f1', fontSize: 13, fontWeight: 600 }}>
                                             <BsArrowClockwise size={20} className="spin" style={{ display: 'inline-block', verticalAlign: 'middle', marginRight: 8 }} />
                                             Fetching delivery records from server...
                                         </td>
                                     </tr>
                                 ) : filteredDeliveries.length === 0 ? (
                                     <tr>
-                                        <td colSpan={8} style={{ padding: '48px 24px', textAlign: 'center' }}>
+                                        <td colSpan={9} style={{ padding: '48px 24px', textAlign: 'center' }}>
                                             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
                                                 {/* Empty Illustration */}
                                                 <div style={{
@@ -2519,7 +2492,13 @@ const DeliveryManagement = () => {
                                                         )}
                                                     </div>
                                                 </td>
-                                                <td style={{ padding: '14px 16px' }}>
+                                                <td style={{ padding: '12px 14px', textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis' }} title={getDeliveryCustomerDetails(d, customersById).name}>
+                                                    <div style={{ fontSize: 12, fontWeight: 600, color: '#1f2937', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                        {getDeliveryCustomerDetails(d, customersById).name}
+                                                    </div>
+                                                    {getDeliveryCustomerDetails(d, customersById).phone && <div style={{ fontSize: 11, color: '#6b7280', marginTop: 2 }}>{getDeliveryCustomerDetails(d, customersById).phone}</div>}
+                                                </td>
+                                                <td style={{ padding: '12px 14px', textAlign: 'left' }}>
                                                     {(() => {
                                                         const cleanPerson = getCleanDeliveryPerson(d) || d.delivery_person;
                                                         if (rowTerminal) {
@@ -2615,83 +2594,12 @@ const DeliveryManagement = () => {
                                                         deliveredAtCell.text
                                                     )}
                                                 </td>
-                                                <td style={{ padding: '14px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
-                                                        <button
-                                                            type="button"
-                                                            aria-label={`Print shipping label for shipment #${d.id}`}
-                                                            title={d.status === 'cancelled' ? 'Shipping label unavailable for cancelled delivery' : `Print Shipping Label (#${d.id})`}
-                                                            disabled={d.status === 'cancelled'}
-                                                            onClick={() => {
-                                                                if (d.status !== 'cancelled') setPrintLabelDeliveryId(d.id);
-                                                            }}
-                                                            style={{
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                gap: 6,
-                                                                padding: '6px 12px',
-                                                                borderRadius: 8,
-                                                                border: '1px solid #d1d5db',
-                                                                background: d.status === 'cancelled' ? '#f3f4f6' : '#fff',
-                                                                color: d.status === 'cancelled' ? '#9ca3af' : '#374151',
-                                                                fontSize: 12,
-                                                                fontWeight: 600,
-                                                                cursor: d.status === 'cancelled' ? 'not-allowed' : 'pointer',
-                                                                opacity: d.status === 'cancelled' ? 0.5 : 1,
-                                                                transition: 'all 0.15s ease'
-                                                            }}
-                                                            onMouseEnter={e => {
-                                                                if (d.status !== 'cancelled') {
-                                                                    e.currentTarget.style.background = '#f9fafb';
-                                                                    e.currentTarget.style.borderColor = '#9ca3af';
-                                                                    e.currentTarget.style.color = '#111827';
-                                                                }
-                                                            }}
-                                                            onMouseLeave={e => {
-                                                                if (d.status !== 'cancelled') {
-                                                                    e.currentTarget.style.background = '#fff';
-                                                                    e.currentTarget.style.borderColor = '#d1d5db';
-                                                                    e.currentTarget.style.color = '#374151';
-                                                                }
-                                                            }}
-                                                        >
-                                                            <BsPrinter size={15} style={{ flexShrink: 0 }} />
-                                                            <span>Print Label</span>
-                                                        </button>
-
-                                                        <button
-                                                            type="button"
-                                                            aria-label={`View tracking details and shipment history for shipment #${d.id}`}
-                                                            title={`View Tracking Details & Audit Trail (#${d.id})`}
-                                                            onClick={() => setDrawerDeliveryId(d.id)}
-                                                            style={{
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                gap: 6,
-                                                                padding: '6px 12px',
-                                                                borderRadius: 8,
-                                                                border: '1px solid #c7d2fe',
-                                                                background: '#eef2ff',
-                                                                color: '#4f46e5',
-                                                                fontSize: 12,
-                                                                fontWeight: 700,
-                                                                cursor: 'pointer',
-                                                                transition: 'all 0.15s ease'
-                                                            }}
-                                                            onMouseEnter={e => {
-                                                                e.currentTarget.style.background = '#e0e7ff';
-                                                                e.currentTarget.style.borderColor = '#818cf8';
-                                                                e.currentTarget.style.color = '#3730a3';
-                                                            }}
-                                                            onMouseLeave={e => {
-                                                                e.currentTarget.style.background = '#eef2ff';
-                                                                e.currentTarget.style.borderColor = '#c7d2fe';
-                                                                e.currentTarget.style.color = '#4f46e5';
-                                                            }}
-                                                        >
-                                                            <BsEye size={15} style={{ flexShrink: 0 }} />
-                                                            <span>Track & Details</span>
-                                                        </button>
+                                                <td style={{ padding: '10px 12px', textAlign: 'center', verticalAlign: 'middle' }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5, whiteSpace: 'nowrap' }}>
+                                                        <button type="button" className="adm-action-btn" title={`View shipment #${d.id}`} aria-label={`View shipment #${d.id}`} onClick={() => setDrawerDeliveryId(d.id)}><BsEye size={13} /></button>
+                                                        {!rowTerminal && <button type="button" className="adm-action-btn" title={`Edit delivery address for shipment #${d.id}`} aria-label={`Edit delivery address for shipment #${d.id}`} onClick={() => setUpdateAddressTarget(d)}><BsPencilSquare size={13} /></button>}
+                                                        <button type="button" className="adm-action-btn" title={rowTerminal ? 'Shipping label unavailable for finalized delivery' : `Print shipping label for shipment #${d.id}`} aria-label={`Print shipping label for shipment #${d.id}`} disabled={rowTerminal} onClick={() => setPrintLabelDeliveryId(d.id)}><BsPrinter size={13} /></button>
+                                                        {!rowTerminal && <button type="button" className="adm-action-btn" title={`Cancel shipment #${d.id}`} aria-label={`Cancel shipment #${d.id}`} onClick={() => setCancelDeliveryTarget(d)} style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#ef4444' }}><BsTrash size={13} /></button>}
                                                     </div>
                                                 </td>
                                             </tr>
@@ -2702,29 +2610,16 @@ const DeliveryManagement = () => {
                         </table>
                     </div>
 
-                    {/* Consistent Pagination Footer */}
-                    <div className="ec-pagination">
-                        <span className="ec-pagination-info">
-                            {filteredDeliveries.length === 0
-                                ? 'No deliveries'
-                                : `Showing ${(currentDeliveryPage - 1) * PAGE_SIZE + 1}–${Math.min(currentDeliveryPage * PAGE_SIZE, filteredDeliveries.length)} of ${filteredDeliveries.length} deliveries`}
-                        </span>
-                        {totalDeliveryPages > 1 && (
-                            <div className="ec-pagination-controls">
-                                <button className="ec-pg-btn" disabled={currentDeliveryPage === 1} onClick={() => setPage(p => Math.max(1, p - 1))}>
-                                    <BsChevronLeft size={11} /> Prev
-                                </button>
-                                {Array.from({ length: totalDeliveryPages }, (_, i) => i + 1).map(p => (
-                                    <button key={p} onClick={() => setPage(p)} className={`ec-pg-btn ${p === currentDeliveryPage ? 'ec-pg-btn--active' : ''}`}>
-                                        {p}
-                                    </button>
-                                ))}
-                                <button className="ec-pg-btn" disabled={currentDeliveryPage === totalDeliveryPages} onClick={() => setPage(p => Math.min(totalDeliveryPages, p + 1))}>
-                                    Next <BsChevronRight size={11} />
-                                </button>
-                            </div>
-                        )}
-                    </div>
+                    <Pagination
+                        page={currentDeliveryPage}
+                        totalPages={totalDeliveryPages}
+                        totalItems={filteredDeliveries.length}
+                        pageSize={pageSize}
+                        onPageChange={setPage}
+                        onPageSizeChange={size => { setPageSize(size); setPage(1); }}
+                        itemLabel="shipments"
+                        disabled={loadingDeliveries}
+                    />
                 </div>
             )}
 
