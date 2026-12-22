@@ -1,4 +1,5 @@
 import apiClient, { extractApiError } from './api.js';
+import { getOrders } from './orderService.js';
 
 const inFlightReturnGets = new Map();
 
@@ -44,29 +45,16 @@ export const handleApiError = async (error) => {
  */
 export const getOrderReturns = async (params = {}) => {
     try {
-        const cleanParams = {};
-        if (params.search) cleanParams.search = String(params.search).trim();
-        if (params.status && params.status !== 'all') cleanParams.status = params.status.toLowerCase();
-        if (params.store_id) cleanParams.store_id = Number(params.store_id);
-        if (params.customer_id) cleanParams.customer_id = Number(params.customer_id);
-        if (params.order_id) cleanParams.order_id = Number(params.order_id);
-        cleanParams.skip = typeof params.skip === 'number' ? params.skip : 0;
-        cleanParams.limit = typeof params.limit === 'number' ? Math.min(100, Math.max(1, params.limit)) : 100;
-
-        const key = `order-returns:${JSON.stringify(cleanParams)}`;
-        if (inFlightReturnGets.has(key)) {
-            return await inFlightReturnGets.get(key);
+        const pageSize = Math.min(100, Math.max(1, Number(params.page_size || params.limit) || 100));
+        const allOrders = [];
+        for (let page = 1; page <= 1000; page += 1) {
+            const response = await getOrders({ ...(params.store_id ? { store_id: Number(params.store_id) } : {}), page, page_size: pageSize });
+            const rows = Array.isArray(response) ? response : (response?.items || response?.data || response?.orders || []);
+            allOrders.push(...rows);
+            if (rows.length < pageSize) break;
+            if (page === 1000) throw new Error('Return list exceeded the supported order pagination limit.');
         }
-
-        const promise = apiClient
-            .get('/order-returns', { params: cleanParams })
-            .then((response) => (Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.items || [])))
-            .finally(() => {
-                inFlightReturnGets.delete(key);
-            });
-
-        inFlightReturnGets.set(key, promise);
-        return await promise;
+        return allOrders.filter(order => String(order?.status || '').trim().toLowerCase().replace(/[\s-]+/g, '_') === 'returned');
     } catch (e) {
         return await handleApiError(e);
     }
@@ -80,11 +68,8 @@ export const getOrderReturns = async (params = {}) => {
  */
 export const getOrderReturnStats = async (params = {}) => {
     try {
-        const cleanParams = {};
-        if (params.store_id) cleanParams.store_id = Number(params.store_id);
-
-        const response = await apiClient.get('/order-returns/stats', { params: cleanParams });
-        return response.data || {};
+        const returned = await getOrderReturns(params);
+        return { total_returns: returned.length, requested_count: 0, approved_count: 0, completed_count: 0, rejected_count: 0 };
     } catch (e) {
         return await handleApiError(e);
     }
@@ -98,7 +83,9 @@ export const getOrderReturnStats = async (params = {}) => {
 export const getOrderReturnById = async (returnId) => {
     try {
         if (!returnId) throw new Error('Return ID is required');
-        const response = await apiClient.get(`/order-returns/${encodeURIComponent(returnId)}`);
+        const orderId = Number(String(returnId).replace(/^RET-0*/i, ''));
+        if (!orderId) throw new Error('A valid order ID is required to load return details.');
+        const response = await apiClient.get(`/orders/${encodeURIComponent(orderId)}`);
         return response.data;
     } catch (e) {
         return await handleApiError(e);
@@ -119,29 +106,11 @@ export const getOrderReturnById = async (returnId) => {
 export const createOrderReturn = async (payload) => {
     try {
         if (!payload.order_id) throw new Error('Order ID is required.');
-        if (!payload.customer_id) throw new Error('Customer ID is required.');
-        if (!payload.reason || String(payload.reason).trim().length < 3) {
-            throw new Error('A valid reason (min 3 chars) is required.');
-        }
-
-        const body = {
-            order_id: Number(payload.order_id),
-            customer_id: Number(payload.customer_id),
-            reason: String(payload.reason).trim(),
-            return_type: payload.return_type || 'refund',
-        };
-
-        if (payload.remarks) body.remarks = String(payload.remarks).trim();
-        if (Array.isArray(payload.items) && payload.items.length > 0) {
-            body.items = payload.items.map(item => ({
-                order_item_id: Number(item.order_item_id),
-                quantity: Number(item.quantity) || 1,
-                reason: item.reason || body.reason,
-                condition: item.condition || 'good',
-            }));
-        }
-
-        const response = await apiClient.post('/order-returns', body);
+        const reason = String(payload.reason || '').trim();
+        const remarks = String(payload.remarks || '').trim();
+        const combinedRemarks = [reason, remarks].filter(Boolean).join(': ');
+        if (combinedRemarks.length < 5 || combinedRemarks.length > 500) throw new Error('Return remarks must be between 5 and 500 characters.');
+        const response = await apiClient.post(`/orders/${Number(payload.order_id)}/return`, { remarks: combinedRemarks });
         return response.data;
     } catch (e) {
         return await handleApiError(e);
@@ -157,10 +126,10 @@ export const createOrderReturn = async (payload) => {
 export const updateOrderReturnStatus = async (returnId, status, remarks = '') => {
     try {
         if (!returnId) throw new Error('Return ID is required');
-        const response = await apiClient.patch(`/order-returns/${encodeURIComponent(returnId)}/status`, {
-            status,
-            remarks: remarks || `Status updated to ${status}`,
-        });
+        if (String(status).toLowerCase() !== 'returned') throw new Error('The documented API supports marking an order returned, but does not expose a return approval workflow.');
+        const orderId = Number(String(returnId).replace(/^RET-0*/i, ''));
+        if (!orderId) throw new Error('A valid order ID is required to update the return.');
+        const response = await apiClient.patch(`/orders/${orderId}/status`, { status: 'returned', remarks: String(remarks || '').trim() || null });
         return response.data;
     } catch (e) {
         return await handleApiError(e);
@@ -172,13 +141,7 @@ export const updateOrderReturnStatus = async (returnId, status, remarks = '') =>
  * @param {number|string} returnId
  */
 export const approveOrderReturn = async (returnId) => {
-    try {
-        if (!returnId) throw new Error('Return ID is required');
-        const response = await apiClient.post(`/order-returns/${encodeURIComponent(returnId)}/approve`);
-        return response.data;
-    } catch (e) {
-        return await handleApiError(e);
-    }
+    throw new Error(`Return approval is not available in Swagger (return ${returnId || 'unknown'}).`);
 };
 
 /**
@@ -187,16 +150,7 @@ export const approveOrderReturn = async (returnId) => {
  * @param {string} rejectionReason
  */
 export const rejectOrderReturn = async (returnId, rejectionReason = 'Return policy terms not met') => {
-    try {
-        if (!returnId) throw new Error('Return ID is required');
-        const remarks = String(rejectionReason || 'Return policy terms not met').trim();
-        const response = await apiClient.post(`/order-returns/${encodeURIComponent(returnId)}/reject`, {
-            remarks,
-        });
-        return response.data;
-    } catch (e) {
-        return await handleApiError(e);
-    }
+    throw new Error(`Return rejection is not available in Swagger (return ${returnId || 'unknown'}). Reason: ${String(rejectionReason || '').trim()}`);
 };
 
 /**
@@ -204,13 +158,7 @@ export const rejectOrderReturn = async (returnId, rejectionReason = 'Return poli
  * @param {number|string} returnId
  */
 export const completeOrderReturn = async (returnId) => {
-    try {
-        if (!returnId) throw new Error('Return ID is required');
-        const response = await apiClient.post(`/order-returns/${encodeURIComponent(returnId)}/complete`);
-        return response.data;
-    } catch (e) {
-        return await handleApiError(e);
-    }
+    throw new Error(`Return completion is not available in Swagger (return ${returnId || 'unknown'}).`);
 };
 
 /**
@@ -219,38 +167,7 @@ export const completeOrderReturn = async (returnId) => {
  * @param {'preview'|'view'|'download'|'json'} [mode='view']
  */
 export const getOrderReturnSlip = async (returnId, mode = 'view') => {
-    try {
-        if (!returnId) throw new Error('Return ID is required');
-        const response = await apiClient.get(`/order-returns/${encodeURIComponent(returnId)}/slip`, {
-            params: { mode },
-            responseType: mode === 'json' ? 'json' : 'blob',
-        });
-
-        if (mode === 'json') return response.data;
-
-        const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: 'text/html' });
-        const blobUrl = typeof window !== 'undefined' && window.URL ? window.URL.createObjectURL(blob) : null;
-
-        if (mode === 'download' && typeof document !== 'undefined' && blobUrl) {
-            const link = document.createElement('a');
-            link.href = blobUrl;
-            link.download = `Return_Slip_${returnId}.html`;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1000);
-            return { success: true, url: blobUrl };
-        }
-
-        if (mode === 'view' && typeof window !== 'undefined' && blobUrl) {
-            window.open(blobUrl, '_blank');
-            return { success: true, url: blobUrl };
-        }
-
-        return { success: true, url: blobUrl, blob };
-    } catch (e) {
-        return await handleApiError(e);
-    }
+    throw new Error(`Return slip endpoint is not available in Swagger for return ${returnId || 'unknown'} (${mode}).`);
 };
 
 /* ==========================================================================
@@ -273,12 +190,6 @@ export const getRefunds = async (params = {}) => {
     try {
         const cleanParams = {};
         if (params.invoice_id) cleanParams.invoice_id = Number(params.invoice_id);
-        if (params.store_id) cleanParams.store_id = Number(params.store_id);
-        if (params.status && params.status !== 'all') cleanParams.status = params.status.toLowerCase();
-        if (params.page) cleanParams.page = Number(params.page);
-        if (params.page_size) cleanParams.page_size = Number(params.page_size);
-        if (params.date_from) cleanParams.date_from = params.date_from;
-        if (params.date_to) cleanParams.date_to = params.date_to;
 
         const response = await apiClient.get('/refunds', { params: cleanParams });
         return Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.items || []);
@@ -294,11 +205,8 @@ export const getRefunds = async (params = {}) => {
  */
 export const getPendingRefunds = async (params = {}) => {
     try {
-        const cleanParams = {};
-        if (params.store_id) cleanParams.store_id = Number(params.store_id);
-
-        const response = await apiClient.get('/refunds/pending-approval', { params: cleanParams });
-        return Array.isArray(response.data) ? response.data : (response.data?.data || []);
+        const refunds = await getRefunds(params);
+        return refunds.filter(refund => ['pending', 'requested', 'awaiting_approval'].includes(String(refund?.status || '').toLowerCase()));
     } catch (e) {
         return await handleApiError(e);
     }
@@ -371,9 +279,7 @@ export const approveRefund = async (refundId) => {
 export const rejectRefund = async (refundId, reason = 'Refund rejected') => {
     try {
         if (!refundId) throw new Error('Refund ID is required');
-        const response = await apiClient.post(`/refunds/${encodeURIComponent(refundId)}/reject`, {
-            reason,
-        });
+        const response = await apiClient.post(`/refunds/${encodeURIComponent(refundId)}/reject`);
         return response.data;
     } catch (e) {
         return await handleApiError(e);
@@ -386,37 +292,7 @@ export const rejectRefund = async (refundId, reason = 'Refund rejected') => {
  * @param {'download'|'preview'|'view'} [mode='download']
  */
 export const getRefundReceiptPdf = async (refundId, mode = 'download') => {
-    try {
-        if (!refundId) throw new Error('Refund ID is required');
-        const response = await apiClient.get(`/refunds/${encodeURIComponent(refundId)}/receipt/pdf`, {
-            params: { mode: mode === 'preview' ? 'preview' : 'download' },
-            responseType: 'blob',
-            headers: { Accept: 'application/pdf, application/json' },
-        });
-
-        const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: 'application/pdf' });
-        const blobUrl = typeof window !== 'undefined' && window.URL ? window.URL.createObjectURL(blob) : null;
-
-        if (mode === 'download' && typeof document !== 'undefined' && blobUrl) {
-            const link = document.createElement('a');
-            link.href = blobUrl;
-            link.download = `Refund_Receipt_${refundId}.pdf`;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1000);
-            return { success: true, url: blobUrl };
-        }
-
-        if (mode === 'preview' && typeof window !== 'undefined' && blobUrl) {
-            window.open(blobUrl, '_blank');
-            return { success: true, url: blobUrl };
-        }
-
-        return { success: true, url: blobUrl, blob };
-    } catch (e) {
-        return await handleApiError(e);
-    }
+    throw new Error(`Refund receipt documents are not available in Swagger for refund ${refundId || 'unknown'} (${mode}).`);
 };
 
 /* ==========================================================================
@@ -451,16 +327,7 @@ export const processBillingReturn = async (payload) => {
  * @param {string} [payload.notes]
  */
 export const createExchangeOrder = async (returnId, payload = {}) => {
-    try {
-        if (!returnId) throw new Error('Return ID is required');
-        const response = await apiClient.post(`/order-returns/${encodeURIComponent(returnId)}/exchange`, {
-            exchange_items: payload.exchange_items || [],
-            notes: payload.notes || 'Exchange order generated',
-        });
-        return response.data;
-    } catch (e) {
-        return await handleApiError(e);
-    }
+    throw new Error(`Exchange creation is not available in Swagger for return ${returnId || 'unknown'}.`);
 };
 
 /**
@@ -471,17 +338,7 @@ export const createExchangeOrder = async (returnId, payload = {}) => {
  * @param {string} [payload.remarks]
  */
 export const updateOrderReturn = async (returnId, payload = {}) => {
-    try {
-        if (!returnId) throw new Error('Return ID is required');
-        const body = {};
-        if (payload.reason) body.reason = String(payload.reason).trim();
-        if (payload.remarks !== undefined) body.remarks = String(payload.remarks).trim();
-
-        const response = await apiClient.patch(`/order-returns/${encodeURIComponent(returnId)}`, body);
-        return response.data;
-    } catch (e) {
-        return await handleApiError(e);
-    }
+    throw new Error(`Return edits are not available in Swagger for return ${returnId || 'unknown'}.`);
 };
 
 /**
@@ -491,23 +348,7 @@ export const updateOrderReturn = async (returnId, payload = {}) => {
  * @param {'preview'|'download'|'raw'} [options.mode='preview']
  */
 export const getRefundThermalSlip = async (refundId, { mode = 'preview' } = {}) => {
-    try {
-        if (!refundId) throw new Error('Refund ID is required');
-        const response = await apiClient.get(`/refunds/${encodeURIComponent(refundId)}/receipt`, {
-            params: { mode },
-            responseType: mode === 'preview' ? 'blob' : 'json',
-        });
-
-        if (mode === 'preview') {
-            const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: 'image/png' });
-            const url = window.URL.createObjectURL(blob);
-            return { success: true, url, blob };
-        }
-
-        return response.data;
-    } catch (e) {
-        return await handleApiError(e);
-    }
+    throw new Error(`Refund thermal slips are not available in Swagger for refund ${refundId || 'unknown'} (${mode}).`);
 };
 
 export default {

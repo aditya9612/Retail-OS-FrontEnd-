@@ -867,13 +867,6 @@ const ProductCatalog = () => {
                     </select>
                     {(filterStatus !== 'All' || filterCat !== 'All Categories' || search) && <button className="adm-btn-secondary" onClick={() => { setFilterStatus('All'); setFilterCat('All Categories'); setSearch(''); setPage(1); }}>Clear Filters</button>}
                 </div>
-                <div className="ec-tabs-scroll" style={{ borderBottom: '1px solid #f3f4f6' }}>
-                    {STATUS_ALL.map(s => {
-                        const active = filterStatus === s;
-                        const count = s === 'All' ? counts.all : s === 'Featured' ? counts.featured : (s === 'Active' || s === 'In Stock') ? counts.active : s === 'Inactive' ? counts.inactive : counts.outOfStock;
-                        return <button key={s} type="button" aria-pressed={active} onClick={() => handleTabClick(s)} style={{ flex: 1, minWidth: 110, padding: '11px 14px', border: 0, borderBottom: active ? '3px solid #6366f1' : '3px solid transparent', background: active ? '#eef2ff' : 'transparent', color: active ? '#6366f1' : '#6b7280', fontWeight: active ? 700 : 500, cursor: 'pointer', whiteSpace: 'nowrap' }}>{s}<span style={{ marginLeft: 7, fontSize: 11, color: '#64748b' }}>{count}</span></button>;
-                    })}
-                </div>
             {/* Table */}
                 <div className="ec-table-scroll">
                 <table className="ec-table">
@@ -1095,46 +1088,49 @@ const ProductCatalog = () => {
                                         )}
                                     </td>
                                     <td style={{ textAlign: 'right' }}>
-                                        <div className="ec-row-actions">
-                                            {/* Activate / Deactivate toggle (hidden for Out of Stock products) */}
-                                            {p.status === 'Inactive' ? (
-                                                <button
-                                                    title="Activate listing"
-                                                    onClick={() => activateProduct(p.id)}
-                                                    style={{ padding: '4px 8px', borderRadius: 8, border: '1px solid #fed7aa', background: '#fff7ed', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                                                >
-                                                    <BsToggleOff size={16} color="#f59e0b" />
-                                                    <span style={{ fontSize: 10, color: '#c2410c', fontWeight: 700 }}>Activate</span>
-                                                </button>
-                                            ) : p.status !== 'Out of Stock' ? (
-                                                <button
-                                                    title="Deactivate listing"
-                                                    onClick={() => deactivateProduct(p.id)}
-                                                    style={{ padding: '4px 8px', borderRadius: 8, border: '1px solid #d1fae5', background: '#ecfdf5', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                                                >
-                                                    <BsToggleOn size={16} color="#10b981" />
-                                                    <span style={{ fontSize: 10, color: '#059669', fontWeight: 700 }}>{p.status === 'Active' ? 'Active' : 'In Stock'}</span>
-                                                </button>
-                                            ) : null}
-
+                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                                             {/* Edit */}
                                             <button
-                                                className="adm-action-btn"
-                                                style={{ marginRight: 0 }}
+                                                type="button"
+                                                className="adm-btn-secondary"
+                                                style={{
+                                                    width: 28,
+                                                    height: 28,
+                                                    padding: 0,
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'center',
+                                                    borderRadius: 6,
+                                                    border: '1px solid #e5e7eb',
+                                                    background: '#fff',
+                                                    cursor: 'pointer'
+                                                }}
                                                 title="Edit"
                                                 onClick={() => setModal(p)}
                                             >
-                                                <BsPencilFill size={12} />
+                                                <BsPencilFill size={13} color="#6366f1" />
                                             </button>
 
                                             {/* Delete */}
                                             <button
-                                                className="adm-action-btn"
-                                                style={{ marginRight: 0, borderColor: '#fecaca', background: '#fef2f2', color: '#ef4444' }}
+                                                type="button"
+                                                className="adm-btn-secondary"
+                                                style={{
+                                                    width: 28,
+                                                    height: 28,
+                                                    padding: 0,
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'center',
+                                                    borderRadius: 6,
+                                                    border: '1px solid #e5e7eb',
+                                                    background: '#fff',
+                                                    cursor: 'pointer'
+                                                }}
                                                 title="Delete"
                                                 onClick={() => handleDelete(p.id)}
                                             >
-                                                <BsTrashFill size={12} />
+                                                <BsTrashFill size={13} color="#ef4444" />
                                             </button>
                                         </div>
                                     </td>

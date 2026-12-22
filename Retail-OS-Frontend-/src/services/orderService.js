@@ -1,5 +1,4 @@
 import apiClient from './api.js';
-import { validateOrderCoupon } from './couponService.js';
 
 const inFlightOrderGets = new Map();
 
@@ -24,23 +23,29 @@ export const getOrders = async (params = {}) => {
     return promise;
 };
 
-export const getOrderStats = async () => {
-    // Assuming there might be a stats API endpoint later, but for now we fallback
-    // to deriving it from all orders or wait if there's a specific endpoint
-    throw new Error('Not implemented');
+export const getOrderStats = async (params = {}) => {
+    const pageSize = Math.min(100, Math.max(1, Number(params.page_size) || 100));
+    const allOrders = [];
+    for (let page = 1; page <= 1000; page += 1) {
+        const rows = await getOrders({ ...params, page, page_size: pageSize });
+        const list = Array.isArray(rows) ? rows : (rows?.items || rows?.data || rows?.orders || []);
+        allOrders.push(...list);
+        if (list.length < pageSize) break;
+        if (page === 1000) throw new Error('Order statistics exceeded the supported pagination limit.');
+    }
+    const counts = { total: allOrders.length, pending: 0, confirmed: 0, processing: 0, shipped: 0, delivered: 0, cancelled: 0, returned: 0 };
+    allOrders.forEach(order => {
+        const status = String(order?.status || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+        if (Object.prototype.hasOwnProperty.call(counts, status)) counts[status] += 1;
+        else if (['fulfilled', 'completed', 'in_store'].includes(status)) counts.delivered += 1;
+        else counts.pending += 1;
+    });
+    return counts;
 };
 
 export const createOrder = async (orderData) => {
-    try {
-        // Enforce coupon validation before creating the order
-        if (orderData && orderData.coupon_code) {
-            await validateOrderCoupon(orderData);
-        }
-        const response = await apiClient.post('/orders', orderData);
-        return response.data;
-    } catch (error) {
-        throw error;
-    }
+    const response = await apiClient.post('/orders', orderData);
+    return response.data;
 };
 
 export const getOrderById = async (orderId) => {
@@ -53,16 +58,8 @@ export const getOrderById = async (orderId) => {
 };
 
 export const updateOrder = async (orderId, orderData) => {
-    try {
-        // Enforce coupon validation before updating the order
-        if (orderData && orderData.coupon_code) {
-            await validateOrderCoupon(orderData);
-        }
-        const response = await apiClient.patch(`/orders/${orderId}`, orderData);
-        return response.data;
-    } catch (error) {
-        throw error;
-    }
+    const response = await apiClient.patch(`/orders/${orderId}`, orderData);
+    return response.data;
 };
 
 export const confirmOrder = async (orderId) => {
@@ -110,31 +107,8 @@ export const getOrderTracking = async (orderId) => {
  * @param {Object} [options]
  * @param {'preview'|'view'|'download'|'pdf'|'html'|'json'|'text'} [options.mode='preview']
  */
-export const getOrderThermal = async (orderId, { mode = 'preview' } = {}) => {
-    try {
-        if (!orderId) throw new Error('Order ID is required for thermal receipt.');
-        const isBinary = mode === 'preview' || mode === 'pdf';
-        const response = await apiClient.get(`/orders/${encodeURIComponent(orderId)}/thermal`, {
-            params: { mode },
-            responseType: isBinary ? 'blob' : (mode === 'html' || mode === 'text' || mode === 'download') ? 'text' : 'json',
-        });
-
-        if (mode === 'preview') {
-            const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: 'image/png' });
-            const url = window.URL.createObjectURL(blob);
-            return { success: true, url, blob, mode };
-        }
-
-        if (mode === 'pdf') {
-            const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: 'application/pdf' });
-            const url = window.URL.createObjectURL(blob);
-            return { success: true, url, blob, mode };
-        }
-
-        return response.data;
-    } catch (error) {
-        throw error;
-    }
+export const getOrderThermal = async (...args) => {
+    throw new Error('Order thermal documents are not available in the current Swagger; use the documented invoice PDF endpoint.');
 };
 
 /**
@@ -144,26 +118,8 @@ export const getOrderThermal = async (orderId, { mode = 'preview' } = {}) => {
  * @param {Object} [params]
  * @param {'preview'|'view'|'download'|'pdf'|'html'|'json'|'text'} [params.mode]
  */
-export const getOrderReceipt = async (orderId, params = {}) => {
-    try {
-        if (!orderId) throw new Error('Order ID is required for order receipt.');
-        const isBinary = params?.mode === 'preview' || params?.mode === 'pdf';
-        const response = await apiClient.get(`/orders/${encodeURIComponent(orderId)}/receipt`, {
-            params,
-            responseType: isBinary ? 'blob' : 'json',
-        });
-
-        if (isBinary) {
-            const mime = params.mode === 'pdf' ? 'application/pdf' : 'image/png';
-            const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: mime });
-            const url = window.URL.createObjectURL(blob);
-            return { success: true, url, blob, mode: params.mode };
-        }
-
-        return response.data;
-    } catch (error) {
-        throw error;
-    }
+export const getOrderReceipt = async (...args) => {
+    throw new Error('Order receipt documents are not available in the current Swagger; use the documented invoice PDF endpoint.');
 };
 
 
