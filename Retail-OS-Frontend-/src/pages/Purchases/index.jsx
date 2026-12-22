@@ -4143,7 +4143,7 @@ const Purchases = () => {
                 setPageSize(newSize);
                 setPage(1);
               }}
-              pageSizeOptions={[8, 10, 20, 50, 100]}
+              pageSizeOptions={[10, 20, 50, 100]}
               itemLabel={filtered.length === 1 ? "purchase" : "purchases"}
             />
           )}

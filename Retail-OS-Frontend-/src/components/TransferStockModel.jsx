@@ -287,7 +287,14 @@ export const TransferStockModal = ({
   // When a product is selected, fetch multi-store stock if not in sourceStockMap
   const handleProductSelect = async (index, productId) => {
     const updated = [...items];
-    updated[index].product_id = productId;
+    updated[index] = { ...updated[index], product_id: productId };
+    if (
+      index === updated.length - 1 &&
+      Boolean(productId) &&
+      Number(updated[index].quantity) > 0
+    ) {
+      updated.push(emptyItem());
+    }
     setItems(updated);
     setError("");
 
@@ -310,7 +317,15 @@ export const TransferStockModal = ({
   const handleQuantityChange = (index, value) => {
     const updated = [...items];
     const num = Number(value);
-    updated[index].quantity = Number.isNaN(num) ? "" : num;
+    const nextQty = value === "" || Number.isNaN(num) ? "" : num;
+    updated[index] = { ...updated[index], quantity: nextQty };
+    if (
+      index === updated.length - 1 &&
+      Boolean(updated[index].product_id) &&
+      Number(nextQty) > 0
+    ) {
+      updated.push(emptyItem());
+    }
     setItems(updated);
     setError("");
   };
@@ -388,6 +403,13 @@ export const TransferStockModal = ({
 
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
+      const isRowEmpty =
+        !it.product_id &&
+        (it.quantity === "" || it.quantity === null || it.quantity === undefined);
+      if (isRowEmpty && items.length > 1) {
+        continue;
+      }
+
       const pId = Number(it.product_id);
       const qty = Number(it.quantity);
 
@@ -825,7 +847,7 @@ export const TransferStockModal = ({
                         value={item.product_id}
                         onChange={(e) => handleProductSelect(index, e.target.value)}
                         disabled={submitting}
-                        required
+                        required={index === 0 || Boolean(item.product_id) || item.quantity !== ""}
                         style={{
                           width: "100%",
                           padding: "8px 10px",
@@ -887,7 +909,7 @@ export const TransferStockModal = ({
                         value={item.quantity}
                         onChange={(e) => handleQuantityChange(index, e.target.value)}
                         disabled={submitting}
-                        required
+                        required={index === 0 || Boolean(item.product_id) || item.quantity !== ""}
                         style={{
                           width: "100%",
                           padding: "8px 10px",
