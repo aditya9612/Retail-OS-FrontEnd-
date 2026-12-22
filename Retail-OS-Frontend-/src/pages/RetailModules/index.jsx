@@ -579,6 +579,7 @@ export const BarcodePage = () => {
 
     // 4. Print Barcode Labels (Single or Batch)
     const handlePrintWithCopies = (copiesToPrint = null) => {
+        if (isPrinting) return;
         if (!selectedProduct) {
             setStatusMessage({ type: 'error', text: 'Please select a product to print barcode labels.' });
             return;
@@ -632,7 +633,7 @@ export const BarcodePage = () => {
 
             setStatusMessage({
                 type: 'success',
-                text: `Sent ${requestedCopies} barcode ${requestedCopies === 1 ? 'label' : 'labels'} to printer.`
+                text: `Opened the browser print dialog for ${requestedCopies} barcode ${requestedCopies === 1 ? 'label' : 'labels'}. Select an available printer to continue.`
             });
         } catch (err) {
             console.error('Print error:', err);
