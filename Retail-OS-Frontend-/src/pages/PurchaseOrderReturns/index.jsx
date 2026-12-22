@@ -1,4 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
+import { useStore } from "../../context/StoreContext";
+import { formatCompactCurrency } from "../../utils/currencyFormat";
 import {
   getPurchaseOrderReturns,
   getPurchaseOrderReturnById,
@@ -143,7 +145,16 @@ const PurchaseOrderReturns = () => {
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const listRequestIdRef = useRef(0);
-  const [selectedStoreId, setSelectedStoreId] = useState("");
+  const { selectedStoreId: globalStoreId } = useStore();
+  const [selectedStoreId, setSelectedStoreId] = useState(() =>
+    globalStoreId ? String(globalStoreId) : ""
+  );
+
+  useEffect(() => {
+    if (globalStoreId !== undefined) {
+      setSelectedStoreId(globalStoreId ? String(globalStoreId) : "");
+    }
+  }, [globalStoreId]);
 
   // Dashboard Stats State
   const [stats, setStats] = useState(null);
@@ -1752,7 +1763,7 @@ const PurchaseOrderReturns = () => {
 
         <KpiCard
           title="Total Debit Amount"
-          value={statsLoading ? "..." : formatCurrency(totalAmountVal)}
+          value={statsLoading ? "..." : formatCompactCurrency(totalAmountVal ?? 0)}
           subtitle="Cumulative Debit (INR)"
           subtitleColor="#64748b"
           icon={<BsReceipt />}

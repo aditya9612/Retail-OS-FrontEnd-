@@ -58,13 +58,13 @@ export const supplier = {
     }
   },
 
-  getSummary: async () => {
-    const response = await apiClient.get("/suppliers/summary");
+  getSummary: async (params = {}) => {
+    const response = await apiClient.get("/suppliers/summary", { params });
     return response.data;
   },
 
-  getStats: async () => {
-    const response = await apiClient.get("/suppliers/summary");
+  getStats: async (params = {}) => {
+    const response = await apiClient.get("/suppliers/summary", { params });
     return response.data;
   },
 
