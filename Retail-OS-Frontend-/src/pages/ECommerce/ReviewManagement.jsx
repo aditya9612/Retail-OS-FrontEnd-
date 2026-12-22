@@ -1315,14 +1315,6 @@ const ReviewManagement = () => {
                 </div>
                 <div className="adm-header-actions">
                     <button
-                        className="adm-btn-secondary"
-                        onClick={() => fetchReviews()}
-                        disabled={isLoading}
-                        title="Refresh reviews"
-                    >
-                        <BsArrowClockwise className={isLoading ? 'spin' : ''} size={14} /> Refresh
-                    </button>
-                    <button
                         className="adm-btn-primary"
                         onClick={() => setShowCreateModal(true)}
                         title="Add review"

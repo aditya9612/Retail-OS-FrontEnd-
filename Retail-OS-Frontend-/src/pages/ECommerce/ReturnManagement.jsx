@@ -1097,14 +1097,6 @@ const ReturnManagement = () => {
                 <div className="adm-header-actions">
                     <button
                         className="adm-btn-secondary"
-                        onClick={() => fetchReturns()}
-                        disabled={loading}
-                        title="Refresh return requests"
-                    >
-                        <BsArrowRepeat size={14} className={loading ? 'spin' : ''} /> Refresh
-                    </button>
-                    <button
-                        className="adm-btn-secondary"
                         onClick={handleExport}
                         title="Export returns CSV"
                     >

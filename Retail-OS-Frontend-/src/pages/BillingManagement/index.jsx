@@ -878,8 +878,7 @@ const BillingManagement = () => {
         try {
             const res = await reprintInvoice(
                 thermalInvoice.id,
-                { printer_type: thermalPrinterType, mode: 'preview' },
-                { mode: 'preview' }
+                { printer_type: thermalPrinterType }
             );
 
             if (res?.url) {

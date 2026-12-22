@@ -4,7 +4,7 @@ import autoTable from 'jspdf-autotable';
 import {
     BsSearch, BsPlus, BsDownload, BsPencilFill, BsTrashFill,
     BsChevronLeft, BsChevronRight, BsToggleOn, BsToggleOff, BsImage,
-    BsStarFill, BsGrid3X3Gap, BsArrowCounterclockwise, BsEye,
+    BsStarFill, BsGrid3X3Gap, BsArrowCounterclockwise, BsEye, BsPrinter,
     BsBoxSeam, BsTagFill, BsClockHistory, BsFileEarmarkPdf, BsShieldLockFill
 } from 'react-icons/bs';
 import productService, { normalizeProductListResponse } from "../../services/product";
@@ -17,6 +17,7 @@ import { PageContainer, PageHeader, KpiGrid, KpiCard, Pagination } from "../../c
 import { resolveProductImage } from "../../utils/productImages";
 import notificationService from "../../utils/notificationService";
 import { resolveProductPermissions } from "../../utils/userHelpers";
+import { generateBarcodeDataUrl, generateBarcodeLabelsPDF } from "../RetailModules/barcodeUtils";
 
 export const fetchDatabaseCategories = async () => {
     const mapCategoryRecord = (c) => ({
@@ -2643,6 +2644,7 @@ export const ProductFormModal = ({ mode, product, onClose, onSave, existingProdu
 
 export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] }) => {
     const [downloadingBarcode, setDownloadingBarcode] = useState(false);
+    const [printingBarcode, setPrintingBarcode] = useState(false);
     if (!product) return null;
 
     const handleDownloadModalBarcode = async () => {
@@ -2668,7 +2670,44 @@ export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] 
         }
     };
 
+    const handlePrintModalBarcode = () => {
+        if (!product?.id || !product?.barcode || printingBarcode) {
+            if (!product?.barcode) notificationService.error('Generate a barcode before printing this product label.');
+            return;
+        }
+        setPrintingBarcode(true);
+        try {
+            generateBarcodeLabelsPDF({
+                product: {
+                    id: product.id,
+                    name: product.name || 'Product',
+                    sku: product.sku || '',
+                    barcode: String(product.barcode),
+                    mrp: product.mrp ?? product.selling_price ?? product.price ?? 0,
+                    sellingPrice: product.selling_price ?? product.price ?? product.mrp ?? 0,
+                },
+                barcodeStandard: 'EAN-13',
+                labelSize: '50mm x 25mm',
+                copies: 1,
+                action: 'print',
+            });
+            notificationService.success(`Print dialog opened for "${product.name || 'product'}" barcode.`);
+        } catch (err) {
+            notificationService.error(err?.message || 'Failed to prepare the product barcode for printing.');
+        } finally {
+            setPrintingBarcode(false);
+        }
+    };
+
     const variants = (typeof product?.variants === 'object' && product?.variants !== null && !Array.isArray(product?.variants)) ? product.variants : {};
+    let barcodePreview = null;
+    if (product.barcode) {
+        try {
+            barcodePreview = generateBarcodeDataUrl(String(product.barcode), 'EAN-13');
+        } catch {
+            barcodePreview = null;
+        }
+    }
     const localMeta = getLocalProductMeta(product.id, product.sku);
 
     const categoryName = product.category_name ||
@@ -2801,6 +2840,13 @@ export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] 
                             <div>
                                 <span style={{ fontSize: 11, fontWeight: 600, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Barcode Number</span>
                                 <div style={{ fontSize: 13, fontWeight: 600, color: '#111827', marginTop: 2 }}>{product.barcode || '—'}</div>
+                                {barcodePreview && (
+                                    <img
+                                        src={barcodePreview}
+                                        alt={`Barcode preview for ${product.name || 'product'}`}
+                                        style={{ display: 'block', width: 180, maxWidth: '100%', height: 48, objectFit: 'contain', objectPosition: 'left center', marginTop: 8, background: '#fff' }}
+                                    />
+                                )}
                             </div>
                             <div>
                                 <span style={{ fontSize: 11, fontWeight: 600, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Category</span>
@@ -2892,28 +2938,41 @@ export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] 
                 }}>
                     <div>
                         {product.barcode && (
-                            <button
-                                type="button"
-                                disabled={downloadingBarcode}
-                                onClick={handleDownloadModalBarcode}
-                                style={{
-                                    padding: '8px 16px',
-                                    borderRadius: 8,
-                                    border: '1px solid #c7d2fe',
-                                    background: '#eef2ff',
-                                    fontSize: 13,
-                                    fontWeight: 600,
-                                    cursor: downloadingBarcode ? 'wait' : 'pointer',
-                                    color: '#4f46e5',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 6
-                                }}
-                                title="Download Barcode Image"
-                            >
-                                <BsDownload size={13} />
-                                {downloadingBarcode ? 'Downloading...' : 'Download Barcode'}
-                            </button>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                                <button
+                                    type="button"
+                                    disabled={downloadingBarcode}
+                                    onClick={handleDownloadModalBarcode}
+                                    style={{
+                                        padding: '8px 16px',
+                                        borderRadius: 8,
+                                        border: '1px solid #c7d2fe',
+                                        background: '#eef2ff',
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        cursor: downloadingBarcode ? 'wait' : 'pointer',
+                                        color: '#4f46e5',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 6
+                                    }}
+                                    title="Download Barcode Image"
+                                >
+                                    <BsDownload size={13} />
+                                    {downloadingBarcode ? 'Downloading...' : 'Download Barcode'}
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={printingBarcode || !barcodePreview}
+                                    onClick={handlePrintModalBarcode}
+                                    className="adm-btn-primary"
+                                    style={{ padding: '8px 16px', display: 'inline-flex', alignItems: 'center', gap: 6, cursor: printingBarcode ? 'wait' : 'pointer' }}
+                                    title="Print or reprint this barcode label"
+                                >
+                                    <BsPrinter size={13} />
+                                    {printingBarcode ? 'Preparing...' : 'Print / Reprint Barcode'}
+                                </button>
+                            </div>
                         )}
                     </div>
                     <div style={{ display: 'flex', gap: 10 }}>
@@ -4640,9 +4699,7 @@ const Products = () => {
                                             {(() => {
                                                 const rawImg = getProductImageUrl(p);
                                                 const isBroken = Boolean(brokenImages.has(rawImg) || brokenImages.has(String(p.id)));
-                                                const imgUrl = (!rawImg || isBroken)
-                                                    ? resolveProductImage({ name: p.name, category: p.category_name || p.category, ...p })
-                                                    : rawImg;
+                                                const imgUrl = (!rawImg || isBroken) ? null : rawImg;
 
                                                 return (
                                                     <div
@@ -4687,39 +4744,30 @@ const Products = () => {
                                                             boxShadow: '0 1px 3px rgba(0,0,0,0.03)'
                                                         }}
                                                     >
-                                                        <img
-                                                            src={imgUrl}
-                                                            alt={p.name || 'Product'}
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                openImagePreview({
-                                                                    url: imgUrl,
-                                                                    name: p.name || 'Product Image',
-                                                                    sku: p.sku || ''
-                                                                }, p.id);
-                                                            }}
-                                                            onError={(e) => {
-                                                                if (!e.target.dataset.triedFallback) {
-                                                                    e.target.dataset.triedFallback = 'true';
-                                                                    e.target.src = resolveProductImage({ name: p.name, category: p.category_name || p.category });
-                                                                } else {
+                                                        {imgUrl ? (
+                                                            <img
+                                                                src={imgUrl}
+                                                                alt={p.name || 'Product'}
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    openImagePreview({ url: imgUrl, name: p.name || 'Product Image', sku: p.sku || '' }, p.id);
+                                                                }}
+                                                                onError={() => {
                                                                     setBrokenImages(prev => {
                                                                         const next = new Set(prev);
-                                                                        if (imgUrl) next.add(imgUrl);
+                                                                        next.add(imgUrl);
                                                                         if (p.id) next.add(String(p.id));
                                                                         return next;
                                                                     });
-                                                                }
-                                                            }}
-                                                            style={{
-                                                                width: '100%',
-                                                                height: '100%',
-                                                                objectFit: 'contain',
-                                                                display: 'block',
-                                                                cursor: 'pointer',
-                                                                pointerEvents: 'auto'
-                                                            }}
-                                                        />
+                                                                }}
+                                                                style={{
+                                                                    width: '100%', height: '100%', objectFit: 'contain',
+                                                                    display: 'block', cursor: 'pointer', pointerEvents: 'auto'
+                                                                }}
+                                                            />
+                                                        ) : (
+                                                            <BsImage size={19} color="#cbd5e1" aria-label="No product image" />
+                                                        )}
                                                     </div>
                                                 );
                                             })()}

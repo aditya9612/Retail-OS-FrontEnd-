@@ -626,6 +626,7 @@ export const listInventory = async (storeIdOrParams) => {
             low_stock_only,
             page,
             page_size,
+            force_refresh,
         } = storeIdOrParams;
 
         if (store_id !== undefined && store_id !== null && String(store_id).trim() !== "") {
@@ -665,7 +666,7 @@ export const listInventory = async (storeIdOrParams) => {
             console.error("List Inventory API Error =>", error);
             throw error;
         }
-    });
+    }, Boolean(storeIdOrParams?.force_refresh));
 };
 
 /* =========================================================

@@ -27,6 +27,7 @@ import Customers from './pages/Customers';
 import Stores from './pages/Stores';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
+import PrinterSettings from './pages/Settings/PrinterSettings';
 import Profile from './pages/Profile';
 import LowStockAlerts from './pages/LowStockAlerts';
 import PurchaseOrderReturns from './pages/PurchaseOrderReturns';
@@ -165,7 +166,7 @@ function App() {
                         <Route path="/settings" element={<Settings />} />
                         <Route path="/settings/business" element={<Settings />} />
                         <Route path="/settings/integrations" element={<IntegrationsPage />} />
-                        <Route path="/settings/devices" element={<DevicesPage />} />
+                        <Route path="/settings/devices" element={<PrinterSettings />} />
 
                         {/* Fallback route */}
                         <Route
