@@ -1,10 +1,13 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
     getOrders, createOrder, getOrderById, updateOrder, confirmOrder,
     cancelOrder, updateOrderStatus, returnOrder, getOrderTracking,
     getOrderReceipt, getOrderThermal,
 } from '../../services/orderService';
 import productService from '../../services/product';
+import { listInventory } from '../../services/inventoryService';
+import { getCustomers } from '../../services/customer';
+import { useStore } from '../../context/StoreContext';
 import { getCoupons } from '../../services/couponService';
 import { extractApiError } from '../../services/api';
 import './ECommerce.css';
@@ -29,7 +32,7 @@ const statusConfig = {
     Returned: { color: '#6b7280', bg: '#f9fafb', icon: <BsArrowReturnLeft size={11} /> },
 };
 
-const allStatuses = ['All', 'Pending', 'Confirmed', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled', 'Returned'];
+const allStatuses = ['All', 'Pending', 'Confirmed', 'Processing', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled', 'Returned'];
 const allPayments = ['All Payments', 'POS', 'UPI', 'Card', 'Cash', 'Wallet'];
 const fmt = (n) => {
     if (n === null || n === undefined || isNaN(Number(n))) return '₹0';
@@ -37,15 +40,93 @@ const fmt = (n) => {
 };
 const PAGE_SIZE = 10;
 
+const unwrapOrderList = (response) => {
+    const body = response?.data ?? response;
+    if (Array.isArray(body)) return body;
+    if (Array.isArray(body?.items)) return body.items;
+    if (Array.isArray(body?.orders)) return body.orders;
+    if (Array.isArray(body?.data)) return body.data;
+    return [];
+};
+
+const normalizeStoreInventory = (response) => {
+    const body = response?.data ?? response;
+    const records = Array.isArray(body)
+        ? body
+        : Array.isArray(body?.items)
+            ? body.items
+            : Array.isArray(body?.data)
+                ? body.data
+                : Array.isArray(body?.inventory)
+                    ? body.inventory
+                    : [];
+    const byProduct = new Map();
+    records.forEach((record) => {
+        const productId = Number(record?.product_id);
+        const quantity = Number(record?.quantity) || 0;
+        if (productId <= 0 || quantity <= 0) return;
+        const existing = byProduct.get(productId);
+        byProduct.set(productId, existing ? {
+            ...existing,
+            quantity: Number(existing.quantity) + quantity,
+        } : { ...record, product_id: productId, quantity });
+    });
+    return Array.from(byProduct.values());
+};
+
+const mapApiOrder = (o, customerNames = new Map()) => {
+    const items = Array.isArray(o?.items) ? o.items : [];
+    const status = normalizeOrderStatus(o?.status);
+    const customerName = String(
+        o?.customer_name ?? o?.customer?.name ?? o?.customer?.customer_name ?? customerNames.get(Number(o?.customer_id)) ?? ''
+    ).trim();
+    const timestamp = o?.created_at ? new Date(o.created_at).getTime() : 0;
+    const subtotal = Number(o?.subtotal) || 0;
+    const gst = Number(o?.tax_amount) || 0;
+    const discount = Number(o?.discount_amount) || 0;
+
+    return {
+        id: o?.order_number || (o?.id != null ? `ORD-${o.id}` : ''),
+        rawId: o?.id,
+        customer: customerName || 'Walk-in Customer',
+        email: o?.customer_email || o?.email || '--',
+        date: timestamp ? new Date(timestamp).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—',
+        created_at: timestamp,
+        items: items.reduce((sum, item) => sum + (Number(item?.quantity) || 0), 0),
+        products: items.map(item => ({
+            ...item,
+            product_name: item?.product_name || item?.name || 'Product',
+            unit_price: Number(item?.unit_price) || 0,
+            quantity: Number(item?.quantity) || 0,
+            total: Number(item?.total ?? item?.total_amount) || (Number(item?.unit_price) || 0) * (Number(item?.quantity) || 0),
+        })),
+        subtotal,
+        gst,
+        discount,
+        coupon: o?.coupon_code || '',
+        shipping: 0,
+        total: Number(o?.total_amount) || 0,
+        payment: '—',
+        status,
+        city: o?.delivery_address || '—',
+        notes: o?.notes || '',
+        deliveryStatus: o?.delivery_status || '—',
+        isWalkIn: String(o?.order_type || '').toLowerCase() === 'pos',
+        orderType: o?.order_type || '',
+    };
+};
+
 // Standardize and normalize order statuses across top cards, table, and backend
 export const normalizeOrderStatus = (raw) => {
     if (!raw) return 'Pending';
     const s = String(raw).trim();
     const lower = s.toLowerCase().replace(/[\s_-]+/g, '_');
-    // Map processing to Confirmed to ensure 100% consistency across top KPI cards, table Status column, and tracking steps
-    if (lower === 'processing' || lower === 'confirmed') return 'Confirmed';
-    if (lower === 'out_for_delivery') return 'Out for Delivery';
-    if (lower === 'in_store' || lower === 'completed' || lower === 'fulfilled') return 'Delivered';
+    const canonical = {
+        pending: 'Pending', confirmed: 'Confirmed', processing: 'Processing', packed: 'Packed',
+        shipped: 'Shipped', out_for_delivery: 'Out for Delivery', delivered: 'Delivered',
+        cancelled: 'Cancelled', canceled: 'Cancelled', returned: 'Returned',
+    };
+    if (canonical[lower]) return canonical[lower];
     return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 };
 
@@ -286,7 +367,7 @@ const printStructuredReceipt = (receipt, order) => {
                     <div style="text-align: right;">
                         <strong>Customer:</strong> ${receipt?.customer_name || order?.customer || 'Walk-in Customer'}<br/>
                         ${receipt?.customer_phone ? `<strong>Phone:</strong> ${receipt.customer_phone}<br/>` : ''}
-                        <strong>Payment:</strong> ${receipt?.payment_method || order?.payment || 'Prepaid'}
+                        <strong>Payment Mode:</strong> ${receipt?.payment_method || order?.payment || '—'}
                     </div>
                 </div>
                 <table>
@@ -1484,7 +1565,7 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
                                 { label: 'Customer', value: order.customer },
                                 { label: 'Email', value: order.email },
                                 { label: 'Delivery Address', value: order.city },
-                                { label: 'Payment', value: order.payment },
+                                { label: 'Payment Mode', value: order.payment },
                                 { label: 'Items', value: `${order.items} ${order.items === 1 ? 'item' : 'items'}` },
                                 { label: 'Subtotal', value: fmt(order.subtotal) },
                                 { label: 'Discount', value: order.discount > 0 ? `- ${fmt(order.discount)}` : 'None' },
@@ -1750,16 +1831,20 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
 
 // Interactive Modal for creating a new online or walk-in order
 const CreateOrderModal = ({ onClose, onOrderCreated, coupons = [] }) => {
+    const { selectedStoreId } = useStore();
     const [orderType, setOrderType] = useState('ecommerce'); // 'ecommerce' | 'pos'
     const isWalkIn = orderType === 'pos';
 
     const [customerName, setCustomerName] = useState('');
-    const [customerId, setCustomerId] = useState(1);
+    const [customerId] = useState(null);
     const [customerEmail, setCustomerEmail] = useState('');
     const [customerPhone, setCustomerPhone] = useState('');
 
     const [deliveryAddress, setDeliveryAddress] = useState('');
-    const [storeId, setStoreId] = useState(1);
+    const [storeId, setStoreId] = useState(selectedStoreId || '');
+    const [storeInventory, setStoreInventory] = useState([]);
+    const [inventoryLoading, setInventoryLoading] = useState(false);
+    const [inventoryError, setInventoryError] = useState('');
 
     const [productName, setProductName] = useState('');
     const [productId, setProductId] = useState('');
@@ -1769,11 +1854,61 @@ const CreateOrderModal = ({ onClose, onOrderCreated, coupons = [] }) => {
     const [itemDiscount, setItemDiscount] = useState(0);
 
     const [selectedCouponCode, setSelectedCouponCode] = useState('');
-    const [paymentMethod, setPaymentMethod] = useState('UPI');
+    const [paymentMethod, setPaymentMethod] = useState('');
     const [notes, setNotes] = useState('');
 
     const [submitting, setSubmitting] = useState(false);
     const [validationError, setValidationError] = useState(null);
+
+    useEffect(() => {
+        setStoreId(selectedStoreId || '');
+        setProductId('');
+        setProductName('');
+        setUnitPrice('');
+        setStoreInventory([]);
+    }, [selectedStoreId]);
+
+    useEffect(() => {
+        let active = true;
+        if (!storeId) {
+            setStoreInventory([]);
+            setInventoryError('Select a store from the application header to load its available products.');
+            return () => { active = false; };
+        }
+        setInventoryLoading(true);
+        setInventoryError('');
+        Promise.all([
+            listInventory({ store_id: Number(storeId) }),
+            productService.getAllPages(false),
+        ])
+            .then(([response, activeProducts]) => {
+                if (!active) return;
+                const activeProductList = Array.isArray(activeProducts) ? activeProducts : (activeProducts?.data || []);
+                const activeProductsById = new Map(activeProductList
+                    .filter(product => Number(product?.id) > 0 && product?.is_active !== false)
+                    .map(product => [Number(product.id), product]));
+                setStoreInventory(normalizeStoreInventory(response)
+                    .filter(record => activeProductsById.has(Number(record.product_id)))
+                    .map(record => {
+                        const product = activeProductsById.get(Number(record.product_id));
+                        return {
+                            ...record,
+                            product_name: record.product_name || product?.name || '',
+                            selling_price: Number(record.selling_price) || Number(product?.selling_price ?? product?.price) || 0,
+                        };
+                    })
+                    .filter(record => String(record.product_name).trim() && record.selling_price > 0));
+            })
+            .catch((err) => {
+                if (!active) return;
+                setStoreInventory([]);
+                setInventoryError(extractApiError(err, 'Could not load inventory for the selected store.'));
+            })
+            .finally(() => {
+                if (active) setInventoryLoading(false);
+            });
+        return () => { active = false; };
+    }, [storeId]);
 
     const handleTypeChange = (type) => {
         setOrderType(type);
@@ -1818,6 +1953,7 @@ const CreateOrderModal = ({ onClose, onOrderCreated, coupons = [] }) => {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (submitting) return;
         setValidationError(null);
 
         // Required field validations with explicit field identifiers
@@ -1829,6 +1965,18 @@ const CreateOrderModal = ({ onClose, onOrderCreated, coupons = [] }) => {
             setValidationError('Validation Error: Field "Delivery Address" requires input for online delivery orders.');
             return;
         }
+        if (!paymentMethod) {
+            setValidationError('Payment Method is required.');
+            return;
+        }
+        if (!storeId) {
+            setValidationError('Select a store before creating an order.');
+            return;
+        }
+        if (!productId || !productName.trim()) {
+            setValidationError('Select a Product Name before creating an order.');
+            return;
+        }
         if (Number(quantity) <= 0 || isNaN(Number(quantity))) {
             setValidationError('Validation Error: Field "Quantity" must be at least 1.');
             return;
@@ -1837,32 +1985,33 @@ const CreateOrderModal = ({ onClose, onOrderCreated, coupons = [] }) => {
             setValidationError('Validation Error: Field "Unit Price" must be greater than 0.');
             return;
         }
+        if (inventoryLoading) {
+            setValidationError('Store inventory is still loading. Please try again.');
+            return;
+        }
 
         setSubmitting(true);
 
         try {
-            let validProductId = Number(productId) || 1;
-            try {
-                const pRes = await productService.getAll(1, 20);
-                const pRaw = pRes?.data ?? pRes;
-                const pList = Array.isArray(pRaw) ? pRaw : (pRaw?.data || pRaw?.items || []);
-                if (pList.length > 0 && pList[0]?.id) {
-                    validProductId = pList[0].id;
-                }
-            } catch (_) {}
-
-            let validCustomerId = Number(customerId) || 1;
-            try {
-                const savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-                if (savedUser?.id) validCustomerId = savedUser.id;
-            } catch (_) {}
+            const productResponse = await productService.getById(Number(productId));
+            const currentProduct = productResponse?.data?.data || productResponse?.data?.product || productResponse?.data || productResponse;
+            if (currentProduct?.is_active === false || String(currentProduct?.status || '').toLowerCase() === 'inactive') {
+                throw new Error(`${productName} is not currently orderable.`);
+            }
+            const latestInventoryResponse = await listInventory({ store_id: Number(storeId), force_refresh: true });
+            const latestInventory = normalizeStoreInventory(latestInventoryResponse);
+            const currentStock = latestInventory.find(item => Number(item?.product_id) === Number(productId));
+            if (!currentStock || Number(currentStock.quantity) < Number(quantity)) {
+                throw new Error(currentStock
+                    ? `Only ${Number(currentStock.quantity) || 0} unit(s) of ${productName} are available at this store.`
+                    : `${productName} is no longer available at this store.`);
+            }
 
             const finalAddress = isWalkIn ? 'Walk-in' : deliveryAddress.trim();
-            const autoStatus = isWalkIn ? 'Delivered' : 'Pending';
 
             const payload = {
-                store_id: Number(storeId) || 1,
-                customer_id: validCustomerId,
+                store_id: Number(storeId),
+                customer_id: Number(customerId) > 0 ? Number(customerId) : null,
                 order_type: isWalkIn ? 'pos' : 'ecommerce',
                 ...(selectedCouponCode && couponDiscount > 0 ? {
                     coupon_code: selectedCouponCode,
@@ -1872,7 +2021,7 @@ const CreateOrderModal = ({ onClose, onOrderCreated, coupons = [] }) => {
                 notes: notes.trim() || (isWalkIn ? 'Walk-in customer order' : 'Online order'),
                 items: [
                     {
-                        product_id: validProductId,
+                        product_id: Number(productId),
                         quantity: Number(quantity),
                         unit_price: Number(unitPrice),
                         discount: Number(itemDiscount) || 0,
@@ -1881,65 +2030,9 @@ const CreateOrderModal = ({ onClose, onOrderCreated, coupons = [] }) => {
                 ]
             };
 
-            let createdData = null;
-            let apiWorked = false;
-
-            try {
-                createdData = await createOrder(payload);
-                apiWorked = true;
-            } catch (apiErr) {
-                const status = apiErr?.response?.status;
-                if (status === 400 || status === 422) {
-                    setValidationError(extractApiError(apiErr, 'Order validation failed. Please check your inputs.'));
-                    setSubmitting(false);
-                    return;
-                }
-                console.warn('Backend API createOrder returned error. Falling back to local order generation:', apiErr);
-            }
-
-            const rawId = createdData?.id || Date.now();
-            const orderNum = createdData?.order_number || `ORD-${String(rawId).slice(-6)}`;
-
-            const unifiedOrder = {
-                id: orderNum,
-                rawId: rawId,
-                customer: customerName.trim(),
-                email: customerEmail.trim() || '--',
-                date: new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
-                created_at: Date.now(),
-                items: Number(quantity),
-                products: [
-                    {
-                        product_id: validProductId,
-                        name: productName.trim() || 'Product Item',
-                        quantity: Number(quantity),
-                        unit_price: Number(unitPrice),
-                        discount: Number(itemDiscount) || 0,
-                        variant: variant.trim() || 'Standard',
-                    }
-                ],
-                subtotal,
-                gst,
-                discount: couponDiscount,
-                coupon: selectedCouponCode || '',
-                shipping,
-                total: finalTotal,
-                payment: paymentMethod,
-                status: autoStatus,
-                city: finalAddress,
-                notes: notes.trim(),
-                deliveryStatus: autoStatus,
-                isWalkIn,
-            };
-
-            // Save to localStorage retailos_created_orders
-            try {
-                const existing = JSON.parse(localStorage.getItem('retailos_created_orders') || '[]');
-                const updated = [unifiedOrder, ...existing.filter(o => o.id !== unifiedOrder.id)];
-                localStorage.setItem('retailos_created_orders', JSON.stringify(updated.slice(0, 50)));
-            } catch (_) {}
-
-            onOrderCreated(unifiedOrder, `Order ${unifiedOrder.id} created successfully!${!apiWorked ? ' (Saved to order list)' : ''}`);
+            const createdData = await createOrder(payload);
+            const unifiedOrder = mapApiOrder(createdData);
+            onOrderCreated(unifiedOrder, `Order ${unifiedOrder.id} created successfully!`);
         } catch (err) {
             console.error('Unexpected error creating order:', err);
             setValidationError(getErrorMessage(err, 'Failed to create order. Please check the highlighted fields and try again.'));
@@ -2071,17 +2164,43 @@ const CreateOrderModal = ({ onClose, onOrderCreated, coupons = [] }) => {
                             <BsBoxSeam size={13} color="#6366f1" /> Item Information
                         </div>
                         <div className="ec-grid-2" style={{ marginBottom: 10 }}>
-                            <div>
-                                <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#4b5563', marginBottom: 4 }}>
-                                    Product Name
-                                </label>
-                                <input
-                                    style={inpStyle}
-                                    placeholder="e.g. Fortune Sunflower Oil 2L"
-                                    value={productName}
-                                    onChange={e => setProductName(e.target.value)}
-                                />
-                            </div>
+            <div>
+                <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#4b5563', marginBottom: 4 }}>
+                    Product Name <span style={{ color: '#ef4444' }}>*</span>
+                </label>
+                <select
+                    style={inpStyle}
+                    value={productId}
+                    disabled={inventoryLoading || !storeId}
+                    onChange={e => {
+                        const chosen = storeInventory.find(item => String(item.product_id) === e.target.value);
+                        setProductId(e.target.value);
+                        setProductName(chosen?.product_name || '');
+                        setUnitPrice(chosen?.selling_price != null ? String(chosen.selling_price) : '');
+                        setQuantity(1);
+                        setValidationError(null);
+                    }}
+                >
+                    <option value="">{inventoryLoading ? 'Loading store inventory...' : 'Select an available product'}</option>
+                    {storeInventory.map(item => (
+                        <option key={`${item.store_id}-${item.product_id}`} value={item.product_id}>
+                            {item.product_name} — {Number(item.quantity)} available
+                        </option>
+                    ))}
+                </select>
+                {inventoryError && <p style={{ margin: '4px 0 0', fontSize: 11, color: '#b91c1c' }}>{inventoryError}</p>}
+                {!inventoryLoading && !inventoryError && storeId && storeInventory.length === 0 && (
+                    <p style={{ margin: '4px 0 0', fontSize: 11, color: '#6b7280' }}>No products with available stock were found for this store.</p>
+                )}
+                {productId && (() => {
+                    const selectedInventory = storeInventory.find(item => String(item.product_id) === String(productId));
+                    return selectedInventory ? (
+                        <p style={{ margin: '4px 0 0', fontSize: 11, color: '#047857' }}>
+                            {Number(selectedInventory.quantity)} unit(s) currently available at this store.
+                        </p>
+                    ) : null;
+                })()}
+            </div>
                             <div>
                                 <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#4b5563', marginBottom: 4 }}>
                                     Variant / Size
@@ -2102,6 +2221,7 @@ const CreateOrderModal = ({ onClose, onOrderCreated, coupons = [] }) => {
                                 <input
                                     type="number"
                                     min="1"
+                                    max={storeInventory.find(item => String(item.product_id) === String(productId))?.quantity}
                                     style={inpStyle}
                                     value={quantity}
                                     onChange={e => setQuantity(e.target.value)}
@@ -2164,19 +2284,23 @@ const CreateOrderModal = ({ onClose, onOrderCreated, coupons = [] }) => {
 
                         <div>
                             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                Payment Method
+                                Payment Method <span style={{ color: '#ef4444' }}>*</span>
                             </label>
                             <select
                                 style={inpStyle}
                                 value={paymentMethod}
                                 onChange={e => setPaymentMethod(e.target.value)}
                             >
+                                <option value="">Select payment method</option>
                                 <option value="UPI">UPI</option>
                                 <option value="Card">Card</option>
                                 <option value="Cash">Cash</option>
                                 <option value="POS">POS / In-Store</option>
                                 <option value="Wallet">Wallet</option>
                             </select>
+                            <p style={{ margin: '4px 0 0', fontSize: 11, color: '#92400e' }}>
+                                The current Orders API does not accept or save a payment method.
+                            </p>
                         </div>
                     </div>
 
@@ -2257,6 +2381,7 @@ const CreateOrderModal = ({ onClose, onOrderCreated, coupons = [] }) => {
 };
 
 const OrderManagement = () => {
+    const { selectedStoreId } = useStore();
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
@@ -2329,118 +2454,65 @@ const OrderManagement = () => {
         }
     };
 
-    const fetchOrdersList = async () => {
+    const fetchOrdersList = useCallback(async () => {
         setLoading(true);
-        let storedOrders = [];
         try {
-            storedOrders = JSON.parse(localStorage.getItem('retailos_created_orders') || '[]');
-        } catch (_) {}
-
-        try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {}
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
-
-            let data;
-            try {
-                data = await getOrders({ store_id: storeId, page: 1, page_size: 50 });
-            } catch (storeErr) {
-                if (storeErr?.response?.status === 404) {
-                    data = await getOrders({ page: 1, page_size: 50 });
-                } else {
-                    throw storeErr;
-                }
+            if (!selectedStoreId) {
+                setOrders([]);
+                setError('Select a store to load its online orders.');
+                return;
             }
-            let orderData = Array.isArray(data) ? data : (data.items || data.data || []);
-            if (orderData.length === 0 && storeId) {
-                try {
-                    const allData = await getOrders({ page: 1, page_size: 50 });
-                    const allList = Array.isArray(allData) ? allData : (allData.items || allData.data || []);
-                    if (allList.length > 0) orderData = allList;
-                } catch (_) {}
+
+            const allStoreOrders = [];
+            const pageSize = 100;
+            for (let requestPage = 1; requestPage <= 1000; requestPage += 1) {
+                const response = await getOrders({ store_id: Number(selectedStoreId), page: requestPage, page_size: pageSize });
+                const pageOrders = unwrapOrderList(response);
+                allStoreOrders.push(...pageOrders);
+                if (pageOrders.length < pageSize) break;
+                if (requestPage === 1000) throw new Error('Order list exceeded the supported pagination limit.');
             }
-            const mappedOrders = orderData.map(o => {
-                const isWalkIn = isWalkInOrder(o);
-                const rawStatus = normalizeOrderStatus(o.status);
-                // Walk-in customer orders should automatically be set to Delivered (unless explicitly Cancelled or Returned)
-                const finalStatus = (isWalkIn && !['Cancelled', 'Returned'].includes(rawStatus)) ? 'Delivered' : rawStatus;
-                const finance = sanitizeOrderFinance(o);
-
-                return {
-                    id: o.order_number || `ORD-${o.id}`,
-                    rawId: o.id,
-                    customer: `Customer ${o.customer_id}`,
-                    email: '--',
-                    date: new Date(o.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
-                    created_at: new Date(o.created_at).getTime(),
-                    items: finance.itemsCount,
-                    products: finance.products,
-                    subtotal: finance.subtotal,
-                    gst: finance.gst,
-                    discount: finance.discount,
-                    coupon: o.coupon_code || '',
-                    shipping: 0,
-                    total: finance.total,
-                    payment: o.order_type === 'pos' ? 'POS' : (o.order_type ? o.order_type.toUpperCase() : 'N/A'),
-                    status: finalStatus,
-                    city: o.delivery_address || 'Walk-in',
-                    notes: o.notes || '',
-                    deliveryStatus: isWalkIn ? 'Delivered' : (o.delivery_status || '--'),
-                    isWalkIn,
-                };
-            });
-
-            // Merge stored orders with API orders cleanly
-            const orderMap = new Map();
-            storedOrders.forEach(o => {
-                if (o && o.id) {
-                    const finance = sanitizeOrderFinance(o);
-                    orderMap.set(o.id, {
-                        ...o,
-                        items: finance.itemsCount,
-                        products: finance.products,
-                        subtotal: finance.subtotal,
-                        gst: finance.gst,
-                        discount: finance.discount,
-                        total: finance.total,
-                        status: normalizeOrderStatus(o.status)
-                    });
-                }
-            });
-            mappedOrders.forEach(o => {
-                if (o && o.id && !orderMap.has(o.id)) {
-                    orderMap.set(o.id, o);
-                }
-            });
-            const merged = Array.from(orderMap.values()).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
-            setOrders(merged);
+            let customerNames = new Map();
+            try {
+                const customerResponse = await getCustomers();
+                const customerBody = customerResponse?.data ?? customerResponse;
+                const customerList = Array.isArray(customerBody)
+                    ? customerBody
+                    : Array.isArray(customerBody?.items)
+                        ? customerBody.items
+                        : Array.isArray(customerBody?.data)
+                            ? customerBody.data
+                            : [];
+                customerNames = new Map(customerList
+                    .filter(customer => Number(customer?.id) > 0 && String(customer?.name || customer?.customer_name || '').trim())
+                    .map(customer => [Number(customer.id), String(customer.name || customer.customer_name).trim()]));
+            } catch {
+                // Customer names are optional in the Orders schema; use the required walk-in fallback if unavailable.
+            }
+            const onlineOrders = allStoreOrders
+                .filter(order => String(order?.order_type || '').trim().toLowerCase() === 'ecommerce')
+                .map(order => mapApiOrder(order, customerNames))
+                .filter(order => order.id)
+                .sort((a, b) => b.created_at - a.created_at);
+            setOrders(onlineOrders);
             setError(null);
         } catch (err) {
             console.error("Error fetching orders:", err);
-            if (storedOrders.length > 0) {
-                setOrders(storedOrders.sort((a, b) => (b.created_at || 0) - (a.created_at || 0)));
-                setError(null);
-            } else {
-                setError(extractApiError(err, 'Failed to load orders.'));
-            }
+            setOrders([]);
+            setError(extractApiError(err, 'Failed to load orders.'));
         } finally {
             setLoading(false);
         }
-    };
+    }, [selectedStoreId]);
 
     useEffect(() => {
         document.title = 'Online Orders - Retail-OS';
-        fetchOrdersList();
-    }, []);
+    }, [fetchOrdersList]);
 
     const filtered = useMemo(() => orders.filter(o => {
         const matchSearch = String(o.id || '').toLowerCase().includes(search.toLowerCase()) ||
             String(o.customer || '').toLowerCase().includes(search.toLowerCase());
-        const matchStatus = filterStatus === 'All' ||
-            o.status === filterStatus ||
-            ((filterStatus === 'Confirmed' || filterStatus === 'Processing') && (o.status === 'Confirmed' || o.status === 'Processing'));
+        const matchStatus = filterStatus === 'All' || o.status === filterStatus;
         const matchPayment = filterPayment === 'All Payments' || o.payment === filterPayment;
         return matchSearch && matchStatus && matchPayment;
     }), [orders, search, filterStatus, filterPayment]);
@@ -2457,7 +2529,7 @@ const OrderManagement = () => {
     };
 
     const handleExportCSV = () => {
-        const listToExport = filtered.length > 0 ? filtered : orders;
+        const listToExport = filtered;
         if (!listToExport || listToExport.length === 0) {
             setSuccessBanner('No orders available to export.');
             setTimeout(() => setSuccessBanner(null), 4000);
@@ -2476,7 +2548,7 @@ const OrderManagement = () => {
             'Discount (₹)',
             'Coupon Code',
             'Total Amount (₹)',
-            'Payment Method',
+            'Payment Mode',
             'Status',
             'Delivery Address',
             'Notes',
@@ -2521,34 +2593,11 @@ const OrderManagement = () => {
         setTimeout(() => setSuccessBanner(null), 4000);
     };
 
-    const mapOrderDetail = (o) => {
-        const isWalkIn = isWalkInOrder(o);
-        const rawStatus = normalizeOrderStatus(o.status);
-        // Walk-in customer orders should automatically be set to Delivered (unless explicitly Cancelled or Returned)
-        const finalStatus = (isWalkIn && !['Cancelled', 'Returned'].includes(rawStatus)) ? 'Delivered' : rawStatus;
-        const finance = sanitizeOrderFinance(o);
-
-        return {
-            id: o.order_number,
-            rawId: o.id,
-            customer: `Customer ${o.customer_id}`,
-            email: '--',
-            date: new Date(o.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
-            items: finance.itemsCount,
-            products: finance.products,
-            subtotal: finance.subtotal,
-            gst: finance.gst,
-            discount: finance.discount,
-            coupon: o.coupon_code || '',
-            shipping: 0,
-            total: finance.total,
-            payment: o.order_type === 'pos' ? 'POS' : (o.order_type ? o.order_type.toUpperCase() : 'N/A'),
-            status: finalStatus,
-            city: o.delivery_address || 'Walk-in',
-            notes: o.notes || '',
-            deliveryStatus: isWalkIn ? 'Delivered' : (o.delivery_status || '--'),
-            isWalkIn,
-        };
+    const mapOrderDetail = (o, fallbackOrder) => {
+        const mapped = mapApiOrder(o);
+        return mapped.customer === 'Walk-in Customer' && fallbackOrder?.customer
+            ? { ...mapped, customer: fallbackOrder.customer }
+            : mapped;
     };
 
     const handleViewOrder = async (order) => {
@@ -2561,7 +2610,7 @@ const OrderManagement = () => {
         setDetailLoading(true);
         try {
             const data = await getOrderById(numericId);
-            setSelectedOrder(mapOrderDetail(data));
+            setSelectedOrder(mapOrderDetail(data, order));
         } catch (err) {
             console.error('Error fetching order detail:', err);
             // Fall back to list-level data
@@ -2572,10 +2621,14 @@ const OrderManagement = () => {
     };
 
     const stats = [
-        { label: 'Total Orders', value: orders.length, color: '#6366f1', bg: '#eef2ff' },
-        { label: 'Delivered', value: orders.filter(o => ['Delivered', 'delivered', 'completed', 'fulfilled'].includes(o.status) || normalizeOrderStatus(o.status) === 'Delivered' || String(o.deliveryStatus || '').toLowerCase() === 'delivered').length, color: '#10b981', bg: '#ecfdf5' },
-        { label: 'Confirmed', value: orders.filter(o => ['Confirmed', 'Processing', 'Pending', 'Packed'].includes(o.status)).length, color: '#6366f1', bg: '#eef2ff' },
-        { label: 'Cancelled / Returned', value: orders.filter(o => ['Cancelled', 'Returned'].includes(o.status)).length, color: '#ef4444', bg: '#fef2f2' },
+        { label: 'Total Orders', status: 'All', value: orders.length, color: '#6366f1', bg: '#eef2ff' },
+        { label: 'Pending Orders', status: 'Pending', value: orders.filter(o => o.status === 'Pending').length, color: '#f59e0b', bg: '#fffbeb' },
+        { label: 'Confirmed Orders', status: 'Confirmed', value: orders.filter(o => o.status === 'Confirmed').length, color: '#6366f1', bg: '#eef2ff' },
+        { label: 'Processing Orders', status: 'Processing', value: orders.filter(o => o.status === 'Processing').length, color: '#0ea5e9', bg: '#f0f9ff' },
+        { label: 'Shipped Orders', status: 'Shipped', value: orders.filter(o => o.status === 'Shipped').length, color: '#8b5cf6', bg: '#f5f3ff' },
+        { label: 'Delivered Orders', status: 'Delivered', value: orders.filter(o => o.status === 'Delivered').length, color: '#10b981', bg: '#ecfdf5' },
+        { label: 'Cancelled Orders', status: 'Cancelled', value: orders.filter(o => o.status === 'Cancelled').length, color: '#ef4444', bg: '#fef2f2' },
+        { label: 'Returned Orders', status: 'Returned', value: orders.filter(o => o.status === 'Returned').length, color: '#6b7280', bg: '#f9fafb' },
     ];
 
     return (
@@ -2589,8 +2642,8 @@ const OrderManagement = () => {
                     <button className="adm-btn-secondary" onClick={handleExportCSV} title="Export orders CSV">
                         <BsDownload size={14} /> Export
                     </button>
-                    <button className="adm-btn-primary" onClick={() => { ensureCouponsLoaded(); handleCreateOrder(); }} title="Add order">
-                        <BsPlus size={16} /> Add
+                    <button className="adm-btn-primary" onClick={() => { ensureCouponsLoaded(); handleCreateOrder(); }} title="Create order">
+                        <BsPlus size={16} /> Create Order
                     </button>
                 </div>
             </div>
@@ -2615,10 +2668,24 @@ const OrderManagement = () => {
             {/* Stats */}
             <div className="ec-kpi-row">
                 {stats.map((s, i) => (
-                    <div
+                    <button
+                        type="button"
                         key={i}
                         className="ec-kpi-card"
                         id={s.label.toLowerCase().includes('delivered') ? 'order-delivered-kpi-card' : undefined}
+                        aria-pressed={filterStatus === s.status}
+                        onClick={() => {
+                            setFilterStatus(current => current === s.status ? 'All' : s.status);
+                            setPage(1);
+                        }}
+                        style={{
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            font: 'inherit',
+                            width: '100%',
+                            border: filterStatus === s.status ? `2px solid ${s.color}` : undefined,
+                            boxShadow: filterStatus === s.status ? `0 0 0 3px ${s.bg}` : undefined,
+                        }}
                     >
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                             <p className="ec-kpi-label">{s.label}</p>
@@ -2634,12 +2701,13 @@ const OrderManagement = () => {
                         <p className="ec-kpi-value" style={{ color: s.color }}>
                             {Number(s.value || 0)}
                         </p>
-                    </div>
+                    </button>
                 ))}
             </div>
 
-            {/* Filters */}
-            <div className="ec-toolbar-card">
+            {/* Search, filters, and table share one section like Product Master. */}
+            <div className="ec-table-card">
+            <div className="ec-toolbar-card" style={{ border: 0, borderRadius: 0, borderBottom: '1px solid #e5e7eb' }}>
                 <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
                     <BsSearch size={13} style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: '#9ca3af' }} />
                     <input className="ec-input" style={{ paddingLeft: 32 }} placeholder="Search by order ID or customer name..."
@@ -2656,12 +2724,11 @@ const OrderManagement = () => {
             </div>
 
             {/* Table */}
-            <div className="ec-table-card">
                 <div className="ec-table-scroll">
                 <table className="ec-table">
                     <thead>
                         <tr>
-                            {['Order ID', 'Customer', 'Date', 'Items', 'Total', 'Payment', 'Status', 'Actions'].map(h => (
+                            {['Order ID', 'Customer', 'Date', 'Items', 'Total', 'Payment Mode', 'Status', 'Actions'].map(h => (
                                 <th key={h} style={{ textAlign: h === 'Actions' ? 'right' : 'left' }}>{h}</th>
                             ))}
                         </tr>
@@ -2794,7 +2861,7 @@ const OrderManagement = () => {
                     onClose={() => setShowCreateModal(false)}
                     onOrderCreated={(newOrder, message) => {
                         setShowCreateModal(false);
-                        setOrders(prev => [newOrder, ...prev.filter(o => o.id !== newOrder.id)]);
+                        fetchOrdersList();
                         setSuccessBanner(message || `Order ${newOrder.id} created successfully!`);
                         setError(null);
                         setTimeout(() => setSuccessBanner(null), 6000);
