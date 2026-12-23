@@ -14,6 +14,7 @@ import {
     createCustomer,
     getCustomerById,
     updateCustomer,
+    deleteCustomer,
     updateCustomerStatus,
     getCustomerStats,
     getBirthdayCustomers,
@@ -844,6 +845,8 @@ const Customers = () => {
     const [selectedCustomer, setSelectedCustomer] = useState(null);
     const [detailExtras, setDetailExtras] = useState({});
     const [viewLoading, setViewLoading] = useState(false);
+    const [deletingCustomerId, setDeletingCustomerId] = useState(null);
+    const [deleteConfirm, setDeleteConfirm] = useState(null);
     const [birthdayGifting, setBirthdayGifting] = useState(false);
     const [notification, setNotification] = useState(null);
 
@@ -1061,6 +1064,38 @@ const Customers = () => {
         } finally {
             setUpdatingStatusId(null);
         }
+    };
+
+    // ── Delete Customer ──
+    const handleDeleteCustomer = async (id) => {
+        if (!id) return;
+        setDeleteConfirm({ id });
+    };
+
+    const confirmDeleteCustomer = async () => {
+        if (!deleteConfirm) return;
+        const id = deleteConfirm.id;
+        setDeletingCustomerId(id);
+        try {
+            await deleteCustomer(id);
+            setCustomers(prev => prev.filter(c => (c.backendId || c.id) !== id));
+            setSelectedIds(prev => prev.filter(i => i !== id));
+            if (selectedCustomer && (selectedCustomer.backendId === id || selectedCustomer.id === id)) {
+                setSelectedCustomer(null);
+            }
+            showNotification('Customer deleted successfully!', 'success');
+            await loadCrmDashboard(false);
+        } catch (err) {
+            console.error('Delete customer error:', err);
+            showNotification(getApiErrorMessage(err, 'Failed to delete customer.'), 'error');
+        } finally {
+            setDeletingCustomerId(null);
+            setDeleteConfirm(null);
+        }
+    };
+
+    const cancelDeleteCustomer = () => {
+        setDeleteConfirm(null);
     };
 
     const availableCities = useMemo(() => Array.from(new Set(customers.map(c => c.city).filter(Boolean))), [customers]);
@@ -1820,6 +1855,15 @@ const Customers = () => {
                                                         onClick={() => setEditingCustomer(cust)}
                                                         icon={<BsPencilSquare size={13} />}
                                                     />
+
+                                                    <ActionButton
+                                                        intent="neutral"
+                                                        iconOnly
+                                                        title="Delete Customer"
+                                                        disabled={deletingCustomerId === custId}
+                                                        onClick={() => handleDeleteCustomer(custId)}
+                                                        icon={<BsTrash size={13} />}
+                                                    />
                                                 </ActionButtonGroup>
                                             </td>
                                         </tr>
@@ -1941,6 +1985,40 @@ const Customers = () => {
                     customers={filteredCustomers}
                     onClose={() => setShowExportModal(false)}
                 />
+            )}
+
+            {deleteConfirm && (
+                <div className="ec-modal-overlay" onClick={cancelDeleteCustomer}>
+                    <div className="ec-modal" style={{ maxWidth: 420 }} onClick={e => e.stopPropagation()}>
+                        <div className="ec-modal-header">
+                            <div>
+                                <h3 style={{ fontWeight: 700, fontSize: 16, color: '#111827', margin: 0 }}>Delete Customer</h3>
+                                <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>This action cannot be undone. All associated data will be removed.</p>
+                            </div>
+                            <button type="button" className="ec-modal-close" onClick={cancelDeleteCustomer}>✕</button>
+                        </div>
+                        <div style={{ marginTop: 20, textAlign: 'center' }}>
+                            <button
+                                type="button"
+                                onClick={cancelDeleteCustomer}
+                                className="adm-btn-secondary"
+                                disabled={deletingCustomerId === deleteConfirm?.id}
+                                style={{ marginRight: 10, padding: '6px 16px' }}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={confirmDeleteCustomer}
+                                className="adm-btn-primary"
+                                disabled={deletingCustomerId === deleteConfirm?.id}
+                                style={{ background: '#dc2626', border: 'none', padding: '6px 16px' }}
+                            >
+                                {deletingCustomerId === deleteConfirm?.id ? 'Deleting...' : 'Delete Customer'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
             )}
 
             {selectedCustomer && (

@@ -309,3 +309,33 @@ export const getWhatsappNotifications = async (params = {}) => {
     return response.data;
 };
 
+export const getLoyaltyStats = async (params = {}) => {
+    const response = await apiClient.get(`${CUSTOMER_API_URL}/loyalty/stats`, { params: withStoreParam(params) });
+    return response.data;
+};
+
+export const getLoyaltySettings = async (params = {}) => {
+    const response = await apiClient.get(`${CUSTOMER_API_URL}/loyalty/settings`, { params: withStoreParam(params) });
+    return response.data;
+};
+
+export const updateLoyaltySettings = async (data) => {
+    const response = await apiClient.put(`${CUSTOMER_API_URL}/loyalty/settings`, data);
+    return response.data;
+};
+
+export const updateCustomerLoyaltyBalance = async (customerId, data) => {
+    const response = await apiClient.put(
+        `${CUSTOMER_API_URL}/${customerId}/loyalty`,
+        data
+    );
+    return response.data;
+};
+
+export const deleteCustomerLoyalty = async (customerId) => {
+    const response = await apiClient.delete(
+        `${CUSTOMER_API_URL}/${customerId}/loyalty`
+    );
+    return response.data;
+};
+

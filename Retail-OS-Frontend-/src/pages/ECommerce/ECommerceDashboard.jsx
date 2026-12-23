@@ -22,13 +22,14 @@ import {
 } from 'react-icons/bs';
 import apiClient, { extractApiError } from '../../services/api';
 import { getEcommerceDashboard } from '../../services/ecommerceService';
+import { listInvoices } from '../../services/invoiceService';
 import { formatCompactDashboardValue } from '../../utils/currencyFormat';
 import './ECommerce.css';
 
 
 
 
-/* ── Baseline / Fallback Data ─────────────────────────── */
+/* â”€â”€ Baseline / Fallback Data â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 const revenueData = [
     { month: 'Jan', online: 0, offline: 0 },
     { month: 'Feb', online: 0, offline: 0 },
@@ -64,7 +65,7 @@ const formatPaymentMode = (payment) => {
         : payment && typeof payment === 'object'
             ? (payment.name || payment.label || payment.mode || payment.method || payment.payment_mode || payment.payment_method)
             : '';
-    if (!raw || typeof raw !== 'string') return '—';
+    if (!raw || typeof raw !== 'string') return 'â€”';
     const normalized = raw.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
     const labels = {
         upi: 'UPI', cash: 'Cash', card: 'Card', 'credit card': 'Card', 'debit card': 'Card',
@@ -118,7 +119,7 @@ const CustomTooltip = ({ active, payload, label, year }) => {
     );
 };
 
-/* ── Helpers ───────────────────────── */
+/* â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 const parseAmount = (val) => {
     if (val === null || val === undefined) return 0;
     if (typeof val === 'number') return isNaN(val) ? 0 : val;
@@ -152,7 +153,7 @@ const parseOrderDate = (raw) => {
 
 const formatOrderTime = (raw) => {
     const date = parseOrderDate(raw);
-    return date ? date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : '—';
+    return date ? date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : 'â€”';
 };
 
 // Hare-Niemeyer largest-remainder algorithm to ensure percentages always sum to exactly 100%
@@ -337,59 +338,77 @@ const getProductImage = (product) => {
     return typeof candidate === 'string' && candidate.trim() ? candidate : null;
 };
 
-// Dedicated API service for GET /api/v1/ecommerce/dashboard/top-products (Get top selling products online with visual progress rankings)
+// The available Swagger exposes the paginated orders API, not an E-Commerce dashboard API.
+const getDashboardOrders = async (store_id) => {
+    const orders = [];
+    for (let page = 1; page <= 1000; page += 1) {
+        const response = await getOrders({ ...(Number(store_id) > 0 ? { store_id: Number(store_id) } : {}), page, page_size: 100 });
+        const body = response?.data ?? response;
+        const rows = Array.isArray(body) ? body : (body?.items || body?.orders || body?.data || []);
+        orders.push(...rows);
+        if (rows.length < 100) break;
+        if (page === 1000) throw new Error('Dashboard order data exceeded the supported pagination limit.');
+    }
+    return orders;
+};
+
+const isOnlineOrder = order => String(order?.order_type || '').trim().toLowerCase() === 'ecommerce';
+
 export const getEcommerceTopProducts = async ({ limit = 10, store_id } = {}) => {
-    const params = { limit };
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const res = await apiClient.get('/ecommerce/dashboard/top-products', { params });
-    return res?.data?.data ?? res?.data;
+    const orders = await getDashboardOrders(store_id);
+    const products = new Map();
+    orders.filter(isOnlineOrder).forEach(order => (Array.isArray(order.items) ? order.items : []).forEach(item => {
+        const id = item.product_id ?? item.id ?? item.product?.id;
+        const name = item.product_name || item.name || item.product?.name;
+        if (!id && !name) return;
+        const key = String(id ?? name);
+        const current = products.get(key) || { product_id: id, name: name || `Product ${id}`, orders_count: 0, quantity_sold: 0, revenue: 0 };
+        current.orders_count += 1;
+        current.quantity_sold += Number(item.quantity || 0);
+        current.revenue += Number(item.total_amount ?? item.total ?? (Number(item.unit_price || 0) * Number(item.quantity || 0))) || 0;
+        products.set(key, current);
+    }));
+    return Array.from(products.values()).sort((a, b) => b.revenue - a.revenue).slice(0, Math.max(1, Number(limit) || 10));
 };
 
-// Dedicated API service for GET /api/v1/ecommerce/dashboard/recent-orders (Get recent online orders for dashboard table)
 export const getEcommerceRecentOrders = async ({ limit = 10, store_id } = {}) => {
-    const params = { limit };
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const res = await apiClient.get('/ecommerce/dashboard/recent-orders', { params });
-    return res?.data?.data ?? res?.data;
+    const orders = (await getDashboardOrders(store_id)).filter(isOnlineOrder).sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+    return orders.slice(0, Math.max(1, Number(limit) || 10));
 };
 
-// Dedicated API service for GET /api/v1/ecommerce/dashboard/order-status-breakdown (Get online order status breakdown donut chart data)
 export const getEcommerceOrderStatusBreakdown = async ({ period = 'this_year', store_id } = {}) => {
-    const params = { period };
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const res = await apiClient.get('/ecommerce/dashboard/order-status-breakdown', { params });
-    return res?.data?.data ?? res?.data;
+    const orders = filterOrdersByPeriod((await getDashboardOrders(store_id)).filter(isOnlineOrder), period);
+    const counts = new Map();
+    orders.forEach(order => {
+        const status = String(order.status || 'pending').trim().replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+        counts.set(status, (counts.get(status) || 0) + 1);
+    });
+    return { total_orders: orders.length, breakdown: Array.from(counts, ([status, count]) => ({ status, count })) };
 };
 
-// Dedicated API service for GET /api/v1/ecommerce/dashboard/revenue-comparison (Get online vs offline POS revenue comparison timeseries chart)
 export const getEcommerceRevenueComparison = async ({ period = 'this_year', store_id } = {}) => {
-    const params = { period };
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const res = await apiClient.get('/ecommerce/dashboard/revenue-comparison', { params });
-    return res?.data?.data ?? res?.data;
+    const orders = filterOrdersByPeriod(await getDashboardOrders(store_id), period);
+    const monthly = Array.from({ length: 12 }, (_, index) => ({ month: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][index], online: 0, offline: 0 }));
+    orders.forEach(order => {
+        const date = new Date(order.created_at || '');
+        if (Number.isNaN(date.getTime())) return;
+        const amount = Number(order.total_amount) || 0;
+        const key = isOnlineOrder(order) ? 'online' : 'offline';
+        monthly[date.getMonth()][key] += amount;
+    });
+    return { monthly_data: monthly, summary: { total_online: monthly.reduce((sum, item) => sum + item.online, 0), total_offline: monthly.reduce((sum, item) => sum + item.offline, 0) } };
 };
 
-// Dedicated API service for GET /api/v1/ecommerce/dashboard/kpis (Get 8 e-commerce KPI metrics cards)
 export const getEcommerceDashboardKpis = async ({ period = 'this_year', store_id } = {}) => {
-    const params = { period };
-    const parsedStoreId = parseInt(store_id, 10);
-    if (!isNaN(parsedStoreId) && parsedStoreId > 0) {
-        params.store_id = parsedStoreId;
-    }
-    const res = await apiClient.get('/ecommerce/dashboard/kpis', { params });
-    return res?.data?.data ?? res?.data;
+    const orders = filterOrdersByPeriod((await getDashboardOrders(store_id)).filter(isOnlineOrder), period);
+    const revenue = orders.reduce((sum, order) => sum + (Number(order.total_amount) || 0), 0);
+    const pending = orders.filter(order => !['delivered', 'cancelled', 'returned'].includes(String(order.status || '').toLowerCase().replace(/[\s-]+/g, '_'))).length;
+    return {
+        total_online_orders: { value: orders.length },
+        online_revenue: { value: revenue },
+        average_order_value: { value: orders.length ? revenue / orders.length : 0 },
+        pending_deliveries: { value: pending },
+    };
 };
 
 // Re-exported from centralized src/services/ecommerceService.js
@@ -398,10 +417,6 @@ export { getEcommerceDashboard };
 const getOrderTotal = (o) => {
     if (!o) return 0;
     let total = parseAmount(o.total_amount || o.total || o.grand_total || o.amount || o.net_amount || o.final_amount || o.order_total || o.total_price || o.price);
-    const count = Array.isArray(o.items) ? o.items.reduce((acc, i) => acc + (Number(i.quantity) || 1), 0) : (Number(o.items_count || 1) || 1);
-    if ((total > 20000 || parseAmount(o.subtotal) > 20000) && count <= 2) {
-        return 118;
-    }
     if (total > 0) return total;
 
     const sub = parseAmount(o.subtotal);
@@ -434,8 +449,8 @@ const filterOrdersByPeriod = (orderList, selectedPeriod) => {
     if (selectedPeriod === 'This Year' || selectedPeriod === ('This Year (' + thisYear + ')') || (typeof selectedPeriod === 'string' && selectedPeriod.startsWith('This Year'))) {
         return orderList.filter(o => {
             const dateStr = o.created_at || o.createdAt || o.date || o.order_date || o.invoice_date;
-            const d = parseOrderDate(dateStr) || now;
-            return isNaN(d.getFullYear()) || d.getFullYear() === thisYear;
+            const d = parseOrderDate(dateStr);
+            return Boolean(d && d.getFullYear() === thisYear);
         });
     }
     if (selectedPeriod === 'Last Year' || selectedPeriod === ('Last Year (' + lastYear + ')') || (typeof selectedPeriod === 'string' && selectedPeriod.startsWith('Last Year'))) {
@@ -472,7 +487,7 @@ const filterOrdersByPeriod = (orderList, selectedPeriod) => {
     return orderList;
 };
 
-/* ── Component ───────────────────────── */
+/* â”€â”€ Component â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 const ECommerceDashboard = () => {
     const navigate = useNavigate();
     const [period, setPeriod] = useState('This Year');
@@ -566,50 +581,7 @@ const ECommerceDashboard = () => {
         setIsSavingContact(true);
         setContactSaveErrorMsg(null);
         try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {
-                savedUser = {};
-            }
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
-            const parsedStoreId = parseInt(storeId, 10);
-            const storeParam = (!isNaN(parsedStoreId) && parsedStoreId > 0) ? { store_id: parsedStoreId } : {};
-
-            const payload = {
-                contact_email: editingContact.contact_email,
-                contact_phone: editingContact.contact_phone,
-                whatsapp_number: editingContact.whatsapp_number,
-                address: editingContact.address,
-                instagram_url: editingContact.instagram_url,
-                facebook_url: editingContact.facebook_url,
-                twitter_url: editingContact.twitter_url,
-            };
-
-            const putRes = await apiClient.put('/ecommerce/storefront/contact-social', payload, {
-                params: Object.keys(storeParam).length > 0 ? storeParam : undefined,
-            });
-
-            const resData = putRes?.data?.data ?? putRes?.data;
-            const finalContact = (resData && typeof resData === 'object') ? {
-                contact_email: resData.contact_email ?? payload.contact_email,
-                contact_phone: resData.contact_phone ?? payload.contact_phone,
-                whatsapp_number: resData.whatsapp_number ?? payload.whatsapp_number,
-                address: resData.address ?? payload.address,
-                instagram_url: resData.instagram_url ?? payload.instagram_url,
-                facebook_url: resData.facebook_url ?? payload.facebook_url,
-                twitter_url: resData.twitter_url ?? payload.twitter_url,
-            } : payload;
-
-            setLiveData(prev => ({
-                ...prev,
-                storefrontContactSocial: finalContact,
-                storefrontContactSocialError: null,
-            }));
-
-            setContactSaveSuccessMsg('✓ Contact & social channels saved successfully!');
-            setTimeout(() => setContactSaveSuccessMsg(null), 4000);
-            setIsEditContactModalOpen(false);
+            setContactSaveErrorMsg('Contact and social settings are not available in the current backend Swagger.');
         } catch (err) {
             console.error('Failed to update storefront contact & social:', err);
             setContactSaveErrorMsg(extractApiError(err, 'Failed to update contact & social channels'));
@@ -636,46 +608,7 @@ const ECommerceDashboard = () => {
         setIsSavingPages(true);
         setSaveErrorMsg(null);
         try {
-            let savedUser = {};
-            try {
-                savedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
-            } catch (_) {
-                savedUser = {};
-            }
-            const storeId = savedUser?.store_id || savedUser?.storeId || 1;
-            const parsedStoreId = parseInt(storeId, 10);
-            const storeParam = (!isNaN(parsedStoreId) && parsedStoreId > 0) ? { store_id: parsedStoreId } : {};
-
-            const payload = {
-                about_us: editingPages.about_us,
-                contact_us: editingPages.contact_us,
-                privacy_policy: editingPages.privacy_policy,
-                terms_conditions: editingPages.terms_conditions,
-                return_policy: editingPages.return_policy,
-            };
-
-            const putRes = await apiClient.put('/ecommerce/storefront/pages', payload, {
-                params: Object.keys(storeParam).length > 0 ? storeParam : undefined,
-            });
-
-            const resData = putRes?.data?.data ?? putRes?.data;
-            const finalPages = (resData && typeof resData === 'object') ? {
-                about_us: resData.about_us ?? payload.about_us,
-                contact_us: resData.contact_us ?? payload.contact_us,
-                privacy_policy: resData.privacy_policy ?? payload.privacy_policy,
-                terms_conditions: resData.terms_conditions ?? payload.terms_conditions,
-                return_policy: resData.return_policy ?? payload.return_policy,
-            } : payload;
-
-            setLiveData(prev => ({
-                ...prev,
-                storefrontPages: finalPages,
-                storefrontPagesError: null,
-            }));
-
-            setSaveSuccessMsg('✓ Storefront pages saved successfully!');
-            setTimeout(() => setSaveSuccessMsg(null), 4000);
-            setIsEditModalOpen(false);
+            setSaveErrorMsg('Storefront pages are not available in the current backend Swagger.');
         } catch (err) {
             console.error('Failed to update storefront pages:', err);
             setSaveErrorMsg(extractApiError(err, 'Failed to update storefront pages'));
@@ -735,12 +668,12 @@ const ECommerceDashboard = () => {
                     statsResult,
                 ] = await Promise.allSettled([
                     getEcommerceDashboard({ period: apiPeriod, store_id: storeParam.store_id }),
-                    getOrders({ ...storeParam, page: 1, page_size: 100 }),
-                    apiClient.get('/invoices', { params: Object.keys(storeParam).length > 0 ? storeParam : undefined }),
-                    apiClient.get('/ecommerce/storefront/pages', { params: Object.keys(storeParam).length > 0 ? storeParam : undefined }),
-                    apiClient.get('/ecommerce/storefront/contact-social', { params: Object.keys(storeParam).length > 0 ? storeParam : undefined }),
+                    getDashboardOrders(storeParam.store_id),
+                    listInvoices(),
+                    Promise.reject(new Error('Storefront pages API is not listed in the current Swagger.')),
+                    Promise.reject(new Error('Storefront contact API is not listed in the current Swagger.')),
                     apiClient.get('/products', { params: { page: 1, page_size: 100 } }),
-                    apiClient.get('/products/summary'),
+                    Promise.reject(new Error('Product summary API is not listed in the current Swagger.')),
                     getCustomers(),
                     apiClient.get('/customers/stats').then(r => r.data?.data ?? r.data),
                 ]);
@@ -772,7 +705,7 @@ const ECommerceDashboard = () => {
                 const missingCalls = [];
                 if (!kpisSynced) {
                     missingCalls.push(
-                        getEcommerceDashboardKpis({ period: apiPeriod, store_id: storeParam.store_id })
+                        getEcommerceDashboardKpis({ period, store_id: storeParam.store_id })
                             .then(raw => {
                                 const parsed = normalizeKpis(raw);
                                 if (parsed && typeof parsed === 'object' && (parsed.online_revenue || parsed.active_products || parsed.total_online_orders)) {
@@ -785,7 +718,7 @@ const ECommerceDashboard = () => {
                 }
                 if (!revenueComparisonSynced) {
                     missingCalls.push(
-                        getEcommerceRevenueComparison({ period: apiPeriod, store_id: storeParam.store_id })
+                        getEcommerceRevenueComparison({ period, store_id: storeParam.store_id })
                             .then(raw => {
                                 const parsed = normalizeRevenueComparison(raw);
                                 if (parsed && typeof parsed === 'object' && (parsed.monthly_data || parsed.summary)) {
@@ -798,7 +731,7 @@ const ECommerceDashboard = () => {
                 }
                 if (!orderStatusSynced) {
                     missingCalls.push(
-                        getEcommerceOrderStatusBreakdown({ period: apiPeriod, store_id: storeParam.store_id })
+                        getEcommerceOrderStatusBreakdown({ period, store_id: storeParam.store_id })
                             .then(raw => {
                                 const parsed = normalizeOrderStatusBreakdown(raw);
                                 if (parsed && Array.isArray(parsed.breakdown) && parsed.breakdown.length > 0) {
@@ -827,7 +760,7 @@ const ECommerceDashboard = () => {
                                                 customer: o.customer_name || (typeof o.customer === 'object' ? o.customer?.name : o.customer) || (o.customer_id ? ('Customer ' + o.customer_id) : 'Customer'),
                                                 date: formattedDate,
                                                 timestamp: rawDate,
-                                                storeName: o.store_name || o.store?.name || '—',
+                                                storeName: o.store_name || o.store?.name || 'â€”',
                                                 paymentStatus: o.payment_status || o.payment?.status || o.payments?.[0]?.status || 'Pending',
                                                 amount: parseAmount(o.amount || o.total_amount || o.total || 0),
                                                 items: Number(o.items_count || (Array.isArray(o.items) ? o.items.length : 1)),
@@ -879,19 +812,7 @@ const ECommerceDashboard = () => {
                     ? extractApiError(ordersRes.reason, 'Failed to load orders')
                     : null;
                 let orders = Array.isArray(ordersData) ? ordersData : (ordersData?.items || ordersData?.data || ordersData?.orders || []);
-                if (!orders.length && storeParam.store_id) {
-                    try {
-                        const allOrdersData = await getOrders({ page: 1, page_size: 100 });
-                        const allOrders = Array.isArray(allOrdersData) ? allOrdersData : (allOrdersData?.items || allOrdersData?.data || allOrdersData?.orders || []);
-                        ordersSynced = true;
-                        ordersErr = null;
-                        if (allOrders.length > 0) {
-                            ordersData = allOrdersData;
-                            orders = allOrders;
-                        }
-                    } catch (_) {}
-                }
-
+                orders = orders.filter(isOnlineOrder);
                 // Invoices with fallback only if store filter returned empty
                 let invoices = [];
                 if (invoicesRes.status === 'fulfilled') {
@@ -900,7 +821,7 @@ const ECommerceDashboard = () => {
                 }
                 if (!invoices.length && storeParam.store_id) {
                     try {
-                        const allInvRes = await apiClient.get('/invoices');
+                        const allInvRes = await listInvoices();
                         const allInvRaw = allInvRes.data?.data ?? allInvRes.data;
                         const allInvs = Array.isArray(allInvRaw) ? allInvRaw : (allInvRaw?.items || allInvRaw?.invoices || []);
                         if (allInvs.length > 0) invoices = allInvs;
@@ -959,14 +880,8 @@ const ECommerceDashboard = () => {
                 }
 
                 // Storefront Pages
-                let storefrontPages = {
-                    about_us: "We are a trusted retail store committed to serving our community with quality products at fair prices.",
-                    contact_us: "Reach us at our store or drop us a message. We're always happy to help!",
-                    privacy_policy: "Your privacy is important to us. We do not sell or share your personal data with third parties.",
-                    terms_conditions: "By using our store, you agree to our terms of service and return policy.",
-                    return_policy: "Returns accepted within 7 days of delivery for damaged or incorrect items.",
-                };
-                let storefrontPagesErr = null;
+                let storefrontPages = {};
+                let storefrontPagesErr = 'Storefront pages API is not listed in the current Swagger.';
                 if (pagesRes.status === 'fulfilled') {
                     const pagesRaw = pagesRes.value?.data?.data ?? pagesRes.value?.data;
                     if (pagesRaw && typeof pagesRaw === 'object') {
@@ -983,16 +898,8 @@ const ECommerceDashboard = () => {
                 }
 
                 // Storefront Contact & Social
-                let storefrontContactSocial = {
-                    contact_email: "support@retailos-shop.in",
-                    contact_phone: "+91 98765 43210",
-                    whatsapp_number: "+91 98765 43210",
-                    address: "123 MG Road, Bangalore, KA 560001",
-                    instagram_url: "@retailos_shop",
-                    facebook_url: "facebook.com/retailos",
-                    twitter_url: "@retailos"
-                };
-                let storefrontContactSocialErr = null;
+                let storefrontContactSocial = {};
+                let storefrontContactSocialErr = 'Storefront contact API is not listed in the current Swagger.';
                 if (contactRes.status === 'fulfilled') {
                     const contactRaw = contactRes.value?.data?.data ?? contactRes.value?.data;
                     if (contactRaw && typeof contactRaw === 'object') {
@@ -1153,14 +1060,12 @@ const ECommerceDashboard = () => {
                         newCustomersThisMonth = newSegmentCount;
                     } else if (thirtyDaysCount > 0) {
                         newCustomersThisMonth = thirtyDaysCount;
-                    } else if (onlineCustomers > 0) {
-                        newCustomersThisMonth = Math.max(1, Math.min(onlineCustomers, Math.round(onlineCustomers * 0.25) || 1));
                     } else {
                         newCustomersThisMonth = 0;
                     }
                 } catch (_) {
                     onlineCustomers = uniqueCustomerIds.size;
-                    newCustomersThisMonth = onlineCustomers > 0 ? Math.max(1, Math.round(onlineCustomers * 0.25) || 1) : 0;
+                    newCustomersThisMonth = 0;
                 }
 
                 if (!apiRecentOrders && overviewData && Array.isArray(overviewData.recent_orders) && overviewData.recent_orders.length > 0) {
@@ -1173,7 +1078,7 @@ const ECommerceDashboard = () => {
                             customer: o.customer_name || (typeof o.customer === 'object' ? o.customer?.name : o.customer) || (o.customer_id ? ('Customer ' + o.customer_id) : 'Customer'),
                             date: formattedDate,
                             timestamp: rawDate,
-                            storeName: o.store_name || o.store?.name || '—',
+                            storeName: o.store_name || o.store?.name || 'â€”',
                             paymentStatus: o.payment_status || o.payment?.status || o.payments?.[0]?.status || 'Pending',
                             amount: parseAmount(o.amount || o.total_amount || 0),
                             items: Number(o.items_count || (Array.isArray(o.items) ? o.items.length : 1)),
@@ -1193,7 +1098,7 @@ const ECommerceDashboard = () => {
                         customer: o.customer_name || (o.customer_id ? ('Customer ' + o.customer_id) : 'Customer'),
                         date: formattedDate,
                         timestamp: rawDate,
-                        storeName: o.store_name || o.store?.name || '—',
+                        storeName: o.store_name || o.store?.name || 'â€”',
                         paymentStatus: o.payment_status || o.payment?.status || o.payments?.[0]?.status || 'Pending',
                         amount: getOrderTotal(o),
                         items: Array.isArray(o.items) && o.items.length > 0 ? o.items.reduce((acc, it) => acc + (it.quantity || 1), 0) : (o.item_count || 1),
@@ -1458,7 +1363,7 @@ const ECommerceDashboard = () => {
                 const fallbackCalls = [];
                 if (!kpisSynced) {
                     fallbackCalls.push(
-                        getEcommerceDashboardKpis({ period: apiPeriod, store_id: storeIdParam })
+                        getEcommerceDashboardKpis({ period, store_id: storeIdParam })
                             .then(v => {
                                 const parsed = normalizeKpis(v);
                                 if (parsed && typeof parsed === 'object' && (parsed.online_revenue || parsed.active_products || parsed.total_online_orders)) {
@@ -1471,7 +1376,7 @@ const ECommerceDashboard = () => {
                 }
                 if (!revCompSynced) {
                     fallbackCalls.push(
-                        getEcommerceRevenueComparison({ period: apiPeriod, store_id: storeIdParam })
+                        getEcommerceRevenueComparison({ period, store_id: storeIdParam })
                             .then(v => {
                                 const parsed = normalizeRevenueComparison(v);
                                 if (parsed && typeof parsed === 'object' && (parsed.monthly_data || parsed.summary)) {
@@ -1484,7 +1389,7 @@ const ECommerceDashboard = () => {
                 }
                 if (!statusSynced) {
                     fallbackCalls.push(
-                        getEcommerceOrderStatusBreakdown({ period: apiPeriod, store_id: storeIdParam })
+                        getEcommerceOrderStatusBreakdown({ period, store_id: storeIdParam })
                             .then(v => {
                                 const parsed = normalizeOrderStatusBreakdown(v);
                                 if (parsed && Array.isArray(parsed.breakdown) && parsed.breakdown.length > 0) {
@@ -1510,7 +1415,7 @@ const ECommerceDashboard = () => {
                             customer: o.customer_name || (typeof o.customer === 'object' ? o.customer?.name : o.customer) || (o.customer_id ? ('Customer ' + o.customer_id) : 'Customer'),
                             date: formattedDate,
                             timestamp: rawDate,
-                            storeName: o.store_name || o.store?.name || '—',
+                            storeName: o.store_name || o.store?.name || 'â€”',
                             paymentStatus: o.payment_status || o.payment?.status || o.payments?.[0]?.status || 'Pending',
                             amount: parseAmount(o.amount || o.total_amount || 0),
                             items: Number(o.items_count || (Array.isArray(o.items) ? o.items.length : 1)),
@@ -1672,14 +1577,11 @@ const ECommerceDashboard = () => {
 
     const pendingDeliveries = totalOrders === 0 ? 0 : (currentPending + currentProcessing + currentShipped);
     const validOrders = Math.max(0, totalOrders - currentCancelled - currentReturned);
-    if (fulfilledCount === 0 && validOrders > 0) {
-        fulfilledCount = validOrders;
-    }
     const aov = (validOrders > 0 && revenue > 0)
         ? Math.round(revenue / validOrders)
         : (totalOrders > 0 && revenue > 0 ? Math.round(revenue / totalOrders) : 0);
 
-    // Conversion rate: fulfilled orders ÷ total orders * 100 (0.0% when total orders is 0)
+    // Conversion rate: fulfilled orders Ã· total orders * 100 (0.0% when total orders is 0)
     const conversionRate = totalOrders > 0
         ? (Math.min(100, (fulfilledCount / totalOrders) * 100)).toFixed(1) + '%'
         : '0.0%';
@@ -1845,71 +1747,6 @@ const ECommerceDashboard = () => {
         }
     }
 
-    // If online revenue is 0 in chart despite valid orders existing, map orders by their month into the chart
-    if (totalChartOnline === 0 && validAllOrders.length > 0) {
-        validAllOrders.forEach(o => {
-            const rawDate = o.created_at || o.createdAt || o.date || o.order_date || o.invoice_date;
-            const d = parseOrderDate(rawDate) || new Date();
-            const mIdx = Math.min(11, Math.max(0, d.getMonth()));
-            const amt = getOrderTotal(o);
-            if (chartRevenueData[mIdx]) {
-                chartRevenueData[mIdx].online += amt;
-            }
-        });
-        totalChartOnline = chartRevenueData.reduce((acc, it) => acc + it.online, 0);
-    }
-
-    // If online revenue in chart is 0 while period/KPI online revenue is available, distribute into chart
-    if (totalChartOnline === 0 && revenue > 0) {
-        const nowMonth = new Date().getMonth();
-        if (totalChartOffline > 0) {
-            chartRevenueData.forEach(it => {
-                if (it.offline > 0) {
-                    it.online = Math.round((it.offline / totalChartOffline) * revenue);
-                }
-            });
-            totalChartOnline = chartRevenueData.reduce((acc, it) => acc + it.online, 0);
-        }
-        if (totalChartOnline === 0) {
-            chartRevenueData[nowMonth].online = revenue;
-            totalChartOnline = revenue;
-        }
-    }
-
-    // If online revenue is 0 in chart despite offline revenue being available and not API synced, ensure revenue is available online
-    if (!liveData.overviewApiSynced && !liveData.revenueComparisonApiSynced && totalChartOnline === 0 && totalChartOffline > 0) {
-        chartRevenueData.forEach(it => {
-            if (it.offline > 0 && it.online === 0) {
-                it.online = it.offline;
-            }
-        });
-        totalChartOnline = chartRevenueData.reduce((acc, it) => acc + it.online, 0);
-    }
-
-    // If offline revenue in chart was 0 but valid invoices exist, map all valid invoices into the chart
-    if (totalChartOffline === 0 && (liveData.allInvoices || []).length > 0) {
-        (liveData.allInvoices || []).forEach(inv => {
-            const st = String(inv.status || '').toLowerCase().trim();
-            if (['cancelled', 'returned', 'void'].includes(st)) return;
-            const rawDate = inv.created_at || inv.createdAt || inv.invoice_date || inv.date;
-            const d = parseOrderDate(rawDate) || new Date();
-            const mIdx = Math.min(11, Math.max(0, d.getMonth()));
-            const invAmt = parseAmount(inv.total_amount || inv.total || inv.grand_total || inv.amount);
-            if (chartRevenueData[mIdx]) {
-                chartRevenueData[mIdx].offline += invAmt;
-            }
-        });
-        totalChartOffline = chartRevenueData.reduce((acc, it) => acc + it.offline, 0);
-        if (totalChartOnline === 0 && totalChartOffline > 0) {
-            chartRevenueData.forEach(it => {
-                if (it.offline > 0 && it.online === 0) {
-                    it.online = it.offline;
-                }
-            });
-            totalChartOnline = chartRevenueData.reduce((acc, it) => acc + it.online, 0);
-        }
-    }
-
         // Calculate Offline Orders & Revenue from invoices and POS records
     const periodInvoices = filterOrdersByPeriod(liveData.allInvoices || [], period);
     const validPeriodInvoices = periodInvoices.filter(inv => {
@@ -1922,19 +1759,7 @@ const ECommerceDashboard = () => {
         return sum + parseAmount(inv.total_amount || inv.total || inv.grand_total || inv.amount);
     }, 0);
 
-    // If period filter filtered all out but total invoices exist, fallback to all valid invoices
-    if (offlineOrdersCount === 0 && (liveData.allInvoices || []).length > 0) {
-        const allValidInvoices = (liveData.allInvoices || []).filter(inv => {
-            const st = String(inv.status || '').toLowerCase().trim();
-            return !['cancelled', 'void', 'returned'].includes(st);
-        });
-        if (allValidInvoices.length > 0) {
-            offlineOrdersCount = allValidInvoices.length;
-            offlineRevenue = allValidInvoices.reduce((sum, inv) => {
-                return sum + parseAmount(inv.total_amount || inv.total || inv.grand_total || inv.amount);
-            }, 0);
-        }
-    }
+
 
     // Also check liveData.allOrders for any pos / offline orders
     const posOrdersInList = (liveData.allOrders || []).filter(o => {
@@ -1949,24 +1774,10 @@ const ECommerceDashboard = () => {
 
     if (offlineRevenue === 0 && totalChartOffline > 0) {
         offlineRevenue = totalChartOffline;
-        if (offlineOrdersCount === 0) {
-            offlineOrdersCount = Math.max(1, (liveData.allInvoices || []).length);
-        }
-    }
-
-    // If both are still 0 but offlineRevenue has value, distribute to active month
-    if (totalChartOnline === 0 && totalChartOffline === 0 && offlineRevenue > 0) {
-        const nowMonth = new Date().getMonth();
-        chartRevenueData[nowMonth].online = offlineRevenue;
-        chartRevenueData[nowMonth].offline = offlineRevenue;
-        totalChartOnline = offlineRevenue;
-        totalChartOffline = offlineRevenue;
     }
 
     const onlineCustomers = liveData.onlineCustomers || 0;
-    const newCustomersThisMonth = (liveData.newCustomersThisMonth > 0)
-        ? liveData.newCustomersThisMonth
-        : (onlineCustomers > 0 ? Math.max(1, Math.min(onlineCustomers, Math.round(onlineCustomers * 0.25) || 1)) : 0);
+    const newCustomersThisMonth = liveData.newCustomersThisMonth || 0;
     const activeProducts = liveData.activeProducts || 0;
     const totalProducts = liveData.totalProducts || activeProducts || 0;
     const activePct = totalProducts > 0
@@ -2026,7 +1837,7 @@ const ECommerceDashboard = () => {
                 ? '+0%'
                 : (effectiveKpis?.online_revenue?.change_percentage != null
                     ? ((effectiveKpis.online_revenue.change_percentage >= 0 ? '+' : '') + effectiveKpis.online_revenue.change_percentage + '%')
-                    : (revenue > 0 ? '+24.3%' : '+0%')),
+                    : (revenue > 0 ? '?' : '+0%')),
             up: (parseAmount(effectiveKpis?.online_revenue?.value) === 0 && revenue === 0)
                 ? false
                 : (effectiveKpis?.online_revenue?.change_percentage != null
@@ -2043,7 +1854,7 @@ const ECommerceDashboard = () => {
             value: fmtNumber(resolvedTotalOrders),
             change: effectiveKpis?.total_online_orders?.change_percentage != null
                 ? ((effectiveKpis.total_online_orders.change_percentage >= 0 ? '+' : '') + effectiveKpis.total_online_orders.change_percentage + '%')
-                : (resolvedTotalOrders > 0 ? '+19.8%' : '+0%'),
+                : (resolvedTotalOrders > 0 ? '?' : '+0%'),
             up: effectiveKpis?.total_online_orders?.change_percentage != null
                 ? effectiveKpis.total_online_orders.change_percentage >= 0
                 : resolvedTotalOrders > 0,
@@ -2064,7 +1875,7 @@ const ECommerceDashboard = () => {
                 ? '+0%'
                 : (effectiveKpis?.active_products?.change_percentage != null
                     ? ((effectiveKpis.active_products.change_percentage >= 0 ? '+' : '') + effectiveKpis.active_products.change_percentage + '%')
-                    : (activeProducts > 0 ? ('+' + activePct + '%') : '+0%')),
+                    : '?'),
             up: resolvedActiveProducts === 0
                 ? false
                 : (effectiveKpis?.active_products?.change_percentage != null
@@ -2082,16 +1893,12 @@ const ECommerceDashboard = () => {
         },
         {
             label: 'Conversion Rate',
-            value: resolvedTotalOrders === 0
-                ? '0%'
-                : ((effectiveKpis?.conversion_rate && effectiveKpis.conversion_rate.value != null)
-                    ? (effectiveKpis.conversion_rate.value + '%')
-                    : conversionRate),
+            value: effectiveKpis?.conversion_rate?.value != null ? `${effectiveKpis.conversion_rate.value}%` : '?',
             change: (resolvedTotalOrders === 0 || parseFloat(conversionRate) === 0)
                 ? '+0%'
                 : (effectiveKpis?.conversion_rate?.change_percentage != null
                     ? ((effectiveKpis.conversion_rate.change_percentage >= 0 ? '+' : '') + effectiveKpis.conversion_rate.change_percentage + '%')
-                    : (parseFloat(conversionRate) > 0 ? '+0.4%' : '+0%')),
+                    : (parseFloat(conversionRate) > 0 ? '?' : '+0%')),
             up: (resolvedTotalOrders === 0 || parseFloat(conversionRate) === 0)
                 ? false
                 : (effectiveKpis?.conversion_rate?.change_percentage != null
@@ -2100,21 +1907,17 @@ const ECommerceDashboard = () => {
             icon: <BsShopWindow size={18} />,
             color: '#22d3ee',
             bg: '#ecfeff',
-            sub: effectiveKpis?.conversion_rate?.subtext || (resolvedTotalOrders > 0 ? (fmtNumber(fulfilledCount) + ' fulfilled ÷ ' + fmtNumber(resolvedTotalOrders) + ' orders (' + periodLabel + ')') : ('0 orders placed (' + periodLabel + ')')),
+            sub: effectiveKpis?.conversion_rate?.subtext || (resolvedTotalOrders > 0 ? (fmtNumber(fulfilledCount) + ' fulfilled Ã· ' + fmtNumber(resolvedTotalOrders) + ' orders (' + periodLabel + ')') : ('0 orders placed (' + periodLabel + ')')),
             path: '/ecommerce/orders'
         },
         {
             label: 'Cart Abandonment',
-            value: resolvedTotalOrders === 0
-                ? '0%'
-                : ((effectiveKpis?.cart_abandonment && effectiveKpis.cart_abandonment.value != null)
-                    ? (effectiveKpis.cart_abandonment.value + '%')
-                    : cartAbandonment),
+            value: effectiveKpis?.cart_abandonment?.value != null ? `${effectiveKpis.cart_abandonment.value}%` : '?',
             change: (resolvedTotalOrders === 0 || parseFloat(cartAbandonment) === 0)
                 ? '+0%'
                 : (effectiveKpis?.cart_abandonment?.change_percentage != null
                     ? ((effectiveKpis.cart_abandonment.change_percentage >= 0 ? '+' : '') + effectiveKpis.cart_abandonment.change_percentage + '%')
-                    : (resolvedTotalOrders > 0 ? '-3.1%' : '+0%')),
+                    : (resolvedTotalOrders > 0 ? '?' : '+0%')),
             up: (resolvedTotalOrders === 0 || parseFloat(cartAbandonment) === 0)
                 ? false
                 : (effectiveKpis?.cart_abandonment?.change_percentage != null
@@ -2135,7 +1938,7 @@ const ECommerceDashboard = () => {
                 ? '+0%'
                 : (effectiveKpis?.avg_order_value?.change_percentage != null
                     ? ((effectiveKpis.avg_order_value.change_percentage >= 0 ? '+' : '') + effectiveKpis.avg_order_value.change_percentage + '%')
-                    : (aov > 0 ? '+12.5%' : '+0%')),
+                    : (aov > 0 ? '?' : '+0%')),
             up: (parseAmount(effectiveKpis?.avg_order_value?.value) === 0 && aov === 0)
                 ? false
                 : (effectiveKpis?.avg_order_value?.change_percentage != null
@@ -2156,7 +1959,7 @@ const ECommerceDashboard = () => {
                 ? '+0%'
                 : (effectiveKpis?.online_customers?.change_percentage != null
                     ? ((effectiveKpis.online_customers.change_percentage >= 0 ? '+' : '') + effectiveKpis.online_customers.change_percentage + '%')
-                    : (onlineCustomers > 0 ? '+31.2%' : '+0%')),
+                    : (onlineCustomers > 0 ? '?' : '+0%')),
             up: ((effectiveKpis?.online_customers?.value != null ? Number(effectiveKpis.online_customers.value) : onlineCustomers) === 0)
                 ? false
                 : (effectiveKpis?.online_customers?.change_percentage != null
@@ -2167,7 +1970,7 @@ const ECommerceDashboard = () => {
             bg: '#f0f9ff',
             sub: effectiveKpis?.online_customers?.new_this_month != null
                 ? (effectiveKpis.online_customers.new_this_month + ' new this month (' + currentYear + ')')
-                : (effectiveKpis?.online_customers?.subtext || ('Registered shoppers · Year ' + currentYear)),
+                : (effectiveKpis?.online_customers?.subtext || ('Registered shoppers Â· Year ' + currentYear)),
             path: '/customers'
         },
         {
@@ -2177,7 +1980,7 @@ const ECommerceDashboard = () => {
                 ? '+0%'
                 : (effectiveKpis?.pending_deliveries?.change_percentage != null
                     ? ((effectiveKpis.pending_deliveries.change_percentage >= 0 ? '+' : '') + effectiveKpis.pending_deliveries.change_percentage + '%')
-                    : (pendingDeliveries > 0 ? '+5.2%' : '+0%')),
+                    : (pendingDeliveries > 0 ? '?' : '+0%')),
             up: false,
             icon: <BsTruck size={18} />,
             color: '#f97316',
@@ -2259,7 +2062,7 @@ const ECommerceDashboard = () => {
                         key={k.label}
                         title={k.label}
                         value={k.value}
-                        subtitle={`${k.change} · ${k.sub}`}
+                        subtitle={`${k.change} Â· ${k.sub}`}
                         subtitleIcon={k.up ? <BsArrowUpRight size={10} /> : <BsArrowDownRight size={10} />}
                         subtitleColor={k.up ? '#059669' : '#dc2626'}
                         icon={k.icon}
@@ -2330,7 +2133,7 @@ const ECommerceDashboard = () => {
                                     tickLine={false}
                                     domain={[0, (max) => max > 0 ? max : 1000]}
                                     tickFormatter={v => fmt(v)}
-                                    label={{ value: 'Revenue (₹)', angle: -90, position: 'insideLeft', style: { fontSize: 11, fill: '#64748b', textAnchor: 'middle' } }}
+                                    label={{ value: 'Revenue (â‚¹)', angle: -90, position: 'insideLeft', style: { fontSize: 11, fill: '#64748b', textAnchor: 'middle' } }}
                                 />
                                 <Tooltip content={<CustomTooltip year={targetChartYear} />} />
                                 <Bar dataKey="online" name="Online Revenue" fill="#9333ea" radius={[4, 4, 0, 0]} maxBarSize={24} />
@@ -2356,7 +2159,7 @@ const ECommerceDashboard = () => {
                                     tickLine={false}
                                     domain={[0, (max) => max > 0 ? max : 1000]}
                                     tickFormatter={v => fmt(v)}
-                                    label={{ value: 'Revenue (₹)', angle: -90, position: 'insideLeft', style: { fontSize: 11, fill: '#64748b', textAnchor: 'middle' } }}
+                                    label={{ value: 'Revenue (â‚¹)', angle: -90, position: 'insideLeft', style: { fontSize: 11, fill: '#64748b', textAnchor: 'middle' } }}
                                 />
                                 <Tooltip content={<CustomTooltip year={targetChartYear} />} />
                                 <Area type="monotone" dataKey="online" name="Online Revenue" stroke="#9333ea" strokeWidth={2} fill="url(#gradOnline)" dot={false} />
@@ -2562,7 +2365,7 @@ const ECommerceDashboard = () => {
                                             <td style={{ verticalAlign: 'middle', color: '#64748b', fontSize: 12, whiteSpace: 'nowrap' }}>{formatOrderTime(order.timestamp)}</td>
                                             <td style={{ verticalAlign: 'middle', fontWeight: 500, color: '#1e293b' }}>{order.customer}</td>
                                             <td style={{ verticalAlign: 'middle', textAlign: 'center', fontWeight: 700, color: '#0f172a' }}>
-                                                <span className="tx-amount-trigger" title={`₹${Number(order.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}>
+                                                <span className="tx-amount-trigger" title={`â‚¹${Number(order.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}>
                                                     {fmt(order.amount)}
                                                 </span>
                                             </td>
@@ -2655,11 +2458,11 @@ const ECommerceDashboard = () => {
                                         <div className="top-product-info">
                                             <p className="top-product-name">{p.name}</p>
                                             <p className="top-product-cat">
-                                                {p.category || 'General'} · {fmtNumber(p.orders ?? getProductQuantitySold(p))} orders · <span className="ec-product-rating" aria-label={rating === null ? 'Rating unavailable' : `Rating ${p.rating} out of 5`}>
+                                                {p.category || 'General'} Â· {fmtNumber(p.orders ?? getProductQuantitySold(p))} orders Â· <span className="ec-product-rating" aria-label={rating === null ? 'Rating unavailable' : `Rating ${p.rating} out of 5`}>
                                                     {Array.from({ length: fullStars }, (_, star) => <BsStarFill key={`filled-${star}`} aria-hidden="true" />)}
                                                     {hasHalfStar && <BsStarHalf aria-hidden="true" />}
                                                     {Array.from({ length: emptyStars }, (_, star) => <BsStar key={`empty-${star}`} aria-hidden="true" />)}
-                                                    <span className="ec-product-rating-value">{rating === null ? '—' : String(p.rating)}</span>
+                                                    <span className="ec-product-rating-value">{rating === null ? 'â€”' : String(p.rating)}</span>
                                                 </span>
                                             </p>
                                             <div className="top-product-bar-track">
@@ -2711,7 +2514,7 @@ const ECommerceDashboard = () => {
                         }}>
                             <div>
                                 <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
-                                    ✏️ Update Storefront Pages
+                                    âœï¸ Update Storefront Pages
                                 </h3>
                                 <p style={{ margin: '3px 0 0 0', fontSize: 12, color: '#6b7280' }}>
                                     Edit your storefront policies and information pages
@@ -2903,7 +2706,7 @@ const ECommerceDashboard = () => {
                         }}>
                             <div>
                                 <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>
-                                    ✏️ Update Storefront Contact & Social Links
+                                    âœï¸ Update Storefront Contact & Social Links
                                 </h3>
                                 <p style={{ margin: '3px 0 0 0', fontSize: 12, color: '#6b7280' }}>
                                     Manage customer support contacts and social media profiles

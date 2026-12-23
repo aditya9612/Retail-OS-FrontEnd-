@@ -22,6 +22,8 @@ import {
     getCustomerLedger,
     recordCustomerLedgerPayment,
     updateCreditLimit,
+    updateCustomerLoyaltyBalance,
+    deleteCustomerLoyalty,
     exportCustomerLedgerPdf,
     sendCustomerLedgerPdf,
 } from '../../services/customer';
@@ -166,6 +168,8 @@ const CustomerDetailPanel = ({
     const [feedbackRating, setFeedbackRating] = useState('5');
     const [referralCode, setReferralCode] = useState('');
     const [referralEmail, setReferralEmail] = useState('');
+    const [loyaltyBalanceUpdate, setLoyaltyBalanceUpdate] = useState('');
+    const [loyaltyBalanceReason, setLoyaltyBalanceReason] = useState('Balance adjustment');
 
     // Reset tab cache when customer changes
     useEffect(() => {
@@ -392,6 +396,38 @@ const CustomerDetailPanel = ({
             async () => {
                 setNewCreditLimit('');
                 await fetchTabData('Ledger', true);
+            }
+        );
+    };
+
+    const handleUpdateLoyaltyBalance = () => {
+        if (!loyaltyBalanceUpdate || isNaN(Number(loyaltyBalanceUpdate))) {
+            showPanelNotice('Please enter a valid loyalty balance.', 'error');
+            return;
+        }
+        runAction(
+            () => updateCustomerLoyaltyBalance(customer.backendId, {
+                points: Number(loyaltyBalanceUpdate),
+                reason: loyaltyBalanceReason?.trim() || 'Loyalty balance adjustment',
+            }),
+            'Customer loyalty balance updated successfully!',
+            async () => {
+                setLoyaltyBalanceUpdate('');
+                setLoyaltyBalanceReason('Balance adjustment');
+                await fetchTabData('Loyalty', true);
+            }
+        );
+    };
+
+    const handleDeleteLoyalty = () => {
+        if (!window.confirm('Are you sure you want to reset this customer\'s loyalty points to zero? This cannot be undone.')) {
+            return;
+        }
+        runAction(
+            () => deleteCustomerLoyalty(customer.backendId),
+            'Customer loyalty points reset successfully!',
+            async () => {
+                await fetchTabData('Loyalty', true);
             }
         );
     };
@@ -742,7 +778,7 @@ const CustomerDetailPanel = ({
                                                                 <BsQrCode style={{ color: '#4f46e5' }} size={18} />
                                                                 <div>
                                                                     <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: '#0f172a' }}>Ledger UPI QR — {customer.name}</h3>
-                                                                    <p style={{ fontSize: 11, color: '#64748b', margin: '2px 0 0 0' }}>GET /api/v1/payments/qr/{customer.backendId}</p>
+                                                                    <p style={{ fontSize: 11, color: '#64748b', margin: '2px 0 0 0' }}>Ledger UPI QR for {customer.name}</p>
                                                                 </div>
                                                             </div>
                                                             <button type="button" onClick={() => setShowLedgerQrModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', fontSize: 16 }}>✕</button>
@@ -1036,6 +1072,34 @@ const CustomerDetailPanel = ({
                                                     )}
                                                 >
                                                     Redeem Points
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 12, padding: 14, marginTop: 10, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                            <div>
+                                                <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6 }}>Update Loyalty Balance</p>
+                                                <input className="ec-input" type="number" placeholder="New points balance" value={loyaltyBalanceUpdate} onChange={e => setLoyaltyBalanceUpdate(e.target.value)} style={{ marginBottom: 6, width: '100%' }} />
+                                                <input className="ec-input" placeholder="Reason" value={loyaltyBalanceReason} onChange={e => setLoyaltyBalanceReason(e.target.value)} style={{ marginBottom: 8, width: '100%' }} />
+                                                <button
+                                                    type="button"
+                                                    className="adm-btn-primary"
+                                                    disabled={actionLoading || !loyaltyBalanceUpdate}
+                                                    style={{ width: '100%' }}
+                                                    onClick={handleUpdateLoyaltyBalance}
+                                                >
+                                                    Update Balance
+                                                </button>
+                                            </div>
+                                            <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
+                                                <button
+                                                    type="button"
+                                                    className="adm-btn-secondary"
+                                                    disabled={actionLoading}
+                                                    style={{ width: '100%', background: '#fee2e2', color: '#dc2626', borderColor: '#fecaca' }}
+                                                    onClick={handleDeleteLoyalty}
+                                                >
+                                                    Reset Loyalty Points
                                                 </button>
                                             </div>
                                         </div>
