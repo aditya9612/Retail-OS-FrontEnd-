@@ -1,4 +1,5 @@
 import apiClient from './api.js';
+import { getAccessToken } from '../utils/tokenStorage.js';
 
 /**
  * Extract meaningful error message from backend error responses
@@ -27,57 +28,81 @@ export const handleApiError = (error) => {
     throw new Error(message);
 };
 
+const toPositiveInt = (val) => {
+    const n = Number(val);
+    return Number.isInteger(n) && n > 0 ? n : null;
+};
+
+const VALID_PAYMENT_METHODS = ['cash', 'upi', 'card', 'wallet', 'qr'];
+const VALID_UPI_INTENT_PROVIDERS = ['phonepe', 'cashfree', 'razorpay', 'google_pay', 'paytm', 'bharatpe'];
+const VALID_UPI_COLLECT_PROVIDERS = ['phonepe', 'cashfree'];
+const VALID_UPI_STATUS_PROVIDERS = ['phonepe', 'cashfree', 'razorpay'];
+const VALID_VERIFY_STATUSES = ['pending', 'completed', 'success', 'failed', 'cancelled', 'refunded'];
+const VALID_SETTLEMENT_STATUSES = ['pending', 'processing', 'completed', 'failed'];
+const VALID_WEBHOOK_STATUSES = ['received', 'processed', 'failed'];
+const VPA_REGEX = /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$/;
+
 /* ==========================================================================
    PAYMENTS MODULE APIS (/api/v1/payments)
-   Strictly aligned with all 21 OpenAPI endpoints:
-   1.  POST   /api/v1/payments                                Create Payment
-   2.  GET    /api/v1/payments                                List Payments
-   3.  GET    /api/v1/payments/history                        Payment History
-   4.  GET    /api/v1/payments/qr/{order_id}                  Generate Payment UPI QR Code
-   5.  POST   /api/v1/payments/webhook                        Process Webhook
-   6.  POST   /api/v1/payments/webhooks                       Create Webhook Log
-   7.  GET    /api/v1/payments/webhooks                       List Webhook Logs
-   8.  GET    /api/v1/payments/webhooks/{log_id}              Get Webhook Log
-   9.  GET    /api/v1/payments/payment-gateways               List Payment Gateways
-   10. POST   /api/v1/payments/payment-gateways               Create Payment Gateway
-   11. GET    /api/v1/payments/payment-gateways/{gateway_id}  Get Payment Gateway
-   12. PUT    /api/v1/payments/payment-gateways/{gateway_id}  Update Payment Gateway
-   13. DELETE /api/v1/payments/payment-gateways/{gateway_id}  Delete Payment Gateway
-   14. POST   /api/v1/payments/payment-splits                 Create Payment Split
-   15. GET    /api/v1/payments/payment-splits                 List Payment Splits
-   16. GET    /api/v1/payments/payment-splits/{split_id}      Get Payment Split
-   17. POST   /api/v1/payments/settlements                    Create Settlement
-   18. GET    /api/v1/payments/settlements                    List Settlements
-   19. GET    /api/v1/payments/settlements/{settlement_id}    Get Settlement
-   20. GET    /api/v1/payments/{payment_id}                   Get Payment
-   21. POST   /api/v1/payments/{payment_id}/verify            Verify Payment
+   Strictly aligned with live OpenAPI schemas (additionalProperties: false):
+   - GET    /api/v1/payments/methods
+   - GET    /api/v1/payments/qr/preview
+   - GET    /api/v1/payments/qr/{order_id}
+   - GET    /api/v1/payments/upi/providers
+   - POST   /api/v1/payments/upi/intent
+   - POST   /api/v1/payments/upi/collect
+   - GET    /api/v1/payments/upi/deep-link
+   - GET    /api/v1/payments/upi/status/{merchant_order_id}
+   - GET    /api/v1/payments/upi/status/local/{payment_id}
+   - POST   /api/v1/payments/upi/refund
+   - GET    /api/v1/payments/realtime/sse/payment-status
+   - GET    /api/v1/payments/realtime/status/{merchant_order_id}
+   - POST   /api/v1/payments/razorpay/order
+   - POST   /api/v1/payments/razorpay/verify
+   - POST   /api/v1/payments
+   - GET    /api/v1/payments
+   - GET    /api/v1/payments/{payment_id}
+   - POST   /api/v1/payments/{payment_id}/verify
+   - POST   /api/v1/payments/webhook
+   - POST   /api/v1/payments/webhooks
+   - GET    /api/v1/payments/webhooks
+   - GET    /api/v1/payments/webhooks/{log_id}
+   - GET    /api/v1/payments/payment-gateways
+   - POST   /api/v1/payments/payment-gateways
+   - GET    /api/v1/payments/payment-gateways/{gateway_id}
+   - PUT    /api/v1/payments/payment-gateways/{gateway_id}
+   - DELETE /api/v1/payments/payment-gateways/{gateway_id}
+   - POST   /api/v1/payments/payment-splits
+   - GET    /api/v1/payments/payment-splits
+   - GET    /api/v1/payments/payment-splits/{split_id}
+   - POST   /api/v1/payments/settlements
+   - GET    /api/v1/payments/settlements
+   - GET    /api/v1/payments/settlements/{settlement_id}
    ========================================================================== */
 
 /**
- * 1. POST /api/v1/payments - Create Payment
- * @param {Object} payload
- * @param {number} payload.order_id - Order ID (> 0)
- * @param {'cash'|'upi'|'card'|'wallet'|'qr'} payload.payment_method - Payment method
- * @param {number|string} payload.amount - Payment amount (>= 1)
- * @param {string} [payload.transaction_id] - Optional reference ID (max 100)
- * @returns {Promise<Object>} PaymentResponse
+ * 1. POST /api/v1/payments - Create Payment (Schema: PaymentCreate, additionalProperties: false)
  */
 export const createPayment = async (payload) => {
-    const orderId = parseInt(payload.order_id, 10);
-    if (!orderId || orderId <= 0) {
+    const orderId = toPositiveInt(payload?.order_id);
+    if (!orderId) {
         throw new Error('Order ID must be a positive integer.');
     }
-    const rawMethod = String(payload.payment_method || 'cash').toLowerCase();
-    const validMethods = ['cash', 'upi', 'card', 'wallet', 'qr'];
-    const payment_method = validMethods.includes(rawMethod) ? rawMethod : 'cash';
+    const rawMethod = String(payload?.payment_method || 'cash').trim().toLowerCase();
+    const payment_method = VALID_PAYMENT_METHODS.includes(rawMethod) ? rawMethod : 'cash';
+    const amount = Number(payload?.amount);
+    if (!Number.isFinite(amount) || amount < 1) {
+        throw new Error('Payment amount must be at least ₹1.00.');
+    }
 
     const cleanPayload = {
         order_id: orderId,
         payment_method,
-        amount: parseFloat(payload.amount) || 0,
+        amount: Math.round(amount * 100) / 100,
     };
-    if (payload.transaction_id && String(payload.transaction_id).trim()) {
-        cleanPayload.transaction_id = String(payload.transaction_id).trim();
+    const txn = payload?.transaction_id != null ? String(payload.transaction_id).trim() : '';
+    if (txn) {
+        cleanPayload.transaction_id = txn.slice(0, 100);
     }
 
     try {
@@ -93,22 +118,34 @@ export const recordPayment = createPayment;
 
 /**
  * 2. GET /api/v1/payments - List Payments
- * @param {Object} [params]
- * @param {number} [params.order_id] - Filter by order ID
- * @param {'cash'|'upi'|'card'|'wallet'|'qr'} [params.payment_method] - Filter by payment method
- * @param {'pending'|'completed'|'success'|'failed'|'cancelled'|'refunded'} [params.status] - Filter by status
- * @param {number} [params.store_id] - Filter by store ID
- * @returns {Promise<Object>} ListWithCountsResponse_PaymentResponse_PaymentCounts_
+ * Query params: order_id, invoice_id, customer_id, payment_method, status, store_id,
+ * date_from, date_to, search, page, page_size
  */
 export const getPayments = async (params = {}) => {
     try {
         const cleanParams = {};
-        if (params.order_id && Number(params.order_id) > 0) cleanParams.order_id = Number(params.order_id);
-        if (params.payment_method) cleanParams.payment_method = params.payment_method.toLowerCase();
-        if (params.status) cleanParams.status = params.status.toLowerCase();
-        if (params.store_id && Number(params.store_id) > 0) cleanParams.store_id = Number(params.store_id);
-        if (params.page && Number(params.page) > 0) cleanParams.page = Number(params.page);
-        if (params.page_size && Number(params.page_size) > 0) cleanParams.page_size = Number(params.page_size);
+        const orderId = toPositiveInt(params.order_id);
+        const invoiceId = toPositiveInt(params.invoice_id);
+        const customerId = toPositiveInt(params.customer_id);
+        const storeId = toPositiveInt(params.store_id);
+        const page = toPositiveInt(params.page);
+        const pageSize = toPositiveInt(params.page_size);
+
+        if (orderId) cleanParams.order_id = orderId;
+        if (invoiceId) cleanParams.invoice_id = invoiceId;
+        if (customerId) cleanParams.customer_id = customerId;
+        if (storeId) cleanParams.store_id = storeId;
+        if (params.payment_method && String(params.payment_method).toLowerCase() !== 'all') {
+            cleanParams.payment_method = String(params.payment_method).trim().toLowerCase();
+        }
+        if (params.status && String(params.status).toLowerCase() !== 'all') {
+            cleanParams.status = String(params.status).trim().toLowerCase();
+        }
+        if (params.date_from) cleanParams.date_from = String(params.date_from).trim();
+        if (params.date_to) cleanParams.date_to = String(params.date_to).trim();
+        if (params.search && String(params.search).trim()) cleanParams.search = String(params.search).trim();
+        if (page) cleanParams.page = page;
+        if (pageSize) cleanParams.page_size = pageSize;
 
         const res = await apiClient.get('/payments', { params: cleanParams });
         return res.data;
@@ -118,21 +155,24 @@ export const getPayments = async (params = {}) => {
 };
 
 /**
- * 3. GET /api/v1/payments/history - Payment History
- * @param {Object} [params]
- * @param {'pending'|'completed'|'success'|'failed'|'cancelled'|'refunded'} [params.status]
- * @param {'cash'|'upi'|'card'|'wallet'|'qr'} [params.payment_method]
- * @param {number} [params.store_id]
- * @returns {Promise<Object>} ListWithCountsResponse_PaymentResponse_PaymentCounts_
+ * Backward-compatible helper: routes history queries through GET /api/v1/payments
+ * (the backend does not expose a separate /payments/history route).
  */
 export const getPaymentHistory = async (params = {}) => {
+    return getPayments(params);
+};
+
+/**
+ * GET /api/v1/payments/methods - Enabled Store Payment Methods & Gateway Info
+ */
+export const getStorePaymentMethods = async (params = {}) => {
     try {
         const cleanParams = {};
-        if (params.status) cleanParams.status = params.status.toLowerCase();
-        if (params.payment_method) cleanParams.payment_method = params.payment_method.toLowerCase();
-        if (params.store_id && Number(params.store_id) > 0) cleanParams.store_id = Number(params.store_id);
-
-        const res = await apiClient.get('/payments/history', { params: cleanParams });
+        const storeId = toPositiveInt(params?.store_id);
+        if (storeId) cleanParams.store_id = storeId;
+        const res = await apiClient.get('/payments/methods', {
+            params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
+        });
         return res.data;
     } catch (e) {
         handleApiError(e);
@@ -140,23 +180,58 @@ export const getPaymentHistory = async (params = {}) => {
 };
 
 /**
+ * GET /api/v1/payments/qr/preview - Generate Store-wise Dynamic UPI QR from Cart or Payable Amount
+ */
+export const getStoreQrPreview = async (options = {}) => {
+    const cleanParams = {};
+    const storeId = toPositiveInt(options.store_id);
+    if (storeId) cleanParams.store_id = storeId;
+    if (options.amount != null && !isNaN(options.amount) && Number(options.amount) > 0) {
+        cleanParams.amount = Number(options.amount);
+    }
+    if (options.upi_id && String(options.upi_id).trim()) {
+        cleanParams.upi_id = String(options.upi_id).trim();
+    }
+    if (options.note && String(options.note).trim()) {
+        cleanParams.note = String(options.note).trim();
+    }
+    const mode = ['preview', 'download', 'json'].includes(options.mode) ? options.mode : 'json';
+    cleanParams.mode = mode;
+
+    try {
+        if (mode === 'preview' || mode === 'download') {
+            const res = await apiClient.get('/payments/qr/preview', {
+                params: cleanParams,
+                responseType: 'blob',
+            });
+            return res.data;
+        }
+        const res = await apiClient.get('/payments/qr/preview', { params: cleanParams });
+        const data = res.data;
+        return {
+            store_id: data?.store_id ?? storeId ?? null,
+            upi_id: data?.upi_id || cleanParams.upi_id || null,
+            amount: data?.amount != null ? Number(data.amount) : (cleanParams.amount ?? null),
+            qr_payload: data?.qr_payload || data?.qr_string || null,
+            qr_code_base64: data?.qr_code_base64 || null,
+            qr_image_url: data?.qr_image_url || data?.qr_url || null,
+        };
+    } catch (e) {
+        handleApiError(e);
+    }
+};
+
+/**
  * 4. GET /api/v1/payments/qr/{order_id} - Generate Payment UPI QR Code
- * @param {number|string} orderId
- * @param {Object} [options]
- * @param {string} [options.upi_id] - Payee VPA / UPI ID
- * @param {number} [options.amount] - Custom amount
- * @param {'preview'|'download'|'json'} [options.mode='json'] - Delivery mode
- * @returns {Promise<Object>}
  */
 export const getQrPayload = async (orderId, options = {}) => {
-    const cleanOrderId = parseInt(orderId, 10);
-    if (!cleanOrderId || cleanOrderId <= 0) {
+    const cleanOrderId = toPositiveInt(orderId);
+    if (!cleanOrderId) {
         throw new Error('Order ID must be a positive integer.');
     }
-    const params = {
-        mode: options.mode || 'json',
-    };
-    if (options.amount != null && !isNaN(options.amount) && options.amount > 0) {
+    const mode = ['preview', 'download', 'json'].includes(options.mode) ? options.mode : 'json';
+    const params = { mode };
+    if (options.amount != null && !isNaN(options.amount) && Number(options.amount) > 0) {
         params.amount = Number(options.amount);
     }
     if (options.upi_id && String(options.upi_id).trim()) {
@@ -164,6 +239,14 @@ export const getQrPayload = async (orderId, options = {}) => {
     }
 
     try {
+        if (mode === 'preview' || mode === 'download') {
+            const res = await apiClient.get(`/payments/qr/${cleanOrderId}`, {
+                params,
+                responseType: 'blob',
+            });
+            return res.data;
+        }
+
         const res = await apiClient.get(`/payments/qr/${cleanOrderId}`, { params });
         const data = res.data;
         if (!data) {
@@ -183,42 +266,22 @@ export const getQrPayload = async (orderId, options = {}) => {
 
 /**
  * 4b. GET /api/v1/payments/qr/{order_id}?mode=preview - Fetch QR as an authenticated PNG blob.
- * The preview endpoint returns image/png directly and requires the Bearer token, so it must be
- * fetched through the apiClient (a plain <img src> cannot send auth headers).
- * @param {number|string} orderId
- * @param {Object} [options]
- * @param {string} [options.upi_id]
- * @param {number} [options.amount]
- * @returns {Promise<Blob>} PNG blob of the QR code
  */
 export const getQrPreviewBlob = async (orderId, options = {}) => {
-    const cleanOrderId = parseInt(orderId, 10);
-    if (!cleanOrderId || cleanOrderId <= 0) {
-        throw new Error('Order ID must be a positive integer.');
-    }
-    const params = { mode: 'preview' };
-    if (options.amount != null && !isNaN(options.amount) && options.amount > 0) {
-        params.amount = Number(options.amount);
-    }
-    if (options.upi_id && String(options.upi_id).trim()) {
-        params.upi_id = String(options.upi_id).trim();
-    }
-    const res = await apiClient.get(`/payments/qr/${cleanOrderId}`, { params, responseType: 'blob' });
-    return res.data;
+    return getQrPayload(orderId, { ...options, mode: 'preview' });
 };
 
 /**
- * 5. POST /api/v1/payments/webhook - Process Webhook
- * @param {Object} payload - PaymentWebhookRequest
- * @param {string} payload.event_type
- * @param {string} payload.transaction_id
- * @param {Object} payload.payload
- * @param {'received'|'processed'|'failed'} payload.status
- * @returns {Promise<Object>}
+ * GET /api/v1/payments/upi/providers - Available UPI Providers for Store
  */
-export const processWebhook = async (payload) => {
+export const getUpiProviders = async (params = {}) => {
     try {
-        const res = await apiClient.post('/payments/webhook', payload);
+        const cleanParams = {};
+        const storeId = toPositiveInt(params?.store_id);
+        if (storeId) cleanParams.store_id = storeId;
+        const res = await apiClient.get('/payments/upi/providers', {
+            params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
+        });
         return res.data;
     } catch (e) {
         handleApiError(e);
@@ -226,20 +289,327 @@ export const processWebhook = async (payload) => {
 };
 
 /**
- * 6. POST /api/v1/payments/webhooks - Create Webhook Log
- * @param {Object} payload - PaymentWebhookLogCreate
- * @param {string} payload.event_type
- * @param {string} payload.transaction_id
- * @param {string} payload.payload
- * @param {'received'|'processed'|'failed'} [payload.status='received']
- * @returns {Promise<Object>} PaymentWebhookLogResponse
+ * POST /api/v1/payments/upi/intent - Create UPI Intent Payment (UPIIntentRequest, additionalProperties: false)
+ */
+export const createUpiIntent = async (payload) => {
+    const orderId = toPositiveInt(payload?.order_id);
+    if (!orderId) throw new Error('Order ID must be a positive integer.');
+    const amount = Number(payload?.amount);
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Amount must be greater than zero.');
+
+    const cleanPayload = {
+        order_id: orderId,
+        amount: Math.round(amount * 100) / 100,
+    };
+    const provider = payload?.provider ? String(payload.provider).trim().toLowerCase() : '';
+    if (provider && VALID_UPI_INTENT_PROVIDERS.includes(provider)) {
+        cleanPayload.provider = provider;
+    }
+    const storeId = toPositiveInt(payload?.store_id);
+    if (storeId) cleanPayload.store_id = storeId;
+
+    const vpa = payload?.customer_vpa ? String(payload.customer_vpa).trim() : '';
+    if (vpa) {
+        if (!VPA_REGEX.test(vpa) || vpa.length > 100) {
+            throw new Error('Customer UPI ID (VPA) must be valid (e.g. name@upi).');
+        }
+        cleanPayload.customer_vpa = vpa;
+    }
+
+    try {
+        const res = await apiClient.post('/payments/upi/intent', cleanPayload);
+        return res.data;
+    } catch (e) {
+        handleApiError(e);
+    }
+};
+
+/**
+ * POST /api/v1/payments/upi/collect - Create UPI Collect Request (UPICollectRequest, additionalProperties: false)
+ */
+export const createUpiCollect = async (payload) => {
+    const orderId = toPositiveInt(payload?.order_id);
+    if (!orderId) throw new Error('Order ID must be a positive integer.');
+    const amount = Number(payload?.amount);
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Amount must be greater than zero.');
+    const vpa = String(payload?.customer_vpa || '').trim();
+    if (!VPA_REGEX.test(vpa) || vpa.length > 100) {
+        throw new Error('Valid customer UPI ID (e.g. customer@okicici) is required.');
+    }
+
+    const cleanPayload = {
+        order_id: orderId,
+        amount: Math.round(amount * 100) / 100,
+        customer_vpa: vpa,
+    };
+    const provider = payload?.provider ? String(payload.provider).trim().toLowerCase() : '';
+    if (provider && VALID_UPI_COLLECT_PROVIDERS.includes(provider)) {
+        cleanPayload.provider = provider;
+    }
+    const storeId = toPositiveInt(payload?.store_id);
+    if (storeId) cleanPayload.store_id = storeId;
+
+    try {
+        const res = await apiClient.post('/payments/upi/collect', cleanPayload);
+        return res.data;
+    } catch (e) {
+        handleApiError(e);
+    }
+};
+
+/**
+ * GET /api/v1/payments/upi/deep-link - Generate UPI Deep Link
+ */
+export const getUpiDeepLink = async (params) => {
+    const orderId = toPositiveInt(params?.order_id);
+    if (!orderId) throw new Error('Order ID must be a positive integer.');
+    const amount = Number(params?.amount);
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Amount must be greater than zero.');
+
+    const cleanParams = {
+        order_id: orderId,
+        amount: Math.round(amount * 100) / 100,
+    };
+    if (params?.payee_vpa && String(params.payee_vpa).trim()) {
+        cleanParams.payee_vpa = String(params.payee_vpa).trim();
+    }
+
+    try {
+        const res = await apiClient.get('/payments/upi/deep-link', { params: cleanParams });
+        return res.data;
+    } catch (e) {
+        handleApiError(e);
+    }
+};
+
+/**
+ * GET /api/v1/payments/upi/status/{merchant_order_id} - Poll UPI Payment Status
+ */
+export const getUpiStatus = async (merchantOrderId, params = {}) => {
+    const cleanId = String(merchantOrderId || '').trim();
+    if (!cleanId) throw new Error('Merchant Order ID is required.');
+    const cleanParams = {};
+    const provider = params?.provider ? String(params.provider).trim().toLowerCase() : '';
+    if (provider && VALID_UPI_STATUS_PROVIDERS.includes(provider)) {
+        cleanParams.provider = provider;
+    }
+
+    try {
+        const res = await apiClient.get(`/payments/upi/status/${encodeURIComponent(cleanId)}`, {
+            params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
+        });
+        return res.data;
+    } catch (e) {
+        handleApiError(e);
+    }
+};
+
+/**
+ * GET /api/v1/payments/upi/status/local/{payment_id} - Get Local Payment Status
+ */
+export const getLocalUpiStatus = async (paymentId) => {
+    const cleanId = toPositiveInt(paymentId);
+    if (!cleanId) throw new Error('Payment ID must be a positive integer.');
+    try {
+        const res = await apiClient.get(`/payments/upi/status/local/${cleanId}`);
+        return res.data;
+    } catch (e) {
+        handleApiError(e);
+    }
+};
+
+/**
+ * POST /api/v1/payments/upi/refund - Process UPI Refund (UPIRefundRequest, additionalProperties: false)
+ */
+export const processUpiRefund = async (payload) => {
+    const paymentId = toPositiveInt(payload?.payment_id);
+    if (!paymentId) throw new Error('Payment ID must be a positive integer.');
+
+    const cleanPayload = { payment_id: paymentId };
+    if (payload?.amount != null && payload.amount !== '') {
+        const amt = Number(payload.amount);
+        if (!Number.isFinite(amt) || amt <= 0) {
+            throw new Error('Refund amount must be greater than zero.');
+        }
+        cleanPayload.amount = Math.round(amt * 100) / 100;
+    }
+    if (payload?.reason != null && String(payload.reason).trim()) {
+        cleanPayload.reason = String(payload.reason).trim().slice(0, 200);
+    }
+
+    try {
+        const res = await apiClient.post('/payments/upi/refund', cleanPayload);
+        return res.data;
+    } catch (e) {
+        handleApiError(e);
+    }
+};
+
+/**
+ * GET /api/v1/payments/realtime/status/{merchant_order_id} - Real-time Payment Status Polling
+ */
+export const getRealtimePaymentStatus = async (merchantOrderId) => {
+    const cleanId = String(merchantOrderId || '').trim();
+    if (!cleanId) throw new Error('Merchant Order ID is required.');
+    try {
+        const res = await apiClient.get(`/payments/realtime/status/${encodeURIComponent(cleanId)}`);
+        return res.data;
+    } catch (e) {
+        handleApiError(e);
+    }
+};
+
+/**
+ * GET /api/v1/payments/realtime/sse/payment-status - Authenticated SSE stream for payment updates
+ * Uses fetch + ReadableStream so Authorization Bearer header is sent safely.
+ * Returns a cleanup/abort function.
+ */
+export const subscribePaymentStatusSse = (merchantOrderId, { onMessage, onError } = {}) => {
+    const controller = new AbortController();
+    const base = String(apiClient.defaults.baseURL || '').replace(/\/+$/, '');
+    const qs = merchantOrderId
+        ? `?merchant_order_id=${encodeURIComponent(String(merchantOrderId).trim())}`
+        : '';
+    const url = `${base}/payments/realtime/sse/payment-status${qs}`;
+    const token = getAccessToken();
+
+    (async () => {
+        try {
+            const response = await fetch(url, {
+                method: 'GET',
+                headers: {
+                    Accept: 'text/event-stream',
+                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                },
+                signal: controller.signal,
+            });
+            if (!response.ok || !response.body) {
+                throw new Error(`SSE connection failed (${response.status})`);
+            }
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder('utf-8');
+            let buffer = '';
+
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                const frames = buffer.split('\n\n');
+                buffer = frames.pop() || '';
+                for (const frame of frames) {
+                    const dataLines = frame
+                        .split('\n')
+                        .filter((l) => l.startsWith('data:'))
+                        .map((l) => l.slice(5).trim());
+                    if (dataLines.length === 0) continue;
+                    const rawData = dataLines.join('\n');
+                    try {
+                        onMessage?.(JSON.parse(rawData));
+                    } catch (_) {
+                        onMessage?.({ raw: rawData });
+                    }
+                }
+            }
+        } catch (err) {
+            if (err?.name !== 'AbortError') {
+                onError?.(err);
+            }
+        }
+    })();
+
+    return () => controller.abort();
+};
+
+/**
+ * POST /api/v1/payments/razorpay/order - Create Razorpay Order (RazorpayOrderCreate, additionalProperties: false)
+ */
+export const createRazorpayOrder = async (payload) => {
+    const orderId = toPositiveInt(payload?.order_id);
+    if (!orderId) throw new Error('Order ID must be a positive integer.');
+    const amount = Number(payload?.amount);
+    if (!Number.isFinite(amount) || amount < 1) throw new Error('Amount must be at least ₹1.00.');
+
+    const cleanPayload = {
+        order_id: orderId,
+        amount: Math.round(amount * 100) / 100,
+    };
+    if (payload?.currency && String(payload.currency).trim().length === 3) {
+        cleanPayload.currency = String(payload.currency).trim().toUpperCase();
+    }
+    if (payload?.receipt && String(payload.receipt).trim()) {
+        cleanPayload.receipt = String(payload.receipt).trim().slice(0, 40);
+    }
+    if (payload?.notes && typeof payload.notes === 'object' && !Array.isArray(payload.notes)) {
+        cleanPayload.notes = payload.notes;
+    }
+
+    try {
+        const res = await apiClient.post('/payments/razorpay/order', cleanPayload);
+        return res.data;
+    } catch (e) {
+        handleApiError(e);
+    }
+};
+
+/**
+ * POST /api/v1/payments/razorpay/verify - Verify Razorpay Payment (RazorpayPaymentVerify, additionalProperties: false)
+ */
+export const verifyRazorpayPayment = async (payload) => {
+    const internalOrderId = toPositiveInt(payload?.internal_order_id);
+    if (!internalOrderId) throw new Error('Internal order ID must be a positive integer.');
+    const cleanPayload = {
+        razorpay_payment_id: String(payload?.razorpay_payment_id || '').trim().slice(0, 100),
+        razorpay_order_id: String(payload?.razorpay_order_id || '').trim().slice(0, 100),
+        razorpay_signature: String(payload?.razorpay_signature || '').trim().slice(0, 500),
+        internal_order_id: internalOrderId,
+    };
+    if (!cleanPayload.razorpay_payment_id || !cleanPayload.razorpay_order_id || !cleanPayload.razorpay_signature) {
+        throw new Error('Razorpay payment ID, order ID, and signature are required.');
+    }
+
+    try {
+        const res = await apiClient.post('/payments/razorpay/verify', cleanPayload);
+        return res.data;
+    } catch (e) {
+        handleApiError(e);
+    }
+};
+
+/**
+ * 5. POST /api/v1/payments/webhook - Process Webhook (PaymentWebhookRequest, additionalProperties: false)
+ */
+export const processWebhook = async (payload, headers = {}) => {
+    const status = String(payload?.status || 'processed').trim().toLowerCase();
+    const cleanPayload = {
+        event_type: String(payload?.event_type || '').trim().slice(0, 100),
+        transaction_id: String(payload?.transaction_id || '').trim().slice(0, 100),
+        payload: (payload?.payload && typeof payload.payload === 'object' && !Array.isArray(payload.payload))
+            ? payload.payload
+            : { raw: String(payload?.payload || '') },
+        status: VALID_WEBHOOK_STATUSES.includes(status) ? status : 'processed',
+    };
+    try {
+        const config = headers && Object.keys(headers).length > 0 ? { headers } : undefined;
+        const res = await apiClient.post('/payments/webhook', cleanPayload, config);
+        return res.data;
+    } catch (e) {
+        handleApiError(e);
+    }
+};
+
+/**
+ * 6. POST /api/v1/payments/webhooks - Create Webhook Log (PaymentWebhookLogCreate, additionalProperties: false)
  */
 export const createWebhookLog = async (payload) => {
+    const status = String(payload?.status || 'received').trim().toLowerCase();
+    const rawStr = typeof payload?.payload === 'string'
+        ? payload.payload
+        : JSON.stringify(payload?.payload || {});
     const cleanPayload = {
-        event_type: String(payload.event_type || '').trim(),
-        transaction_id: String(payload.transaction_id || '').trim(),
-        payload: typeof payload.payload === 'string' ? payload.payload : JSON.stringify(payload.payload || {}),
-        status: payload.status || 'received',
+        event_type: String(payload?.event_type || '').trim().slice(0, 100),
+        transaction_id: String(payload?.transaction_id || '').trim().slice(0, 100),
+        payload: rawStr.length >= 2 ? rawStr.slice(0, 100000) : '{}',
+        status: VALID_WEBHOOK_STATUSES.includes(status) ? status : 'received',
     };
     try {
         const res = await apiClient.post('/payments/webhooks', cleanPayload);
@@ -251,23 +621,19 @@ export const createWebhookLog = async (payload) => {
 
 /**
  * 7. GET /api/v1/payments/webhooks - List Webhook Logs
- * @param {Object} [params]
- * @param {string} [params.status]
- * @param {string} [params.event_type]
- * @param {string} [params.transaction_id]
- * @param {number} [params.page=1]
- * @param {number} [params.page_size=50]
- * @returns {Promise<Array>} Array of PaymentWebhookLogResponse
  */
 export const getWebhookLogs = async (params = {}) => {
     try {
         const cleanParams = {};
-        if (params.status) cleanParams.status = params.status;
-        if (params.event_type) cleanParams.event_type = params.event_type;
-        if (params.transaction_id) cleanParams.transaction_id = params.transaction_id;
-        if (params.store_id && Number(params.store_id) > 0) cleanParams.store_id = Number(params.store_id);
-        if (params.page) cleanParams.page = Number(params.page);
-        if (params.page_size) cleanParams.page_size = Number(params.page_size);
+        if (params.status && String(params.status).toLowerCase() !== 'all') cleanParams.status = String(params.status).trim().toLowerCase();
+        if (params.event_type) cleanParams.event_type = String(params.event_type).trim();
+        if (params.transaction_id) cleanParams.transaction_id = String(params.transaction_id).trim();
+        const storeId = toPositiveInt(params.store_id);
+        if (storeId) cleanParams.store_id = storeId;
+        const page = toPositiveInt(params.page);
+        const pageSize = toPositiveInt(params.page_size);
+        if (page) cleanParams.page = page;
+        if (pageSize) cleanParams.page_size = pageSize;
 
         const res = await apiClient.get('/payments/webhooks', { params: cleanParams });
         return Array.isArray(res.data) ? res.data : (Array.isArray(res.data?.items) ? res.data.items : []);
@@ -278,12 +644,12 @@ export const getWebhookLogs = async (params = {}) => {
 
 /**
  * 8. GET /api/v1/payments/webhooks/{log_id} - Get Webhook Log by ID
- * @param {number|string} logId
- * @returns {Promise<Object>} PaymentWebhookLogResponse
  */
 export const getWebhookLogById = async (logId) => {
+    const cleanId = toPositiveInt(logId);
+    if (!cleanId) throw new Error('Webhook Log ID must be a positive integer.');
     try {
-        const res = await apiClient.get(`/payments/webhooks/${logId}`);
+        const res = await apiClient.get(`/payments/webhooks/${cleanId}`);
         return res.data;
     } catch (e) {
         handleApiError(e);
@@ -292,14 +658,12 @@ export const getWebhookLogById = async (logId) => {
 
 /**
  * 9. GET /api/v1/payments/payment-gateways - List Payment Gateways
- * @returns {Promise<Array>} Array of PaymentGatewayResponse
  */
 export const getPaymentGateways = async (params = {}) => {
     try {
         const cleanParams = {};
-        if (params?.store_id && Number(params.store_id) > 0) {
-            cleanParams.store_id = Number(params.store_id);
-        }
+        const storeId = toPositiveInt(params?.store_id);
+        if (storeId) cleanParams.store_id = storeId;
         const res = await apiClient.get('/payments/payment-gateways', {
             params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
         });
@@ -310,32 +674,31 @@ export const getPaymentGateways = async (params = {}) => {
 };
 
 /**
- * 10. POST /api/v1/payments/payment-gateways - Create Payment Gateway
- * @param {Object} payload - PaymentGatewayCreate
- * @param {string} payload.gateway_name
- * @param {string} payload.merchant_id
- * @param {string} payload.api_key
- * @param {string} payload.secret_key
- * @param {string} [payload.webhook_secret]
- * @param {'TEST'|'LIVE'} [payload.environment='TEST']
- * @param {'ACTIVE'|'INACTIVE'} [payload.status='ACTIVE']
- * @returns {Promise<Object>} PaymentGatewayResponse
+ * 10. POST /api/v1/payments/payment-gateways - Create Payment Gateway (PaymentGatewayCreate, additionalProperties: false)
  */
-export const createPaymentGateway = async (payload) => {
+export const createPaymentGateway = async (payload, queryParams = {}) => {
     const cleanPayload = {
-        gateway_name: String(payload.gateway_name || '').trim(),
-        merchant_id: String(payload.merchant_id || '').trim(),
-        api_key: String(payload.api_key || '').trim(),
-        secret_key: String(payload.secret_key || '').trim(),
-        environment: payload.environment === 'LIVE' ? 'LIVE' : 'TEST',
-        status: payload.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
+        gateway_name: String(payload?.gateway_name || '').trim().slice(0, 100),
+        merchant_id: String(payload?.merchant_id || '').trim().slice(0, 255),
+        api_key: String(payload?.api_key || '').trim().slice(0, 2000),
+        secret_key: String(payload?.secret_key || '').trim().slice(0, 2000),
+        environment: payload?.environment === 'LIVE' ? 'LIVE' : 'TEST',
+        status: payload?.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
     };
-    if (payload.webhook_secret && String(payload.webhook_secret).trim()) {
-        cleanPayload.webhook_secret = String(payload.webhook_secret).trim();
+    const storeId = toPositiveInt(payload?.store_id ?? queryParams?.store_id);
+    if (storeId) cleanPayload.store_id = storeId;
+    if (payload?.webhook_secret && String(payload.webhook_secret).trim()) {
+        cleanPayload.webhook_secret = String(payload.webhook_secret).trim().slice(0, 2000);
     }
 
+    const qParams = {};
+    const queryStoreId = toPositiveInt(queryParams?.store_id ?? payload?.store_id);
+    if (queryStoreId) qParams.store_id = queryStoreId;
+
     try {
-        const res = await apiClient.post('/payments/payment-gateways', cleanPayload);
+        const res = await apiClient.post('/payments/payment-gateways', cleanPayload, {
+            params: Object.keys(qParams).length > 0 ? qParams : undefined,
+        });
         return res.data;
     } catch (e) {
         handleApiError(e);
@@ -344,12 +707,18 @@ export const createPaymentGateway = async (payload) => {
 
 /**
  * 11. GET /api/v1/payments/payment-gateways/{gateway_id} - Get Payment Gateway by ID
- * @param {number|string} gatewayId
- * @returns {Promise<Object>} PaymentGatewayResponse
  */
-export const getPaymentGatewayById = async (gatewayId) => {
+export const getPaymentGatewayById = async (gatewayId, params = {}) => {
+    const cleanId = toPositiveInt(gatewayId);
+    if (!cleanId) throw new Error('Gateway ID must be a positive integer.');
+    const qParams = {};
+    const storeId = toPositiveInt(params?.store_id);
+    if (storeId) qParams.store_id = storeId;
+
     try {
-        const res = await apiClient.get(`/payments/payment-gateways/${gatewayId}`);
+        const res = await apiClient.get(`/payments/payment-gateways/${cleanId}`, {
+            params: Object.keys(qParams).length > 0 ? qParams : undefined,
+        });
         return res.data;
     } catch (e) {
         handleApiError(e);
@@ -357,14 +726,45 @@ export const getPaymentGatewayById = async (gatewayId) => {
 };
 
 /**
- * 12. PUT /api/v1/payments/payment-gateways/{gateway_id} - Update Payment Gateway
- * @param {number|string} gatewayId
- * @param {Object} payload - PaymentGatewayUpdate
- * @returns {Promise<Object>} PaymentGatewayResponse
+ * 12. PUT /api/v1/payments/payment-gateways/{gateway_id} - Update Payment Gateway (PaymentGatewayUpdate, additionalProperties: false)
  */
-export const updatePaymentGateway = async (gatewayId, payload) => {
+export const updatePaymentGateway = async (gatewayId, payload = {}, queryParams = {}) => {
+    const cleanId = toPositiveInt(gatewayId);
+    if (!cleanId) throw new Error('Gateway ID must be a positive integer.');
+
+    const cleanPayload = {};
+    const storeId = toPositiveInt(payload?.store_id);
+    if (storeId) cleanPayload.store_id = storeId;
+    if (payload?.gateway_name && String(payload.gateway_name).trim().length >= 2) {
+        cleanPayload.gateway_name = String(payload.gateway_name).trim().slice(0, 100);
+    }
+    if (payload?.merchant_id && String(payload.merchant_id).trim().length >= 3) {
+        cleanPayload.merchant_id = String(payload.merchant_id).trim().slice(0, 255);
+    }
+    if (payload?.api_key && String(payload.api_key).trim()) {
+        cleanPayload.api_key = String(payload.api_key).trim().slice(0, 2000);
+    }
+    if (payload?.secret_key && String(payload.secret_key).trim()) {
+        cleanPayload.secret_key = String(payload.secret_key).trim().slice(0, 2000);
+    }
+    if (payload?.webhook_secret && String(payload.webhook_secret).trim()) {
+        cleanPayload.webhook_secret = String(payload.webhook_secret).trim().slice(0, 2000);
+    }
+    if (payload?.environment === 'LIVE' || payload?.environment === 'TEST') {
+        cleanPayload.environment = payload.environment;
+    }
+    if (payload?.status === 'ACTIVE' || payload?.status === 'INACTIVE') {
+        cleanPayload.status = payload.status;
+    }
+
+    const qParams = {};
+    const queryStoreId = toPositiveInt(queryParams?.store_id ?? payload?.store_id);
+    if (queryStoreId) qParams.store_id = queryStoreId;
+
     try {
-        const res = await apiClient.put(`/payments/payment-gateways/${gatewayId}`, payload);
+        const res = await apiClient.put(`/payments/payment-gateways/${cleanId}`, cleanPayload, {
+            params: Object.keys(qParams).length > 0 ? qParams : undefined,
+        });
         return res.data;
     } catch (e) {
         handleApiError(e);
@@ -373,12 +773,18 @@ export const updatePaymentGateway = async (gatewayId, payload) => {
 
 /**
  * 13. DELETE /api/v1/payments/payment-gateways/{gateway_id} - Delete Payment Gateway
- * @param {number|string} gatewayId
- * @returns {Promise<Object>} PaymentGatewayResponse
  */
-export const deletePaymentGateway = async (gatewayId) => {
+export const deletePaymentGateway = async (gatewayId, params = {}) => {
+    const cleanId = toPositiveInt(gatewayId);
+    if (!cleanId) throw new Error('Gateway ID must be a positive integer.');
+    const qParams = {};
+    const storeId = toPositiveInt(params?.store_id);
+    if (storeId) qParams.store_id = storeId;
+
     try {
-        const res = await apiClient.delete(`/payments/payment-gateways/${gatewayId}`);
+        const res = await apiClient.delete(`/payments/payment-gateways/${cleanId}`, {
+            params: Object.keys(qParams).length > 0 ? qParams : undefined,
+        });
         return res.data;
     } catch (e) {
         handleApiError(e);
@@ -386,22 +792,24 @@ export const deletePaymentGateway = async (gatewayId) => {
 };
 
 /**
- * 14. POST /api/v1/payments/payment-splits - Create Payment Split
- * @param {Object} payload - PaymentSplitCreate
- * @param {number} payload.transaction_id - Transaction ID (> 0)
- * @param {'cash'|'upi'|'card'|'wallet'|'qr'} payload.payment_method
- * @param {number|string} payload.amount
- * @returns {Promise<Object>} PaymentSplitResponse
+ * 14. POST /api/v1/payments/payment-splits - Create Payment Split (PaymentSplitCreate, additionalProperties: false)
  */
 export const createPaymentSplit = async (payload) => {
-    const transactionId = parseInt(payload.transaction_id, 10);
-    if (!transactionId || transactionId <= 0) {
+    const transactionId = toPositiveInt(payload?.transaction_id);
+    if (!transactionId) {
         throw new Error('Transaction ID must be a positive integer.');
     }
+    const rawMethod = String(payload?.payment_method || 'cash').trim().toLowerCase();
+    const payment_method = VALID_PAYMENT_METHODS.includes(rawMethod) ? rawMethod : 'cash';
+    const amount = Number(payload?.amount);
+    if (!Number.isFinite(amount) || amount < 1) {
+        throw new Error('Split amount must be at least ₹1.00.');
+    }
+
     const cleanPayload = {
         transaction_id: transactionId,
-        payment_method: payload.payment_method ? String(payload.payment_method).toLowerCase() : 'cash',
-        amount: parseFloat(payload.amount) || 0,
+        payment_method,
+        amount: Math.round(amount * 100) / 100,
     };
     try {
         const res = await apiClient.post('/payments/payment-splits', cleanPayload);
@@ -413,14 +821,14 @@ export const createPaymentSplit = async (payload) => {
 
 /**
  * 15. GET /api/v1/payments/payment-splits - List Payment Splits
- * @param {number} [transactionId] - Optional transaction ID filter
- * @returns {Promise<Array>} Array of PaymentSplitResponse
  */
 export const getPaymentSplits = async (transactionId = null, extraParams = {}) => {
     try {
         const params = {};
-        if (transactionId && Number(transactionId) > 0) params.transaction_id = Number(transactionId);
-        if (extraParams?.store_id && Number(extraParams.store_id) > 0) params.store_id = Number(extraParams.store_id);
+        const cleanTxnId = toPositiveInt(transactionId);
+        const storeId = toPositiveInt(extraParams?.store_id);
+        if (cleanTxnId) params.transaction_id = cleanTxnId;
+        if (storeId) params.store_id = storeId;
         const res = await apiClient.get('/payments/payment-splits', { params });
         return Array.isArray(res.data) ? res.data : (Array.isArray(res.data?.items) ? res.data.items : []);
     } catch (e) {
@@ -430,12 +838,12 @@ export const getPaymentSplits = async (transactionId = null, extraParams = {}) =
 
 /**
  * 16. GET /api/v1/payments/payment-splits/{split_id} - Get Payment Split by ID
- * @param {number|string} splitId
- * @returns {Promise<Object>} PaymentSplitResponse
  */
 export const getPaymentSplitById = async (splitId) => {
+    const cleanId = toPositiveInt(splitId);
+    if (!cleanId) throw new Error('Payment Split ID must be a positive integer.');
     try {
-        const res = await apiClient.get(`/payments/payment-splits/${splitId}`);
+        const res = await apiClient.get(`/payments/payment-splits/${cleanId}`);
         return res.data;
     } catch (e) {
         handleApiError(e);
@@ -443,30 +851,36 @@ export const getPaymentSplitById = async (splitId) => {
 };
 
 /**
- * 17. POST /api/v1/payments/settlements - Create Settlement
- * @param {Object} payload - SettlementCreate
- * @param {number} payload.gateway_id - Gateway ID
- * @param {string} payload.settlement_date - YYYY-MM-DD
- * @param {number|string} payload.total_amount
- * @param {'pending'|'processing'|'completed'|'failed'} payload.status
- * @param {string} payload.reference_no
- * @returns {Promise<Object>} SettlementResponse
+ * 17. POST /api/v1/payments/settlements - Create Settlement (SettlementCreate, additionalProperties: false)
  */
-export const createSettlement = async (payload) => {
-    const gatewayId = parseInt(payload.gateway_id, 10);
-    if (!gatewayId || gatewayId <= 0) {
+export const createSettlement = async (payload, queryParams = {}) => {
+    const gatewayId = toPositiveInt(payload?.gateway_id);
+    if (!gatewayId) {
         throw new Error('Gateway ID must be a positive integer.');
     }
+    const totalAmount = Number(payload?.total_amount);
+    if (!Number.isFinite(totalAmount) || totalAmount < 1) {
+        throw new Error('Settlement amount must be at least ₹1.00.');
+    }
+    const rawStatus = String(payload?.status || 'completed').trim().toLowerCase();
     const cleanPayload = {
         gateway_id: gatewayId,
-        settlement_date: payload.settlement_date || new Date().toISOString().slice(0, 10),
-        total_amount: parseFloat(payload.total_amount) || 0,
-        status: payload.status || 'completed',
-        reference_no: String(payload.reference_no || '').trim(),
+        settlement_date: String(payload?.settlement_date || new Date().toISOString().slice(0, 10)).slice(0, 10),
+        total_amount: Math.round(totalAmount * 100) / 100,
+        status: VALID_SETTLEMENT_STATUSES.includes(rawStatus) ? rawStatus : 'completed',
+        reference_no: String(payload?.reference_no || '').trim().slice(0, 100),
     };
+    const storeId = toPositiveInt(payload?.store_id ?? queryParams?.store_id);
+    if (storeId) cleanPayload.store_id = storeId;
+
+    const qParams = {};
+    const queryStoreId = toPositiveInt(queryParams?.store_id ?? payload?.store_id);
+    if (queryStoreId) qParams.store_id = queryStoreId;
 
     try {
-        const res = await apiClient.post('/payments/settlements', cleanPayload);
+        const res = await apiClient.post('/payments/settlements', cleanPayload, {
+            params: Object.keys(qParams).length > 0 ? qParams : undefined,
+        });
         return res.data;
     } catch (e) {
         handleApiError(e);
@@ -475,25 +889,22 @@ export const createSettlement = async (payload) => {
 
 /**
  * 18. GET /api/v1/payments/settlements - List Settlements
- * @param {Object} [params]
- * @param {number} [params.gateway_id]
- * @param {string} [params.status]
- * @param {string} [params.date_from] - YYYY-MM-DD
- * @param {string} [params.date_to] - YYYY-MM-DD
- * @param {number} [params.page=1]
- * @param {number} [params.page_size=50]
- * @returns {Promise<Array>} Array of SettlementResponse
  */
 export const getSettlements = async (params = {}) => {
     try {
         const cleanParams = {};
-        if (params.gateway_id && Number(params.gateway_id) > 0) cleanParams.gateway_id = Number(params.gateway_id);
-        if (params.store_id && Number(params.store_id) > 0) cleanParams.store_id = Number(params.store_id);
-        if (params.status) cleanParams.status = params.status;
-        if (params.date_from) cleanParams.date_from = params.date_from;
-        if (params.date_to) cleanParams.date_to = params.date_to;
-        if (params.page) cleanParams.page = Number(params.page);
-        if (params.page_size) cleanParams.page_size = Number(params.page_size);
+        const gatewayId = toPositiveInt(params.gateway_id);
+        const storeId = toPositiveInt(params.store_id);
+        const page = toPositiveInt(params.page);
+        const pageSize = toPositiveInt(params.page_size);
+
+        if (gatewayId) cleanParams.gateway_id = gatewayId;
+        if (storeId) cleanParams.store_id = storeId;
+        if (params.status && String(params.status).toLowerCase() !== 'all') cleanParams.status = String(params.status).trim().toLowerCase();
+        if (params.date_from) cleanParams.date_from = String(params.date_from).trim();
+        if (params.date_to) cleanParams.date_to = String(params.date_to).trim();
+        if (page) cleanParams.page = page;
+        if (pageSize) cleanParams.page_size = pageSize;
 
         const res = await apiClient.get('/payments/settlements', { params: cleanParams });
         return Array.isArray(res.data) ? res.data : (Array.isArray(res.data?.items) ? res.data.items : []);
@@ -504,12 +915,18 @@ export const getSettlements = async (params = {}) => {
 
 /**
  * 19. GET /api/v1/payments/settlements/{settlement_id} - Get Settlement by ID
- * @param {number|string} settlementId
- * @returns {Promise<Object>} SettlementResponse
  */
-export const getSettlementById = async (settlementId) => {
+export const getSettlementById = async (settlementId, params = {}) => {
+    const cleanId = toPositiveInt(settlementId);
+    if (!cleanId) throw new Error('Settlement ID must be a positive integer.');
+    const qParams = {};
+    const storeId = toPositiveInt(params?.store_id);
+    if (storeId) qParams.store_id = storeId;
+
     try {
-        const res = await apiClient.get(`/payments/settlements/${settlementId}`);
+        const res = await apiClient.get(`/payments/settlements/${cleanId}`, {
+            params: Object.keys(qParams).length > 0 ? qParams : undefined,
+        });
         return res.data;
     } catch (e) {
         handleApiError(e);
@@ -518,12 +935,12 @@ export const getSettlementById = async (settlementId) => {
 
 /**
  * 20. GET /api/v1/payments/{payment_id} - Get Payment by ID
- * @param {number|string} paymentId
- * @returns {Promise<Object>} PaymentResponse
  */
 export const getPaymentById = async (paymentId) => {
+    const cleanId = toPositiveInt(paymentId);
+    if (!cleanId) throw new Error('Payment ID must be a positive integer.');
     try {
-        const res = await apiClient.get(`/payments/${paymentId}`);
+        const res = await apiClient.get(`/payments/${cleanId}`);
         return res.data;
     } catch (e) {
         handleApiError(e);
@@ -531,23 +948,20 @@ export const getPaymentById = async (paymentId) => {
 };
 
 /**
- * 21. POST /api/v1/payments/{payment_id}/verify - Verify Payment
- * @param {number|string} paymentId
- * @param {Object} payload - PaymentVerify
- * @param {string} payload.transaction_id
- * @param {'pending'|'completed'|'success'|'failed'|'cancelled'|'refunded'} payload.status
- * @param {string} payload.gateway_response
- * @returns {Promise<Object>} PaymentResponse
+ * 21. POST /api/v1/payments/{payment_id}/verify - Verify Payment (PaymentVerify, additionalProperties: false)
  */
 export const verifyPayment = async (paymentId, payload) => {
+    const cleanId = toPositiveInt(paymentId);
+    if (!cleanId) throw new Error('Payment ID must be a positive integer.');
+    const rawStatus = String(payload?.status || 'completed').trim().toLowerCase();
     const cleanPayload = {
-        transaction_id: String(payload.transaction_id || '').trim(),
-        status: payload.status || 'completed',
-        gateway_response: String(payload.gateway_response || '').trim(),
+        transaction_id: String(payload?.transaction_id || '').trim().slice(0, 100),
+        status: VALID_VERIFY_STATUSES.includes(rawStatus) ? rawStatus : 'completed',
+        gateway_response: String(payload?.gateway_response || '').trim().slice(0, 1000) || 'Verified via merchant portal',
     };
 
     try {
-        const res = await apiClient.post(`/payments/${paymentId}/verify`, cleanPayload);
+        const res = await apiClient.post(`/payments/${cleanId}/verify`, cleanPayload);
         return res.data;
     } catch (e) {
         handleApiError(e);
@@ -555,13 +969,15 @@ export const verifyPayment = async (paymentId, payload) => {
 };
 
 /**
- * Helper: Refund Payment (if required by UI)
+ * Backward-compatible Refund wrapper -> delegates to live POST /api/v1/payments/upi/refund
+ * (the backend does not expose POST /payments/{payment_id}/refund).
  */
-export const refundPayment = async (paymentId) => {
-    try {
-        const res = await apiClient.post(`/payments/${paymentId}/refund`);
-        return res.data;
-    } catch (e) {
-        handleApiError(e);
+export const refundPayment = async (paymentIdOrPayload, extra = {}) => {
+    if (paymentIdOrPayload && typeof paymentIdOrPayload === 'object') {
+        return processUpiRefund(paymentIdOrPayload);
     }
+    return processUpiRefund({
+        payment_id: paymentIdOrPayload,
+        ...extra,
+    });
 };

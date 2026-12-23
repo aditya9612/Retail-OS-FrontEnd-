@@ -38,15 +38,19 @@ import {
     BsEyeFill,
     BsWhatsapp,
     BsThreeDotsVertical,
+    BsArrowCounterclockwise,
 } from 'react-icons/bs';
 
 import {
     getPayments,
     createPayment,
-    getPaymentHistory,
     getPaymentById,
     verifyPayment,
+    processUpiRefund,
     getQrPayload,
+    getStoreQrPreview,
+    getStorePaymentMethods,
+    getUpiProviders,
     getPaymentGateways,
     createPaymentGateway,
     getPaymentGatewayById,
@@ -92,7 +96,7 @@ const Payments = () => {
     const { selectedStoreId: globalStoreId } = useStore();
     const [searchParams] = useSearchParams();
     // ── Navigation Tabs ──
-    // 'ledger': All Payments & History (GET /payments, GET /payments/history, POST /payments, Verify)
+    // 'ledger': All Payments & History (GET /payments, POST /payments, Verify, UPI Refund)
     // 'splits': Split Payments (GET & POST /payments/payment-splits)
     // 'qr': Dynamic UPI QR Generator (GET /payments/qr/{order_id})
     // 'gateways': EDC & Gateway Config (GET, POST, PUT, DELETE /payments/payment-gateways)
@@ -104,6 +108,8 @@ const Payments = () => {
     const [paymentsData, setPaymentsData] = useState({ items: [], counts: {}, total: 0 });
     const [splits, setSplits] = useState([]);
     const [gateways, setGateways] = useState([]);
+    const [storeMethods, setStoreMethods] = useState(null);
+    const [upiProviders, setUpiProviders] = useState([]);
     const [settlements, setSettlements] = useState([]);
     const [webhookLogs, setWebhookLogs] = useState([]);
 
@@ -112,8 +118,10 @@ const Payments = () => {
     const [errorMsg, setErrorMsg] = useState('');
     const [successMsg, setSuccessMsg] = useState('');
 
-    // ── Tab 1: Ledger Filters (GET /api/v1/payments & GET /api/v1/payments/history) ──
+    // ── Tab 1: Ledger Filters (GET /api/v1/payments) ──
     const [ledgerMode, setLedgerMode] = useState('live'); // 'live' | 'history'
+    const [ledgerDateFrom, setLedgerDateFrom] = useState('');
+    const [ledgerDateTo, setLedgerDateTo] = useState('');
     const [ledgerMethodFilter, setLedgerMethodFilter] = useState(() => {
         const m = String(searchParams.get('method') || '').trim().toLowerCase();
         return ['cash', 'upi', 'card', 'other', 'wallet', 'qr'].includes(m) ? m : 'all';
@@ -132,12 +140,20 @@ const Payments = () => {
     const [selectedSplit, setSelectedSplit] = useState(null);
 
     // ── Tab 3: UPI QR Generator ──
+    const [qrScope, setQrScope] = useState('order'); // 'order' | 'preview'
     const [qrOrderId, setQrOrderId] = useState('');
     const [qrAmount, setQrAmount] = useState('');
     const [qrUpiId, setQrUpiId] = useState('');
+    const [qrNote, setQrNote] = useState('');
     const [qrMode, setQrMode] = useState('json');
     const [qrResult, setQrResult] = useState(null);
+    const [qrPreviewBlobUrl, setQrPreviewBlobUrl] = useState('');
     const [qrLoading, setQrLoading] = useState(false);
+
+    // Modal: UPI Refund (POST /api/v1/payments/upi/refund)
+    const [showUpiRefundModal, setShowUpiRefundModal] = useState(false);
+    const [refundingPayment, setRefundingPayment] = useState(null);
+    const [refundForm, setRefundForm] = useState({ amount: '', reason: 'Customer request' });
 
     // ── Tab 5: Settlement Filters & Detail (GET /api/v1/payments/settlements/{id}) ──
     const [settleStatusFilter, setSettleStatusFilter] = useState('all');
@@ -241,7 +257,7 @@ const Payments = () => {
         return { storeOrderIds };
     }, []);
 
-    // ── 1. Fetch Ledger Payments (GET /api/v1/payments OR GET /api/v1/payments/history) ──
+    // ── 1. Fetch Ledger Payments (GET /api/v1/payments) ──
     const fetchPayments = useCallback(async () => {
         setLoading(true);
         setErrorMsg('');
@@ -249,6 +265,8 @@ const Payments = () => {
             const params = {};
             if (ledgerMethodFilter !== 'all') params.payment_method = ledgerMethodFilter;
             if (ledgerStatusFilter !== 'all') params.status = ledgerStatusFilter;
+            if (ledgerDateFrom) params.date_from = ledgerDateFrom;
+            if (ledgerDateTo) params.date_to = ledgerDateTo;
             const storeId = Number(globalStoreId);
             if (!Number.isInteger(storeId) || storeId <= 0) {
                 setPaymentsData({ items: [], counts: { total: 0, completed: 0, pending: 0, failed: 0, refunded: 0 }, total: 0 });
@@ -258,7 +276,7 @@ const Payments = () => {
             params.store_id = storeId;
 
             const [resSettled, refsSettled] = await Promise.allSettled([
-                ledgerMode === 'history' ? getPaymentHistory(params) : getPayments(params),
+                getPayments(params),
                 resolveStoreRefs(storeId),
             ]);
 
@@ -271,11 +289,18 @@ const Payments = () => {
             if (res && typeof res === 'object') {
                 const rawItems = Array.isArray(res) ? res : (res.items || []);
                 // Strict client-side store-wise filter: must match explicit store_id or belong to an order in this store
-                const items = rawItems.filter((p) => {
+                const storeItems = rawItems.filter((p) => {
                     const sid = p?.store_id ?? p?.storeId ?? p?.store?.id;
                     if (sid != null) return Number(sid) === storeId;
                     return p?.order_id != null && storeOrderIds.has(String(p.order_id));
                 });
+
+                const items = ledgerMode === 'history'
+                    ? storeItems.filter((p) => {
+                        const st = String(p?.status || '').toLowerCase();
+                        return ledgerStatusFilter !== 'all' || ['completed', 'success', 'failed', 'cancelled', 'refunded'].includes(st);
+                    })
+                    : storeItems;
 
                 const wasPruned = items.length !== rawItems.length || (res.counts && Number(res.counts.total) !== items.length);
                 const counts = (!wasPruned && res.counts) ? res.counts : {
@@ -295,7 +320,7 @@ const Payments = () => {
         } finally {
             setLoading(false);
         }
-    }, [ledgerMethodFilter, ledgerStatusFilter, ledgerMode, globalStoreId, resolveStoreRefs]);
+    }, [ledgerMethodFilter, ledgerStatusFilter, ledgerDateFrom, ledgerDateTo, ledgerMode, globalStoreId, resolveStoreRefs]);
 
     // ── 2. Fetch Payment Splits (GET /api/v1/payments/payment-splits) ──
     const fetchSplits = useCallback(async () => {
@@ -330,20 +355,39 @@ const Payments = () => {
         }
     }, [splitTxnFilter, globalStoreId, resolveStoreRefs]);
 
-    // ── 3. Fetch Gateways (GET /api/v1/payments/payment-gateways) ──
+    // ── 3. Fetch Gateways, Enabled Methods & UPI Providers ──
     const fetchGateways = useCallback(async () => {
         const storeId = Number(globalStoreId);
         if (!Number.isInteger(storeId) || storeId <= 0) {
             setGateways([]);
+            setStoreMethods(null);
+            setUpiProviders([]);
             return;
         }
         try {
-            const res = await getPaymentGateways({ store_id: storeId });
-            const list = Array.isArray(res) ? res : [];
+            const [gwSettled, methodsSettled, providersSettled] = await Promise.allSettled([
+                getPaymentGateways({ store_id: storeId }),
+                getStorePaymentMethods({ store_id: storeId }),
+                getUpiProviders({ store_id: storeId }),
+            ]);
+            if (gwSettled.status === 'rejected') {
+                throw gwSettled.reason;
+            }
+            const list = Array.isArray(gwSettled.value) ? gwSettled.value : [];
             setGateways(list.filter((g) => {
                 const sid = g?.store_id ?? g?.storeId;
                 return sid == null || Number(sid) === storeId;
             }));
+            setStoreMethods(methodsSettled.status === 'fulfilled' ? methodsSettled.value : null);
+            if (providersSettled.status === 'fulfilled') {
+                const provData = providersSettled.value;
+                const provList = Array.isArray(provData)
+                    ? provData
+                    : (Array.isArray(provData?.providers) ? provData.providers : (Array.isArray(provData?.items) ? provData.items : []));
+                setUpiProviders(provList);
+            } else {
+                setUpiProviders([]);
+            }
         } catch (err) {
             setErrorMsg(err.message || 'Failed to fetch payment gateways.');
         }
@@ -495,24 +539,82 @@ const Payments = () => {
         }
     };
 
-    // ── Generate UPI QR Code (GET /api/v1/payments/qr/{order_id}) ──
+    // ── UPI Refund Submit (POST /api/v1/payments/upi/refund) ──
+    const handleUpiRefundSubmit = async (e) => {
+        e.preventDefault();
+        if (!refundingPayment) return;
+        setActionLoading(true);
+        setErrorMsg('');
+        try {
+            const res = await processUpiRefund({
+                payment_id: refundingPayment.id,
+                amount: refundForm.amount ? Number(refundForm.amount) : undefined,
+                reason: refundForm.reason ? refundForm.reason.trim() : undefined,
+            });
+            setSuccessMsg(res?.message || `UPI refund initiated for Payment ${refundingPayment.id}.`);
+            setShowUpiRefundModal(false);
+            setRefundingPayment(null);
+            setRefundForm({ amount: '', reason: 'Customer request' });
+            fetchPayments();
+        } catch (err) {
+            setErrorMsg(err.message || 'UPI refund failed.');
+        } finally {
+            setActionLoading(false);
+        }
+    };
+
+    // ── Generate UPI QR Code (GET /api/v1/payments/qr/{order_id} or /payments/qr/preview) ──
     const handleGenerateQr = async (e) => {
         e?.preventDefault();
         const oId = Number(qrOrderId);
-        if (!oId || oId <= 0) {
+        if (qrScope === 'order' && (!oId || oId <= 0)) {
             setErrorMsg('Please enter a valid Order ID.');
             return;
+        }
+        if (qrPreviewBlobUrl) {
+            URL.revokeObjectURL(qrPreviewBlobUrl);
+            setQrPreviewBlobUrl('');
         }
         setQrLoading(true);
         setQrResult(null);
         setErrorMsg('');
         try {
-            const res = await getQrPayload(oId, {
-                amount: qrAmount ? Number(qrAmount) : undefined,
-                upi_id: qrUpiId ? qrUpiId.trim() : undefined,
-                mode: qrMode,
-            });
-            setQrResult(res);
+            const storeId = Number(globalStoreId);
+            const res = qrScope === 'preview'
+                ? await getStoreQrPreview({
+                    store_id: storeId > 0 ? storeId : undefined,
+                    amount: qrAmount ? Number(qrAmount) : undefined,
+                    upi_id: qrUpiId ? qrUpiId.trim() : undefined,
+                    note: qrNote ? qrNote.trim() : undefined,
+                    mode: qrMode,
+                })
+                : await getQrPayload(oId, {
+                    amount: qrAmount ? Number(qrAmount) : undefined,
+                    upi_id: qrUpiId ? qrUpiId.trim() : undefined,
+                    mode: qrMode,
+                });
+
+            if ((qrMode === 'preview' || qrMode === 'download') && res instanceof Blob) {
+                const url = URL.createObjectURL(res);
+                setQrPreviewBlobUrl(url);
+                if (qrMode === 'download') {
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = qrScope === 'preview' ? `store_upi_qr.png` : `order_${oId}_upi_qr.png`;
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                }
+                setQrResult({
+                    order_id: qrScope === 'order' ? oId : null,
+                    store_id: storeId > 0 ? storeId : null,
+                    amount: qrAmount ? Number(qrAmount) : null,
+                    upi_id: qrUpiId ? qrUpiId.trim() : null,
+                    blob_url: url,
+                });
+            } else {
+                setQrResult(res);
+            }
         } catch (err) {
             setErrorMsg(err.message || 'Failed to generate UPI QR code.');
         } finally {
@@ -523,8 +625,23 @@ const Payments = () => {
     // ── Save Payment Gateway (POST / PUT /api/v1/payments/payment-gateways) ──
     const handleSaveGateway = async (e) => {
         e.preventDefault();
+        const gwName = gatewayForm.gateway_name.trim();
+        const merchId = gatewayForm.merchant_id.trim();
+        if (gwName.length < 2) {
+            setErrorMsg('Gateway name must be at least 2 characters.');
+            return;
+        }
+        if (merchId.length < 3) {
+            setErrorMsg('Merchant ID must be at least 3 characters.');
+            return;
+        }
+        if (!editingGateway && (!gatewayForm.api_key.trim() || !gatewayForm.secret_key.trim())) {
+            setErrorMsg('API Key and Secret Key are required when creating a gateway.');
+            return;
+        }
         setActionLoading(true);
         setErrorMsg('');
+        const storeId = Number(globalStoreId);
         try {
             if (editingGateway) {
                 const updatePayload = {
@@ -533,6 +650,7 @@ const Payments = () => {
                     environment: gatewayForm.environment,
                     status: gatewayForm.status,
                 };
+                if (storeId > 0) updatePayload.store_id = storeId;
                 if (gatewayForm.api_key && gatewayForm.api_key.trim()) {
                     updatePayload.api_key = gatewayForm.api_key.trim();
                 }
@@ -542,10 +660,18 @@ const Payments = () => {
                 if (gatewayForm.webhook_secret && gatewayForm.webhook_secret.trim()) {
                     updatePayload.webhook_secret = gatewayForm.webhook_secret.trim();
                 }
-                await updatePaymentGateway(editingGateway.id, updatePayload);
+                await updatePaymentGateway(
+                    editingGateway.id,
+                    updatePayload,
+                    storeId > 0 ? { store_id: storeId } : {}
+                );
                 setSuccessMsg(`Gateway "${gatewayForm.gateway_name}" updated successfully.`);
             } else {
-                await createPaymentGateway(gatewayForm);
+                const createPayload = {
+                    ...gatewayForm,
+                    ...(storeId > 0 ? { store_id: storeId } : {}),
+                };
+                await createPaymentGateway(createPayload, storeId > 0 ? { store_id: storeId } : {});
                 setSuccessMsg(`Gateway "${gatewayForm.gateway_name}" created successfully.`);
             }
             setShowGatewayModal(false);
@@ -563,8 +689,9 @@ const Payments = () => {
         if (!deletingGateway) return;
         setActionLoading(true);
         setErrorMsg('');
+        const storeId = Number(globalStoreId);
         try {
-            await deletePaymentGateway(deletingGateway.id);
+            await deletePaymentGateway(deletingGateway.id, storeId > 0 ? { store_id: storeId } : {});
             setSuccessMsg(`Gateway "${deletingGateway.gateway_name}" deleted.`);
             setDeletingGateway(null);
             fetchGateways();
@@ -581,6 +708,7 @@ const Payments = () => {
         const gatewayId = Number(settlementForm.gateway_id);
         const amt = parseFloat(settlementForm.total_amount);
         const referenceNo = settlementForm.reference_no.trim();
+        const storeId = Number(globalStoreId);
         if (!gatewayId || gatewayId <= 0) {
             setErrorMsg('Gateway ID must be a positive integer.');
             return;
@@ -589,20 +717,21 @@ const Payments = () => {
             setErrorMsg('Total settlement amount must be at least ₹1.00.');
             return;
         }
-        if (!referenceNo) {
-            setErrorMsg('Reference No / Batch Slip is required.');
+        if (referenceNo.length < 2) {
+            setErrorMsg('Reference No / Batch Slip must be at least 2 characters.');
             return;
         }
         setActionLoading(true);
         setErrorMsg('');
         try {
             const res = await createSettlement({
+                ...(storeId > 0 ? { store_id: storeId } : {}),
                 gateway_id: gatewayId,
                 settlement_date: settlementForm.settlement_date,
                 total_amount: amt,
                 status: settlementForm.status,
                 reference_no: referenceNo,
-            });
+            }, storeId > 0 ? { store_id: storeId } : {});
             setSuccessMsg(`Settlement ${res.id} created successfully!`);
             setShowSettlementModal(false);
             setSettlementForm({
@@ -741,8 +870,9 @@ const Payments = () => {
             status: g.status || 'ACTIVE',
         });
         setShowGatewayModal(true);
+        const storeId = Number(globalStoreId);
         try {
-            const fresh = await getPaymentGatewayById(g.id);
+            const fresh = await getPaymentGatewayById(g.id, storeId > 0 ? { store_id: storeId } : {});
             if (fresh) {
                 setGatewayForm({
                     gateway_name: fresh.gateway_name || g.gateway_name,
@@ -775,8 +905,9 @@ const Payments = () => {
     const handleViewSettlementDetails = async (st) => {
         setSelectedSettlement(st);
         setShowSettlementDetailModal(true);
+        const storeId = Number(globalStoreId);
         try {
-            const fresh = await getSettlementById(st.id);
+            const fresh = await getSettlementById(st.id, storeId > 0 ? { store_id: storeId } : {});
             if (fresh) setSelectedSettlement(fresh);
         } catch (err) {
             console.warn('[Payments] getSettlementById fallback:', err.message);
@@ -1242,7 +1373,7 @@ const Payments = () => {
                                         <option value="refunded">Refunded</option>
                                     </select>
 
-                                    {/* Mode Selector: Live Ledger (GET /payments) vs Payment History (GET /payments/history) */}
+                                    {/* Mode Selector: Live Ledger (GET /payments) vs Payment History */}
                                     <select
                                         value={ledgerMode}
                                         onChange={(e) => {
@@ -1251,13 +1382,37 @@ const Payments = () => {
                                         }}
                                         className="bgst-filter-select"
                                         style={{ minWidth: 155 }}
-                                        title="Switch between active payments ledger and archived payment history"
+                                        title="Switch between live payments ledger and finalized payment history"
                                     >
                                         <option value="live">Live Ledger</option>
                                         <option value="history">History</option>
                                     </select>
 
-                                    {(ledgerSearch || ledgerMethodFilter !== 'all' || ledgerStatusFilter !== 'all' || ledgerMode !== 'live') && (
+                                    <input
+                                        type="date"
+                                        value={ledgerDateFrom}
+                                        onChange={(e) => {
+                                            setLedgerDateFrom(e.target.value);
+                                            setLedgerPage(1);
+                                        }}
+                                        className="bgst-filter-select"
+                                        title="Filter from date"
+                                        style={{ minWidth: 135 }}
+                                    />
+
+                                    <input
+                                        type="date"
+                                        value={ledgerDateTo}
+                                        onChange={(e) => {
+                                            setLedgerDateTo(e.target.value);
+                                            setLedgerPage(1);
+                                        }}
+                                        className="bgst-filter-select"
+                                        title="Filter to date"
+                                        style={{ minWidth: 135 }}
+                                    />
+
+                                    {(ledgerSearch || ledgerMethodFilter !== 'all' || ledgerStatusFilter !== 'all' || ledgerMode !== 'live' || ledgerDateFrom || ledgerDateTo) && (
                                         <button
                                             type="button"
                                             id="reset-payment-filters-btn"
@@ -1266,6 +1421,8 @@ const Payments = () => {
                                                 setLedgerMethodFilter('all');
                                                 setLedgerStatusFilter('all');
                                                 setLedgerMode('live');
+                                                setLedgerDateFrom('');
+                                                setLedgerDateTo('');
                                                 setLedgerPage(1);
                                             }}
                                             className="bgst-btn-secondary"
@@ -1387,7 +1544,44 @@ const Payments = () => {
                                                                 icon={<BsEyeFill size={13} />}
                                                             />
 
-                                                            {/* 2. Send Payment Confirmation via WhatsApp */}
+                                                            {/* 2. Verify Pending Payment (POST /api/v1/payments/{payment_id}/verify) */}
+                                                            {isPend && (
+                                                                <ActionButton
+                                                                    intent="approve"
+                                                                    iconOnly
+                                                                    onClick={() => {
+                                                                        setVerifyingPayment(p);
+                                                                        setVerifyForm({
+                                                                            transaction_id: p.transaction_id || p.transaction_reference || '',
+                                                                            status: 'completed',
+                                                                            gateway_response: 'Transaction verified by merchant portal',
+                                                                        });
+                                                                        setShowVerifyModal(true);
+                                                                    }}
+                                                                    title="Verify Payment"
+                                                                    icon={<BsShieldCheck size={13} />}
+                                                                />
+                                                            )}
+
+                                                            {/* 3. Process UPI Refund (POST /api/v1/payments/upi/refund) */}
+                                                            {isDone && ['upi', 'qr'].includes(String(p.payment_method || '').toLowerCase()) && !isRef && !isFail && (
+                                                                <ActionButton
+                                                                    intent="warning"
+                                                                    iconOnly
+                                                                    onClick={() => {
+                                                                        setRefundingPayment(p);
+                                                                        setRefundForm({
+                                                                            amount: p.amount ? String(p.amount) : '',
+                                                                            reason: 'Customer request',
+                                                                        });
+                                                                        setShowUpiRefundModal(true);
+                                                                    }}
+                                                                    title="Process UPI Refund"
+                                                                    icon={<BsArrowCounterclockwise size={13} />}
+                                                                />
+                                                            )}
+
+                                                            {/* 4. Send Payment Confirmation via WhatsApp */}
                                                             <ActionButton
                                                                 intent="whatsapp"
                                                                 iconOnly
@@ -1535,17 +1729,46 @@ const Payments = () => {
                         <form onSubmit={handleGenerateQr}>
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                                    Order ID <span style={{ color: '#ef4444' }}>*</span>
+                                    QR Target
                                 </label>
-                                <input
-                                    type="number"
-                                    min={1}
-                                    value={qrOrderId}
-                                    onChange={(e) => setQrOrderId(e.target.value)}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' }}
-                                />
+                                <select
+                                    value={qrScope}
+                                    onChange={(e) => setQrScope(e.target.value)}
+                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', background: '#ffffff' }}
+                                >
+                                    <option value="order">Order QR (GET /payments/qr/{'{order_id}'})</option>
+                                    <option value="preview">Store Preview QR (GET /payments/qr/preview)</option>
+                                </select>
                             </div>
+
+                            {qrScope === 'order' ? (
+                                <div style={{ marginBottom: 14 }}>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                                        Order ID <span style={{ color: '#ef4444' }}>*</span>
+                                    </label>
+                                    <input
+                                        type="number"
+                                        min={1}
+                                        value={qrOrderId}
+                                        onChange={(e) => setQrOrderId(e.target.value)}
+                                        required
+                                        style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' }}
+                                    />
+                                </div>
+                            ) : (
+                                <div style={{ marginBottom: 14 }}>
+                                    <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                                        QR Note (Optional)
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={qrNote}
+                                        onChange={(e) => setQrNote(e.target.value)}
+                                        placeholder="e.g. Store Counter Payment"
+                                        style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                                    />
+                                </div>
+                            )}
 
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
@@ -1603,7 +1826,7 @@ const Payments = () => {
                         {qrResult ? (
                             <div style={{ width: '100%', textAlign: 'center' }}>
                                 <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a', marginBottom: 4 }}>
-                                    Order {qrResult.order_id} — {qrResult.amount != null ? fmt(qrResult.amount) : '—'}
+                                    {qrResult.order_id ? `Order ${qrResult.order_id}` : `Store Preview${qrResult.store_id ? ` #${qrResult.store_id}` : ''}`} — {qrResult.amount != null ? fmt(qrResult.amount) : 'Dynamic Amount'}
                                 </div>
                                 <div style={{ fontSize: 11.5, color: '#64748b', marginBottom: 16 }}>
                                     Payee: <strong>{qrResult.upi_id || '—'}</strong>
@@ -1611,7 +1834,13 @@ const Payments = () => {
 
                                 {/* QR Image Render */}
                                 <div style={{ display: 'inline-block', padding: 16, background: '#ffffff', border: '2px solid #e2e8f0', borderRadius: 16, boxShadow: '0 4px 12px rgba(0,0,0,0.06)', marginBottom: 16 }}>
-                                    {qrResult.qr_code_base64 ? (
+                                    {qrResult.blob_url ? (
+                                        <img
+                                            src={qrResult.blob_url}
+                                            alt="UPI QR Code"
+                                            style={{ width: 180, height: 180, objectFit: 'contain' }}
+                                        />
+                                    ) : qrResult.qr_code_base64 ? (
                                         <img
                                             src={qrResult.qr_code_base64.startsWith('data:') ? qrResult.qr_code_base64 : `data:image/png;base64,${qrResult.qr_code_base64}`}
                                             alt="UPI QR Code"
@@ -1676,6 +1905,37 @@ const Payments = () => {
                             <BsArrowClockwise />
                         </button>
                     </div>
+
+                    {(storeMethods || upiProviders.length > 0) && (
+                        <div style={{ padding: '10px 18px', background: '#f8fafc', borderBottom: '1px solid #f1f5f9', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, fontSize: 12 }}>
+                            {Array.isArray(storeMethods?.methods || storeMethods?.enabled_methods || storeMethods) && (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    <span style={{ fontWeight: 700, color: '#475569' }}>Enabled Store Methods:</span>
+                                    {(Array.isArray(storeMethods?.methods) ? storeMethods.methods : (Array.isArray(storeMethods?.enabled_methods) ? storeMethods.enabled_methods : (Array.isArray(storeMethods) ? storeMethods : []))).map((m, i) => {
+                                        const label = typeof m === 'string' ? m : (m?.name || m?.method || m?.payment_method || JSON.stringify(m));
+                                        return (
+                                            <span key={i} style={{ padding: '2px 8px', borderRadius: 6, background: '#eef2ff', color: '#4338ca', fontWeight: 700, textTransform: 'uppercase', fontSize: 11 }}>
+                                                {label}
+                                            </span>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                            {upiProviders.length > 0 && (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    <span style={{ fontWeight: 700, color: '#475569' }}>UPI Providers:</span>
+                                    {upiProviders.map((prov, i) => {
+                                        const label = typeof prov === 'string' ? prov : (prov?.name || prov?.provider || prov?.code || String(prov?.id || i));
+                                        return (
+                                            <span key={i} style={{ padding: '2px 8px', borderRadius: 6, background: '#ecfdf5', color: '#059669', fontWeight: 700, textTransform: 'uppercase', fontSize: 11 }}>
+                                                {label}
+                                            </span>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
@@ -1929,7 +2189,7 @@ const Payments = () => {
                         </div>
                         <form onSubmit={handleCreatePaymentSubmit} style={{ padding: '20px 22px' }}>
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Order ID *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Order ID <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="number"
                                     min={1}
@@ -1942,7 +2202,7 @@ const Payments = () => {
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Payment Method *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Payment Method <span style={{ color: '#ef4444' }}>*</span></label>
                                 <select
                                     value={paymentForm.payment_method}
                                     onChange={e => setPaymentForm(prev => ({ ...prev, payment_method: e.target.value }))}
@@ -1957,7 +2217,7 @@ const Payments = () => {
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Amount (₹) *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Amount (₹) <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="number"
                                     step="0.01"
@@ -2059,7 +2319,7 @@ const Payments = () => {
                         </div>
                         <form onSubmit={handleVerifySubmit} style={{ padding: '20px 22px' }}>
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Transaction ID *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Transaction ID <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="text"
                                     value={verifyForm.transaction_id}
@@ -2070,7 +2330,7 @@ const Payments = () => {
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Verification Status *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Verification Status <span style={{ color: '#ef4444' }}>*</span></label>
                                 <select
                                     value={verifyForm.status}
                                     onChange={e => setVerifyForm(prev => ({ ...prev, status: e.target.value }))}
@@ -2085,7 +2345,7 @@ const Payments = () => {
                             </div>
 
                             <div style={{ marginBottom: 18 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Gateway Response Message *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Gateway Response Message <span style={{ color: '#ef4444' }}>*</span></label>
                                 <textarea
                                     rows={2}
                                     value={verifyForm.gateway_response}
@@ -2120,9 +2380,11 @@ const Payments = () => {
                         </div>
                         <form onSubmit={handleSaveGateway} style={{ padding: '20px 22px' }}>
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Gateway Name *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Gateway Name {!editingGateway && <span style={{ color: '#ef4444' }}>*</span>}</label>
                                 <input
                                     type="text"
+                                    minLength={2}
+                                    maxLength={100}
                                     placeholder="e.g. Pine Labs Android EDC #01"
                                     value={gatewayForm.gateway_name}
                                     onChange={e => setGatewayForm(prev => ({ ...prev, gateway_name: e.target.value }))}
@@ -2132,9 +2394,11 @@ const Payments = () => {
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Merchant ID *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Merchant ID {!editingGateway && <span style={{ color: '#ef4444' }}>*</span>}</label>
                                 <input
                                     type="text"
+                                    minLength={3}
+                                    maxLength={255}
                                     placeholder="e.g. MERCH_PINELABS_8921"
                                     value={gatewayForm.merchant_id}
                                     onChange={e => setGatewayForm(prev => ({ ...prev, merchant_id: e.target.value }))}
@@ -2170,7 +2434,7 @@ const Payments = () => {
 
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                                    API Key {editingGateway ? <span style={{ fontWeight: 400, color: '#64748b' }}>(optional when editing)</span> : '*'}
+                                    API Key {editingGateway ? <span style={{ fontWeight: 400, color: '#64748b' }}>(optional when editing)</span> : <span style={{ color: '#ef4444' }}>*</span>}
                                 </label>
                                 <input
                                     type="password"
@@ -2184,7 +2448,7 @@ const Payments = () => {
 
                             <div style={{ marginBottom: 18 }}>
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                                    Secret Key {editingGateway ? <span style={{ fontWeight: 400, color: '#64748b' }}>(optional when editing)</span> : '*'}
+                                    Secret Key {editingGateway ? <span style={{ fontWeight: 400, color: '#64748b' }}>(optional when editing)</span> : <span style={{ color: '#ef4444' }}>*</span>}
                                 </label>
                                 <input
                                     type="password"
@@ -2239,7 +2503,7 @@ const Payments = () => {
                         </div>
                         <form onSubmit={handleCreateSettlementSubmit} style={{ padding: '20px 22px' }}>
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Gateway / Float ID *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Gateway / Float ID <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="number"
                                     min={1}
@@ -2252,7 +2516,7 @@ const Payments = () => {
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Settlement Date *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Settlement Date <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="date"
                                     value={settlementForm.settlement_date}
@@ -2263,7 +2527,7 @@ const Payments = () => {
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Total Settled Amount (₹) *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Total Settled Amount (₹) <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="number"
                                     step="0.01"
@@ -2277,7 +2541,7 @@ const Payments = () => {
                             </div>
 
                             <div style={{ marginBottom: 18 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Reference No / Batch Slip *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Reference No / Batch Slip <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="text"
                                     placeholder="e.g. BATCH-2026-11-30"
@@ -2311,7 +2575,7 @@ const Payments = () => {
                         </div>
                         <form onSubmit={handleCreateSplitSubmit} style={{ padding: '20px 22px' }}>
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Transaction ID *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Transaction ID <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="number"
                                     min={1}
@@ -2324,7 +2588,7 @@ const Payments = () => {
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Payment Method *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Payment Method <span style={{ color: '#ef4444' }}>*</span></label>
                                 <select
                                     value={splitForm.payment_method}
                                     onChange={e => setSplitForm(prev => ({ ...prev, payment_method: e.target.value }))}
@@ -2339,7 +2603,7 @@ const Payments = () => {
                             </div>
 
                             <div style={{ marginBottom: 18 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Split Amount (₹) *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Split Amount (₹) <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="number"
                                     step="0.01"
@@ -2375,7 +2639,7 @@ const Payments = () => {
                         </div>
                         <form onSubmit={handleCreateWebhookSubmit} style={{ padding: '20px 22px' }}>
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Event Type *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Event Type <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="text"
                                     placeholder="e.g. payment.success"
@@ -2387,7 +2651,7 @@ const Payments = () => {
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Transaction ID *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Transaction ID <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="text"
                                     placeholder="Enter Transaction ID"
@@ -2399,7 +2663,7 @@ const Payments = () => {
                             </div>
 
                             <div style={{ marginBottom: 18 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>JSON Payload *</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>JSON Payload <span style={{ color: '#ef4444' }}>*</span></label>
                                 <textarea
                                     rows={4}
                                     placeholder='{"payment_id": "...", "amount": 0, "status": "captured"}'
@@ -2555,6 +2819,50 @@ const Payments = () => {
                     </div>
                 </div>
             )}
+            {/* ========================================================================= */}
+            {/* MODAL: UPI REFUND (POST /api/v1/payments/upi/refund)                      */}
+            {/* ========================================================================= */}
+            {showUpiRefundModal && refundingPayment && (
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: 16 }} onClick={() => setShowUpiRefundModal(false)}>
+                    <div style={{ background: '#ffffff', borderRadius: 18, width: '100%', maxWidth: 440, overflow: 'hidden', boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)' }} onClick={e => e.stopPropagation()}>
+                        <div style={{ padding: '16px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Process UPI Refund — Payment {refundingPayment.id}</h3>
+                            <button type="button" onClick={() => setShowUpiRefundModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
+                        </div>
+                        <form onSubmit={handleUpiRefundSubmit} style={{ padding: '20px 22px' }}>
+                            <div style={{ marginBottom: 14 }}>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Refund Amount (₹) <span style={{ fontWeight: 400, color: '#64748b' }}>(blank = full {fmt(refundingPayment.amount)})</span></label>
+                                <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0.01"
+                                    max={refundingPayment.amount}
+                                    value={refundForm.amount}
+                                    onChange={e => setRefundForm(prev => ({ ...prev, amount: e.target.value }))}
+                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' }}
+                                />
+                            </div>
+                            <div style={{ marginBottom: 18 }}>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Reason (max 200 chars)</label>
+                                <input
+                                    type="text"
+                                    maxLength={200}
+                                    value={refundForm.reason}
+                                    onChange={e => setRefundForm(prev => ({ ...prev, reason: e.target.value }))}
+                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                                />
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                                <button type="button" onClick={() => setShowUpiRefundModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
+                                <button type="submit" disabled={actionLoading} style={{ padding: '8px 20px', borderRadius: 8, border: 'none', background: '#d97706', color: '#ffffff', fontSize: 12.5, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }}>
+                                    {actionLoading ? 'Refunding...' : 'Submit UPI Refund'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
             {/* ========================================================================= */}
             {/* MODAL: WHATSAPP SHARE RECEIPT (MATCHING INVOICES WHATSAPP ACTION)           */}
             {/* ========================================================================= */}

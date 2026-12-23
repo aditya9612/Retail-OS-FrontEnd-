@@ -12,8 +12,14 @@ import {
     BsLock,
     BsEye,
     BsEyeSlash,
+    BsShop,
+    BsShieldCheck,
     BsX,
 } from 'react-icons/bs';
+import { useAuth } from '../../context/AuthContext';
+import { useStore } from '../../context/StoreContext';
+import storeService from '../../services/storeService';
+import { MANAGER_NAV_ITEMS } from '../../layouts/ManagerSidebar';
 import { getInitials, resolveUserInfo } from '../../utils/userHelpers';
 import { auth } from '../../services/auth';
 import { updateUser } from '../../services/user';
@@ -22,8 +28,38 @@ import { Button, PageContainer, PageHeader } from '../../components/Common';
 const Profile = () => {
     const navigate = useNavigate();
     const location = useLocation();
+    const { storeId, permissions, hasAnyPermission } = useAuth();
+    const { selectedStore } = useStore();
     const isManagerPortal = location.pathname.startsWith('/manager');
     const fallbackDashboardRoute = isManagerPortal ? '/manager/dashboard' : '/dashboard';
+    const [assignedStoreDetails, setAssignedStoreDetails] = useState(null);
+    const [storeInfoLoading, setStoreInfoLoading] = useState(false);
+
+    useEffect(() => {
+        if (!isManagerPortal || !storeId) return undefined;
+        let mounted = true;
+        setStoreInfoLoading(true);
+        storeService
+            .getStore(storeId, true)
+            .then((res) => {
+                if (!mounted) return;
+                const data = res?.data && !res?.id ? res.data : res;
+                if (data && typeof data === 'object') {
+                    setAssignedStoreDetails(data);
+                }
+            })
+            .catch(() => {
+                // Fallback safely to StoreContext selectedStore if /stores/{id} is restricted
+            })
+            .finally(() => {
+                if (mounted) setStoreInfoLoading(false);
+            });
+        return () => {
+            mounted = false;
+        };
+    }, [isManagerPortal, storeId]);
+
+    const managerStore = assignedStoreDetails || selectedStore || null;
 
     const handleClose = () => {
         if (window.history.length > 1) {
@@ -516,6 +552,153 @@ const Profile = () => {
                     </button>
                 </div>
             </div>
+
+            {isManagerPortal && (
+                <div
+                    style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+                        gap: 16,
+                        marginTop: 20,
+                    }}
+                >
+                    {/* Assigned Store Details (Read-Only) */}
+                    <div
+                        style={{
+                            background: '#ffffff',
+                            border: '1px solid #e5e7eb',
+                            borderRadius: 16,
+                            padding: '20px 24px',
+                            boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+                        }}
+                    >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14 }}>
+                            <h3 style={{ fontSize: 15, fontWeight: 700, color: '#111827', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <BsShop style={{ color: '#6366f1' }} /> Assigned Store Details
+                            </h3>
+                            <span
+                                style={{
+                                    padding: '2px 10px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    background: managerStore?.is_active === false ? '#fef2f2' : '#ecfdf5',
+                                    color: managerStore?.is_active === false ? '#dc2626' : '#059669',
+                                }}
+                            >
+                                {managerStore?.is_active === false ? 'Inactive' : 'Locked Branch'}
+                            </span>
+                        </div>
+
+                        {storeInfoLoading && !managerStore ? (
+                            <p style={{ margin: 0, fontSize: 13, color: '#6b7280' }}>Loading assigned store information…</p>
+                        ) : (
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, fontSize: 13 }}>
+                                <div>
+                                    <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase' }}>Store Name</div>
+                                    <div style={{ fontWeight: 700, color: '#111827', marginTop: 2 }}>{managerStore?.name || '—'}</div>
+                                </div>
+                                <div>
+                                    <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase' }}>Store Code</div>
+                                    <div style={{ fontWeight: 600, color: '#111827', marginTop: 2 }}>{managerStore?.code || '—'}</div>
+                                </div>
+                                <div>
+                                    <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase' }}>Branch Phone</div>
+                                    <div style={{ color: '#374151', marginTop: 2 }}>{managerStore?.phone || '—'}</div>
+                                </div>
+                                <div>
+                                    <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase' }}>GSTIN</div>
+                                    <div style={{ color: '#374151', fontFamily: 'monospace', marginTop: 2 }}>{managerStore?.gstin || '—'}</div>
+                                </div>
+                                <div style={{ gridColumn: '1 / -1' }}>
+                                    <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase' }}>Branch Address</div>
+                                    <div style={{ color: '#374151', marginTop: 2 }}>
+                                        {[managerStore?.address, managerStore?.city, managerStore?.state, managerStore?.pincode]
+                                            .filter(Boolean)
+                                            .join(', ') || '—'}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Read-Only Module & Permission Summary */}
+                    <div
+                        style={{
+                            background: '#ffffff',
+                            border: '1px solid #e5e7eb',
+                            borderRadius: 16,
+                            padding: '20px 24px',
+                            boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+                        }}
+                    >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14 }}>
+                            <h3 style={{ fontSize: 15, fontWeight: 700, color: '#111827', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <BsShieldCheck style={{ color: '#6366f1' }} /> Assigned Module Access
+                            </h3>
+                            <span style={{ fontSize: 11.5, color: '#6b7280', fontWeight: 600 }}>Read-only</span>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 8, marginBottom: 14 }}>
+                            {MANAGER_NAV_ITEMS.map((item) => {
+                                const granted = !item.permissions?.length || hasAnyPermission(item.permissions);
+                                return (
+                                    <div
+                                        key={item.id}
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: 6,
+                                            padding: '6px 10px',
+                                            borderRadius: 8,
+                                            background: granted ? '#f0fdf4' : '#f8fafc',
+                                            border: `1px solid ${granted ? '#bbf7d0' : '#e2e8f0'}`,
+                                            fontSize: 12,
+                                        }}
+                                    >
+                                        <span style={{ fontWeight: 600, color: granted ? '#166534' : '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            {item.label}
+                                        </span>
+                                        <span style={{ fontSize: 10.5, fontWeight: 700, color: granted ? '#15803d' : '#94a3b8' }}>
+                                            {granted ? 'Allowed' : 'Hidden'}
+                                        </span>
+                                    </div>
+                                );
+                            })}
+                        </div>
+
+                        <div>
+                            <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', marginBottom: 6 }}>
+                                Assigned Permission Codes ({Array.isArray(permissions) ? permissions.length : 0})
+                            </div>
+                            {Array.isArray(permissions) && permissions.length > 0 ? (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, maxHeight: 110, overflowY: 'auto' }}>
+                                    {permissions.map((code) => (
+                                        <span
+                                            key={code}
+                                            style={{
+                                                padding: '2px 7px',
+                                                borderRadius: 5,
+                                                fontSize: 11,
+                                                fontWeight: 600,
+                                                fontFamily: 'monospace',
+                                                background: '#eef2ff',
+                                                color: '#4338ca',
+                                                border: '1px solid #c7d2fe',
+                                            }}
+                                        >
+                                            {code}
+                                        </span>
+                                    ))}
+                                </div>
+                            ) : (
+                                <p style={{ margin: 0, fontSize: 12, color: '#6b7280' }}>No granular permission codes returned in session.</p>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Change Password Modal */}
             {showPasswordModal && (

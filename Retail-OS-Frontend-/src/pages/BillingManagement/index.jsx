@@ -2729,7 +2729,7 @@ const BillingManagement = () => {
                                                                     id={`btn-return-${invId}`}
                                                                     onClick={() => {
                                                                         closeActionMenu();
-                                                                        navigate(`/billing/returns?invoice_id=${inv.id}&invoice_number=${encodeURIComponent(invNumber)}&customer=${encodeURIComponent(inv.customer_name || inv.customer || '')}&amount=${inv.total_amount || 0}&action=return`);
+                                                                        navigate(`/billing/returns?invoice_id=${inv.id}&order_id=${inv.order_id || ''}&customer_id=${inv.customer_id || ''}&invoice_number=${encodeURIComponent(invNumber)}&customer=${encodeURIComponent(inv.customer_name || inv.customer || '')}&amount=${inv.total_amount || 0}&action=return`);
                                                                     }}
                                                                     style={{
                                                                         width: '100%',

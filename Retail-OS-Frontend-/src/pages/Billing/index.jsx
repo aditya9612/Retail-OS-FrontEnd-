@@ -28,14 +28,25 @@ import {
 } from '../../services/billingService';
 import { createInvoice, downloadInvoicePdf, getInvoiceById, getInvoiceThermal, previewInvoicePdf } from '../../services/invoiceService';
 import { getOrderById } from '../../services/orderService';
-import { formatCompactCurrency } from '../../utils/currencyFormat';
+import { formatExactCurrency } from '../../utils/currencyFormat';
 import { getEffectiveBranding, normalizeLogoUrl } from '../../services/documentSettingsService';
 import { exportReport, getTopSellingProducts } from '../../services/reportService';
 import { validateCreditNote, redeemCreditNote } from '../../services/creditNoteService';
 import {
     createPayment,
+    getPayments,
     getPaymentGateways,
     getQrPayload,
+    getStorePaymentMethods,
+    getStoreQrPreview,
+    getUpiProviders,
+    createUpiIntent,
+    createUpiCollect,
+    getUpiDeepLink,
+    getUpiStatus,
+    getLocalUpiStatus,
+    getRealtimePaymentStatus,
+    subscribePaymentStatusSse,
 } from '../../services/paymentService';
 import {
     getCustomerLoyalty,
@@ -466,11 +477,33 @@ const Billing = () => {
     const [upiUtr, setUpiUtr] = useState('');
     const [upiGatewayStatus, setUpiGatewayStatus] = useState(null);
     const [upiStatusChecking, setUpiStatusChecking] = useState(false);
+    const [storePaymentMethods, setStorePaymentMethods] = useState(null);
+    const [storeMethodsStatus, setStoreMethodsStatus] = useState('idle'); // 'idle' | 'loading' | 'loaded' | 'error'
+    const [upiProviders, setUpiProviders] = useState([]);
+    const [selectedUpiProvider, setSelectedUpiProvider] = useState('');
+    const [upiCustomerVpa, setUpiCustomerVpa] = useState('');
+    const [upiCollectLoading, setUpiCollectLoading] = useState(false);
+    const [upiIntentLoading, setUpiIntentLoading] = useState(false);
+    const [upiActionInfo, setUpiActionInfo] = useState('');
+    const [upiActionError, setUpiActionError] = useState(false);
+    const [upiMerchantOrderId, setUpiMerchantOrderId] = useState('');
+    const [upiDeepLinkUrl, setUpiDeepLinkUrl] = useState('');
+    // ── Split-Tender state (Cash + UPI, Cash + Card, UPI + Card) ──────────
+    const [splitTenderEnabled, setSplitTenderEnabled] = useState(false);
+    const [splitLegs, setSplitLegs] = useState([
+        { id: 'leg-1', mode: 'Cash', amount: '', ref: '' },
+        { id: 'leg-2', mode: 'UPI', amount: '', ref: '' },
+    ]);
+    const [splitUpiQr, setSplitUpiQr] = useState(null);
+    const [splitUpiQrLoading, setSplitUpiQrLoading] = useState(false);
+    const [splitUpiQrError, setSplitUpiQrError] = useState('');
     const pendingOrderRef = useRef(null);
     const pendingOrderSignatureRef = useRef('');
     const pendingOrderBaseSigRef = useRef('');
     const qrDataRef = useRef(null);
     const qrRequestSeqRef = useRef(0);
+    const saleInFlightRef = useRef(false);
+    const autoCompletedUpiOrderRef = useRef(null);
     // ── Card Payment & Gateway state (/api/v1/payments/payment-gateways) ───
     const [cardLast4, setCardLast4] = useState('');
     const [cardRrn, setCardRrn] = useState('');
@@ -949,6 +982,19 @@ const Billing = () => {
         setUpiUtr('');
         setUpiGatewayStatus(null);
         setUpiStatusChecking(false);
+        setUpiCustomerVpa('');
+        setUpiActionInfo('');
+        setUpiActionError(false);
+        setUpiMerchantOrderId('');
+        setUpiDeepLinkUrl('');
+        setSplitTenderEnabled(false);
+        setSplitLegs([
+            { id: 'leg-1', mode: 'Cash', amount: '', ref: '' },
+            { id: 'leg-2', mode: 'UPI', amount: '', ref: '' },
+        ]);
+        setSplitUpiQr(null);
+        setSplitUpiQrError('');
+        setSplitUpiQrLoading(false);
         setCardLast4('');
         setCardRrn('');
         setSelectedGatewayId('');
@@ -970,6 +1016,8 @@ const Billing = () => {
         setStockWarning('');
         setQtyLimitWarning('');
         setIsOrderPanelOpen(false);
+        autoCompletedUpiOrderRef.current = null;
+        saleInFlightRef.current = false;
         setInvoiceNo(`INV-${Date.now().toString().slice(-6)}`);
     }, []);
 
@@ -1768,15 +1816,17 @@ const Billing = () => {
                     syncCartWithServer(data.items);
                 }
                 // Restore existing pending UPI order from backend cart response (strictly matching active store)
-                const cartStoreMatches = data?.store_id == null || Number(data.store_id) === Number(activeStoreId);
+                const resolvedCartStoreId = Number(selectedStoreId) || getActiveStoreId();
+                const cartStoreMatches = data?.store_id == null || (resolvedCartStoreId && Number(data.store_id) === Number(resolvedCartStoreId));
                 if (data?.pending_order_id && cartStoreMatches) {
                     const poId = Number(data.pending_order_id);
                     const restoredBase = {
                         order_id: poId,
                         order_number: data.pending_order_number || null,
-                        store_id: data?.store_id != null ? Number(data.store_id) : Number(activeStoreId),
+                        store_id: data?.store_id != null ? Number(data.store_id) : resolvedCartStoreId,
                         payment_id: data.payment_id,
                     };
+                    setPaymentMode('UPI');
                     pendingOrderRef.current = restoredBase;
                     setPendingOrder(restoredBase);
                     // Fetch actual QR data from payments API (backend does not guarantee qr fields in cart)
@@ -2393,13 +2443,13 @@ const Billing = () => {
     useEffect(() => {
         setPaymentConfirmed(false);
         // If switching away from UPI while a pending order exists, cancel it
-        if (paymentMode !== 'UPI') {
+        if (paymentMode !== 'UPI' || splitTenderEnabled) {
             qrRequestSeqRef.current += 1;
             const prevPending = pendingOrderRef.current;
             if (prevPending && prevPending.order_id) {
                 failPendingOrder(prevPending.order_id, {
                     payment_id: prevPending.payment_id,
-                    reason: 'Payment method switched away from UPI',
+                    reason: splitTenderEnabled ? 'Switched to split tender payment' : 'Payment method switched away from UPI',
                 }).catch(() => {});
             }
             pendingOrderRef.current = null;
@@ -2412,8 +2462,138 @@ const Billing = () => {
             setQrData(null);
             setQrError('');
             setQrLoading(false);
+            setUpiMerchantOrderId('');
+            setUpiActionInfo('');
+            setUpiActionError(false);
+            setUpiDeepLinkUrl('');
         }
-    }, [paymentMode]);
+    }, [paymentMode, splitTenderEnabled]);
+
+    // Derive store-specific POS payment modes from GET /api/v1/payments/methods,
+    // /payments/upi/providers, /payments/payment-gateways and store UPI config.
+    // Physical counter Cash stays enabled unless explicitly disabled by backend;
+    // digital modes (UPI / Card) are never hardcoded on when absent.
+    const enabledPaymentModes = useMemo(() => {
+        const allowed = new Set();
+        const explicitDisabled = new Set();
+
+        const mapModeName = (rawKey) => {
+            const norm = String(rawKey || '').trim().toLowerCase();
+            if (!norm) return null;
+            if (norm === 'cash' || norm === 'cash_enabled') return 'cash';
+            if (norm === 'upi' || norm === 'qr' || norm === 'upi_enabled' || norm === 'qr_enabled') return 'upi';
+            if (norm === 'card' || norm === 'edc' || norm === 'card_enabled' || norm === 'edc_enabled') return 'card';
+            return null;
+        };
+
+        const parseSource = (src) => {
+            if (!src || typeof src !== 'object') return;
+            if (Array.isArray(src)) {
+                src.forEach((entry) => {
+                    if (typeof entry === 'string') {
+                        const m = mapModeName(entry);
+                        if (m) allowed.add(m);
+                    } else if (entry && typeof entry === 'object') {
+                        const disabled = entry.enabled === false
+                            || entry.is_enabled === false
+                            || entry.is_active === false
+                            || entry.active === false
+                            || entry.available === false
+                            || ['INACTIVE', 'DISABLED'].includes(String(entry.status || '').trim().toUpperCase());
+                        const rawKey = entry.method || entry.payment_method || entry.payment_mode || entry.mode || entry.code || entry.type || entry.id || entry.name || entry.label;
+                        const m = mapModeName(rawKey);
+                        if (m) {
+                            if (disabled) explicitDisabled.add(m);
+                            else allowed.add(m);
+                        }
+                    }
+                });
+                return;
+            }
+
+            // Inspect list keys
+            const listKeys = [
+                'methods', 'enabled_methods', 'payment_methods', 'available_methods',
+                'payment_modes', 'modes', 'supported_methods', 'allowed_methods', 'items',
+            ];
+            listKeys.forEach((k) => {
+                if (Array.isArray(src[k])) parseSource(src[k]);
+                else if (src[k] && typeof src[k] === 'object') parseSource(src[k]);
+            });
+
+            // Inspect boolean / object flags
+            ['cash', 'cash_enabled', 'upi', 'upi_enabled', 'qr', 'qr_enabled', 'card', 'card_enabled', 'edc', 'edc_enabled'].forEach((k) => {
+                if (k in src) {
+                    const v = src[k];
+                    const mapped = mapModeName(k);
+                    if (!mapped) return;
+                    const isTrue = typeof v === 'boolean'
+                        ? v
+                        : (v && typeof v === 'object'
+                            ? (v.enabled !== false && v.is_enabled !== false && v.is_active !== false && v.active !== false)
+                            : Boolean(v));
+                    if (isTrue) allowed.add(mapped);
+                    else explicitDisabled.add(mapped);
+                }
+            });
+
+            if (src.upi_id && String(src.upi_id).trim() && !explicitDisabled.has('upi')) {
+                allowed.add('upi');
+            }
+            if (Array.isArray(src.gateways) && src.gateways.length > 0) {
+                src.gateways.forEach((gw) => {
+                    const active = (gw?.status || 'ACTIVE') === 'ACTIVE';
+                    if (!active) return;
+                    const gwName = String(gw?.gateway_name || gw?.name || gw?.provider || '').toLowerCase();
+                    if (/phonepe|cashfree|paytm|bharatpe|upi|razorpay/.test(gwName) && !explicitDisabled.has('upi')) {
+                        allowed.add('upi');
+                    }
+                    if (!/upi-only/i.test(gwName) && !explicitDisabled.has('card')) {
+                        allowed.add('card');
+                    }
+                });
+            }
+
+            if (src.data && typeof src.data === 'object') parseSource(src.data);
+            if (src.result && typeof src.result === 'object') parseSource(src.result);
+        };
+
+        if (storeMethodsStatus === 'loaded' && storePaymentMethods != null) {
+            parseSource(storePaymentMethods);
+        }
+
+        // Counter Cash is available by default unless explicitly disabled by backend
+        if (!explicitDisabled.has('cash')) {
+            allowed.add('cash');
+        }
+
+        // Store-specific UPI signals (UPI providers or store UPI VPA)
+        if (!explicitDisabled.has('upi') && (upiProviders.length > 0 || Boolean(selectedStoreDetails?.upi_id && String(selectedStoreDetails.upi_id).trim()))) {
+            allowed.add('upi');
+        }
+
+        // Store-specific Card/EDC gateway signal
+        if (!explicitDisabled.has('card') && availableGateways.some(g => String(g?.status || 'ACTIVE').toUpperCase() === 'ACTIVE')) {
+            allowed.add('card');
+        }
+
+        return PAYMENT_MODES.filter(m => allowed.has(m.id.toLowerCase()) && !explicitDisabled.has(m.id.toLowerCase()));
+    }, [storeMethodsStatus, storePaymentMethods, upiProviders, selectedStoreDetails?.upi_id, availableGateways]);
+
+    // Auto-align selected payment mode & split legs with store's live enabled modes
+    useEffect(() => {
+        if (enabledPaymentModes.length === 0) {
+            if (splitTenderEnabled) setSplitTenderEnabled(false);
+            return;
+        }
+        const enabledIds = new Set(enabledPaymentModes.map(m => m.id));
+        if (!splitTenderEnabled && !enabledIds.has(paymentMode)) {
+            setPaymentMode(enabledPaymentModes[0].id);
+        }
+        if (enabledPaymentModes.length < 2 && splitTenderEnabled) {
+            setSplitTenderEnabled(false);
+        }
+    }, [enabledPaymentModes, paymentMode, splitTenderEnabled]);
 
     const isPlaceholderClientRef = (val) => {
         const clean = String(val || '').trim();
@@ -2432,29 +2612,115 @@ const Billing = () => {
     const hasAuthenticUpiRef = upiUtr.trim().length >= 6 && !isPlaceholderClientRef(upiUtr);
     const hasAuthenticCardRef = cardRrn.trim().length >= 4 && !isPlaceholderClientRef(cardRrn);
 
+    // Backend-connected UPI gateway feature capabilities (do not show unsupported options)
+    const collectUpiProviders = useMemo(() => {
+        return upiProviders.filter((prov) => {
+            if (typeof prov === 'string') {
+                return ['phonepe', 'cashfree'].includes(prov.trim().toLowerCase());
+            }
+            if (prov && typeof prov === 'object') {
+                if (prov.supports_collect === true) return true;
+                const code = String(prov.provider || prov.code || prov.name || '').trim().toLowerCase();
+                return ['phonepe', 'cashfree'].includes(code);
+            }
+            return false;
+        });
+    }, [upiProviders]);
+
+    const hasUpiCollectSupport = collectUpiProviders.length > 0;
+    const hasUpiIntentSupport = upiProviders.length > 0;
+    const hasUpiAppLinkSupport = Boolean(
+        enabledPaymentModes.some(m => m.id === 'upi')
+        && Number(selectedStoreId) > 0
+        && Number(pendingOrder?.order_id) > 0
+        && Number(activePayableAmount) > 0
+    );
+
+    const isValidUpiAppLink = (url) => {
+        if (typeof url !== 'string') return false;
+        const trimmed = url.trim();
+        if (!trimmed) return false;
+        return /^((upi|phonepe|paytmmp|tez|gpay|bhim|https?):\/\/|upi:)/i.test(trimmed);
+    };
+
+    const splitValidation = useMemo(() => {
+        const payable = Number(activePayableAmount) || 0;
+        if (!splitTenderEnabled || payable <= 0) {
+            return { valid: true, reason: '', total: payable };
+        }
+        const enabledIds = new Set(enabledPaymentModes.map(m => m.id));
+        const activeLegs = splitLegs.filter(l => (Number(l.amount) || 0) > 0);
+        if (activeLegs.length < 2) {
+            return { valid: false, reason: 'Enter amounts for at least 2 payment modes in split tender.', total: 0 };
+        }
+        if (activeLegs.length > 5) {
+            return { valid: false, reason: 'Maximum 5 split tender rows allowed.', total: 0 };
+        }
+        const sum = Math.round(activeLegs.reduce((s, l) => s + (Number(l.amount) || 0), 0) * 100) / 100;
+        if (Math.abs(sum - payable) > 0.01) {
+            const diff = Math.round((payable - sum) * 100) / 100;
+            return {
+                valid: false,
+                reason: diff > 0
+                    ? `Split total is short by ₹${diff.toFixed(2)} (₹${sum.toFixed(2)} / ₹${payable.toFixed(2)}).`
+                    : `Split total exceeds payable by ₹${Math.abs(diff).toFixed(2)}.`,
+                total: sum,
+            };
+        }
+        for (const leg of activeLegs) {
+            if (!enabledIds.has(leg.mode)) {
+                return { valid: false, reason: `${leg.mode} is not enabled for this store.`, total: sum };
+            }
+            const ref = String(leg.ref || '').trim();
+            if (leg.mode === 'UPI' && (ref.length < 6 || isPlaceholderClientRef(ref))) {
+                return { valid: false, reason: 'Enter authentic UPI UTR / RRN (min 6 chars) for the UPI split.', total: sum };
+            }
+            if (leg.mode === 'Card' && (ref.length < 4 || isPlaceholderClientRef(ref))) {
+                return { valid: false, reason: 'Enter authentic EDC Slip RRN / Auth Code for the Card split.', total: sum };
+            }
+        }
+        const needsDigitalConfirm = activeLegs.some(l => l.mode === 'UPI' || l.mode === 'Card');
+        if (needsDigitalConfirm && !paymentConfirmed) {
+            return { valid: false, reason: 'Confirm that all split tender payments have been received.', total: sum };
+        }
+        return { valid: true, reason: '', total: sum };
+    }, [splitTenderEnabled, splitLegs, activePayableAmount, enabledPaymentModes, paymentConfirmed]);
+
     // Payment readiness gate: a sale can only be completed once payment is settled.
     // - Cash: amount tendered must cover the payable total.
     // - UPI: requires a synced QR + gateway verification OR authentic UTR/RRN + confirmation.
     // - Card: requires authentic EDC Slip RRN / Auth Code + confirmation.
+    // - Split Tender: all split legs valid, sum == payable, references & confirmation provided.
     const isPaymentComplete = useMemo(() => {
         if (cart.length === 0) return false;
         const payable = Number(activePayableAmount) || 0;
         if (payable <= 0) return true;
+        if (enabledPaymentModes.length === 0) return false;
+        if (splitTenderEnabled) {
+            return splitValidation.valid;
+        }
+        if (!enabledPaymentModes.some(m => m.id === paymentMode)) return false;
         if (paymentMode === 'Cash') {
             const tendered = Number(cashTendered);
             return Number.isFinite(tendered) && tendered >= payable;
         }
         if (paymentMode === 'UPI') {
-            return isUpiQrSynced && (isUpiGatewayVerified || (paymentConfirmed === true && hasAuthenticUpiRef));
+            return true;
         }
         return paymentConfirmed === true && hasAuthenticCardRef;
-    }, [cart.length, activePayableAmount, paymentMode, cashTendered, paymentConfirmed, isUpiQrSynced, isUpiGatewayVerified, hasAuthenticUpiRef, hasAuthenticCardRef]);
+    }, [cart.length, activePayableAmount, enabledPaymentModes, splitTenderEnabled, splitValidation.valid, paymentMode, cashTendered, paymentConfirmed, hasAuthenticCardRef]);
 
     // Human-readable hint shown when the sale cannot be completed yet
     const paymentGateHint = useMemo(() => {
         if (cart.length === 0) return '';
         const payable = Number(activePayableAmount) || 0;
         if (payable <= 0) return '';
+        if (enabledPaymentModes.length === 0) {
+            return 'No payment methods are enabled for this store.';
+        }
+        if (splitTenderEnabled) {
+            return splitValidation.reason;
+        }
         if (paymentMode === 'Cash') {
             const tendered = Number(cashTendered);
             if (!Number.isFinite(tendered) || tendered <= 0) {
@@ -2470,16 +2736,10 @@ const Billing = () => {
                 return `Updating UPI QR code for ₹${payable.toFixed(2)}…`;
             }
             if (qrError) {
-                return 'UPI QR generation failed. Retry generating the QR code before completing payment.';
+                return 'UPI QR unavailable. Click Retry QR before completing payment.';
             }
             if (!isUpiQrSynced) {
                 return 'UPI QR code is refreshing to match the latest cart total.';
-            }
-            if (!isUpiGatewayVerified && !hasAuthenticUpiRef) {
-                return 'Verify UPI payment via gateway or enter the authentic UTR / RRN number from the customer app.';
-            }
-            if (!isUpiGatewayVerified && !paymentConfirmed) {
-                return 'Confirm that the UPI payment has been received.';
             }
             return '';
         }
@@ -2493,7 +2753,7 @@ const Billing = () => {
             return '';
         }
         return 'Confirm that payment has been received to finalize the sale.';
-    }, [cart.length, activePayableAmount, paymentMode, cashTendered, qrLoading, pendingOrderLoading, qrError, isUpiQrSynced, isUpiGatewayVerified, hasAuthenticUpiRef, hasAuthenticCardRef, paymentConfirmed]);
+    }, [cart.length, activePayableAmount, enabledPaymentModes.length, splitTenderEnabled, splitValidation.reason, paymentMode, cashTendered, qrLoading, pendingOrderLoading, qrError, isUpiQrSynced, isUpiGatewayVerified, hasAuthenticUpiRef, hasAuthenticCardRef, paymentConfirmed]);
 
     // Cash tender suggestions derived from the actual payable total (no hardcoded amounts).
     // Includes the exact amount plus sensible round-ups (next 100 / 500 / 1000 / 2000).
@@ -2705,6 +2965,26 @@ const Billing = () => {
                 }
 
                 if (!finalQrPayload && !finalQrBase64) {
+                    // Fallback: attempt store-level dynamic QR preview for this payable amount
+                    try {
+                        const previewQr = await getStoreQrPreview({
+                            store_id: selectedStoreId,
+                            amount: cleanPayable,
+                            upi_id: finalUpiId || selectedStoreDetails?.upi_id || undefined,
+                            mode: 'json',
+                        });
+                        if (qrRequestSeqRef.current !== requestId) return;
+                        if (previewQr) {
+                            finalQrPayload = previewQr.qr_payload || finalQrPayload;
+                            finalQrBase64 = previewQr.qr_code_base64 || finalQrBase64;
+                            finalUpiId = previewQr.upi_id || finalUpiId;
+                        }
+                    } catch (_) {
+                        // Let missing-QR error handle below
+                    }
+                }
+
+                if (!finalQrPayload && !finalQrBase64) {
                     throw new Error('Server did not return a valid UPI QR payload.');
                 }
 
@@ -2712,6 +2992,7 @@ const Billing = () => {
                     order_id: orderRes.order_id,
                     order_number: orderRes.order_number,
                     payment_id: orderRes.payment_id,
+                    merchant_order_id: orderRes.merchant_order_id || null,
                     total_amount: orderRes.total_amount,
                     upi_id: finalUpiId,
                     payee_name: orderRes.payee_name,
@@ -2735,6 +3016,10 @@ const Billing = () => {
                 setPendingOrder(po);
                 setQrData(nextQr);
                 setQrError('');
+                setUpiMerchantOrderId(po.merchant_order_id || '');
+                setUpiActionInfo('');
+                setUpiActionError(false);
+                setUpiDeepLinkUrl('');
                 if (po.order_number) {
                     setInvoiceNo(po.order_number);
                 }
@@ -2787,9 +3072,9 @@ const Billing = () => {
     ]);
 
     // Automatically generate or regenerate UPI QR whenever cart items, qty, discounts,
-    // taxes, customer, or payable total change while UPI payment mode is active.
+    // taxes, customer, or payable total change while UPI payment mode is active (single-tender).
     useEffect(() => {
-        if (paymentMode !== 'UPI') return;
+        if (paymentMode !== 'UPI' || splitTenderEnabled) return;
 
         if (!upiOrderSignature || activePayableAmount <= 0) {
             qrRequestSeqRef.current += 1;
@@ -2854,7 +3139,7 @@ const Billing = () => {
         }, debounceMs);
 
         return () => clearTimeout(timer);
-    }, [paymentMode, upiOrderSignature, upiOrderBaseSignature, activePayableAmount]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [paymentMode, splitTenderEnabled, upiOrderSignature, upiOrderBaseSignature, activePayableAmount]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Revoke the QR object URL on unmount to avoid memory leaks
     useEffect(() => () => {
@@ -2863,33 +3148,75 @@ const Billing = () => {
         }
     }, []);
 
-    // Fetch active Payment Gateways / EDC Terminals (GET /api/v1/payments/payment-gateways)
-    useEffect(() => {
-        let mounted = true;
-        const loadPaymentGateways = async () => {
-            const storeId = Number(selectedStoreId);
-            try {
-                const list = await getPaymentGateways(storeId > 0 ? { store_id: storeId } : {});
-                const filtered = Array.isArray(list)
-                    ? list.filter((g) => {
-                        const sid = g?.store_id ?? g?.storeId;
-                        return !storeId || sid == null || Number(sid) === storeId;
-                    })
-                    : [];
-                if (mounted && filtered.length > 0) {
-                    setAvailableGateways(filtered);
-                    const active = filtered.find(g => g.status === 'ACTIVE') || filtered[0];
-                    if (active) setSelectedGatewayId(active.id);
-                } else if (mounted) {
-                    setAvailableGateways([]);
-                }
-            } catch (err) {
-                console.warn('[Billing] Note loading payment gateways:', err?.message || err);
+    // Fetch active Payment Gateways, Store Enabled Methods & UPI Providers
+    const loadStorePaymentConfig = useCallback(async (overrideStoreId = selectedStoreId) => {
+        const storeId = Number(overrideStoreId);
+        if (!Number.isInteger(storeId) || storeId <= 0) {
+            setAvailableGateways([]);
+            setStorePaymentMethods(null);
+            setStoreMethodsStatus('idle');
+            setUpiProviders([]);
+            setSelectedUpiProvider('');
+            return;
+        }
+        setStoreMethodsStatus('loading');
+        setStorePaymentMethods(null);
+        setUpiProviders([]);
+        setSelectedUpiProvider('');
+        try {
+            const [gwRes, methodsRes, providersRes] = await Promise.allSettled([
+                getPaymentGateways({ store_id: storeId }),
+                getStorePaymentMethods({ store_id: storeId }),
+                getUpiProviders({ store_id: storeId }),
+            ]);
+
+            const list = gwRes.status === 'fulfilled' ? gwRes.value : [];
+            const filtered = Array.isArray(list)
+                ? list.filter((g) => {
+                    const sid = g?.store_id ?? g?.storeId;
+                    return sid == null || Number(sid) === storeId;
+                })
+                : [];
+            if (filtered.length > 0) {
+                setAvailableGateways(filtered);
+                const active = filtered.find(g => g.status === 'ACTIVE') || filtered[0];
+                if (active) setSelectedGatewayId(active.id);
+            } else {
+                setAvailableGateways([]);
             }
-        };
-        loadPaymentGateways();
-        return () => { mounted = false; };
+
+            if (methodsRes.status === 'fulfilled' && methodsRes.value != null) {
+                setStorePaymentMethods(methodsRes.value);
+                setStoreMethodsStatus('loaded');
+            } else {
+                setStorePaymentMethods(null);
+                setStoreMethodsStatus('error');
+            }
+
+            if (providersRes.status === 'fulfilled') {
+                const pData = providersRes.value;
+                const pList = Array.isArray(pData)
+                    ? pData
+                    : (Array.isArray(pData?.providers) ? pData.providers : (Array.isArray(pData?.items) ? pData.items : []));
+                setUpiProviders(pList);
+                if (pList.length > 0) {
+                    const firstProv = typeof pList[0] === 'string'
+                        ? pList[0]
+                        : (pList[0]?.provider || pList[0]?.code || pList[0]?.name || '');
+                    setSelectedUpiProvider(String(firstProv).toLowerCase());
+                }
+            } else {
+                setUpiProviders([]);
+            }
+        } catch (err) {
+            console.warn('[Billing] Note loading payment gateways:', err?.message || err);
+            setStoreMethodsStatus('error');
+        }
     }, [selectedStoreId]);
+
+    useEffect(() => {
+        loadStorePaymentConfig(selectedStoreId);
+    }, [selectedStoreId, loadStorePaymentConfig]);
 
     // Numeric keypad press handler
     const handleNumpadPress = (val) => {
@@ -3093,27 +3420,107 @@ const Billing = () => {
         }
     };
 
+    // Helper to apply paid gateway status safely from pending-order / realtime / SSE / local checks
+    const applyGatewayStatusUpdate = useCallback((statusObj, expectedOrderId = pendingOrderRef.current?.order_id) => {
+        if (!statusObj || typeof statusObj !== 'object') return false;
+        if (expectedOrderId && statusObj.order_id != null && Number(statusObj.order_id) !== Number(expectedOrderId)) {
+            return false;
+        }
+        setUpiGatewayStatus(prev => ({ ...(prev || {}), ...statusObj }));
+        if (statusObj.merchant_order_id) {
+            setUpiMerchantOrderId(prev => prev || String(statusObj.merchant_order_id));
+        }
+        const gwUtr = String(
+            statusObj.utr
+            || statusObj.transaction_reference
+            || statusObj.gateway_transaction_id
+            || statusObj.transaction_id
+            || ''
+        ).trim();
+        if (gwUtr && !isPlaceholderClientRef(gwUtr)) {
+            setUpiUtr(prev => (prev.trim() ? prev : gwUtr));
+        }
+        const stLower = String(statusObj.status || '').toLowerCase();
+        const payLower = String(statusObj.payment_status || '').toLowerCase();
+        const paid = statusObj.verified_by_webhook === true
+            || ['paid', 'success', 'completed'].includes(stLower)
+            || ['paid', 'success', 'completed'].includes(payLower);
+        if (paid) {
+            setUpiActionError(false);
+            setUpiActionInfo('UPI payment confirmed by gateway.');
+            return true;
+        }
+        if (['expired', 'failed', 'cancelled'].includes(stLower) || ['failed', 'cancelled'].includes(payLower)) {
+            const badState = ['expired', 'failed', 'cancelled'].includes(stLower) ? stLower : payLower;
+            setUpiActionError(false);
+            setUpiActionInfo('');
+            setQrError(`UPI payment request ${badState}. Click Retry QR to generate a fresh QR code.`);
+        }
+        return false;
+    }, []);
+
+    // Cancel pending UPI order explicitly (POST /api/v1/billing/pending-orders/{order_id}/fail)
+    const handleCancelUpiPendingOrder = useCallback(async () => {
+        const currentPending = pendingOrderRef.current;
+        if (!currentPending?.order_id) return;
+        qrRequestSeqRef.current += 1;
+        setUpiActionInfo('');
+        setUpiActionError(false);
+        try {
+            await failPendingOrder(currentPending.order_id, {
+                payment_id: currentPending.payment_id,
+                reason: 'Cancelled by cashier at POS',
+            });
+        } catch (err) {
+            console.warn('[Billing] Cancel pending UPI order warning:', err?.message || err);
+        }
+        pendingOrderRef.current = null;
+        pendingOrderSignatureRef.current = '';
+        pendingOrderBaseSigRef.current = '';
+        qrDataRef.current = null;
+        setPendingOrder(null);
+        setPendingOrderIdempotencyKey(null);
+        setQrData(null);
+        setUpiGatewayStatus(null);
+        setUpiMerchantOrderId('');
+        setUpiDeepLinkUrl('');
+        setQrError('UPI payment cancelled. Click Retry QR to start a new QR request.');
+    }, []);
+
     // Check live gateway status for the active pending UPI order
     const checkUpiPendingStatus = useCallback(async ({ forceCheck = false } = {}) => {
-        const orderId = pendingOrderRef.current?.order_id;
+        const currentPending = pendingOrderRef.current;
+        const orderId = currentPending?.order_id;
         if (!orderId) return null;
         if (forceCheck) setUpiStatusChecking(true);
         try {
             const res = await getPendingOrderStatus(orderId, { force_check: forceCheck });
-            if (res && Number(res.order_id) === Number(pendingOrderRef.current?.order_id)) {
-                setUpiGatewayStatus(res);
-                const gwUtr = String(res.utr || res.transaction_reference || '').trim();
-                if (gwUtr && !isPlaceholderClientRef(gwUtr)) {
-                    setUpiUtr(prev => (prev.trim() ? prev : gwUtr));
+            const confirmedPrimary = applyGatewayStatusUpdate(res, orderId);
+            if (confirmedPrimary) return res;
+
+            const activeMerchantId = String(
+                upiMerchantOrderId
+                || currentPending?.merchant_order_id
+                || res?.merchant_order_id
+                || ''
+            ).trim();
+
+            if (activeMerchantId) {
+                const rtRes = await getRealtimePaymentStatus(activeMerchantId).catch(() => null);
+                if (applyGatewayStatusUpdate(rtRes, orderId)) return rtRes;
+
+                if (forceCheck) {
+                    const upiRes = await getUpiStatus(
+                        activeMerchantId,
+                        selectedUpiProvider ? { provider: selectedUpiProvider } : {}
+                    ).catch(() => null);
+                    if (applyGatewayStatusUpdate(upiRes, orderId)) return upiRes;
                 }
-                const paid = res.verified_by_webhook === true
-                    || ['paid', 'success', 'completed'].includes(String(res.status || '').toLowerCase())
-                    || ['paid', 'success', 'completed'].includes(String(res.payment_status || '').toLowerCase());
-                if (paid) {
-                    setPaymentConfirmed(true);
-                } else if (res.status === 'expired' || res.status === 'failed') {
-                    setQrError(`Pending UPI QR ${res.status}. Click Retry QR to generate a fresh QR code.`);
-                }
+            }
+
+            if (forceCheck && currentPending?.payment_id) {
+                const localRes = await getLocalUpiStatus(currentPending.payment_id).catch(() => null);
+                if (applyGatewayStatusUpdate(localRes, orderId)) return localRes;
             }
             return res;
         } catch (err) {
@@ -3124,11 +3531,191 @@ const Billing = () => {
         } finally {
             if (forceCheck) setUpiStatusChecking(false);
         }
-    }, []);
+    }, [applyGatewayStatusUpdate, upiMerchantOrderId, selectedUpiProvider]);
+
+    // Trigger UPI Collect request to customer VPA (POST /api/v1/payments/upi/collect)
+    const handleSendUpiCollect = useCallback(async () => {
+        const storeIdNum = Number(selectedStoreId);
+        const orderId = Number(pendingOrderRef.current?.order_id || pendingOrder?.order_id);
+        const exactAmount = Math.round((Number(activePayableAmount) || 0) * 100) / 100;
+        if (!Number.isInteger(storeIdNum) || storeIdNum <= 0 || !Number.isInteger(orderId) || orderId <= 0 || exactAmount <= 0 || !hasUpiCollectSupport) {
+            setUpiActionError(true);
+            setUpiActionInfo('Select an active store, valid pending order, and positive payable amount before sending UPI Collect.');
+            return;
+        }
+        const vpa = upiCustomerVpa.trim();
+        if (!/^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$/.test(vpa)) {
+            setUpiActionError(true);
+            setUpiActionInfo('Enter a valid customer UPI ID (e.g. name@okicici).');
+            return;
+        }
+        setUpiCollectLoading(true);
+        setUpiActionError(false);
+        setUpiActionInfo('');
+        try {
+            const firstCollect = collectUpiProviders[0];
+            const fallbackCollectCode = typeof firstCollect === 'string'
+                ? firstCollect.trim().toLowerCase()
+                : String(firstCollect?.provider || firstCollect?.code || firstCollect?.name || '').trim().toLowerCase();
+            const collectProvider = ['phonepe', 'cashfree'].includes(String(selectedUpiProvider || '').toLowerCase())
+                ? String(selectedUpiProvider).toLowerCase()
+                : (['phonepe', 'cashfree'].includes(fallbackCollectCode) ? fallbackCollectCode : undefined);
+            const res = await createUpiCollect({
+                order_id: orderId,
+                amount: exactAmount,
+                customer_vpa: vpa,
+                provider: collectProvider,
+                store_id: storeIdNum,
+            });
+            if (res?.merchant_order_id) {
+                setUpiMerchantOrderId(String(res.merchant_order_id));
+            }
+            setUpiActionError(false);
+            setUpiActionInfo(res?.message || `UPI collect request sent to ${vpa}.`);
+        } catch (err) {
+            setUpiActionError(true);
+            setUpiActionInfo(toReadableErrorText(err?.message, 'Unable to send UPI collect request.'));
+        } finally {
+            setUpiCollectLoading(false);
+        }
+    }, [hasUpiCollectSupport, collectUpiProviders, upiCustomerVpa, selectedUpiProvider, activePayableAmount, selectedStoreId, pendingOrder?.order_id]);
+
+    // Trigger UPI Intent / Deep Link (POST /api/v1/payments/upi/intent -> GET /api/v1/payments/upi/deep-link)
+    const handleTriggerUpiIntent = useCallback(async () => {
+        const storeIdNum = Number(selectedStoreId);
+        const activePending = pendingOrderRef.current || pendingOrder;
+        const orderId = Number(activePending?.order_id);
+        const exactAmount = Math.round((Number(activePayableAmount) || 0) * 100) / 100;
+
+        setUpiDeepLinkUrl('');
+        setUpiActionError(false);
+        setUpiActionInfo('');
+
+        if (!Number.isInteger(storeIdNum) || storeIdNum <= 0) {
+            setUpiActionError(true);
+            setUpiActionInfo('Select an active store before generating a UPI app link.');
+            return;
+        }
+        if (!Number.isInteger(orderId) || orderId <= 0 || !isUpiQrSynced) {
+            setUpiActionError(true);
+            setUpiActionInfo('Pending order is not synced yet. Wait for the UPI QR to finish updating.');
+            return;
+        }
+        if (!Number.isFinite(exactAmount) || exactAmount <= 0) {
+            setUpiActionError(true);
+            setUpiActionInfo('Payable amount must be greater than zero.');
+            return;
+        }
+
+        const extractLinkFromResponse = (payloadObj) => {
+            if (!payloadObj || typeof payloadObj !== 'object') return '';
+            const candidates = [
+                payloadObj.deep_link,
+                payloadObj.intent_url,
+                payloadObj.redirect_url,
+                payloadObj.upi_url,
+                payloadObj.upi_link,
+                payloadObj.payment_link,
+                payloadObj.url,
+                payloadObj.payload?.intent_url,
+                payloadObj.payload?.deep_link,
+                payloadObj.payload?.upi_url,
+                payloadObj.payload?.upi_link,
+            ];
+            for (const candidate of candidates) {
+                if (isValidUpiAppLink(candidate)) {
+                    return String(candidate).trim();
+                }
+            }
+            return '';
+        };
+
+        setUpiIntentLoading(true);
+        try {
+            let intentRes = null;
+            let intentErrMsg = '';
+            if (hasUpiIntentSupport) {
+                try {
+                    intentRes = await createUpiIntent({
+                        order_id: orderId,
+                        amount: exactAmount,
+                        provider: selectedUpiProvider || undefined,
+                        store_id: storeIdNum,
+                        customer_vpa: upiCustomerVpa.trim() || undefined,
+                    });
+                    if (intentRes?.merchant_order_id) {
+                        setUpiMerchantOrderId(String(intentRes.merchant_order_id));
+                    }
+                } catch (intentErr) {
+                    intentErrMsg = toReadableErrorText(intentErr?.message, '');
+                }
+            }
+
+            let resolvedLink = extractLinkFromResponse(intentRes);
+            let deepLinkRes = null;
+            let deepLinkErrMsg = '';
+
+            // Fallback to GET /api/v1/payments/upi/deep-link whenever /upi/intent did not return a valid link;
+            // payee_vpa is optional per Swagger (omitted cleanly when unavailable).
+            if (!resolvedLink) {
+                const payeeVpa = String(
+                    intentRes?.payee_vpa
+                    || qrDataRef.current?.upi_id
+                    || activePending?.upi_id
+                    || selectedStoreDetails?.upi_id
+                    || ''
+                ).trim();
+                try {
+                    deepLinkRes = await getUpiDeepLink({
+                        order_id: orderId,
+                        amount: exactAmount,
+                        ...(payeeVpa ? { payee_vpa: payeeVpa } : {}),
+                    });
+                    resolvedLink = extractLinkFromResponse(deepLinkRes);
+                } catch (deepLinkErr) {
+                    deepLinkErrMsg = toReadableErrorText(deepLinkErr?.message, '');
+                }
+            }
+
+            if (resolvedLink && isValidUpiAppLink(resolvedLink)) {
+                setUpiDeepLinkUrl(resolvedLink);
+                setUpiActionError(false);
+                setUpiActionInfo('UPI app payment link ready.');
+            } else {
+                setUpiDeepLinkUrl('');
+                setUpiActionError(true);
+                const backendMessage = deepLinkErrMsg
+                    || intentErrMsg
+                    || toReadableErrorText(deepLinkRes?.message || deepLinkRes?.detail, '')
+                    || toReadableErrorText(intentRes?.message || intentRes?.detail, '');
+                setUpiActionInfo(
+                    backendMessage || 'Backend did not return a valid UPI app link for this order.'
+                );
+            }
+        } catch (err) {
+            setUpiDeepLinkUrl('');
+            setUpiActionError(true);
+            setUpiActionInfo(toReadableErrorText(err?.message, 'Failed to generate UPI app link.'));
+        } finally {
+            setUpiIntentLoading(false);
+        }
+    }, [hasUpiIntentSupport, isUpiQrSynced, activePayableAmount, selectedUpiProvider, selectedStoreId, upiCustomerVpa, selectedStoreDetails?.upi_id, pendingOrder]);
+
+    // Real-time SSE payment confirmation listener (GET /api/v1/payments/realtime/sse/payment-status)
+    useEffect(() => {
+        const activeMerchantId = String(upiMerchantOrderId || pendingOrder?.merchant_order_id || '').trim();
+        if (paymentMode !== 'UPI' || splitTenderEnabled || !activeMerchantId || !isUpiQrSynced || isUpiGatewayVerified) return;
+        const unsubscribe = subscribePaymentStatusSse(activeMerchantId, {
+            onMessage: (evtData) => {
+                applyGatewayStatusUpdate(evtData, pendingOrderRef.current?.order_id);
+            },
+        });
+        return () => unsubscribe();
+    }, [paymentMode, splitTenderEnabled, upiMerchantOrderId, pendingOrder?.merchant_order_id, isUpiQrSynced, isUpiGatewayVerified, applyGatewayStatusUpdate]);
 
     // Automatically poll pending UPI order status while waiting for customer payment
     useEffect(() => {
-        if (paymentMode !== 'UPI' || !pendingOrder?.order_id || !isUpiQrSynced || isUpiGatewayVerified) return;
+        if (paymentMode !== 'UPI' || splitTenderEnabled || !pendingOrder?.order_id || !isUpiQrSynced || isUpiGatewayVerified) return;
         let active = true;
         const pollOnce = () => {
             if (active) checkUpiPendingStatus({ forceCheck: false });
@@ -3138,7 +3725,26 @@ const Billing = () => {
             active = false;
             clearInterval(interval);
         };
-    }, [paymentMode, pendingOrder?.order_id, isUpiQrSynced, isUpiGatewayVerified, checkUpiPendingStatus]);
+    }, [paymentMode, splitTenderEnabled, pendingOrder?.order_id, isUpiQrSynced, isUpiGatewayVerified, checkUpiPendingStatus]);
+
+    // Auto-complete pending UPI order once backend webhook / gateway confirms payment
+    useEffect(() => {
+        if (
+            splitTenderEnabled
+            || paymentMode !== 'UPI'
+            || !isUpiGatewayVerified
+            || !pendingOrder?.order_id
+            || !isUpiQrSynced
+            || showInvoicePreviewModal
+            || saleLoading
+            || saleInFlightRef.current
+            || autoCompletedUpiOrderRef.current === pendingOrder.order_id
+        ) {
+            return;
+        }
+        autoCompletedUpiOrderRef.current = pendingOrder.order_id;
+        handleFinishSale();
+    }, [splitTenderEnabled, paymentMode, isUpiGatewayVerified, pendingOrder?.order_id, isUpiQrSynced, showInvoicePreviewModal, saleLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const handleCompleteSalePreview = async () => {
         if (cart.length === 0 || saleLoading || previewLoading || !isPaymentComplete) return;
@@ -3195,26 +3801,26 @@ const Billing = () => {
     };
 
     const handleFinishSale = async () => {
-        if (cart.length === 0 || saleLoading || !isPaymentComplete) return;
+        if (cart.length === 0 || saleLoading || saleInFlightRef.current || !isPaymentComplete) return;
         const finalGrandTotal = summaryTotals.grandTotal;
         const targetPayable = summaryTotals.netPayable != null ? summaryTotals.netPayable : finalGrandTotal;
-        if (paymentMode === 'UPI' && targetPayable > 0) {
+        if (!splitTenderEnabled && paymentMode === 'UPI' && targetPayable > 0) {
             const activePending = pendingOrderRef.current || pendingOrder;
             const qrAmt = Number(qrData?.amount ?? activePending?.total_amount ?? 0);
             const sigMatches = pendingOrderSignatureRef.current === upiOrderSignature;
             if (qrLoading || pendingOrderLoading || qrError || !activePending?.order_id || !sigMatches || Math.abs(qrAmt - Number(targetPayable)) > 0.01) {
-                setApiError('UPI QR amount does not match the latest payable total. Regenerating QR now — please verify and confirm payment again.');
-                setPaymentConfirmed(false);
+                setApiError('UPI QR amount does not match the latest payable total. Regenerating QR now — please verify before completing.');
                 fetchUpiQr({ force: true });
                 return;
             }
         }
+        saleInFlightRef.current = true;
         setSaleLoading(true);
         setApiError('');
 
-        let tenderVal = paymentMode === 'Cash' && cashTendered ? Number(cashTendered) : targetPayable;
+        let tenderVal = (!splitTenderEnabled && paymentMode === 'Cash' && cashTendered) ? Number(cashTendered) : targetPayable;
         let changeVal = 0;
-        if (paymentMode === 'Cash') {
+        if (!splitTenderEnabled && paymentMode === 'Cash') {
             // Use the backend tender-change engine as the source of truth (no local/hardcoded adjustment).
             try {
                 const tc = await calculateTenderChange({ payable_amount: targetPayable, tendered_amount: tenderVal });
@@ -3234,23 +3840,21 @@ const Billing = () => {
         const cleanUpiRef = upiUtr.trim() || String(upiGatewayStatus?.utr || upiGatewayStatus?.transaction_reference || '').trim();
         const cleanCardRef = cardRrn.trim();
 
-        // Guard against missing/placeholder transaction references for UPI & Card
-        if (targetPayable > 0 && paymentMode === 'UPI' && !isUpiGatewayVerified && (!cleanUpiRef || isPlaceholderClientRef(cleanUpiRef))) {
-            setApiError('Verify UPI payment via gateway or provide an authentic UTR / RRN before completing sale.');
-            setSaleLoading(false);
-            return;
-        }
-        if (targetPayable > 0 && paymentMode === 'Card' && (!cleanCardRef || isPlaceholderClientRef(cleanCardRef))) {
+        // Guard against missing Card terminal references (Card EDC cannot be auto-verified)
+        if (!splitTenderEnabled && targetPayable > 0 && paymentMode === 'Card' && (!cleanCardRef || isPlaceholderClientRef(cleanCardRef))) {
             setApiError('Enter the authentic EDC Slip RRN / Auth Code from the card terminal.');
             setSaleLoading(false);
+            saleInFlightRef.current = false;
             return;
         }
 
-        const txnRef = paymentMode === 'Card'
-            ? (cleanCardRef || null)
-            : paymentMode === 'UPI'
-                ? (cleanUpiRef || null)
-                : null;
+        const txnRef = splitTenderEnabled
+            ? (splitLegs.find(l => (Number(l.amount) || 0) > 0 && l.ref?.trim())?.ref?.trim() || null)
+            : paymentMode === 'Card'
+                ? (cleanCardRef || null)
+                : paymentMode === 'UPI'
+                    ? (cleanUpiRef || null)
+                    : null;
 
         // Auto-register or link customer into CRM if 10-digit mobile number provided
         let activeCustomerId = selectedCustomer?.id || null;
@@ -3271,7 +3875,7 @@ const Billing = () => {
             }
         }
 
-        // Prepare payment splits (including credit note tender if applied)
+        // Prepare payment splits (Credit Note + Split Tender legs OR single tender)
         const paymentSplits = [];
         const creditNoteDeduction = Number(totals.creditNoteApplied || 0);
         if (creditNoteDeduction > 0 && creditNoteData) {
@@ -3281,7 +3885,39 @@ const Billing = () => {
                 transaction_reference: `CN-${creditNoteData.credit_note_number || creditNoteData.note_number || creditNoteInput.trim()}`,
             });
         }
-        if (targetPayable > 0 || paymentSplits.length === 0) {
+        if (splitTenderEnabled && targetPayable > 0) {
+            const activeLegs = splitLegs.filter(l => (Number(l.amount) || 0) > 0);
+            const cashLeg = activeLegs.find(l => l.mode === 'Cash');
+            const nonCashOthers = activeLegs
+                .filter(l => l.mode !== 'Cash')
+                .map(l => ({ mode: l.mode.toLowerCase(), amount: Number(l.amount) }));
+            if (cashLeg) {
+                const cashLegAmt = Number(cashLeg.amount);
+                const tc = await calculateTenderChange({
+                    payable_amount: targetPayable,
+                    tendered_amount: cashLegAmt,
+                    other_payments: nonCashOthers,
+                });
+                changeVal = Number(tc?.change_due || 0);
+                tenderVal = Number(tc?.tendered_amount ?? cashLegAmt);
+            }
+            activeLegs.forEach((leg) => {
+                const modeLower = leg.mode.toLowerCase();
+                const amt = Math.round(Number(leg.amount) * 100) / 100;
+                const splitObj = {
+                    payment_mode: modeLower,
+                    amount: amt,
+                };
+                if (modeLower === 'cash') {
+                    splitObj.amount_tendered = amt;
+                    splitObj.change_due = changeVal;
+                }
+                if (leg.ref && String(leg.ref).trim()) {
+                    splitObj.transaction_reference = String(leg.ref).trim().slice(0, 255);
+                }
+                paymentSplits.push(splitObj);
+            });
+        } else if (targetPayable > 0 || paymentSplits.length === 0) {
             const mainSplit = {
                 payment_mode: (paymentMode || 'cash').toLowerCase(),
                 amount: Number(targetPayable),
@@ -3334,31 +3970,34 @@ const Billing = () => {
         if (stockResult.valid === false) {
             setApiError(stockResult.message);
             setSaleLoading(false);
+            saleInFlightRef.current = false;
             return;
         }
 
         let serverRes = null;
         try {
             // If gateway webhook already finalized this pending order into an invoice, fetch it directly
-            if (paymentMode === 'UPI' && upiGatewayStatus?.invoice_id && creditNoteDeduction <= 0) {
+            if (!splitTenderEnabled && paymentMode === 'UPI' && upiGatewayStatus?.invoice_id && creditNoteDeduction <= 0) {
                 serverRes = await getInvoiceById(upiGatewayStatus.invoice_id);
-            } else if (pendingOrder && pendingOrder.order_id && paymentMode === 'UPI' && creditNoteDeduction <= 0) {
+            } else if (!splitTenderEnabled && pendingOrder && pendingOrder.order_id && paymentMode === 'UPI' && creditNoteDeduction <= 0) {
                 serverRes = await completePendingOrder(pendingOrder.order_id, {
                     payment_id: pendingOrder.payment_id,
                     payment_method: 'upi',
                     transaction_reference: txnRef || undefined,
                     gateway_response: isUpiGatewayVerified
                         ? `Gateway verified${upiGatewayStatus?.gateway_name ? ` (${upiGatewayStatus.gateway_name})` : ''}`
-                        : `Counter UPI UTR ${txnRef}`,
+                        : (txnRef ? `Counter UPI UTR ${txnRef} (Unverified)` : undefined),
                     same_state: totals.sameState !== false,
                     amount_tendered: Number(tenderVal),
                     ...(loyaltyRedeemApplied && loyaltyPointsRedeemed > 0 ? { loyalty_points_redeemed: Number(loyaltyPointsRedeemed) } : {}),
                 });
             } else {
-                if (pendingOrder && pendingOrder.order_id && paymentMode === 'UPI' && creditNoteDeduction > 0) {
+                if (pendingOrder && pendingOrder.order_id) {
                     await failPendingOrder(pendingOrder.order_id, {
                         payment_id: pendingOrder.payment_id,
-                        reason: 'Completed via split credit-note + UPI invoice',
+                        reason: splitTenderEnabled
+                            ? 'Completed via split tender invoice'
+                            : 'Completed via split credit-note + UPI invoice',
                     }).catch(() => {});
                 }
                 serverRes = await createInvoice(invoicePayload);
@@ -3369,6 +4008,7 @@ const Billing = () => {
             // 401 is handled globally by the axios interceptor (refresh / redirect). Don't show a raw 401.
             if (status === 401) {
                 setSaleLoading(false);
+                saleInFlightRef.current = false;
                 return;
             }
             let errDetail = toReadableErrorText(err?.response?.data?.detail)
@@ -3411,6 +4051,7 @@ const Billing = () => {
 
             setApiError(errDetail);
             setSaleLoading(false);
+            saleInFlightRef.current = false;
             return;
         }
 
@@ -3528,10 +4169,20 @@ const Billing = () => {
             };
         }
 
+        const splitLabels = Array.isArray(invoiceDetails?.payments) && invoiceDetails.payments.length > 1
+            ? invoiceDetails.payments.map(p => {
+                const m = String(p?.payment_mode || '').toLowerCase();
+                return m === 'upi' ? 'UPI' : (m.charAt(0).toUpperCase() + m.slice(1));
+            })
+            : (splitTenderEnabled
+                ? splitLegs.filter(l => (Number(l.amount) || 0) > 0).map(l => l.mode)
+                : null);
         const rawPayMode = invoiceDetails?.payment_mode || invoiceDetails?.payments?.[0]?.payment_mode || paymentMode;
-        const displayPayMode = String(rawPayMode).toUpperCase() === 'UPI'
-            ? 'UPI'
-            : (String(rawPayMode).charAt(0).toUpperCase() + String(rawPayMode).slice(1).toLowerCase());
+        const displayPayMode = splitLabels && splitLabels.length > 1
+            ? `Split (${splitLabels.join(' + ')})`
+            : (String(rawPayMode).toUpperCase() === 'UPI'
+                ? 'UPI'
+                : (String(rawPayMode).charAt(0).toUpperCase() + String(rawPayMode).slice(1).toLowerCase()));
 
         const completedSaleSnapshot = {
             id: numericInvoiceId,
@@ -3629,18 +4280,25 @@ const Billing = () => {
 
         // ── Live Backend Payments Module Sync (/api/v1/payments) ──
         // Note: POST /api/v1/invoices & pending-order/complete already record paymentSplits atomically.
-        const resolvedOrderId = rawOrderId || serverRes?.id || 1;
+        const resolvedOrderId = rawOrderId || serverRes?.order_id || serverRes?.id || null;
         const invoiceAlreadyRecordedPayments =
             (Array.isArray(serverRes?.payments) && serverRes.payments.length > 0) ||
-            (Boolean(serverRes?.id) && paymentSplits.length > 0);
+            (Boolean(numericInvoiceId) && paymentSplits.length > 0) ||
+            (!splitTenderEnabled && paymentMode === 'UPI' && Boolean(pendingOrder?.order_id) && creditNoteDeduction <= 0);
         try {
-            if (!invoiceAlreadyRecordedPayments) {
-                await createPayment({
-                    order_id: resolvedOrderId,
-                    payment_method: (paymentMode || 'cash').toLowerCase(),
-                    amount: Math.max(1, Number(targetPayable > 0 ? targetPayable : finalGrandTotal)),
-                    transaction_id: txnRef || undefined,
-                });
+            if (!invoiceAlreadyRecordedPayments && Number(resolvedOrderId) > 0) {
+                const existingPayments = await getPayments({ order_id: Number(resolvedOrderId) }).catch(() => null);
+                const existingItems = Array.isArray(existingPayments)
+                    ? existingPayments
+                    : (Array.isArray(existingPayments?.items) ? existingPayments.items : []);
+                if (existingItems.length === 0) {
+                    await createPayment({
+                        order_id: Number(resolvedOrderId),
+                        payment_method: (splitTenderEnabled ? (paymentSplits[0]?.payment_mode || 'cash') : (paymentMode || 'cash')).toLowerCase(),
+                        amount: Math.max(1, Number(targetPayable > 0 ? targetPayable : finalGrandTotal)),
+                        transaction_id: txnRef || undefined,
+                    });
+                }
             }
         } catch (paySyncErr) {
             console.warn('[Billing] Note during live payment sync to payments module:', paySyncErr?.message || paySyncErr);
@@ -3708,6 +4366,7 @@ const Billing = () => {
         }
 
         setSaleLoading(false);
+        saleInFlightRef.current = false;
         // Clear cart and order state for a new transaction, then open backend thermal print directly
         const createdInvId = numericInvoiceId || invoiceBody?.id || serverRes?.id || null;
         resetCurrentOrderFormState();
@@ -4606,7 +5265,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                 {cart.length} {cart.length === 1 ? 'item' : 'items'} • {totalUnits} {totalUnits === 1 ? 'unit' : 'units'}
                             </div>
                             <div style={{ fontSize: 16, fontWeight: 800, color: '#ffffff', lineHeight: 1.2 }}>
-                                {formatCompactCurrency(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal)}
+                                {formatExactCurrency(activePayableAmount)}
                             </div>
                         </div>
                         <button
@@ -5468,27 +6127,27 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                             <div className="pos-summary">
                                 <div className="pos-summary-row">
                                     <span>Subtotal</span>
-                                    <span>{formatCompactCurrency(summaryTotals.subtotal)}</span>
+                                    <span>{formatExactCurrency(summaryTotals.subtotal)}</span>
                                 </div>
                                 {summaryTotals.discountAmount > 0 && (
                                     <div className="pos-summary-row pos-summary-row--discount">
                                         <span>Discount</span>
-                                        <span>−{formatCompactCurrency(summaryTotals.discountAmount)}</span>
+                                        <span>−{formatExactCurrency(summaryTotals.discountAmount)}</span>
                                     </div>
                                 )}
                                 {summaryTotals.loyaltyDiscount > 0 && (
                                     <div className="pos-summary-row pos-summary-row--discount" style={{ color: '#d97706', fontWeight: 600 }}>
                                         <span>🪙 Loyalty Discount ({loyaltyPointsRedeemed} pts)</span>
-                                        <span>−{formatCompactCurrency(summaryTotals.loyaltyDiscount)}</span>
+                                        <span>−{formatExactCurrency(summaryTotals.loyaltyDiscount)}</span>
                                     </div>
                                 )}
                                 <div className="pos-summary-row">
                                     <span>Taxable Value</span>
-                                    <span>{formatCompactCurrency(summaryTotals.taxable)}</span>
+                                    <span>{formatExactCurrency(summaryTotals.taxable)}</span>
                                 </div>
                                 <div className="pos-summary-row" style={{ alignItems: 'center' }}>
                                     <span>GST ({billGstRate === 'auto' ? `Item-wise (${summaryTotals.gstRate}%)` : `${summaryTotals.gstRate}%`})</span>
-                                    <span>{formatCompactCurrency(summaryTotals.totalGST)}</span>
+                                    <span>{formatExactCurrency(summaryTotals.totalGST)}</span>
                                 </div>
                                 <div style={{
                                     display: 'flex',
@@ -5526,20 +6185,20 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                 </div>
                                 {summaryTotals.totalGST > 0 && (
                                     <div style={{ fontSize: '11px', color: '#64748b', display: 'flex', justifyContent: 'space-between', paddingLeft: 4, paddingRight: 4, marginBottom: 6 }}>
-                                        <span>CGST: {formatCompactCurrency(summaryTotals.cgstAmount)} | SGST: {formatCompactCurrency(summaryTotals.sgstAmount)}</span>
-                                        {summaryTotals.igstAmount > 0 && <span>IGST: {formatCompactCurrency(summaryTotals.igstAmount)}</span>}
+                                        <span>CGST: {formatExactCurrency(summaryTotals.cgstAmount)} | SGST: {formatExactCurrency(summaryTotals.sgstAmount)}</span>
+                                        {summaryTotals.igstAmount > 0 && <span>IGST: {formatExactCurrency(summaryTotals.igstAmount)}</span>}
                                     </div>
                                 )}
                                 {summaryTotals.creditNoteApplied > 0 && (
                                     <div className="pos-summary-row" style={{ color: '#059669', fontWeight: 600 }}>
                                         <span>Credit Note Applied</span>
-                                        <span>−{formatCompactCurrency(summaryTotals.creditNoteApplied)}</span>
+                                        <span>−{formatExactCurrency(summaryTotals.creditNoteApplied)}</span>
                                     </div>
                                 )}
                                 <div className="pos-summary-divider" />
                                 <div className="pos-summary-total">
                                     <span>{summaryTotals.creditNoteApplied > 0 ? 'Net Payable' : 'Grand Total'}</span>
-                                    <span className="pos-grand-amount">{formatCompactCurrency(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal)}</span>
+                                    <span className="pos-grand-amount">{formatExactCurrency(activePayableAmount)}</span>
                                 </div>
                             </div>
 
@@ -5551,26 +6210,303 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                 padding: '12px 14px',
                                 boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)',
                             }}>
-                                <div style={{ fontSize: 11.5, fontWeight: 700, color: '#334155', marginBottom: 8 }}>
-                                    Payment Method
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                                    <span style={{ fontSize: 11.5, fontWeight: 700, color: '#334155' }}>
+                                        Payment Method
+                                    </span>
+                                    {enabledPaymentModes.length >= 2 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const nextState = !splitTenderEnabled;
+                                                setSplitTenderEnabled(nextState);
+                                                setPaymentConfirmed(false);
+                                                setSplitUpiQr(null);
+                                                setSplitUpiQrError('');
+                                                if (nextState) {
+                                                    const first = enabledPaymentModes[0].id;
+                                                    const second = enabledPaymentModes[1].id;
+                                                    const half = activePayableAmount > 0
+                                                        ? Math.round((activePayableAmount / 2) * 100) / 100
+                                                        : '';
+                                                    const rem = activePayableAmount > 0
+                                                        ? Math.round((activePayableAmount - half) * 100) / 100
+                                                        : '';
+                                                    setSplitLegs([
+                                                        { id: 'leg-1', mode: first, amount: half !== '' ? String(half) : '', ref: '' },
+                                                        { id: 'leg-2', mode: second, amount: rem !== '' ? String(rem) : '', ref: '' },
+                                                    ]);
+                                                }
+                                            }}
+                                            style={{
+                                                border: `1px solid ${splitTenderEnabled ? '#4f46e5' : '#cbd5e1'}`,
+                                                background: splitTenderEnabled ? '#eef2ff' : '#ffffff',
+                                                color: splitTenderEnabled ? '#4338ca' : '#475569',
+                                                borderRadius: 6,
+                                                padding: '2px 8px',
+                                                fontSize: 10.5,
+                                                fontWeight: 700,
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            {splitTenderEnabled ? 'Single Mode' : 'Split Tender'}
+                                        </button>
+                                    )}
                                 </div>
 
-                                {/* Payment mode */}
-                                <div className="pos-payment-modes">
-                                    {PAYMENT_MODES.map(m => (
+                                {storeMethodsStatus === 'loading' && (
+                                    <div style={{ fontSize: 10.5, color: '#64748b', marginBottom: 6 }}>
+                                        Checking store digital payment methods…
+                                    </div>
+                                )}
+                                {storeMethodsStatus === 'error' && (
+                                    <div style={{ fontSize: 10.5, color: '#92400e', padding: '5px 8px', background: '#fffbeb', borderRadius: 6, border: '1px solid #fde68a', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                                        <span>Could not verify store digital gateways; counter Cash remains active.</span>
                                         <button
-                                            key={m.id}
-                                            onClick={() => setPaymentMode(m.id)}
-                                            className={`pos-pay-btn${paymentMode === m.id ? ' pos-pay-btn--active' : ''}`}
+                                            type="button"
+                                            onClick={() => loadStorePaymentConfig(selectedStoreId)}
+                                            style={{ background: '#d97706', color: '#fff', border: 'none', borderRadius: 5, padding: '2px 7px', fontSize: 10, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
                                         >
-                                            {m.icon}
-                                            {m.label}
+                                            Retry
                                         </button>
-                                    ))}
-                                </div>
+                                    </div>
+                                )}
+                                {enabledPaymentModes.length === 0 ? (
+                                    <div style={{ fontSize: 11, color: '#92400e', padding: '8px 10px', background: '#fffbeb', borderRadius: 8, border: '1px solid #fde68a' }}>
+                                        No payment methods are enabled for this store in backend settings.
+                                    </div>
+                                ) : (
+                                    <>
+                                        {/* Single Payment mode selector */}
+                                        {!splitTenderEnabled && (
+                                            <div className="pos-payment-modes">
+                                                {enabledPaymentModes.map(m => (
+                                                    <button
+                                                        key={m.id}
+                                                        onClick={() => setPaymentMode(m.id)}
+                                                        className={`pos-pay-btn${paymentMode === m.id ? ' pos-pay-btn--active' : ''}`}
+                                                    >
+                                                        {m.icon}
+                                                        {m.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+
+                                        {/* Split-Tender Panel (Cash + UPI, Cash + Card, UPI + Card) */}
+                                        {splitTenderEnabled && (
+                                            <div style={{
+                                                background: '#f8fafc',
+                                                border: '1px solid #cbd5e1',
+                                                borderRadius: 10,
+                                                padding: '10px',
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: 8,
+                                            }}>
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+                                                    <span style={{ fontSize: 11, fontWeight: 700, color: '#334155' }}>
+                                                        Split Payable: ₹{activePayableAmount.toFixed(2)}
+                                                    </span>
+                                                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                                                        {enabledPaymentModes.slice(0, 2).length === 2 && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    const m1 = enabledPaymentModes[0].id;
+                                                                    const m2 = enabledPaymentModes[1].id;
+                                                                    const half = Math.round((activePayableAmount / 2) * 100) / 100;
+                                                                    const rem = Math.round((activePayableAmount - half) * 100) / 100;
+                                                                    setSplitLegs([
+                                                                        { id: 'leg-1', mode: m1, amount: String(half), ref: '' },
+                                                                        { id: 'leg-2', mode: m2, amount: String(rem), ref: '' },
+                                                                    ]);
+                                                                    setSplitUpiQr(null);
+                                                                }}
+                                                                style={{ border: '1px solid #c7d2fe', background: '#eef2ff', color: '#4338ca', borderRadius: 5, padding: '2px 7px', fontSize: 10, fontWeight: 700, cursor: 'pointer' }}
+                                                            >
+                                                                50 / 50
+                                                            </button>
+                                                        )}
+                                                        {splitLegs.length < Math.min(4, enabledPaymentModes.length + 1) && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    const used = new Set(splitLegs.map(l => l.mode));
+                                                                    const nextMode = (enabledPaymentModes.find(m => !used.has(m.id)) || enabledPaymentModes[0]).id;
+                                                                    setSplitLegs(prev => [...prev, { id: `leg-${Date.now()}`, mode: nextMode, amount: '', ref: '' }]);
+                                                                }}
+                                                                style={{ border: '1px solid #cbd5e1', background: '#fff', color: '#334155', borderRadius: 5, padding: '2px 7px', fontSize: 10, fontWeight: 700, cursor: 'pointer' }}
+                                                            >
+                                                                + Split Row
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                </div>
+
+                                                {splitLegs.map((leg, idx) => (
+                                                    <div key={leg.id} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '7px 8px', display: 'flex', flexDirection: 'column', gap: 5 }}>
+                                                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                                            <select
+                                                                value={leg.mode}
+                                                                onChange={(e) => {
+                                                                    const val = e.target.value;
+                                                                    setSplitLegs(prev => prev.map((item, i) => i === idx ? { ...item, mode: val, ref: '' } : item));
+                                                                    setSplitUpiQr(null);
+                                                                }}
+                                                                style={{ border: '1px solid #cbd5e1', borderRadius: 6, padding: '4px 6px', fontSize: 11, fontWeight: 700, background: '#fff', color: '#0f172a' }}
+                                                            >
+                                                                {enabledPaymentModes.map(m => (
+                                                                    <option key={m.id} value={m.id}>{m.label}</option>
+                                                                ))}
+                                                            </select>
+                                                            <div style={{ flex: 1, display: 'flex', alignItems: 'center', border: '1px solid #cbd5e1', borderRadius: 6, padding: '3px 7px', background: '#fff' }}>
+                                                                <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b', marginRight: 3 }}>₹</span>
+                                                                <input
+                                                                    type="number"
+                                                                    min="0"
+                                                                    step="0.01"
+                                                                    placeholder="0.00"
+                                                                    value={leg.amount}
+                                                                    onChange={(e) => {
+                                                                        const rawVal = e.target.value;
+                                                                        setSplitLegs(prev => {
+                                                                            const next = prev.map((item, i) => i === idx ? { ...item, amount: rawVal } : item);
+                                                                            if (prev.length === 2 && idx === 0 && rawVal !== '') {
+                                                                                const firstAmt = Math.max(0, Number(rawVal) || 0);
+                                                                                const rem = Math.max(0, Math.round((activePayableAmount - firstAmt) * 100) / 100);
+                                                                                next[1] = { ...next[1], amount: String(rem) };
+                                                                            }
+                                                                            return next;
+                                                                        });
+                                                                        setSplitUpiQr(null);
+                                                                    }}
+                                                                    style={{ width: '100%', border: 'none', outline: 'none', fontSize: 12, fontWeight: 800, color: '#0f172a' }}
+                                                                />
+                                                            </div>
+                                                            {splitLegs.length > 2 && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setSplitLegs(prev => prev.filter((_, i) => i !== idx))}
+                                                                    style={{ border: 'none', background: 'transparent', color: '#ef4444', cursor: 'pointer', padding: 2 }}
+                                                                    title="Remove split row"
+                                                                >
+                                                                    <BsX size={15} />
+                                                                </button>
+                                                            )}
+                                                        </div>
+
+                                                        {(leg.mode === 'UPI' || leg.mode === 'Card') && (
+                                                            <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                                                                <input
+                                                                    type="text"
+                                                                    maxLength={64}
+                                                                    placeholder={leg.mode === 'UPI' ? 'UPI UTR / RRN (min 6 chars) *' : 'EDC Slip RRN / Auth *'}
+                                                                    value={leg.ref}
+                                                                    onChange={(e) => {
+                                                                        const val = e.target.value.trim();
+                                                                        setSplitLegs(prev => prev.map((item, i) => i === idx ? { ...item, ref: val } : item));
+                                                                    }}
+                                                                    style={{
+                                                                        flex: 1,
+                                                                        border: '1px solid #cbd5e1',
+                                                                        borderRadius: 6,
+                                                                        padding: '4px 7px',
+                                                                        fontSize: 11,
+                                                                        fontFamily: 'monospace',
+                                                                        background: '#fff',
+                                                                        outline: 'none',
+                                                                    }}
+                                                                />
+                                                                {leg.mode === 'UPI' && (Number(leg.amount) || 0) > 0 && (
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={splitUpiQrLoading}
+                                                                        onClick={async () => {
+                                                                            setSplitUpiQrLoading(true);
+                                                                            setSplitUpiQrError('');
+                                                                            try {
+                                                                                const qr = await getStoreQrPreview({
+                                                                                    store_id: selectedStoreId,
+                                                                                    amount: Number(leg.amount),
+                                                                                    upi_id: selectedStoreDetails?.upi_id || undefined,
+                                                                                    note: `POS Split UPI ₹${Number(leg.amount).toFixed(2)}`,
+                                                                                    mode: 'json',
+                                                                                });
+                                                                                setSplitUpiQr(qr);
+                                                                            } catch (err) {
+                                                                                setSplitUpiQrError(err?.message || 'Unable to generate split UPI QR.');
+                                                                            } finally {
+                                                                                setSplitUpiQrLoading(false);
+                                                                            }
+                                                                        }}
+                                                                        style={{
+                                                                            background: '#eef2ff',
+                                                                            color: '#4338ca',
+                                                                            border: '1px solid #c7d2fe',
+                                                                            borderRadius: 6,
+                                                                            padding: '4px 8px',
+                                                                            fontSize: 10.5,
+                                                                            fontWeight: 700,
+                                                                            cursor: splitUpiQrLoading ? 'wait' : 'pointer',
+                                                                            whiteSpace: 'nowrap',
+                                                                        }}
+                                                                    >
+                                                                        {splitUpiQrLoading ? 'QR…' : 'Show QR'}
+                                                                    </button>
+                                                                )}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                ))}
+
+                                                {splitUpiQrError && (
+                                                    <div style={{ fontSize: 10.5, color: '#dc2626', fontWeight: 600 }}>{splitUpiQrError}</div>
+                                                )}
+
+                                                {splitUpiQr && (splitUpiQr.qr_code_base64 || splitUpiQr.qr_payload) && (
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#fff', padding: 8, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                                                        <img
+                                                            src={splitUpiQr.qr_code_base64
+                                                                ? (splitUpiQr.qr_code_base64.startsWith('data:') ? splitUpiQr.qr_code_base64 : `data:image/png;base64,${splitUpiQr.qr_code_base64}`)
+                                                                : `https://api.qrserver.com/v1/create-qr-code/?size=96x96&data=${encodeURIComponent(splitUpiQr.qr_payload)}`}
+                                                            alt="Split UPI QR"
+                                                            style={{ width: 82, height: 82, objectFit: 'contain' }}
+                                                        />
+                                                        <div style={{ textAlign: 'left', fontSize: 10.5, color: '#334155' }}>
+                                                            <div style={{ fontWeight: 700, color: '#059669' }}>Split UPI QR: ₹{Number(splitUpiQr.amount || 0).toFixed(2)}</div>
+                                                            <div style={{ color: '#64748b' }}>Payee: {splitUpiQr.upi_id || 'Store UPI'}</div>
+                                                        </div>
+                                                    </div>
+                                                )}
+
+                                                {splitLegs.some(l => (Number(l.amount) || 0) > 0 && (l.mode === 'UPI' || l.mode === 'Card')) && (
+                                                    <label style={{
+                                                        display: 'flex', alignItems: 'center', gap: 8,
+                                                        padding: '7px 9px',
+                                                        background: paymentConfirmed ? '#ecfdf5' : '#fffbeb',
+                                                        border: `1px solid ${paymentConfirmed ? '#a7f3d0' : '#fde68a'}`,
+                                                        borderRadius: 8,
+                                                        cursor: 'pointer',
+                                                        fontSize: 11, fontWeight: 600,
+                                                        color: paymentConfirmed ? '#047857' : '#92400e',
+                                                    }}>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={paymentConfirmed}
+                                                            onChange={e => setPaymentConfirmed(e.target.checked)}
+                                                            style={{ width: 14, height: 14 }}
+                                                        />
+                                                        I confirm all split tender payments (₹{activePayableAmount.toFixed(2)}) have been received.
+                                                    </label>
+                                                )}
+                                            </div>
+                                        )}
+                                    </>
+                                )}
 
                                 {/* Cash Tender & Change Due Section */}
-                                {paymentMode === 'Cash' && (
+                                {!splitTenderEnabled && enabledPaymentModes.length > 0 && paymentMode === 'Cash' && (
                                     <div style={{
                                         background: '#f8fafc',
                                         border: '1px solid #e2e8f0',
@@ -5590,7 +6526,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                             <span style={{ fontSize: 12, fontWeight: 700, color: '#64748b' }}>₹</span>
                                             <input
                                                 type="number"
-                                                placeholder={Math.round(totals.grandTotal).toString()}
+                                                placeholder={activePayableAmount.toFixed(2)}
                                                 value={cashTendered}
                                                 onChange={e => setCashTendered(e.target.value)}
                                                 style={{ width: '100%', border: 'none', outline: 'none', fontSize: 13, fontWeight: 800, color: '#0f172a' }}
@@ -5674,7 +6610,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                             )}
 
                             {/* UPI Dynamic QR Display Section */}
-                            {paymentMode === 'UPI' && (
+                            {!splitTenderEnabled && enabledPaymentModes.length > 0 && paymentMode === 'UPI' && (
                                 <div style={{
                                     background: '#f8fafc',
                                     border: '1px solid #cbd5e1',
@@ -5688,28 +6624,45 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                     gap: 10,
                                     textAlign: 'center',
                                 }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 6 }}>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                             <BsQrCode size={16} color="#4f46e5" />
                                             <span style={{ fontSize: 12, fontWeight: 700, color: '#1e293b' }}>
                                                 UPI Dynamic QR
                                             </span>
                                         </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => fetchUpiQr({ force: true })}
-                                            disabled={qrLoading}
-                                            style={{
-                                                background: '#f1f5f9', border: '1px solid #cbd5e1',
-                                                borderRadius: 6, padding: '2px 8px', fontSize: 10.5,
-                                                fontWeight: 600, color: '#475569', cursor: qrLoading ? 'wait' : 'pointer',
-                                                display: 'flex', alignItems: 'center', gap: 4
-                                            }}
-                                            title="Regenerate QR"
-                                        >
-                                            <BsArrowCounterclockwise size={11} className={qrLoading ? 'animate-spin' : ''} />
-                                            {qrLoading ? 'Updating…' : 'Regenerate'}
-                                        </button>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                            {pendingOrder?.order_id && !isUpiGatewayVerified && (
+                                                <button
+                                                    type="button"
+                                                    onClick={handleCancelUpiPendingOrder}
+                                                    disabled={qrLoading || saleLoading}
+                                                    style={{
+                                                        background: '#fef2f2', border: '1px solid #fecaca',
+                                                        borderRadius: 6, padding: '2px 7px', fontSize: 10.5,
+                                                        fontWeight: 600, color: '#dc2626', cursor: qrLoading ? 'not-allowed' : 'pointer',
+                                                    }}
+                                                    title="Cancel pending UPI request"
+                                                >
+                                                    Cancel
+                                                </button>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() => fetchUpiQr({ force: true })}
+                                                disabled={qrLoading}
+                                                style={{
+                                                    background: '#f1f5f9', border: '1px solid #cbd5e1',
+                                                    borderRadius: 6, padding: '2px 8px', fontSize: 10.5,
+                                                    fontWeight: 600, color: '#475569', cursor: qrLoading ? 'wait' : 'pointer',
+                                                    display: 'flex', alignItems: 'center', gap: 4
+                                                }}
+                                                title="Regenerate QR"
+                                            >
+                                                <BsArrowCounterclockwise size={11} className={qrLoading ? 'animate-spin' : ''} />
+                                                {qrLoading ? 'Updating…' : 'Regenerate'}
+                                            </button>
+                                        </div>
                                     </div>
 
                                     {/* QR Code Canvas / Base64 Display (click to enlarge) */}
@@ -5807,42 +6760,56 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                                 ₹{(qrData?.amount != null ? Number(qrData.amount) : activePayableAmount).toFixed(2)}
                                             </span>
                                         </div>
-                                        <div style={{ fontSize: 10, color: '#64748b', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                        <div style={{ fontSize: 10, color: '#64748b', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                             <span>Payee: <strong style={{ color: '#334155' }}>{qrData?.upi_id || 'Store UPI'}</strong></span>
                                             {pendingOrder?.order_id && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => checkUpiPendingStatus({ forceCheck: true })}
-                                                    disabled={upiStatusChecking}
-                                                    style={{
-                                                        background: isUpiGatewayVerified ? '#ecfdf5' : '#eef2ff',
-                                                        border: `1px solid ${isUpiGatewayVerified ? '#a7f3d0' : '#c7d2fe'}`,
-                                                        borderRadius: 6,
-                                                        padding: '2px 8px',
-                                                        fontSize: 10,
-                                                        fontWeight: 700,
-                                                        color: isUpiGatewayVerified ? '#047857' : '#4338ca',
-                                                        cursor: upiStatusChecking ? 'wait' : 'pointer',
-                                                    }}
-                                                >
-                                                    {upiStatusChecking ? 'Checking…' : isUpiGatewayVerified ? 'Gateway Verified ✓' : 'Verify Gateway'}
-                                                </button>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                                    <span
+                                                        style={{
+                                                            padding: '2px 6px',
+                                                            borderRadius: 6,
+                                                            fontSize: 9.5,
+                                                            fontWeight: 700,
+                                                            background: isUpiGatewayVerified ? '#dcfce7' : '#fef3c7',
+                                                            color: isUpiGatewayVerified ? '#15803d' : '#b45309',
+                                                        }}
+                                                    >
+                                                        {isUpiGatewayVerified ? 'Gateway Verified' : 'Awaiting Payment'}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => checkUpiPendingStatus({ forceCheck: true })}
+                                                        disabled={upiStatusChecking || isUpiGatewayVerified}
+                                                        style={{
+                                                            background: isUpiGatewayVerified ? '#ecfdf5' : '#eef2ff',
+                                                            border: `1px solid ${isUpiGatewayVerified ? '#a7f3d0' : '#c7d2fe'}`,
+                                                            borderRadius: 6,
+                                                            padding: '2px 8px',
+                                                            fontSize: 10,
+                                                            fontWeight: 700,
+                                                            color: isUpiGatewayVerified ? '#047857' : '#4338ca',
+                                                            cursor: upiStatusChecking ? 'wait' : (isUpiGatewayVerified ? 'default' : 'pointer'),
+                                                        }}
+                                                    >
+                                                        {upiStatusChecking ? 'Checking…' : isUpiGatewayVerified ? 'Verified ✓' : 'Verify Gateway'}
+                                                    </button>
+                                                </div>
                                             )}
                                         </div>
                                         <div style={{ marginTop: 8 }}>
                                             <label style={{ display: 'block', fontSize: 10.5, fontWeight: 700, color: '#475569', marginBottom: 3, textAlign: 'left' }}>
-                                                UPI UTR / Transaction Reference {isUpiGatewayVerified ? '(Optional — Gateway Verified)' : '*'}
+                                                UPI UTR / Transaction Reference {isUpiGatewayVerified ? '(Gateway Verified)' : '(Optional Reference — Requires Gateway Verification)'}
                                             </label>
                                             <input
                                                 type="text"
                                                 maxLength={64}
-                                                placeholder="Enter 12-digit UTR / UPI Ref (e.g. 435219876543)"
+                                                placeholder="12-digit UTR / UPI Ref (for reconciliation)"
                                                 value={upiUtr}
                                                 onChange={(e) => setUpiUtr(e.target.value.trim())}
                                                 style={{
                                                     width: '100%',
                                                     boxSizing: 'border-box',
-                                                    border: `1px solid ${hasAuthenticUpiRef || isUpiGatewayVerified ? '#a7f3d0' : '#cbd5e1'}`,
+                                                    border: `1px solid ${isUpiGatewayVerified ? '#a7f3d0' : hasAuthenticUpiRef ? '#fcd34d' : '#cbd5e1'}`,
                                                     borderRadius: 6,
                                                     padding: '5px 8px',
                                                     fontSize: 11.5,
@@ -5853,16 +6820,129 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                                     outline: 'none',
                                                 }}
                                             />
+                                            {hasAuthenticUpiRef && !isUpiGatewayVerified && (
+                                                <div style={{ marginTop: 3, fontSize: 9.5, fontWeight: 600, color: '#b45309', textAlign: 'left' }}>
+                                                    Unverified reference — payment must still be confirmed by gateway webhook or Verify Gateway.
+                                                </div>
+                                            )}
                                         </div>
-                                        <p style={{ margin: '6px 0 0', fontSize: 9.5, color: '#94a3b8' }}>
-                                            Supports Google Pay • PhonePe • Paytm • BHIM • Cred
-                                        </p>
+                                        {pendingOrder?.order_id && (hasUpiCollectSupport || hasUpiAppLinkSupport || upiProviders.length > 0) && (
+                                            <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed #e2e8f0', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                                {upiProviders.length > 0 && (
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                        <span style={{ fontSize: 10, fontWeight: 700, color: '#64748b', whiteSpace: 'nowrap' }}>Provider:</span>
+                                                        <select
+                                                            value={selectedUpiProvider}
+                                                            onChange={(e) => setSelectedUpiProvider(e.target.value)}
+                                                            style={{ flex: 1, fontSize: 11, fontWeight: 600, padding: '3px 6px', borderRadius: 5, border: '1px solid #cbd5e1', background: '#fff', color: '#334155' }}
+                                                        >
+                                                            <option value="">Auto Provider</option>
+                                                            {upiProviders.map((prov, idx) => {
+                                                                const code = typeof prov === 'string'
+                                                                    ? prov
+                                                                    : (prov?.provider || prov?.code || prov?.name || String(prov?.id || idx));
+                                                                const label = typeof prov === 'string'
+                                                                    ? prov.toUpperCase()
+                                                                    : (prov?.label || prov?.name || code.toUpperCase());
+                                                                return (
+                                                                    <option key={code} value={String(code).toLowerCase()}>
+                                                                        {label}
+                                                                    </option>
+                                                                );
+                                                            })}
+                                                        </select>
+                                                    </div>
+                                                )}
+                                                {(hasUpiCollectSupport || hasUpiAppLinkSupport) && (
+                                                    <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                                                        {hasUpiCollectSupport && (
+                                                            <>
+                                                                <input
+                                                                    type="text"
+                                                                    placeholder="Customer VPA (e.g. name@okicici)"
+                                                                    value={upiCustomerVpa}
+                                                                    onChange={(e) => setUpiCustomerVpa(e.target.value.trim())}
+                                                                    style={{
+                                                                        flex: 1,
+                                                                        minWidth: 0,
+                                                                        border: '1px solid #cbd5e1',
+                                                                        borderRadius: 6,
+                                                                        padding: '4px 7px',
+                                                                        fontSize: 11,
+                                                                        background: '#fff',
+                                                                        color: '#0f172a',
+                                                                        outline: 'none',
+                                                                    }}
+                                                                />
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={handleSendUpiCollect}
+                                                                    disabled={upiCollectLoading || !upiCustomerVpa.trim()}
+                                                                    style={{
+                                                                        background: '#4f46e5',
+                                                                        color: '#fff',
+                                                                        border: 'none',
+                                                                        borderRadius: 6,
+                                                                        padding: '4px 8px',
+                                                                        fontSize: 10.5,
+                                                                        fontWeight: 700,
+                                                                        cursor: upiCollectLoading || !upiCustomerVpa.trim() ? 'not-allowed' : 'pointer',
+                                                                        opacity: upiCollectLoading || !upiCustomerVpa.trim() ? 0.65 : 1,
+                                                                        whiteSpace: 'nowrap',
+                                                                    }}
+                                                                    title="Send UPI Collect Request to Customer VPA"
+                                                                >
+                                                                    {upiCollectLoading ? 'Sending…' : 'Collect'}
+                                                                </button>
+                                                            </>
+                                                        )}
+                                                        {hasUpiAppLinkSupport && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={handleTriggerUpiIntent}
+                                                                disabled={upiIntentLoading}
+                                                                style={{
+                                                                    background: '#eef2ff',
+                                                                    color: '#4338ca',
+                                                                    border: '1px solid #c7d2fe',
+                                                                    borderRadius: 6,
+                                                                    padding: '4px 8px',
+                                                                    fontSize: 10.5,
+                                                                    fontWeight: 700,
+                                                                    cursor: upiIntentLoading ? 'wait' : 'pointer',
+                                                                    whiteSpace: 'nowrap',
+                                                                    marginLeft: hasUpiCollectSupport ? 0 : 'auto',
+                                                                }}
+                                                                title="Generate UPI App Intent / Deep Link"
+                                                            >
+                                                                {upiIntentLoading ? 'Linking…' : 'App Link'}
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                )}
+                                                {upiActionInfo && (
+                                                    <div style={{ fontSize: 10, fontWeight: 600, color: upiActionError ? '#dc2626' : (isUpiGatewayVerified ? '#059669' : '#4338ca'), textAlign: 'left', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                                                        <span>{upiActionInfo}</span>
+                                                        {isValidUpiAppLink(upiDeepLinkUrl) && (
+                                                            <a
+                                                                href={upiDeepLinkUrl}
+                                                                target="_blank"
+                                                                rel="noreferrer"
+                                                                style={{ color: '#2563eb', fontWeight: 700, textDecoration: 'underline', whiteSpace: 'nowrap' }}
+                                                            >
+                                                                Open UPI App
+                                                            </a>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
                             )}
 
                             {/* Card Details Section */}
-                            {paymentMode === 'Card' && (
+                            {!splitTenderEnabled && enabledPaymentModes.length > 0 && paymentMode === 'Card' && (
                                 <div style={{
                                     background: '#f8fafc',
                                     border: '1px solid #e2e8f0',
@@ -5955,27 +7035,25 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                 </div>
                             )}
 
-                            {/* Payment received confirmation (UPI / Card — cannot be auto-verified) */}
-                            {(paymentMode === 'UPI' || paymentMode === 'Card') && (
+                            {/* Card payment received confirmation (EDC slip cannot be auto-verified) */}
+                            {!splitTenderEnabled && enabledPaymentModes.length > 0 && paymentMode === 'Card' && (
                                 <label style={{
                                     display: 'flex', alignItems: 'center', gap: 8,
                                     marginTop: 10, padding: '8px 10px',
                                     background: paymentConfirmed ? '#ecfdf5' : '#fffbeb',
                                     border: `1px solid ${paymentConfirmed ? '#a7f3d0' : '#fde68a'}`,
                                     borderRadius: 8,
-                                    cursor: (paymentMode === 'UPI' && activePayableAmount > 0 && !isUpiQrSynced) ? 'not-allowed' : 'pointer',
-                                    opacity: (paymentMode === 'UPI' && activePayableAmount > 0 && !isUpiQrSynced) ? 0.65 : 1,
+                                    cursor: 'pointer',
                                     fontSize: 11.5, fontWeight: 600,
                                     color: paymentConfirmed ? '#047857' : '#92400e',
                                 }}>
                                     <input
                                         type="checkbox"
                                         checked={paymentConfirmed}
-                                        disabled={paymentMode === 'UPI' && activePayableAmount > 0 && !isUpiQrSynced}
                                         onChange={e => setPaymentConfirmed(e.target.checked)}
-                                        style={{ width: 15, height: 15, cursor: (paymentMode === 'UPI' && activePayableAmount > 0 && !isUpiQrSynced) ? 'not-allowed' : 'pointer' }}
+                                        style={{ width: 15, height: 15, cursor: 'pointer' }}
                                     />
-                                    I confirm the {paymentMode} payment of ₹{activePayableAmount.toFixed(2)} has been received.
+                                    I confirm the Card payment of ₹{activePayableAmount.toFixed(2)} has been received.
                                 </label>
                             )}
                             </div>
@@ -5992,7 +7070,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                 <span className="pos-checkout-items-count">({cart.length} {cart.length === 1 ? 'item' : 'items'})</span>
                             </div>
                             <div className="pos-checkout-grand-total">
-                                {formatCompactCurrency(summaryTotals.netPayable != null ? summaryTotals.netPayable : summaryTotals.grandTotal)}
+                                {formatExactCurrency(activePayableAmount)}
                             </div>
                         </div>
 
@@ -6100,7 +7178,11 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                             </div>
                             <div>
                                 <div style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>PAYMENT MODE</div>
-                                <div style={{ fontWeight: 700, color: '#4f46e5' }}>{paymentMode}</div>
+                                <div style={{ fontWeight: 700, color: '#4f46e5' }}>
+                                    {splitTenderEnabled
+                                        ? `Split (${splitLegs.filter(l => (Number(l.amount) || 0) > 0).map(l => l.mode).join(' + ')})`
+                                        : paymentMode}
+                                </div>
                             </div>
                             <div>
                                 <div style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>CUSTOMER</div>

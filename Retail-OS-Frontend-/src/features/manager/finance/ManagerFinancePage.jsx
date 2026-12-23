@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-toastify';
 import {
     BsBullseye,
@@ -26,6 +26,7 @@ import { formatExactCurrency } from '../../../utils/currencyFormat';
 import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
+import useManagerTabParam from '../../../components/manager/useManagerTabParam';
 import {
     ActionButton,
     ActionButtonGroup,
@@ -46,9 +47,20 @@ import {
 } from '../../../components/ui';
 
 const ManagerFinancePage = () => {
-    const { storeId } = useAuth();
+    const { storeId, hasAnyPermission } = useAuth();
 
-    const [activeTab, setActiveTab] = useState('expenses'); // 'expenses' | 'targets' | 'eod'
+    const visibleFinanceTabs = useMemo(() => {
+        const all = [
+            { id: 'expenses', label: 'Store Expenses', icon: <BsCashStack size={14} />, perms: ['store_expenses:read'] },
+            { id: 'targets', label: 'Targets & Leaderboard', icon: <BsBullseye size={14} />, perms: ['store_targets:read', 'stores:read'] },
+            { id: 'eod', label: 'EOD Close History', icon: <BsCalendarCheck size={14} />, perms: ['store_expenses:read', 'stores:read', 'store_targets:read'] },
+        ];
+        const filtered = all.filter((t) => hasAnyPermission(t.perms));
+        return filtered.length > 0 ? filtered : all;
+    }, [hasAnyPermission]);
+
+    const allowedTabIds = useMemo(() => visibleFinanceTabs.map((t) => t.id), [visibleFinanceTabs]);
+    const [activeTab, setActiveTab] = useManagerTabParam(allowedTabIds, 'expenses'); // 'expenses' | 'targets' | 'eod'
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
 
@@ -322,11 +334,7 @@ const ManagerFinancePage = () => {
             <TabGroup
                 activeTab={activeTab}
                 onChange={setActiveTab}
-                tabs={[
-                    { id: 'expenses', label: 'Store Expenses', icon: <BsCashStack size={14} /> },
-                    { id: 'targets', label: 'Targets & Leaderboard', icon: <BsBullseye size={14} /> },
-                    { id: 'eod', label: 'EOD Close History', icon: <BsCalendarCheck size={14} /> },
-                ]}
+                tabs={visibleFinanceTabs}
             />
 
             {activeTab === 'expenses' && (

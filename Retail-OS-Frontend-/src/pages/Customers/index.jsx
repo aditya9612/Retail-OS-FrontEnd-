@@ -956,7 +956,7 @@ const Customers = () => {
                 setError('Unable to load customer directory.');
             }
 
-            if (statsRes.status === 'fulfilled' && !didStoreFilter) {
+            if (statsRes.status === 'fulfilled') {
                 setCustomerStats(statsRes.value);
             } else {
                 setCustomerStats(null);
@@ -1158,7 +1158,7 @@ const Customers = () => {
 
     const totalCustomers = customerStats?.total ?? customers.length;
     const activeCustomers = customerStats?.active ?? customers.filter(c => c.status === 'Active').length;
-    const inactiveCustomers = customers.filter(c => c.status === 'Inactive').length;
+    const inactiveCustomers = customerStats?.inactive ?? customers.filter(c => c.status === 'Inactive').length;
 
     // Uniform analytics card styling (Compact height, optimized padding)
     const analyticsCardStyle = {

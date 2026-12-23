@@ -4040,7 +4040,7 @@ export const CreditNotesPage = () => {
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 6 }}>Disbursement / Payout Mode</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 6 }}>Disbursement / Payout Mode <span style={{ color: '#ef4444' }}>*</span></label>
                                 <select
                                     value={payoutForm.payout_method}
                                     onChange={e => setPayoutForm({ ...payoutForm, payout_method: e.target.value })}
@@ -4054,7 +4054,7 @@ export const CreditNotesPage = () => {
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
-                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 6 }}>Amount to Disburse (₹)</label>
+                                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 6 }}>Amount to Disburse (₹) <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="number"
                                     step="0.01"

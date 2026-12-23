@@ -54,7 +54,7 @@ export const getOrderReturns = async (params = {}) => {
         cleanParams.limit = typeof params.limit === 'number' ? Math.min(100, Math.max(1, params.limit)) : 100;
 
         const key = `order-returns:${JSON.stringify(cleanParams)}`;
-        if (inFlightReturnGets.has(key)) {
+        if (!params.force && inFlightReturnGets.has(key)) {
             return await inFlightReturnGets.get(key);
         }
 
@@ -136,12 +136,12 @@ export const createOrderReturn = async (payload) => {
             body.items = payload.items.map(item => ({
                 order_item_id: Number(item.order_item_id),
                 quantity: Number(item.quantity) || 1,
-                reason: item.reason || body.reason,
                 condition: item.condition || 'good',
             }));
         }
 
         const response = await apiClient.post('/order-returns', body);
+        inFlightReturnGets.clear();
         return response.data;
     } catch (e) {
         return await handleApiError(e);

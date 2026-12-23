@@ -10,7 +10,9 @@ import {
 
 import { NotificationProvider } from './context/NotificationContext';
 import { StoreProvider } from './context/StoreContext';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { getDefaultHomeRoute } from './utils/authSession';
+import { getFirstPermittedManagerRoute } from './layouts/ManagerSidebar';
 import DashboardLayout from './layouts/DashboardLayout';
 
 // Core Pages
@@ -80,6 +82,20 @@ import ManagerStaffPage from './features/manager/staff/ManagerStaffPage';
 import ManagerFinancePage from './features/manager/finance/ManagerFinancePage';
 import ManagerCustomersPage from './features/manager/customers/ManagerCustomersPage';
 import ManagerReportsPage from './features/manager/reports/ManagerReportsPage';
+import SmsPage from './pages/Communication/SmsPage';
+
+const ManagerDefaultRedirect = () => {
+    const { hasAnyPermission } = useAuth();
+    return <Navigate to={getFirstPermittedManagerRoute(hasAnyPermission)} replace />;
+};
+
+const AdminOnlyRolesRoute = ({ children }) => {
+    const { isAdminOrOwner, user } = useAuth();
+    if (!isAdminOrOwner) {
+        return <Navigate to={getDefaultHomeRoute(user)} replace />;
+    }
+    return children;
+};
 
 function App() {
     return (
@@ -113,7 +129,7 @@ function App() {
                 {/* Isolated Store Manager Portal routes (/manager/*) */}
                 <Route path="/manager" element={<ManagerGuard />}>
                     <Route element={<ManagerLayout />}>
-                        <Route index element={<Navigate to="/manager/dashboard" replace />} />
+                        <Route index element={<ManagerDefaultRedirect />} />
                         <Route
                             path="dashboard"
                             element={
@@ -187,7 +203,7 @@ function App() {
                             }
                         />
                         <Route path="profile" element={<Profile />} />
-                        <Route path="*" element={<Navigate to="/manager/dashboard" replace />} />
+                        <Route path="*" element={<ManagerDefaultRedirect />} />
                     </Route>
                 </Route>
 
@@ -249,10 +265,19 @@ function App() {
                         <Route path="/stores" element={<Stores />} />
                         <Route path="/staff" element={<Stores />} />
                         <Route path="/stores/targets" element={<Stores />} />
+                        <Route
+                            path="/roles-permissions"
+                            element={
+                                <AdminOnlyRolesRoute>
+                                    <RolesPermissionsPage />
+                                </AdminOnlyRolesRoute>
+                            }
+                        />
 
-                        {/* 9. WHATSAPP */}
+                        {/* 9. COMMUNICATION CHANNELS */}
                         <Route path="/whatsapp/campaigns" element={<WhatsAppCampaignsPage />} />
                         <Route path="/whatsapp/chat" element={<WhatsAppChatPage />} />
+                        <Route path="/communication/sms" element={<SmsPage />} />
 
                         {/* 10. ANALYTICS */}
                         <Route path="/reports" element={<Reports />} />

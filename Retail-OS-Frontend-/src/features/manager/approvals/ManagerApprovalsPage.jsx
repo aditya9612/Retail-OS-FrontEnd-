@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import {
@@ -35,6 +35,7 @@ import { formatExactCurrency } from '../../../utils/currencyFormat';
 import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
+import useManagerTabParam from '../../../components/manager/useManagerTabParam';
 import {
     ActionButton,
     ActionButtonGroup,
@@ -51,15 +52,27 @@ import {
 
 const ManagerApprovalsPage = () => {
     const outletCtx = useOutletContext() || {};
-    const { storeId } = useAuth();
+    const { storeId, hasAnyPermission } = useAuth();
 
-    const [activeTab, setActiveTab] = useState('refunds'); // 'refunds' | 'returns' | 'transfers'
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [refunds, setRefunds] = useState([]);
     const [returns, setReturns] = useState([]);
     const [transfers, setTransfers] = useState([]);
     const [busyKey, setBusyKey] = useState('');
+
+    const visibleApprovalTabs = useMemo(() => {
+        const all = [
+            { id: 'refunds', label: 'Pending Refunds', icon: <BsReceiptCutoff size={14} />, badge: refunds.length, perms: ['billing:refund'] },
+            { id: 'returns', label: 'Order Returns', icon: <BsExclamationTriangle size={14} />, badge: returns.length, perms: ['billing:refund'] },
+            { id: 'transfers', label: 'Store Transfers', icon: <BsArrowLeftRight size={14} />, badge: transfers.length, perms: ['inventory:update'] },
+        ];
+        const filtered = all.filter((t) => hasAnyPermission(t.perms));
+        return filtered.length > 0 ? filtered : all;
+    }, [hasAnyPermission, refunds.length, returns.length, transfers.length]);
+
+    const allowedTabIds = useMemo(() => visibleApprovalTabs.map((t) => t.id), [visibleApprovalTabs]);
+    const [activeTab, setActiveTab] = useManagerTabParam(allowedTabIds, 'refunds'); // 'refunds' | 'returns' | 'transfers'
 
     // Reject modal state
     const [rejectDialog, setRejectDialog] = useState(null); // { type: 'refund'|'return'|'transfer', item }
@@ -394,11 +407,7 @@ const ManagerApprovalsPage = () => {
             <TabGroup
                 activeTab={activeTab}
                 onChange={setActiveTab}
-                tabs={[
-                    { id: 'refunds', label: 'Pending Refunds', icon: <BsReceiptCutoff size={14} />, badge: refunds.length },
-                    { id: 'returns', label: 'Order Returns', icon: <BsExclamationTriangle size={14} />, badge: returns.length },
-                    { id: 'transfers', label: 'Store Transfers', icon: <BsArrowLeftRight size={14} />, badge: transfers.length },
-                ]}
+                tabs={visibleApprovalTabs}
             />
 
             {activeTab === 'refunds' && (

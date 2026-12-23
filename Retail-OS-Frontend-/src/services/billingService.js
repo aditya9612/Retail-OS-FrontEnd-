@@ -293,20 +293,41 @@ export const recallHeldCart = async (holdId, { force_override = true } = {}) => 
  * Calculate tender change via server engine with local fallback.
  * POST /api/v1/billing/tender-change/calculate
  */
-export const calculateTenderChange = async ({ payable_amount, tendered_amount }) => {
+export const calculateTenderChange = async ({
+    payable_amount,
+    tendered_amount,
+    other_payments = null,
+    calculate_denominations = false,
+}) => {
+    const cleanPayable = Number(payable_amount) || 0;
+    const cleanTendered = Number(tendered_amount) || 0;
+    const cleanOthers = Array.isArray(other_payments)
+        ? other_payments
+            .filter(p => p && p.mode && Number(p.amount) > 0)
+            .map(p => ({ mode: String(p.mode).trim().toLowerCase(), amount: Number(p.amount) }))
+        : null;
     try {
-        const response = await apiClient.post('/billing/tender-change/calculate', {
-            payable_amount: Number(payable_amount),
-            tendered_amount: Number(tendered_amount),
-        });
+        const payload = {
+            payable_amount: cleanPayable,
+            tendered_amount: cleanTendered,
+            calculate_denominations: Boolean(calculate_denominations),
+        };
+        if (cleanOthers && cleanOthers.length > 0) {
+            payload.other_payments = cleanOthers;
+        }
+        const response = await apiClient.post('/billing/tender-change/calculate', payload);
         return response.data;
     } catch (_) {
-        const due = Math.max(0, Number(tendered_amount) - Number(payable_amount));
+        const otherTotal = cleanOthers ? cleanOthers.reduce((s, p) => s + p.amount, 0) : 0;
+        const netPayableCash = Math.max(0, cleanPayable - otherTotal);
+        const due = Math.max(0, cleanTendered - netPayableCash);
         return {
-            payable_amount: Number(payable_amount),
-            tendered_amount: Number(tendered_amount),
+            payable_amount: cleanPayable,
+            tendered_amount: cleanTendered,
+            other_payments_total: Math.round(otherTotal * 100) / 100,
+            net_payable_cash: Math.round(netPayableCash * 100) / 100,
             change_due: Math.round(due * 100) / 100,
-            sufficient_tender: Number(tendered_amount) >= Number(payable_amount),
+            sufficient_tender: cleanTendered >= netPayableCash,
         };
     }
 };
@@ -781,17 +802,18 @@ const buildPendingCartOrderPayload = ({
     if (customer_id != null && Number(customer_id) > 0) {
         payload.customer_id = Number(customer_id);
     }
-    if (coupon_code && String(coupon_code).trim()) {
-        payload.coupon_code = String(coupon_code).trim().toUpperCase();
+    const trimmedCoupon = coupon_code ? String(coupon_code).trim().toUpperCase() : '';
+    if (trimmedCoupon.length >= 3) {
+        payload.coupon_code = trimmedCoupon.slice(0, 50);
     }
     if (notes && String(notes).trim()) {
-        payload.notes = String(notes).trim();
+        payload.notes = String(notes).trim().slice(0, 1000);
     }
     if (upi_id && String(upi_id).trim()) {
-        payload.upi_id = String(upi_id).trim();
+        payload.upi_id = String(upi_id).trim().slice(0, 120);
     }
     if (idempotency_key && String(idempotency_key).trim()) {
-        payload.idempotency_key = String(idempotency_key).trim();
+        payload.idempotency_key = String(idempotency_key).trim().slice(0, 100);
     }
     return payload;
 };
@@ -869,13 +891,13 @@ export const completePendingOrder = async (order_id, {
             same_state: Boolean(same_state),
         };
         if (gateway_response && String(gateway_response).trim()) {
-            payload.gateway_response = String(gateway_response).trim();
+            payload.gateway_response = String(gateway_response).trim().slice(0, 500);
         }
         if (payment_id != null && Number(payment_id) > 0) {
             payload.payment_id = Number(payment_id);
         }
         if (transaction_reference && String(transaction_reference).trim()) {
-            payload.transaction_reference = String(transaction_reference).trim();
+            payload.transaction_reference = String(transaction_reference).trim().slice(0, 100);
         }
         if (shift_id != null && Number(shift_id) > 0) {
             payload.shift_id = Number(shift_id);
