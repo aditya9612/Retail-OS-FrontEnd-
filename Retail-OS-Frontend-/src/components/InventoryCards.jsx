@@ -1,5 +1,6 @@
 import React from "react";
 import "./InventoryCards.css";
+import { formatCompactCurrency } from "../utils/currencyFormat";
 
 const InventoryCards = ({
     totalProducts = 0,
@@ -22,7 +23,7 @@ const InventoryCards = ({
         },
         {
             title: "Inventory Valuation",
-            value: formatCurrency(stockValue),
+            value: formatCompactCurrency(Number(stockValue) || 0),
             type: "value",
         },
         {

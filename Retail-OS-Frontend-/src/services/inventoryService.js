@@ -648,6 +648,7 @@ export const listInventory = async (storeIdOrParams) => {
             category_id,
             search,
             low_stock_only,
+            group_by_status,
             page,
             page_size,
             force_refresh,
@@ -662,8 +663,11 @@ export const listInventory = async (storeIdOrParams) => {
         if (search !== undefined && search !== null && String(search).trim() !== "") {
             params.set("search", String(search).trim());
         }
-        if (low_stock_only === true || low_stock_only === "true") {
-            params.set("low_stock_only", "true");
+        if (low_stock_only !== undefined && low_stock_only !== null && String(low_stock_only).trim() !== "") {
+            params.set("low_stock_only", String(low_stock_only));
+        }
+        if (group_by_status !== undefined && group_by_status !== null && String(group_by_status).trim() !== "") {
+            params.set("group_by_status", String(group_by_status));
         }
         if (page !== undefined && page !== null && Number(page) > 0) {
             params.set("page", String(page));

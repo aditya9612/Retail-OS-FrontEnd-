@@ -9,7 +9,10 @@ import { listInventory } from '../../services/inventoryService';
 import { getCustomers } from '../../services/customer';
 import { useStore } from '../../context/StoreContext';
 import { getCoupons } from '../../services/couponService';
+import { getPayments } from '../../services/paymentService';
+import { listInvoices, getInvoicePdf } from '../../services/invoiceService';
 import { extractApiError } from '../../services/api';
+import { Pagination } from '../../components/Common/PageComponents';
 import './ECommerce.css';
 import {
     BsSearch, BsFunnel, BsDownload, BsEye, BsCheckCircleFill,
@@ -33,12 +36,11 @@ const statusConfig = {
 };
 
 const allStatuses = ['All', 'Pending', 'Confirmed', 'Processing', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled', 'Returned'];
-const allPayments = ['All Payments', 'POS', 'UPI', 'Card', 'Cash', 'Wallet'];
+const allPayments = ['All Payments', 'UPI', 'Card', 'Cash', 'Wallet', 'QR'];
 const fmt = (n) => {
     if (n === null || n === undefined || isNaN(Number(n))) return '₹0';
     return '₹' + Number(n).toLocaleString('en-IN');
 };
-const PAGE_SIZE = 10;
 
 const unwrapOrderList = (response) => {
     const body = response?.data ?? response;
@@ -74,7 +76,7 @@ const normalizeStoreInventory = (response) => {
     return Array.from(byProduct.values());
 };
 
-const mapApiOrder = (o, customerNames = new Map()) => {
+const mapApiOrder = (o, customerNames = new Map(), paymentByOrderId = new Map()) => {
     const items = Array.isArray(o?.items) ? o.items : [];
     const status = normalizeOrderStatus(o?.status);
     const customerName = String(
@@ -84,6 +86,7 @@ const mapApiOrder = (o, customerNames = new Map()) => {
     const subtotal = Number(o?.subtotal) || 0;
     const gst = Number(o?.tax_amount) || 0;
     const discount = Number(o?.discount_amount) || 0;
+    const payment = paymentByOrderId.get(Number(o?.id));
 
     return {
         id: o?.order_number || (o?.id != null ? `ORD-${o.id}` : ''),
@@ -106,7 +109,8 @@ const mapApiOrder = (o, customerNames = new Map()) => {
         coupon: o?.coupon_code || '',
         shipping: 0,
         total: Number(o?.total_amount) || 0,
-        payment: '—',
+        payment: payment?.payment_method || o?.payment_method || o?.payment || '—',
+        paymentStatus: payment?.status || o?.payment_status || 'Unknown',
         status,
         city: o?.delivery_address || '—',
         notes: o?.notes || '',
@@ -857,7 +861,7 @@ const OrderThermalModal = ({ thermalUrl, order, onClose, onRefresh }) => {
     );
 };
 
-const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenReceipt, onOpenThermal, coupons = [] }) => {
+const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onDownloadInvoice, coupons = [] }) => {
     if (!order) return null;
     const isWalkIn = isWalkInOrder(order);
     const initialStatus = (isWalkIn && !['Cancelled', 'Returned'].includes(order.status)) ? 'Delivered' : (order.status || 'Pending');
@@ -898,52 +902,7 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
         fetchTracking();
     }, [order?.rawId]);
 
-    // Live Receipt & Thermal Slip API fetchers
-    const [receiptLoading, setReceiptLoading] = useState(false);
-    const [thermalLoading, setThermalLoading] = useState(false);
-    const [docError, setDocError] = useState(null);
-
-    const handleReceiptClick = async () => {
-        const orderId = order?.rawId || order?.id;
-        if (!orderId) {
-            setDocError('Order ID is missing.');
-            return;
-        }
-        setReceiptLoading(true);
-        setDocError(null);
-        try {
-            const data = await getOrderReceipt(orderId);
-            if (onOpenReceipt) {
-                onOpenReceipt(data, order);
-            }
-        } catch (err) {
-            console.error('Error fetching receipt:', err);
-            setDocError(getErrorMessage(err, 'Failed to fetch order receipt from server.'));
-        } finally {
-            setReceiptLoading(false);
-        }
-    };
-
-    const handleThermalClick = async () => {
-        const orderId = order?.rawId || order?.id;
-        if (!orderId) {
-            setDocError('Order ID is missing.');
-            return;
-        }
-        setThermalLoading(true);
-        setDocError(null);
-        try {
-            const res = await getOrderThermal(orderId, { mode: 'preview' });
-            if (onOpenThermal) {
-                onOpenThermal(res?.url, order);
-            }
-        } catch (err) {
-            console.error('Error generating thermal slip:', err);
-            setDocError(getErrorMessage(err, 'Failed to generate 80mm thermal slip from server.'));
-        } finally {
-            setThermalLoading(false);
-        }
-    };
+    const [invoiceLoading, setInvoiceLoading] = useState(false);
 
     // Edit form state
     const [editMode, setEditMode] = useState(false);
@@ -1587,46 +1546,10 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onOpenRec
                             <span style={{ fontWeight: 800, color: '#6366f1', fontSize: 16 }}>{fmt(order.total)}</span>
                         </div>
 
-                        {/* Order Documents & Receipt Actions (Live Backend APIs) */}
                         <div style={{ marginBottom: 16 }}>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                <button
-                                    type="button"
-                                    onClick={handleReceiptClick}
-                                    disabled={receiptLoading || thermalLoading}
-                                    style={{
-                                        padding: '10px 12px', borderRadius: 8, fontSize: 12, fontWeight: 700,
-                                        background: '#f8fafc', color: '#1e293b', border: '1.5px solid #cbd5e1',
-                                        cursor: receiptLoading ? 'not-allowed' : 'pointer',
-                                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-                                        boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
-                                    }}
-                                    title="Fetch Order Receipt">
-                                    <BsReceipt size={15} color="#4f46e5" />
-                                    {receiptLoading ? 'Fetching Receipt…' : '🧾 View / Print Receipt'}
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={handleThermalClick}
-                                    disabled={thermalLoading || receiptLoading}
-                                    style={{
-                                        padding: '10px 12px', borderRadius: 8, fontSize: 12, fontWeight: 700,
-                                        background: '#f0fdf4', color: '#166534', border: '1.5px solid #86efac',
-                                        cursor: thermalLoading ? 'not-allowed' : 'pointer',
-                                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-                                        boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
-                                    }}
-                                    title="Export 80mm ESC/POS Thermal Slip">
-                                    <BsPrinter size={15} color="#15803d" />
-                                    {thermalLoading ? 'Generating Slip…' : '🖨️ 80mm Thermal Slip'}
-                                </button>
-                            </div>
-                            {docError && (
-                                <p style={{ fontSize: 11, color: '#ef4444', fontWeight: 600, marginTop: 6, marginBottom: 0 }}>
-                                    ⚠️ {docError}
-                                </p>
-                            )}
+                            <button type="button" onClick={async () => { setInvoiceLoading(true); try { await onDownloadInvoice?.(order); } finally { setInvoiceLoading(false); } }} disabled={invoiceLoading} className="adm-btn-secondary" style={{ width: '100%', justifyContent: 'center' }}>
+                                <BsFileEarmarkPdf size={15} /> {invoiceLoading ? 'Preparing invoice...' : 'Download Invoice PDF'}
+                            </button>
                         </div>
 
                         {/* Items List */}
@@ -2388,7 +2311,10 @@ const OrderManagement = () => {
     const [search, setSearch] = useState('');
     const [filterStatus, setFilterStatus] = useState('All');
     const [filterPayment, setFilterPayment] = useState('All Payments');
+    const [dateFrom, setDateFrom] = useState('');
+    const [dateTo, setDateTo] = useState('');
     const [page, setPage] = useState(1);
+    const [pageSize, setPageSize] = useState(10);
     const [selectedOrder, setSelectedOrder] = useState(null);
     const [showCreateModal, setShowCreateModal] = useState(false);
     const [successBanner, setSuccessBanner] = useState(null);
@@ -2411,44 +2337,21 @@ const OrderManagement = () => {
         }
     };
     const [detailLoading, setDetailLoading] = useState(false);
-    const [activeReceipt, setActiveReceipt] = useState(null); // { receipt, order }
-    const [activeThermal, setActiveThermal] = useState(null); // { url, order }
-
-    const handleOpenReceipt = (receipt, order) => {
-        setActiveReceipt({ receipt, order });
-    };
-
-    const handleOpenThermal = (url, order) => {
-        setActiveThermal({ url, order });
-    };
-
-    const handleQuickReceipt = async (order) => {
-        const orderId = order?.rawId || order?.id;
-        if (!orderId) return;
-        try {
-            setDetailLoading(true);
-            const data = await getOrderReceipt(orderId);
-            setActiveReceipt({ receipt: data, order });
-        } catch (err) {
-            console.error('Failed to fetch order receipt:', err);
-            setError(getErrorMessage(err, 'Failed to fetch order receipt from backend.'));
-            setTimeout(() => setError(null), 5000);
-        } finally {
-            setDetailLoading(false);
+    const downloadInvoiceForOrder = async (order) => {
+        const orderId = Number(order?.rawId);
+        if (!orderId) {
+            setError('A valid backend order ID is required to find its invoice.');
+            return;
         }
-    };
-
-    const handleQuickThermal = async (order) => {
-        const orderId = order?.rawId || order?.id;
-        if (!orderId) return;
+        setDetailLoading(true);
         try {
-            setDetailLoading(true);
-            const res = await getOrderThermal(orderId, { mode: 'preview' });
-            setActiveThermal({ url: res?.url, order });
+            const invoiceList = await listInvoices();
+            const invoice = invoiceList.find(item => Number(item?.order_id) === orderId);
+            if (!invoice?.id) throw new Error(`No invoice is available for order ${order.id}.`);
+            await getInvoicePdf(invoice.id, { mode: 'download', invoiceNumber: invoice.invoice_number });
+            setError(null);
         } catch (err) {
-            console.error('Failed to export thermal slip:', err);
-            setError(getErrorMessage(err, 'Failed to export 80mm thermal receipt from backend.'));
-            setTimeout(() => setError(null), 5000);
+            setError(extractApiError(err, 'Failed to download the invoice PDF.'));
         } finally {
             setDetailLoading(false);
         }
@@ -2489,9 +2392,31 @@ const OrderManagement = () => {
             } catch {
                 // Customer names are optional in the Orders schema; use the required walk-in fallback if unavailable.
             }
+            let paymentByOrderId = new Map();
+            try {
+                const paymentResponse = await getPayments();
+                const paymentBody = paymentResponse?.data ?? paymentResponse;
+                const paymentList = Array.isArray(paymentBody)
+                    ? paymentBody
+                    : Array.isArray(paymentBody?.items)
+                        ? paymentBody.items
+                        : Array.isArray(paymentBody?.payments)
+                            ? paymentBody.payments
+                            : [];
+                paymentList.forEach(payment => {
+                    const orderId = Number(payment?.order_id);
+                    if (!orderId) return;
+                    const previous = paymentByOrderId.get(orderId);
+                    if (!previous || new Date(payment.created_at || 0) > new Date(previous.created_at || 0)) {
+                        paymentByOrderId.set(orderId, payment);
+                    }
+                });
+            } catch (paymentErr) {
+                console.warn('Could not load payment details for online orders:', paymentErr?.message || paymentErr);
+            }
             const onlineOrders = allStoreOrders
                 .filter(order => String(order?.order_type || '').trim().toLowerCase() === 'ecommerce')
-                .map(order => mapApiOrder(order, customerNames))
+                .map(order => mapApiOrder(order, customerNames, paymentByOrderId))
                 .filter(order => order.id)
                 .sort((a, b) => b.created_at - a.created_at);
             setOrders(onlineOrders);
@@ -2513,12 +2438,16 @@ const OrderManagement = () => {
         const matchSearch = String(o.id || '').toLowerCase().includes(search.toLowerCase()) ||
             String(o.customer || '').toLowerCase().includes(search.toLowerCase());
         const matchStatus = filterStatus === 'All' || o.status === filterStatus;
-        const matchPayment = filterPayment === 'All Payments' || o.payment === filterPayment;
-        return matchSearch && matchStatus && matchPayment;
-    }), [orders, search, filterStatus, filterPayment]);
+        const matchPayment = filterPayment === 'All Payments' || String(o.payment || '').toLowerCase() === filterPayment.toLowerCase();
+        const orderDate = o.created_at ? new Date(o.created_at) : null;
+        const matchDateFrom = !dateFrom || (orderDate && orderDate >= new Date(`${dateFrom}T00:00:00`));
+        const matchDateTo = !dateTo || (orderDate && orderDate <= new Date(`${dateTo}T23:59:59.999`));
+        return matchSearch && matchStatus && matchPayment && matchDateFrom && matchDateTo;
+    }), [orders, search, filterStatus, filterPayment, dateFrom, dateTo]);
 
-    const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-    const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+    const currentPage = Math.min(page, totalPages);
+    const paginated = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
     const handleStatusChange = (id, newStatus) => {
         setOrders(prev => prev.map(o => o.id === id ? { ...o, status: newStatus } : o));
@@ -2721,6 +2650,9 @@ const OrderManagement = () => {
                     onChange={e => { setFilterPayment(e.target.value); setPage(1); }}>
                     {allPayments.map(p => <option key={p}>{p}</option>)}
                 </select>
+                <input className="ec-input" type="date" aria-label="Orders from date" style={{ height: 36, width: 150, flex: '0 1 150px' }} value={dateFrom} onChange={e => { setDateFrom(e.target.value); setPage(1); }} />
+                <input className="ec-input" type="date" aria-label="Orders to date" style={{ height: 36, width: 150, flex: '0 1 150px' }} min={dateFrom || undefined} value={dateTo} onChange={e => { setDateTo(e.target.value); setPage(1); }} />
+                {(dateFrom || dateTo) && <button type="button" className="adm-btn-secondary" style={{ height: 36 }} onClick={() => { setDateFrom(''); setDateTo(''); setPage(1); }}>Clear dates</button>}
             </div>
 
             {/* Table */}
@@ -2728,7 +2660,7 @@ const OrderManagement = () => {
                 <table className="ec-table">
                     <thead>
                         <tr>
-                            {['Order ID', 'Customer', 'Date', 'Items', 'Total', 'Payment Mode', 'Status', 'Actions'].map(h => (
+                                            {['Order ID', 'Customer', 'Date', 'Items', 'Total', 'Payment Details', 'Status', 'Actions'].map(h => (
                                 <th key={h} style={{ textAlign: h === 'Actions' ? 'right' : 'left' }}>{h}</th>
                             ))}
                         </tr>
@@ -2757,6 +2689,9 @@ const OrderManagement = () => {
                                         <td style={{ fontWeight: 700, color: '#111827', fontSize: 13, whiteSpace: 'nowrap' }}>{fmt(order.total)}</td>
                                         <td>
                                             <span className="adm-mode-tag">{order.payment}</span>
+                                            <div style={{ fontSize: 10, color: order.paymentStatus === 'completed' || order.paymentStatus === 'success' ? '#059669' : '#6b7280', marginTop: 3, textTransform: 'capitalize' }}>
+                                                {String(order.paymentStatus || 'Unknown').replace(/[_-]+/g, ' ')}
+                                            </div>
                                         </td>
                                         <td>
                                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 9px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: sc.bg, color: sc.color, whiteSpace: 'nowrap' }}>
@@ -2770,12 +2705,8 @@ const OrderManagement = () => {
                                                     <BsEye size={13} />
                                                 </button>
                                                 <button className="adm-action-btn"
-                                                    onClick={() => handleQuickReceipt(order)} disabled={detailLoading} title="Download Receipt">
-                                                    <BsDownload size={13} />
-                                                </button>
-                                                <button className="adm-action-btn"
-                                                    onClick={() => handleQuickThermal(order)} disabled={detailLoading} title="Print Thermal Slip">
-                                                    <BsPrinter size={13} />
+                                                    onClick={() => downloadInvoiceForOrder(order)} disabled={detailLoading} title="Download invoice PDF">
+                                                    <BsFileEarmarkPdf size={13} />
                                                 </button>
                                             </div>
                                         </td>
@@ -2788,28 +2719,17 @@ const OrderManagement = () => {
                 </div>
 
                 {/* Pagination */}
-                <div className="ec-pagination">
-                    <span className="ec-pagination-info">
-                        {filtered.length === 0
-                            ? 'No orders'
-                            : `Showing ${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, filtered.length)} of ${filtered.length} orders`}
-                    </span>
-                    {totalPages > 1 && (
-                        <div className="ec-pagination-controls">
-                            <button className="ec-pg-btn" disabled={page === 1} onClick={() => setPage(p => p - 1)}>
-                                <BsChevronLeft size={11} /> Prev
-                            </button>
-                            {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-                                <button key={p} onClick={() => setPage(p)} className={`ec-pg-btn ${p === page ? 'ec-pg-btn--active' : ''}`}>
-                                    {p}
-                                </button>
-                            ))}
-                            <button className="ec-pg-btn" disabled={page === totalPages} onClick={() => setPage(p => p + 1)}>
-                                Next <BsChevronRight size={11} />
-                            </button>
-                        </div>
-                    )}
-                </div>
+                {filtered.length > 0 && <Pagination
+                    page={currentPage}
+                    totalPages={totalPages}
+                    totalItems={filtered.length}
+                    pageSize={pageSize}
+                    onPageChange={setPage}
+                    onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
+                    pageSizeOptions={[10, 20, 50, 100]}
+                    itemLabel="records"
+                    disabled={loading}
+                />}
             </div>
 
             {selectedOrder && (
@@ -2817,40 +2737,13 @@ const OrderManagement = () => {
                     order={selectedOrder}
                     coupons={liveCoupons}
                     onClose={() => setSelectedOrder(null)}
-                    onOpenReceipt={handleOpenReceipt}
-                    onOpenThermal={handleOpenThermal}
+                    onDownloadInvoice={downloadInvoiceForOrder}
                     onStatusChange={(id, s) => {
                         handleStatusChange(id, s);
                         setSelectedOrder(prev => prev ? { ...prev, status: s } : null);
                     }}
                     onOrderUpdated={() => {
                         fetchOrdersList();
-                    }}
-                />
-            )}
-
-            {activeReceipt && (
-                <OrderReceiptModal
-                    receipt={activeReceipt.receipt}
-                    order={activeReceipt.order}
-                    onClose={() => setActiveReceipt(null)}
-                />
-            )}
-
-            {activeThermal && (
-                <OrderThermalModal
-                    thermalUrl={activeThermal.url}
-                    order={activeThermal.order}
-                    onClose={() => setActiveThermal(null)}
-                    onRefresh={async () => {
-                        const orderId = activeThermal.order?.rawId || activeThermal.order?.id;
-                        if (!orderId) return;
-                        try {
-                            const res = await getOrderThermal(orderId, { mode: 'preview' });
-                            setActiveThermal({ url: res?.url, order: activeThermal.order });
-                        } catch (e) {
-                            console.error('Refresh failed:', e);
-                        }
                     }}
                 />
             )}

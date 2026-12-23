@@ -13560,7 +13560,6 @@ export const StoreTransfersPage = () => {
                                                                 <table className="st-sub-table">
                                                                     <thead>
                                                                         <tr>
-                                                                            <th>Product ID</th>
                                                                             <th>Product Details</th>
                                                                             <th>SKU</th>
                                                                             <th style={{ textAlign: 'right' }}>Quantity</th>
@@ -13569,9 +13568,6 @@ export const StoreTransfersPage = () => {
                                                                     <tbody>
                                                                         {itemsArray.map((item, idx) => (
                                                                             <tr key={item.product_id || idx}>
-                                                                                <td style={{ color: '#4f46e5', fontWeight: 600 }}>
-                                                                                    #{item.product_id}
-                                                                                </td>
                                                                                 <td style={{ fontWeight: 500, color: '#0f172a' }}>
                                                                                     {item.product_name || '—'}
                                                                                 </td>

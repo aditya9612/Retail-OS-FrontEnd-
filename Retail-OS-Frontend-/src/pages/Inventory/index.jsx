@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from "react"
 import { useSearchParams } from "react-router-dom";
 import { useStore } from "../../context/StoreContext";
 import { calculateStockStatus, getItemStock, getItemMinStock } from "../../utils/stockStatus";
+import { formatCompactCurrency } from "../../utils/currencyFormat";
 
 import InventoryFilters from "../../components/InventoryFilters";
 import InventoryTable from "../../components/InventoryTable";
@@ -3526,7 +3527,12 @@ const Inventory = () => {
                 rawData = rawInventoryRef.current.rawData || [];
                 rawLowStockData = rawInventoryRef.current.rawLowStockData || [];
             } else {
-                const apiParams = { page: 1, page_size: 100 };
+                const apiParams = {
+                    page: 1,
+                    page_size: 100,
+                    low_stock_only: false,
+                    group_by_status: false,
+                };
                 const effectiveStoreId = storeInfo.validStoreId != null ? Number(storeInfo.validStoreId) : Number(selectedStoreId);
                 if (Number.isInteger(effectiveStoreId) && effectiveStoreId > 0) {
                     apiParams.store_id = effectiveStoreId;
@@ -5939,7 +5945,7 @@ if (action === "transfer") {
         {
             label: "Inventory Valuation",
             variant: "profit",
-            value: fmt(displayedValuation),
+            value: formatCompactCurrency(displayedValuation),
             subtitle: "Click for store & category breakdown",
             subtitleColor: "#059669",
             icon: <BsCurrencyRupee />,
@@ -5984,6 +5990,36 @@ if (action === "transfer") {
             accentColor: "#e11d48",
             valueColor: "#be123c",
             filterKey: "Expired",
+        },
+        {
+            label: "Catalog Products",
+            variant: "revenue",
+            value: (getDashboardNumber("total_catalog_products", "totalCatalogProducts") ?? 0).toLocaleString("en-IN"),
+            subtitle: "Total catalog items",
+            subtitleColor: "#64748b",
+            icon: <BsBoxSeam />,
+            accentColor: "#6366f1",
+            valueColor: "#4338ca",
+        },
+        {
+            label: "Pending Transfers",
+            variant: "warning",
+            value: (getDashboardNumber("pending_transfers", "pendingTransfers") ?? 0).toLocaleString("en-IN"),
+            subtitle: "Awaiting transfer action",
+            subtitleColor: "#d97706",
+            icon: <BsBoxes />,
+            accentColor: "#f59e0b",
+            valueColor: "#d97706",
+        },
+        {
+            label: "Pending Purchase Orders",
+            variant: "total-sales",
+            value: (getDashboardNumber("pending_purchase_orders", "pendingPurchaseOrders") ?? 0).toLocaleString("en-IN"),
+            subtitle: "Open purchase orders",
+            subtitleColor: "#2563eb",
+            icon: <BsBoxes />,
+            accentColor: "#2563eb",
+            valueColor: "#1d4ed8",
         },
     ];
 

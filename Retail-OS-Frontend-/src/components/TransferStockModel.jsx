@@ -571,10 +571,10 @@ export const TransferStockModal = ({
                 gap: 8,
               }}
             >
-              <BsBoxSeam color="#6366f1" size={20} /> Request Stock Transfer
+              <BsBoxSeam color="#6366f1" size={20} /> Request Store Transfer
             </h3>
             <p style={{ fontSize: 12.5, color: "#64748b", margin: "4px 0 0" }}>
-              POST /api/v1/store-transfers — Transfer inventory between retail store locations
+              Transfer inventory between retail store locations
             </p>
           </div>
           <button
@@ -671,7 +671,7 @@ export const TransferStockModal = ({
                   marginBottom: 6,
                 }}
               >
-                Source Store *
+                Source Store <span style={{ color: "#ef4444" }}>*</span>
               </label>
               <select
                 value={sourceStoreId}
@@ -695,7 +695,7 @@ export const TransferStockModal = ({
                 <option value="">Select Source Store</option>
                 {activeStores.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name || s.store_name || `Store #${s.id}`} (ID: {s.id})
+                    {s.name || s.store_name || `Store #${s.id}`}
                   </option>
                 ))}
               </select>
@@ -723,7 +723,7 @@ export const TransferStockModal = ({
                   marginBottom: 6,
                 }}
               >
-                Destination Store *
+                Destination Store <span style={{ color: "#ef4444" }}>*</span>
               </label>
               <select
                 value={destinationStoreId}
@@ -751,7 +751,7 @@ export const TransferStockModal = ({
                     value={s.id}
                     disabled={Number(s.id) === Number(sourceStoreId)}
                   >
-                    {s.name || s.store_name || `Store #${s.id}`} (ID: {s.id})
+                    {s.name || s.store_name || `Store #${s.id}`}
                     {Number(s.id) === Number(sourceStoreId) ? " (Source)" : ""}
                   </option>
                 ))}
@@ -779,7 +779,7 @@ export const TransferStockModal = ({
                   gap: 6,
                 }}
               >
-                Transfer Items *{" "}
+                Transfer Items <span style={{ color: "#ef4444" }}>*</span>{" "}
                 <span style={{ fontSize: 11.5, color: "#64748b", fontWeight: 400 }}>
                   ({items.length} {items.length === 1 ? "product" : "products"})
                 </span>
@@ -790,12 +790,12 @@ export const TransferStockModal = ({
                 onClick={handleAddItem}
                 disabled={submitting}
                 style={{
-                  background: "#6366f1",
+                  background: "#4f46e5",
                   color: "#ffffff",
                   border: "none",
                   borderRadius: 8,
                   padding: "7px 14px",
-                  fontSize: 12.5,
+                  fontSize: 13,
                   fontWeight: 600,
                   cursor: submitting ? "not-allowed" : "pointer",
                   display: "flex",
@@ -876,26 +876,6 @@ export const TransferStockModal = ({
                           );
                         })}
                       </select>
-
-                      {/* Stock availability indicator */}
-                      {selectedProdId > 0 && sourceStoreId && (
-                        <div
-                          style={{
-                            fontSize: 11.5,
-                            marginTop: 4,
-                            color: stockAvail > 0 ? "#15803d" : "#b91c1c",
-                            fontWeight: 500,
-                          }}
-                        >
-                          {stockAvail > 0 ? (
-                            <>
-                              ✓ Available Stock in Source Store: <strong>{stockAvail}</strong> units
-                            </>
-                          ) : (
-                            <>⚠ 0 available stock in source store</>
-                          )}
-                        </div>
-                      )}
                     </div>
 
                     {/* Quantity Input */}
@@ -931,8 +911,8 @@ export const TransferStockModal = ({
                       disabled={items.length <= 1 || submitting}
                       title={items.length <= 1 ? "At least 1 item is required" : "Remove item"}
                       style={{
-                        background: items.length <= 1 ? "#f1f5f9" : "#fee2e2",
-                        color: items.length <= 1 ? "#94a3b8" : "#dc2626",
+                        background: "#fee2e2",
+                        color: "#dc2626",
                         border: "none",
                         borderRadius: 6,
                         padding: "8px 10px",
