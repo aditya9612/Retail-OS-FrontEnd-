@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
     BsArrowReturnLeft,
@@ -265,8 +265,13 @@ export const ReturnsRefundsPage = () => {
     const [formSubmitting, setFormSubmitting] = useState(false);
 
     // ── Auto Pre-fill from URL Query Params (from Invoices page) ──────────────
+    const pendingUrlInvoiceRef = useRef(null);
+    const createdReturnOrdersRef = useRef(new Set());
+
     useEffect(() => {
         const invId = searchParams.get('invoice_id');
+        const orderIdParam = searchParams.get('order_id');
+        const custIdParam = searchParams.get('customer_id');
         const invNum = searchParams.get('invoice_number');
         const cust = searchParams.get('customer');
         const amt = searchParams.get('amount');
@@ -276,10 +281,13 @@ export const ReturnsRefundsPage = () => {
             if (act === 'return') {
                 setActiveTab('returns');
                 setCreateMode('return');
+                if (!orderIdParam) {
+                    pendingUrlInvoiceRef.current = String(invId);
+                }
                 setReturnForm((prev) => ({
                     ...prev,
-                    order_id: invId,
-                    customer_id: '1',
+                    order_id: orderIdParam || invId,
+                    customer_id: custIdParam || '',
                     customer_name: cust || 'Walk-in Customer',
                     remarks: `Initiated from Invoice ${invNum || invId} (${cust || 'Walk-in Customer'})`,
                     items: amt && Number(amt) > 0 ? [{ order_item_id: '1', item_name: 'Invoice Item', quantity: 1, unit_price: amt, condition: 'damaged', reason: '' }] : prev.items,
@@ -301,6 +309,31 @@ export const ReturnsRefundsPage = () => {
         }
     }, [searchParams]);
 
+    useEffect(() => {
+        const pendingInvId = pendingUrlInvoiceRef.current;
+        if (!pendingInvId || availableInvoices.length === 0) return;
+        const matched = availableInvoices.find((inv) => String(inv.id) === pendingInvId);
+        if (matched) {
+            pendingUrlInvoiceRef.current = null;
+            setReturnForm((prev) => ({
+                ...prev,
+                order_id: matched.order_id || prev.order_id,
+                customer_id: matched.customer_id != null ? String(matched.customer_id) : prev.customer_id,
+                customer_name: matched.customer_name || prev.customer_name,
+                items: Array.isArray(matched.items) && matched.items.length > 0
+                    ? matched.items.map((it, i) => ({
+                        order_item_id: it.order_item_id || it.id || it.product_id || String(i + 1),
+                        item_name: it.product_name || it.name || `Item ${it.product_id || i + 1}`,
+                        quantity: it.quantity || 1,
+                        unit_price: it.unit_price || it.price || '',
+                        condition: 'good',
+                        reason: '',
+                    }))
+                    : prev.items,
+            }));
+        }
+    }, [availableInvoices]);
+
     // ── Fetch All Data (scoped to selected store) ─────────────────────────────
     const fetchData = useCallback(async () => {
         setLoading(true);
@@ -316,7 +349,7 @@ export const ReturnsRefundsPage = () => {
                 ? fetchStoreOrdersAndInvoices(storeId, { getOrdersFn: getOrders, searchInvoicesFn: searchInvoices })
                 : Promise.resolve({ storeOrders: [], storeInvoices: [] });
 
-            const returnsPromise = getOrderReturns({ limit: 100, ...storeParams }).catch(() => null);
+            const returnsPromise = getOrderReturns({ limit: 100, force: true, ...storeParams }).catch(() => null);
             const refundsPromise = getRefunds({ page_size: 100, ...storeParams }).catch(() => null);
             const pendingPromise = getPendingRefunds(storeParams).catch(() => null);
             const statsPromise = getOrderReturnStats(storeParams).catch(() => null);
@@ -329,10 +362,15 @@ export const ReturnsRefundsPage = () => {
                 storeRefsPromise,
             ]);
 
+            if (storeId && Array.isArray(storeRefs?.storeInvoices)) {
+                setAvailableInvoices(storeRefs.storeInvoices);
+            }
+
             const storeOrderIds = new Set(
-                (storeRefs?.storeOrders || [])
-                    .map((o) => Number(o?.id ?? o?.order_id))
-                    .filter((id) => Number.isFinite(id) && id > 0)
+                [
+                    ...(storeRefs?.storeOrders || []).map((o) => Number(o?.id ?? o?.order_id)),
+                    ...(storeRefs?.storeInvoices || []).map((inv) => Number(inv?.order_id)),
+                ].filter((id) => Number.isFinite(id) && id > 0)
             );
             const storeInvoiceIds = new Set(
                 (storeRefs?.storeInvoices || [])
@@ -345,7 +383,14 @@ export const ReturnsRefundsPage = () => {
                 const sid = r?.store_id ?? r?.storeId;
                 if (sid != null && sid !== '') return Number(sid) === storeId;
                 const oid = Number(r?.order_id ?? r?.orderId);
-                return Number.isFinite(oid) && oid > 0 && storeOrderIds.has(oid);
+                if (Number.isFinite(oid) && oid > 0) {
+                    if (storeOrderIds.has(oid) || createdReturnOrdersRef.current.has(`${storeId}:${oid}`)) {
+                        return true;
+                    }
+                    // Backend /order-returns already received store_id; if storeOrders returned empty, avoid discarding backend rows
+                    if (storeOrderIds.size === 0) return true;
+                }
+                return false;
             };
 
             const matchesStoreRefund = (r) => {
@@ -475,7 +520,7 @@ export const ReturnsRefundsPage = () => {
         try {
             await approveOrderReturn(returnId);
             showToast(`Return RET-${returnId} approved successfully!`);
-            fetchData();
+            await fetchData();
         } catch (err) {
             showToast(err.message || 'Failed to approve return', 'error');
         } finally {
@@ -489,7 +534,7 @@ export const ReturnsRefundsPage = () => {
         try {
             await completeOrderReturn(returnId);
             showToast(`Return RET-${returnId} completed and restocked to inventory!`);
-            fetchData();
+            await fetchData();
         } catch (err) {
             showToast(err.message || 'Failed to complete return', 'error');
         } finally {
@@ -503,7 +548,7 @@ export const ReturnsRefundsPage = () => {
         try {
             await approveRefund(refundId);
             showToast(`Refund REF-${refundId} approved successfully!`);
-            fetchData();
+            await fetchData();
         } catch (err) {
             showToast(err.message || 'Failed to approve refund', 'error');
         } finally {
@@ -519,7 +564,12 @@ export const ReturnsRefundsPage = () => {
 
     const confirmReject = async () => {
         if (!rejectTarget) return;
-        const reason = rejectionReason.trim() || 'Return policy terms not met';
+        const trimmedReason = rejectionReason.trim();
+        if (rejectTarget.type === 'return' && trimmedReason.length < 3) {
+            showToast('Rejection reason is required (minimum 3 characters).', 'error');
+            return;
+        }
+        const reason = trimmedReason || 'Return policy terms not met';
         setActionLoadingId(`reject-${rejectTarget.type}-${rejectTarget.id}`);
         try {
             if (rejectTarget.type === 'return') {
@@ -530,7 +580,7 @@ export const ReturnsRefundsPage = () => {
                 showToast(`Refund REF-${rejectTarget.id} rejected.`);
             }
             setShowRejectModal(false);
-            fetchData();
+            await fetchData();
         } catch (err) {
             showToast(err.message || 'Failed to reject request', 'error');
         } finally {
@@ -645,79 +695,67 @@ export const ReturnsRefundsPage = () => {
                 const rawOrderId = String(returnForm.order_id || '').trim();
                 const rawCustId = String(returnForm.customer_id || '').trim();
 
-                if (!rawOrderId) throw new Error('Order ID or Invoice Number is required.');
-                if (!rawCustId) throw new Error('Customer ID or Name is required.');
+                if (!rawOrderId) throw new Error('Order ID is required.');
+                if (!rawCustId) throw new Error('Customer ID is required.');
 
-                const finalReason = returnForm.reason === 'Other'
-                    ? (returnForm.custom_reason.trim() || 'Other customer return')
-                    : returnForm.reason;
+                // Resolve invoice number / ID to actual backend order_id when possible
+                const matchedInv = availableInvoices.find((inv) =>
+                    String(inv.invoice_number || '').toLowerCase() === rawOrderId.toLowerCase() ||
+                    String(inv.id) === rawOrderId
+                );
+                const resolvedOrderId = Number(matchedInv?.order_id || rawOrderId);
+                if (!Number.isInteger(resolvedOrderId) || resolvedOrderId <= 0) {
+                    throw new Error('Please enter a valid numeric Order ID (or choose an invoice from the dropdown).');
+                }
+
+                const resolvedCustId = Number(
+                    !isNaN(Number(rawCustId)) ? rawCustId : (matchedInv?.customer_id || 0)
+                );
+                if (!Number.isInteger(resolvedCustId) || resolvedCustId <= 0) {
+                    throw new Error('Please enter a valid numeric Customer ID.');
+                }
+
+                const finalReason = (returnForm.reason === 'Other'
+                    ? returnForm.custom_reason
+                    : returnForm.reason
+                ).trim();
+                if (finalReason.length < 3) {
+                    throw new Error('Return reason must be at least 3 characters.');
+                }
+
+                const trimmedRemarks = String(returnForm.remarks || '').trim();
+                if (trimmedRemarks.length > 0 && trimmedRemarks.length < 3) {
+                    throw new Error('Remarks must be at least 3 characters when provided.');
+                }
 
                 const validItems = returnForm.items
-                    .filter((it) => it.order_item_id && String(it.order_item_id).trim().length > 0)
-                    .map((it, idx) => ({
-                        id: idx + 1,
-                        order_item_id: it.order_item_id,
-                        product_name: it.item_name || `Item ${it.order_item_id}`,
+                    .filter((it) => it.order_item_id != null && String(it.order_item_id).trim().length > 0)
+                    .map((it) => ({
+                        order_item_id: Number(it.order_item_id),
                         quantity: Number(it.quantity) || 1,
-                        unit_price: parseFloat(it.unit_price) || 0,
                         condition: it.condition || 'good',
-                        reason: it.reason || finalReason,
                     }));
 
-                if (validItems.length === 0) {
-                    throw new Error('Please specify at least one item with valid Item ID or SKU.');
+                if (validItems.length === 0 || validItems.some((it) => !Number.isInteger(it.order_item_id) || it.order_item_id <= 0 || it.quantity <= 0)) {
+                    throw new Error('Please specify valid numeric Item IDs and positive quantities.');
                 }
 
-                // Dynamic total computed strictly from item quantity and item unit prices
-                const calculatedTotal = validItems.reduce((acc, it) => acc + (it.quantity * it.unit_price), 0);
-
-                const newReturnRecord = {
-                    id: Date.now(),
-                    return_number: `RET-${Date.now().toString().slice(-6)}`,
-                    order_id: rawOrderId,
-                    customer_id: rawCustId,
-                    customer_name: returnForm.customer_name || `Customer ${rawCustId}`,
+                const created = await createOrderReturn({
+                    order_id: resolvedOrderId,
+                    customer_id: resolvedCustId,
                     reason: finalReason,
-                    remarks: returnForm.remarks,
+                    remarks: trimmedRemarks || undefined,
                     return_type: returnForm.return_type,
-                    status: 'requested',
-                    refund_amount: calculatedTotal,
-                    total_amount: calculatedTotal,
-                    created_at: new Date().toISOString(),
                     items: validItems,
-                };
+                });
 
-                let apiSucceeded = false;
-                try {
-                    await createOrderReturn({
-                        order_id: !isNaN(Number(rawOrderId)) ? Number(rawOrderId) : 1,
-                        customer_id: !isNaN(Number(rawCustId)) ? Number(rawCustId) : 1,
-                        reason: finalReason,
-                        remarks: returnForm.remarks,
-                        return_type: returnForm.return_type,
-                        items: validItems.map(it => ({
-                            order_item_id: !isNaN(Number(it.order_item_id)) ? Number(it.order_item_id) : 1,
-                            quantity: it.quantity,
-                            condition: it.condition,
-                            reason: it.reason,
-                        })),
-                    });
-                    apiSucceeded = true;
-                } catch (err) {
-                    console.warn('[Returns] Backend API notice, saving locally:', err.message);
-                }
-
-                // Persist locally
-                try {
-                    const existing = JSON.parse(localStorage.getItem('retail_order_returns') || '[]');
-                    localStorage.setItem('retail_order_returns', JSON.stringify([newReturnRecord, ...existing]));
-                } catch (_) {}
-
-                if (apiSucceeded) {
-                    showToast('Order Return request created successfully via Backend API!', 'success');
-                } else {
-                    showToast('Backend Return API unavailable. Return saved to Local Storage Buffer.', 'warning');
-                }
+                const sidKey = Number(globalStoreId) || 0;
+                createdReturnOrdersRef.current.add(`${sidKey}:${Number(created?.order_id || resolvedOrderId)}`);
+                setActiveTab('returns');
+                setStatusFilter('all');
+                setSearch('');
+                setPageReturns(1);
+                showToast('Order Return request created successfully!', 'success');
             } else {
                 const rawInvId = String(refundForm.invoice_id || '').trim();
                 const amt = parseFloat(refundForm.refund_amount);
@@ -727,66 +765,27 @@ export const ReturnsRefundsPage = () => {
                     throw new Error('A valid positive refund amount is required.');
                 }
 
-                const newRefundRecord = {
-                    id: Date.now(),
-                    invoice_id: rawInvId,
-                    invoice_number: rawInvId.startsWith('INV') ? rawInvId : `INV-${rawInvId}`,
-                    customer_name: refundForm.customer_name || 'Walk-in Customer',
+                const matchedInv = availableInvoices.find((inv) =>
+                    String(inv.invoice_number || '').toLowerCase() === rawInvId.toLowerCase() ||
+                    String(inv.id) === rawInvId
+                );
+                const resolvedInvId = Number(matchedInv?.id || rawInvId);
+                if (!Number.isInteger(resolvedInvId) || resolvedInvId <= 0) {
+                    throw new Error('Please enter a valid numeric Invoice ID.');
+                }
+
+                await createRefund({
+                    invoice_id: resolvedInvId,
                     refund_amount: amt,
                     refund_method: refundForm.refund_method,
                     reason: refundForm.reason,
-                    status: 'completed',
-                    created_at: new Date().toISOString(),
-                };
+                });
 
-                let apiSucceeded = false;
-                try {
-                    await createRefund({
-                        invoice_id: !isNaN(Number(rawInvId)) ? Number(rawInvId) : 1,
-                        refund_amount: amt,
-                        refund_method: refundForm.refund_method,
-                        reason: refundForm.reason,
-                    });
-                    apiSucceeded = true;
-                } catch (err) {
-                    console.warn('[Refunds] Backend API notice, saving locally:', err.message);
-                }
-
-                // If store credit / credit note chosen, also save an automatic credit note!
-                if (refundForm.refund_method === 'credit_note' || refundForm.refund_method === 'store_credit') {
-                    try {
-                        const cnList = JSON.parse(localStorage.getItem('retail_credit_notes') || '[]');
-                        const cnNo = `CN-${Date.now().toString().slice(-6)}`;
-                        const newCn = {
-                            id: Date.now(),
-                            credit_note_no: cnNo,
-                            credit_note_number: cnNo,
-                            invoice_id: rawInvId,
-                            refund_amount: amt,
-                            taxable_amount: Math.round((amt / 1.18) * 100) / 100,
-                            cgst_amount: Math.round(((amt / 1.18) * 0.09) * 100) / 100,
-                            sgst_amount: Math.round(((amt / 1.18) * 0.09) * 100) / 100,
-                            igst_amount: 0,
-                            gst_rate: 18,
-                            status: 'active',
-                            reason: refundForm.reason || 'Store Credit Voucher for Return',
-                            created_at: new Date().toISOString(),
-                        };
-                        localStorage.setItem('retail_credit_notes', JSON.stringify([newCn, ...cnList]));
-                    } catch (_) {}
-                }
-
-                // Persist locally
-                try {
-                    const existing = JSON.parse(localStorage.getItem('retail_refunds') || '[]');
-                    localStorage.setItem('retail_refunds', JSON.stringify([newRefundRecord, ...existing]));
-                } catch (_) {}
-
-                if (apiSucceeded) {
-                    showToast(`Refund of ₹${amt.toFixed(2)} processed via Backend API (${refundForm.refund_method.toUpperCase()})!`, 'success');
-                } else {
-                    showToast(`Refund of ₹${amt.toFixed(2)} saved to Local Buffer (Backend API unavailable/pending)`, 'warning');
-                }
+                setActiveTab('refunds');
+                setStatusFilter('all');
+                setSearch('');
+                setPageRefunds(1);
+                showToast(`Refund of ₹${amt.toFixed(2)} processed (${refundForm.refund_method.toUpperCase()})!`, 'success');
             }
 
             setShowCreateModal(false);
@@ -807,7 +806,7 @@ export const ReturnsRefundsPage = () => {
                 refund_method: 'cash',
                 reason: 'Item returned counter settlement',
             });
-            fetchData();
+            await fetchData();
         } catch (err) {
             showToast(err.message || 'Submission failed', 'error');
         } finally {
@@ -1730,7 +1729,7 @@ export const ReturnsRefundsPage = () => {
                                                         let populatedItems = [{ order_item_id: '1', item_name: 'Product Item', quantity: 1, unit_price: selected.total_amount || selected.total || '', condition: 'good', reason: '' }];
                                                         if (Array.isArray(selected.items) && selected.items.length > 0) {
                                                             populatedItems = selected.items.map((it, i) => ({
-                                                                order_item_id: it.product_id || it.id || String(i + 1),
+                                                                order_item_id: it.order_item_id || it.id || it.product_id || String(i + 1),
                                                                 item_name: it.product_name || it.name || `Item ${it.product_id || i + 1}`,
                                                                 quantity: it.quantity || 1,
                                                                 unit_price: it.unit_price || it.price || '',
@@ -1740,8 +1739,8 @@ export const ReturnsRefundsPage = () => {
                                                         }
                                                         setReturnForm(prev => ({
                                                             ...prev,
-                                                            order_id: selected.id || selected.order_id || 101,
-                                                            customer_id: selected.customer_id || 1,
+                                                            order_id: selected.order_id || selected.id || '',
+                                                            customer_id: selected.customer_id != null ? String(selected.customer_id) : '',
                                                             customer_name: selected.customer_name || selected.customer || 'Customer',
                                                             remarks: `Return for Invoice ${selected.invoice_number || selected.id} (${selected.customer_name || selected.customer || 'Customer'})`,
                                                             items: populatedItems,
@@ -1792,7 +1791,7 @@ export const ReturnsRefundsPage = () => {
                                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
                                         <div>
                                             <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                                Return Reason
+                                                Return Reason <span style={{ color: '#ef4444' }}>*</span>
                                             </label>
                                             <select
                                                 value={returnForm.reason}
@@ -1863,8 +1862,8 @@ export const ReturnsRefundsPage = () => {
                                         </div>
 
                                         <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 80px 100px 1.1fr auto', gap: 8, padding: '2px 4px', fontSize: 11, fontWeight: 600, color: '#6b7280', marginBottom: 4 }}>
-                                            <span>Item ID / SKU *</span>
-                                            <span>Qty *</span>
+                                            <span>Item ID / SKU <span style={{ color: '#ef4444' }}>*</span></span>
+                                            <span>Qty <span style={{ color: '#ef4444' }}>*</span></span>
                                             <span>Unit Price (₹)</span>
                                             <span>Condition</span>
                                             <span></span>
@@ -2076,9 +2075,12 @@ export const ReturnsRefundsPage = () => {
                                 Reject {rejectTarget?.type === 'return' ? 'Return' : 'Refund'} Request
                             </h3>
                         </div>
-                        <p style={{ fontSize: 13, color: '#6b7280', margin: '0 0 16px' }}>
+                        <p style={{ fontSize: 13, color: '#6b7280', margin: '0 0 12px' }}>
                             Please provide a formal rejection reason for audit logs and customer notification:
                         </p>
+                        <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
+                            Rejection Reason {rejectTarget?.type === 'return' && <span style={{ color: '#ef4444' }}>*</span>}
+                        </label>
                         <textarea
                             rows={3}
                             required

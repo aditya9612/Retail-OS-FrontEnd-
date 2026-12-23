@@ -2128,7 +2128,7 @@ const Login = () => {
                                 {activeTab === "email" && (
                                     <form onSubmit={handleEmailLoginSubmit}>
                                         <div className="form-field-group">
-                                            <label className="form-field-label">Email Address</label>
+                                            <label className="form-field-label">Email Address <span style={{ color: "#ef4444" }}>*</span></label>
                                             <div className="input-field-relative">
                                                 <BsEnvelope size={16} className="input-prefix-icon" />
                                                 <input
@@ -2147,7 +2147,7 @@ const Login = () => {
                                         </div>
 
                                         <div className="form-field-group">
-                                            <label className="form-field-label">Password</label>
+                                            <label className="form-field-label">Password <span style={{ color: "#ef4444" }}>*</span></label>
                                             <div className="input-field-relative">
                                                 <BsLock size={16} className="input-prefix-icon" />
                                                 <input
@@ -2210,7 +2210,7 @@ const Login = () => {
                                 {activeTab === "mobile-pin" && (
                                     <form onSubmit={handleMobilePinLoginSubmit}>
                                         <div className="form-field-group">
-                                            <label className="form-field-label">Mobile Number</label>
+                                            <label className="form-field-label">Mobile Number <span style={{ color: "#ef4444" }}>*</span></label>
                                             <div className="phone-input-wrapper">
                                                 <div className="phone-prefix-badge">
                                                     <BsPhone size={14} style={{ color: "#2563EB" }} /> +91
@@ -2232,7 +2232,7 @@ const Login = () => {
                                         </div>
 
                                         <div className="form-field-group">
-                                            <label className="form-field-label">Security PIN</label>
+                                            <label className="form-field-label">Security PIN <span style={{ color: "#ef4444" }}>*</span></label>
                                             <div className="input-field-relative">
                                                 <BsLock size={16} className="input-prefix-icon" />
                                                 <input
@@ -2286,7 +2286,7 @@ const Login = () => {
                                 {activeTab === "mobile-otp" && !otpSent && (
                                     <form onSubmit={handleRequestMobileOtp}>
                                         <div className="form-field-group">
-                                            <label className="form-field-label">Mobile Number</label>
+                                            <label className="form-field-label">Mobile Number <span style={{ color: "#ef4444" }}>*</span></label>
                                             <div className="phone-input-wrapper">
                                                 <div className="phone-prefix-badge">
                                                     <BsPhone size={14} style={{ color: "#2563EB" }} /> +91
@@ -2340,7 +2340,7 @@ const Login = () => {
                                         </div>
 
                                         <label className="form-field-label" style={{ textAlign: "center", marginTop: 4 }}>
-                                            Enter 6-Digit OTP
+                                            Enter 6-Digit OTP <span style={{ color: "#ef4444" }}>*</span>
                                         </label>
 
                                         <OtpInput
@@ -2485,7 +2485,7 @@ const Login = () => {
                                 {forgotStep === 1 && (
                                     <form onSubmit={handleForgotPasswordRequestOtp}>
                                         <div className="form-field-group">
-                                            <label className="form-field-label">Email Address</label>
+                                            <label className="form-field-label">Email Address <span style={{ color: "#ef4444" }}>*</span></label>
                                             <div className="input-field-relative">
                                                 <BsEnvelope size={16} className="input-prefix-icon" />
                                                 <input
@@ -2513,7 +2513,7 @@ const Login = () => {
                                 {forgotStep === 2 && (
                                     <form onSubmit={handleVerifyForgotPasswordOtp}>
                                         <label className="form-field-label" style={{ textAlign: "center" }}>
-                                            6-Digit OTP Code
+                                            6-Digit OTP Code <span style={{ color: "#ef4444" }}>*</span>
                                         </label>
 
                                         <OtpInput
@@ -2556,7 +2556,7 @@ const Login = () => {
                                 {forgotStep === 3 && (
                                     <form onSubmit={handleResetPasswordSubmit}>
                                         <div className="form-field-group">
-                                            <label className="form-field-label">New Password</label>
+                                            <label className="form-field-label">New Password <span style={{ color: "#ef4444" }}>*</span></label>
                                             <div className="input-field-relative">
                                                 <BsLock size={16} className="input-prefix-icon" />
                                                 <input
@@ -2583,7 +2583,7 @@ const Login = () => {
                                         </div>
 
                                         <div className="form-field-group">
-                                            <label className="form-field-label">Confirm Password</label>
+                                            <label className="form-field-label">Confirm Password <span style={{ color: "#ef4444" }}>*</span></label>
                                             <div className="input-field-relative">
                                                 <BsLock size={16} className="input-prefix-icon" />
                                                 <input
@@ -2686,7 +2686,7 @@ const Login = () => {
                                 {pinResetStep === 1 && (
                                     <form onSubmit={handleForgotPinRequestOtp}>
                                         <div className="form-field-group">
-                                            <label className="form-field-label">Mobile Number</label>
+                                            <label className="form-field-label">Mobile Number <span style={{ color: "#ef4444" }}>*</span></label>
                                             <div className="phone-input-wrapper">
                                                 <div className="phone-prefix-badge">
                                                     <BsPhone size={14} style={{ color: "#2563EB" }} /> +91
@@ -2722,7 +2722,7 @@ const Login = () => {
                                 {pinResetStep === 2 && (
                                     <form onSubmit={handleVerifyForgotPinOtp}>
                                         <label className="form-field-label" style={{ textAlign: "center" }}>
-                                            6-Digit OTP Code
+                                            6-Digit OTP Code <span style={{ color: "#ef4444" }}>*</span>
                                         </label>
 
                                         <OtpInput
@@ -2765,7 +2765,7 @@ const Login = () => {
                                 {pinResetStep === 3 && (
                                     <form onSubmit={handleResetPinSubmit}>
                                         <div className="form-field-group">
-                                            <label className="form-field-label">New PIN</label>
+                                            <label className="form-field-label">New PIN <span style={{ color: "#ef4444" }}>*</span></label>
                                             <div className="input-field-relative">
                                                 <BsLock size={16} className="input-prefix-icon" />
                                                 <input
@@ -2793,7 +2793,7 @@ const Login = () => {
                                         </div>
 
                                         <div className="form-field-group">
-                                            <label className="form-field-label">Confirm PIN</label>
+                                            <label className="form-field-label">Confirm PIN <span style={{ color: "#ef4444" }}>*</span></label>
                                             <div className="input-field-relative">
                                                 <BsLock size={16} className="input-prefix-icon" />
                                                 <input
@@ -2884,7 +2884,7 @@ const Login = () => {
 
                                 <form onSubmit={handleSetupPinSubmit}>
                                     <div className="form-field-group">
-                                        <label className="form-field-label">New PIN</label>
+                                        <label className="form-field-label">New PIN <span style={{ color: "#ef4444" }}>*</span></label>
                                         <div className="input-field-relative">
                                             <BsLock size={16} className="input-prefix-icon" />
                                             <input
@@ -2912,7 +2912,7 @@ const Login = () => {
                                     </div>
 
                                     <div className="form-field-group">
-                                        <label className="form-field-label">Confirm PIN</label>
+                                        <label className="form-field-label">Confirm PIN <span style={{ color: "#ef4444" }}>*</span></label>
                                         <div className="input-field-relative">
                                             <BsLock size={16} className="input-prefix-icon" />
                                             <input

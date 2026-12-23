@@ -387,9 +387,7 @@ main:has(.inv-page) {
     min-width: 0;
     max-width: 100%;
     word-break: break-word;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
 }
 
 .inv-kpi-icon-wrap {
@@ -419,8 +417,6 @@ main:has(.inv-page) {
     min-width: 0;
     max-width: 100%;
     box-sizing: border-box;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 /* Specific responsive rules for Inventory Valuation / Value box */
@@ -443,9 +439,7 @@ main:has(.inv-page) {
 .inv-kpi-card-valuation .inv-kpi-label,
 .inv-kpi-card-inventory-valuation .inv-kpi-label,
 .inv-kpi-card-inventory-value .inv-kpi-label {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
     min-width: 0;
     max-width: calc(100% - 44px);
 }
@@ -460,8 +454,6 @@ main:has(.inv-page) {
     font-size: clamp(12px, 0.95vw + 2px, 16.5px);
     letter-spacing: -0.025em;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
     box-sizing: border-box;
     font-variant-numeric: tabular-nums;
     line-height: 1.25;

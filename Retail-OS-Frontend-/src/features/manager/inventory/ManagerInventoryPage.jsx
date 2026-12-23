@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-toastify';
 import {
     BsArrowLeftRight,
@@ -40,6 +40,7 @@ import { formatExactCurrency } from '../../../utils/currencyFormat';
 import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
+import useManagerTabParam from '../../../components/manager/useManagerTabParam';
 import {
     ActionButton,
     ActionButtonGroup,
@@ -57,9 +58,23 @@ import {
 } from '../../../components/ui';
 
 const ManagerInventoryPage = () => {
-    const { storeId } = useAuth();
+    const { storeId, hasAnyPermission } = useAuth();
 
-    const [activeTab, setActiveTab] = useState('stock'); // 'stock' | 'low' | 'expiry' | 'movements' | 'grn' | 'transfers'
+    const visibleInventoryTabs = useMemo(() => {
+        const all = [
+            { id: 'stock', label: 'Branch Stock', icon: <BsBoxes size={14} />, perms: ['inventory:read'] },
+            { id: 'low', label: 'Low Stock', icon: <BsExclamationTriangle size={14} />, perms: ['inventory:read'] },
+            { id: 'expiry', label: 'Expiring Batches', icon: <BsClockHistory size={14} />, perms: ['inventory:read', 'batches:read'] },
+            { id: 'movements', label: 'Stock Movements', icon: <BsArrowRepeat size={14} />, perms: ['inventory:read'] },
+            { id: 'grn', label: 'GRN Receiving', icon: <BsClipboardCheck size={14} />, perms: ['grn:read', 'inventory:read'] },
+            { id: 'transfers', label: 'Transfers', icon: <BsArrowLeftRight size={14} />, perms: ['inventory:read'] },
+        ];
+        const filtered = all.filter((t) => hasAnyPermission(t.perms));
+        return filtered.length > 0 ? filtered : all;
+    }, [hasAnyPermission]);
+
+    const allowedTabIds = useMemo(() => visibleInventoryTabs.map((t) => t.id), [visibleInventoryTabs]);
+    const [activeTab, setActiveTab] = useManagerTabParam(allowedTabIds, 'stock'); // 'stock' | 'low' | 'expiry' | 'movements' | 'grn' | 'transfers'
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
@@ -146,6 +161,10 @@ const ManagerInventoryPage = () => {
             setLoading(false);
         }
     }, [storeId, activeTab, search, page, pageSize]);
+
+    useEffect(() => {
+        setPage(1);
+    }, [activeTab]);
 
     useEffect(() => {
         loadTabData();
@@ -441,14 +460,7 @@ const ManagerInventoryPage = () => {
                     setActiveTab(id);
                     setPage(1);
                 }}
-                tabs={[
-                    { id: 'stock', label: 'Branch Stock', icon: <BsBoxes size={14} /> },
-                    { id: 'low', label: 'Low Stock', icon: <BsExclamationTriangle size={14} /> },
-                    { id: 'expiry', label: 'Expiring Batches', icon: <BsClockHistory size={14} /> },
-                    { id: 'movements', label: 'Stock Movements', icon: <BsArrowRepeat size={14} /> },
-                    { id: 'grn', label: 'GRN Receiving', icon: <BsClipboardCheck size={14} /> },
-                    { id: 'transfers', label: 'Transfers', icon: <BsArrowLeftRight size={14} /> },
-                ]}
+                tabs={visibleInventoryTabs}
             />
 
             <ManagerDataTable

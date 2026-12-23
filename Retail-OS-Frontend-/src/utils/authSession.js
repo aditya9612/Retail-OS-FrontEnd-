@@ -503,7 +503,7 @@ export const getDefaultHomeRoute = (userObj = null) => {
         const match = MANAGER_LANDING_CANDIDATES.find((candidate) =>
             candidate.anyOf.some((code) => hasUserPermission(userObj, code))
         );
-        return match ? match.path : '/manager/dashboard';
+        return match ? match.path : '/manager/profile';
     }
 
     if (isAdminOrOwnerRole(userObj)) {

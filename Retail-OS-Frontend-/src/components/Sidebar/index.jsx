@@ -102,13 +102,13 @@ export const menuGroups = [
         id: 'ecommerce',
         label: 'E-COMMERCE',
         items: [
-            { name: 'EC Dashboard', icon: <BsCart3 />, path: '/ecommerce', end: true },
+            { name: 'E-Commerce Dashboard', icon: <BsCart3 />, path: '/ecommerce', end: true },
             { name: 'Storefront Settings', icon: <BsShopWindow />, path: '/ecommerce/store', end: true, aliasPaths: ['/ecommerce/store', '/ecommerce/storefront'] },
             { name: 'Online Catalog', icon: <BsCollection />, path: '/ecommerce/products', end: true, aliasPaths: ['/ecommerce/products', '/ecommerce/catalog', '/ecommerce/product-catalog'] },
             { name: 'Online Orders', icon: <BsBagCheckFill />, path: '/ecommerce/orders', end: true, badge: 'Live', badgeType: 'live', aliasPaths: ['/ecommerce/orders'] },
-            { name: 'Coupons', icon: <BsTicketPerforated />, path: '/ecommerce/coupons', end: true, aliasPaths: ['/ecommerce/coupons'] },
-            { name: 'Delivery', icon: <BsTruckFlatbed />, path: '/ecommerce/delivery', end: true, aliasPaths: ['/ecommerce/delivery'] },
-            { name: 'Reviews', icon: <BsStarHalf />, path: '/ecommerce/reviews', end: true, aliasPaths: ['/ecommerce/reviews'] },
+            { name: 'Coupon Management', icon: <BsTicketPerforated />, path: '/ecommerce/coupons', end: true, aliasPaths: ['/ecommerce/coupons'] },
+            { name: 'Delivery Management', icon: <BsTruckFlatbed />, path: '/ecommerce/delivery', end: true, aliasPaths: ['/ecommerce/delivery'] },
+            { name: 'Review Management', icon: <BsStarHalf />, path: '/ecommerce/reviews', end: true, aliasPaths: ['/ecommerce/reviews'] },
             { name: 'Order Returns', icon: <BsArrowReturnRight />, path: '/ecommerce/returns', end: true, aliasPaths: ['/ecommerce/returns'] },
         ],
     },
@@ -121,11 +121,11 @@ export const menuGroups = [
         ],
     },
     {
-        id: 'whatsapp',
-        label: 'WHATSAPP',
+        id: 'communication_channels',
+        label: 'COMMUNICATION CHANNELS',
         items: [
-            { name: 'Campaigns', icon: <BsMegaphone />, path: '/whatsapp/campaigns' },
-            { name: 'Support Chat', icon: <BsChatDots />, path: '/whatsapp/chat', badge: 'Chat', badgeType: 'beta' },
+            { name: 'WhatsApp', icon: <BsChatDots />, path: '/whatsapp/campaigns', aliasPaths: ['/communication/whatsapp', '/whatsapp/chat'] },
+            { name: 'SMS', icon: <BsMegaphone />, path: '/communication/sms' },
         ],
     },
     {

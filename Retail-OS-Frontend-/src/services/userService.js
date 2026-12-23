@@ -251,6 +251,74 @@ const userService = {
   resetRoleDefault(roleId) {
     return this.resetRoleToDefault(roleId);
   },
+
+  /**
+   * List All Granular Permissions Grouped by Module
+   * GET /api/v1/roles/permissions
+   */
+  getPermissions() {
+    const endpoint = resolveUrl("/api/v1/roles/permissions");
+    return deduplicateGet(endpoint, () => axiosInstance.get(endpoint));
+  },
+
+  /**
+   * Fetch Full Role × Permission Matrix
+   * GET /api/v1/roles/matrix
+   */
+  getRoleMatrix() {
+    const endpoint = resolveUrl("/api/v1/roles/matrix");
+    return deduplicateGet(endpoint, () => axiosInstance.get(endpoint));
+  },
+
+  /**
+   * Create New Role
+   * POST /api/v1/roles
+   */
+  createRole(data) {
+    return axiosInstance.post(resolveUrl("/api/v1/roles"), data);
+  },
+
+  /**
+   * Update Role (name, description, permissions)
+   * PATCH /api/v1/roles/{roleId}
+   */
+  updateRole(roleId, data) {
+    const validRoleId = Number(roleId);
+    return axiosInstance.patch(resolveUrl(`/api/v1/roles/${validRoleId}`), data);
+  },
+
+  /**
+   * Delete Custom Role
+   * DELETE /api/v1/roles/{roleId}
+   */
+  deleteRole(roleId) {
+    const validRoleId = Number(roleId);
+    return axiosInstance.delete(resolveUrl(`/api/v1/roles/${validRoleId}`));
+  },
+
+  /**
+   * Add Permissions to Role
+   * POST /api/v1/roles/{roleId}/permissions/add
+   */
+  addRolePermissions(roleId, permissions = []) {
+    const validRoleId = Number(roleId);
+    return axiosInstance.post(
+      resolveUrl(`/api/v1/roles/${validRoleId}/permissions/add`),
+      { permissions }
+    );
+  },
+
+  /**
+   * Remove Permissions from Role
+   * POST /api/v1/roles/{roleId}/permissions/remove
+   */
+  removeRolePermissions(roleId, permissions = []) {
+    const validRoleId = Number(roleId);
+    return axiosInstance.post(
+      resolveUrl(`/api/v1/roles/${validRoleId}/permissions/remove`),
+      { permissions }
+    );
+  },
 };
 
 export default userService;

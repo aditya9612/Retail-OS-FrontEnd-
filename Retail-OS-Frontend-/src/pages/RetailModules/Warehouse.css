@@ -1503,3 +1503,19 @@ main:has(.grn-page-root) {
         gap: 14px !important;
     }
 }
+
+/* Balanced table column spacing in Warehouses Directory */
+.warehouse-page-root table {
+    table-layout: auto;
+    width: 100%;
+}
+
+.warehouse-page-root table th {
+    padding: 12px 14px;
+    white-space: nowrap;
+}
+
+.warehouse-page-root table td {
+    padding: 12px 14px;
+    vertical-align: middle;
+}

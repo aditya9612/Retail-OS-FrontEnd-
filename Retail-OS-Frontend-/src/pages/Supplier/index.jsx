@@ -1,4 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef } from "react";
+import { useStore } from "../../context/StoreContext";
+import { formatCompactCurrency } from "../../utils/currencyFormat";
 import {
   BsSearch,
   BsPlus,
@@ -695,7 +697,7 @@ const SupplierPurchaseHistoryModal = ({ supplier, onClose }) => {
                   }}
                 >
                   {[
-                    "Order / PO #",
+                    "Order / PO",
                     "Purchase Date",
                     "Supplier Name",
                     "Store / Warehouse",
@@ -1217,7 +1219,7 @@ const SupplierProductsModal = ({ supplier, onClose }) => {
                       borderBottom: "1px solid #e5e7eb",
                     }}
                   >
-                    {["#", "Product Name", "SKU", "Total Purchased", "Last Purchase Price", "Last Purchased Date"].map((h) => (
+                    {["Product Name", "SKU", "Total Purchased", "Last Purchase Price", "Last Purchased Date"].map((h) => (
                       <th
                         key={h}
                         style={{
@@ -1243,9 +1245,6 @@ const SupplierProductsModal = ({ supplier, onClose }) => {
                         transition: "background 0.15s ease",
                       }}
                     >
-                      <td style={{ padding: "10px 12px", fontSize: 12, color: "#64748b" }}>
-                        {idx + 1}
-                      </td>
                       <td style={{ padding: "10px 12px", fontSize: 13, fontWeight: 600, color: "#111827" }}>
                         {prod.product_name || prod.name || `Product #${prod.product_id || prod.id}`}
                       </td>
@@ -1738,7 +1737,9 @@ const Supplier = () => {
     try {
       setStatsLoading(true);
       setStatsError(null);
-      const response = await supplierService.getSummary();
+      const response = await supplierService.getSummary(
+        selectedStoreId ? { store_id: selectedStoreId } : {}
+      );
       console.log("Supplier Summary API Response:", response);
 
       const statsData = extractStats(response);
@@ -1772,7 +1773,11 @@ const Supplier = () => {
     try {
       setLoading(true);
       setSuppliersError(null);
-      const response = await supplierService.getAll({ include_inactive: true, page_size: 100 });
+      const response = await supplierService.getAll({
+        include_inactive: true,
+        page_size: 100,
+        ...(selectedStoreId ? { store_id: selectedStoreId } : {}),
+      });
       setSuppliers(extractSuppliers(response));
     } catch (error) {
       console.error("Failed to load suppliers:", error);
@@ -1789,13 +1794,12 @@ const Supplier = () => {
     }
   };
 
-  const hasFetchedSuppliersRef = useRef(false);
+  const { selectedStoreId } = useStore();
 
   useEffect(() => {
-    if (hasFetchedSuppliersRef.current) return;
-    hasFetchedSuppliersRef.current = true;
     loadSuppliers();
-  }, []);
+    loadStats();
+  }, [selectedStoreId]);
 
   // =========================
   // UPDATE SUPPLIER STATUS
@@ -2276,10 +2280,10 @@ const Supplier = () => {
           title="Total Spend"
           value={
             stats && (stats.total_spend !== undefined || stats.total_procurement_spend !== undefined)
-              ? formatCurrency(stats.total_spend ?? stats.total_procurement_spend)
+              ? formatCompactCurrency(stats.total_spend ?? stats.total_procurement_spend)
               : statsLoading
               ? "..."
-              : "₹0.00"
+              : formatCompactCurrency(0)
           }
           subtitle="Procurement expenditure"
           subtitleColor="#64748b"
@@ -2306,6 +2310,24 @@ const Supplier = () => {
           valueColor="#d97706"
           loading={statsLoading}
           tooltip="Pending supplier orders"
+        />
+
+        <KpiCard
+          title="Top Suppliers"
+          value={
+            statsLoading
+              ? "..."
+              : Array.isArray(stats?.top_suppliers)
+              ? stats.top_suppliers.length.toLocaleString("en-IN")
+              : "0"
+          }
+          subtitle="High-volume suppliers"
+          subtitleColor="#64748b"
+          icon={<BsBuilding />}
+          accentColor="#7c3aed"
+          valueColor="#6d28d9"
+          loading={statsLoading}
+          tooltip="Top suppliers count"
         />
       </KpiGrid>
 

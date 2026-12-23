@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { useStore } from "../../context/StoreContext";
+import { formatCompactCurrency } from "../../utils/currencyFormat";
 import { useSearchParams } from "react-router-dom";
 import "./purchase.css";
 import {
@@ -332,6 +334,7 @@ const PurchaseFormModal = ({
   suppliers,
   products,
   stores,
+  warehouses = [],
   onClose,
   onSave,
   onSupplierAdded,
@@ -563,18 +566,18 @@ const PurchaseFormModal = ({
           </div>
         </div>
 
-        {/* Product (for new purchase) */}
-        {isNew && products && products.length > 0 && (
+        {/* Product & Quantity (for new purchase) */}
+        {isNew && (
           <div className="ec-form-row">
             <div className="ec-field">
               <label>Product <span style={{ color: "#ef4444" }}>*</span></label>
               <select
                 className="ec-input"
-                value={form.productId}
+                value={form.productId || ""}
                 onChange={(e) => {
                   const pid = e.target.value;
                   set("productId", pid);
-                  const selProd = products.find((p) => String(p.id) === String(pid));
+                  const selProd = (Array.isArray(products) ? products : []).find((p) => String(p.id) === String(pid));
                   if (selProd) {
                     const price = Number(selProd.cost_price || selProd.purchase_price || selProd.price || 100);
                     const qty = Number(form.items) || 1;
@@ -583,14 +586,133 @@ const PurchaseFormModal = ({
                   }
                 }}
               >
-                {products.map((p) => (
+                <option value="">-- Select Product --</option>
+                {(Array.isArray(products) ? products : []).map((p) => (
                   <option key={p.id} value={String(p.id)}>
                     {p.name || p.product_name || `Product #${p.id}`} {p.sku ? `(${p.sku})` : ""}
                   </option>
                 ))}
               </select>
             </div>
+
+            <div className="ec-field">
+              <label>Quantity <span style={{ color: "#ef4444" }}>*</span></label>
+              <input
+                className="ec-input"
+                type="number"
+                min="1"
+                value={form.items}
+                onChange={(e) => set("items", e.target.value)}
+                placeholder="1"
+              />
+            </div>
           </div>
+        )}
+
+        {/* Warehouse, Shipping & Item Details (for new purchase) */}
+        {isNew && (
+          <>
+            <div className="ec-form-row">
+              <div className="ec-field">
+                <label>Warehouse</label>
+                <select
+                  className="ec-input"
+                  value={form.warehouseId || ""}
+                  onChange={(e) => set("warehouseId", e.target.value)}
+                >
+                  <option value="">-- Select Warehouse --</option>
+                  {(Array.isArray(warehouses) ? warehouses : []).map((w) => (
+                    <option key={w.id} value={String(w.id)}>
+                      {w.name || w.warehouse_name || `Warehouse #${w.id}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="ec-field">
+                <label>Shipping Charges (₹)</label>
+                <input
+                  className="ec-input"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.shippingCharges ?? ""}
+                  onChange={(e) => set("shippingCharges", e.target.value)}
+                  placeholder="0"
+                />
+              </div>
+            </div>
+
+            <div className="ec-form-row">
+              <div className="ec-field">
+                <label>Unit Cost (₹) <span style={{ color: "#ef4444" }}>*</span></label>
+                <input
+                  className="ec-input"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={form.unitCost ?? ""}
+                  onChange={(e) => set("unitCost", e.target.value)}
+                  placeholder="0"
+                />
+              </div>
+
+              <div className="ec-field">
+                <label>Unit Price (₹) <span style={{ color: "#ef4444" }}>*</span></label>
+                <input
+                  className="ec-input"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={form.unitPrice ?? ""}
+                  onChange={(e) => set("unitPrice", e.target.value)}
+                  placeholder="0"
+                />
+              </div>
+            </div>
+
+            <div className="ec-form-row">
+              <div className="ec-field">
+                <label>Tax Rate (%)</label>
+                <input
+                  className="ec-input"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  value={form.taxRate ?? ""}
+                  onChange={(e) => set("taxRate", e.target.value)}
+                  placeholder="0"
+                />
+              </div>
+
+              <div className="ec-field">
+                <label>HSN Code</label>
+                <input
+                  className="ec-input"
+                  type="text"
+                  value={form.hsnCode ?? ""}
+                  onChange={(e) => set("hsnCode", e.target.value)}
+                  placeholder="e.g. 1234"
+                />
+              </div>
+
+              <div className="ec-field">
+                <label>Unit of Measure</label>
+                <select
+                  className="ec-input"
+                  value={form.unitOfMeasure || "pcs"}
+                  onChange={(e) => set("unitOfMeasure", e.target.value)}
+                >
+                  <option value="pcs">pcs</option>
+                  <option value="kg">kg</option>
+                  <option value="box">box</option>
+                  <option value="ltr">ltr</option>
+                  <option value="set">set</option>
+                </select>
+              </div>
+            </div>
+          </>
         )}
 
         {/* Items */}
@@ -2602,7 +2724,7 @@ const Purchases = () => {
 
       const [suppliersData, purchasesData, storesData, warehousesData, productsData] = await Promise.allSettled([
         getSuppliers({ page_size: 100 }).catch(() => getSuppliers()),
-        getAllPurchaseOrders(),
+        getAllPurchaseOrders(selectedStoreId ? { store_id: selectedStoreId } : {}),
         storeService.listStores({ include_inactive: true }).catch(() => listStores().catch(() => [])),
         getWarehouses({ page_size: 100 }).catch(() => getWarehouses().catch(() => [])),
         productService.getAll(1, 100).catch(() => ({ data: [] })),
@@ -2637,7 +2759,19 @@ const Purchases = () => {
 
       // Extract products
       const rawProducts = productsData.status === "fulfilled" ? productsData.value : [];
-      const productList = Array.isArray(rawProducts) ? rawProducts : rawProducts?.data || rawProducts?.items || [];
+      const productList = Array.isArray(rawProducts?.data?.data)
+        ? rawProducts.data.data
+        : Array.isArray(rawProducts?.data?.items)
+        ? rawProducts.data.items
+        : Array.isArray(rawProducts?.data?.products)
+        ? rawProducts.data.products
+        : Array.isArray(rawProducts?.data)
+        ? rawProducts.data
+        : Array.isArray(rawProducts?.items)
+        ? rawProducts.items
+        : Array.isArray(rawProducts)
+        ? rawProducts
+        : [];
       setProducts(productList);
 
       // Extract purchase orders
@@ -2762,8 +2896,10 @@ const Purchases = () => {
 
   const [poStats, setPoStats] = useState(null);
 
+  const { selectedStoreId } = useStore();
+
   const loadPurchaseStats = useCallback(() => {
-    const storeId = Number(localStorage.getItem("selectedStoreId")) || undefined;
+    const storeId = Number(selectedStoreId || localStorage.getItem("selectedStoreId")) || undefined;
     getPurchaseOrderStats(storeId ? { store_id: storeId } : {})
       .then((res) => {
         const data = res?.data ?? res;
@@ -2772,20 +2908,23 @@ const Purchases = () => {
         }
       })
       .catch(() => null);
-  }, []);
+  }, [selectedStoreId]);
 
   useEffect(() => {
     fetchPurchases();
     loadPurchaseStats();
 
-    const handleStoreChange = () => loadPurchaseStats();
+    const handleStoreChange = () => {
+      fetchPurchases();
+      loadPurchaseStats();
+    };
     window.addEventListener("storeChanged", handleStoreChange);
     window.addEventListener("storage", handleStoreChange);
     return () => {
       window.removeEventListener("storeChanged", handleStoreChange);
       window.removeEventListener("storage", handleStoreChange);
     };
-  }, [loadPurchaseStats]);
+  }, [loadPurchaseStats, selectedStoreId]);
 
   /* =====================================================
      DELETE PURCHASE ORDER
@@ -2919,8 +3058,11 @@ const Purchases = () => {
             {
               product_id: productId,
               quantity: quantity,
-              unit_price: unitPrice,
-              unit_cost: unitPrice,
+              unit_cost: Number(form.unitCost) > 0 ? Number(form.unitCost) : unitPrice,
+              unit_price: Number(form.unitPrice) > 0 ? Number(form.unitPrice) : unitPrice,
+              tax_rate: Number(form.taxRate ?? form.gstRate ?? 0) || 0,
+              ...(form.hsnCode ? { hsn_code: String(form.hsnCode).trim() } : {}),
+              unit_of_measure: form.unitOfMeasure || "pcs",
             },
           ],
         };
@@ -3456,7 +3598,7 @@ const Purchases = () => {
     },
     {
       label: "Purchase Value",
-      value: fmt(Number(poStats?.total_order_value ?? 0)),
+      value: formatCompactCurrency(Number(poStats?.total_order_value ?? 0)),
       color: "#7c3aed",
       icon: <BsCashStack size={17} />,
       iconBg: "#f5f3ff",
@@ -3466,7 +3608,7 @@ const Purchases = () => {
     },
     {
       label: "Received Value",
-      value: fmt(Number(poStats?.total_received_value ?? 0)),
+      value: formatCompactCurrency(Number(poStats?.total_received_value ?? 0)),
       color: "#0d9488",
       icon: <BsCashStack size={17} />,
       iconBg: "#f0fdfa",
@@ -4166,6 +4308,7 @@ const Purchases = () => {
             suppliers={suppliers}
             stores={stores}
             products={products}
+            warehouses={warehouses}
             onSupplierAdded={(newSup) => {
               setSuppliers((prev) => [newSup, ...prev]);
             }}

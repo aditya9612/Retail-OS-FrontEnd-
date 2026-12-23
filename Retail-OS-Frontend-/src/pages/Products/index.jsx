@@ -29,19 +29,33 @@ export const fetchDatabaseCategories = async () => {
     });
 
     try {
-        const res = await categoryService.getAll();
-        const body = res?.data ?? res;
-        const list = Array.isArray(body)
-            ? body
-            : Array.isArray(body?.data)
-                ? body.data
-                : Array.isArray(body?.items)
-                    ? body.items
-                    : [];
-        if (list.length > 0) {
-            return list
-                .map(mapCategoryRecord)
-                .filter(c => Number.isInteger(c.id) && c.id > 0 && c.name);
+        const allCategories = [];
+        const seenIds = new Set();
+        const pageSize = 100;
+        for (let page = 1; page <= 50; page += 1) {
+            const res = await categoryService.getAll({ page, page_size: pageSize });
+            const body = res?.data ?? res;
+            const list = Array.isArray(body)
+                ? body
+                : Array.isArray(body?.data)
+                    ? body.data
+                    : Array.isArray(body?.items)
+                        ? body.items
+                        : [];
+            for (const item of list) {
+                const mapped = mapCategoryRecord(item);
+                if (Number.isInteger(mapped.id) && mapped.id > 0 && mapped.name && !seenIds.has(mapped.id)) {
+                    seenIds.add(mapped.id);
+                    allCategories.push(mapped);
+                }
+            }
+            const totalPages = body?.total_pages ?? body?.pages;
+            if ((totalPages && page >= totalPages) || list.length < pageSize) {
+                break;
+            }
+        }
+        if (allCategories.length > 0) {
+            return allCategories;
         }
     } catch {
         // Fallback to product categories endpoint
@@ -2791,9 +2805,6 @@ export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] 
                                 </span>
                             )}
                         </div>
-                        <p style={{ fontSize: 12, color: '#6b7280', margin: '4px 0 0 0' }}>
-                            Product ID #{product.id}
-                        </p>
                     </div>
                     <button className="ec-modal-close" onClick={onClose}>✕</button>
                 </div>
@@ -2929,46 +2940,7 @@ export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] 
                     gap: 10,
                     background: '#f9fafb'
                 }}>
-                    <div>
-                        {product.barcode && (
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                                <button
-                                    type="button"
-                                    disabled={downloadingBarcode}
-                                    onClick={handleDownloadModalBarcode}
-                                    style={{
-                                        padding: '8px 16px',
-                                        borderRadius: 8,
-                                        border: '1px solid #c7d2fe',
-                                        background: '#eef2ff',
-                                        fontSize: 13,
-                                        fontWeight: 600,
-                                        cursor: downloadingBarcode ? 'wait' : 'pointer',
-                                        color: '#4f46e5',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: 6
-                                    }}
-                                    title="Download Barcode Image"
-                                >
-                                    <BsDownload size={13} />
-                                    {downloadingBarcode ? 'Downloading...' : 'Download Barcode'}
-                                </button>
-                                <button
-                                    type="button"
-                                    disabled={printingBarcode || !barcodePreview}
-                                    onClick={handlePrintModalBarcode}
-                                    className="adm-btn-primary"
-                                    style={{ padding: '8px 16px', display: 'inline-flex', alignItems: 'center', gap: 6, cursor: printingBarcode ? 'wait' : 'pointer' }}
-                                    title="Print or reprint this barcode label"
-                                >
-                                    <BsPrinter size={13} />
-                                    {printingBarcode ? 'Preparing...' : 'Print / Reprint Barcode'}
-                                </button>
-                            </div>
-                        )}
-                    </div>
-                    <div style={{ display: 'flex', gap: 10 }}>
+                    <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', width: '100%' }}>
                         <button
                             type="button"
                             className="adm-btn-secondary"
@@ -2977,16 +2949,6 @@ export const ProductDetailsModal = ({ product, onClose, onEdit, categories = [] 
                         >
                             Close
                         </button>
-                        {onEdit && (
-                            <button
-                                type="button"
-                                className="adm-btn-primary"
-                                onClick={() => { onClose(); onEdit(product); }}
-                                style={{ padding: '8px 18px', borderRadius: 8, background: '#4f46e5', border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: '#fff', display: 'flex', alignItems: 'center', gap: 6 }}
-                            >
-                                <BsPencilFill size={12} /> Edit Product
-                            </button>
-                        )}
                     </div>
                 </div>
             </div>
