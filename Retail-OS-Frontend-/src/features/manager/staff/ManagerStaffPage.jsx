@@ -34,6 +34,7 @@ import {
 import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
+import useManagerTabParam from '../../../components/manager/useManagerTabParam';
 import {
     ActionButton,
     ActionButtonGroup,
@@ -110,7 +111,7 @@ const formatWorkedMinutes = (mins) => {
 const ManagerStaffPage = () => {
     const { storeId, user, hasAnyPermission } = useAuth();
 
-    const [activeTab, setActiveTab] = useState('directory'); // 'directory' | 'attendance' | 'rosters'
+    const [activeTab, setActiveTab] = useManagerTabParam(['directory', 'attendance', 'rosters'], 'directory'); // 'directory' | 'attendance' | 'rosters'
 
     // Dynamic permission discovery from backend /roles/permissions & /roles/matrix
     const [permAudit, setPermAudit] = useState({ discoveredCodes: [], loaded: false });

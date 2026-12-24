@@ -324,6 +324,11 @@ export const updateLoyaltySettings = async (data) => {
     return response.data;
 };
 
+export const getLoyaltyCustomers = async (params = {}) => {
+    const response = await apiClient.get(`${CUSTOMER_API_URL}/loyalty`, { params: withStoreParam(params) });
+    return response.data;
+};
+
 export const updateCustomerLoyaltyBalance = async (customerId, data) => {
     const response = await apiClient.put(
         `${CUSTOMER_API_URL}/${customerId}/loyalty`,

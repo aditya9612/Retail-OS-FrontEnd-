@@ -52,6 +52,7 @@ import {
     COMPACT_AMOUNT_CELL_STYLE,
     normalizeApiList,
     formatCustomerRecord,
+    formatAnalyticsVal,
     getApiErrorMessage,
     setStoredCustomerStatus,
     fetchStoreOrdersAndInvoices,
@@ -332,7 +333,7 @@ export const CustomerLoyaltyPage = () => {
                 setError('Unable to load customer directory.');
             }
 
-            if (statsRes.status === 'fulfilled' && !didStoreFilter) {
+            if (statsRes.status === 'fulfilled') {
                 setCustomerStats(statsRes.value);
             } else {
                 setCustomerStats(null);
@@ -764,7 +765,7 @@ export const CustomerLoyaltyPage = () => {
     // ── Identical KPI Values to Customer Directory ──
     const totalCustomers = customerStats?.total ?? customers.length;
     const activeCustomers = customerStats?.active ?? customers.filter(c => c.status === 'Active').length;
-    const inactiveCustomers = customers.filter(c => c.status === 'Inactive').length;
+    const inactiveCustomers = customerStats?.inactive ?? customers.filter(c => c.status === 'Inactive').length;
     const vipCustomers = customers.filter(c => c.type === 'VIP').length;
     const totalPointsPool = customers.reduce((acc, c) => acc + (c.loyaltyPoints || 0), 0);
 

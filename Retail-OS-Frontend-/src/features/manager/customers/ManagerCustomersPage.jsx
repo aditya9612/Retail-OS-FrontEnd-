@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-toastify';
 import { BsChatQuote, BsEye, BsPeopleFill, BsPlus, BsStarFill, BsTicketPerforated, BsX } from 'react-icons/bs';
 import { useAuth } from '../../../context/AuthContext';
@@ -15,6 +15,7 @@ import { formatExactCurrency } from '../../../utils/currencyFormat';
 import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
+import useManagerTabParam from '../../../components/manager/useManagerTabParam';
 import {
     ActionButton,
     ActionButtonGroup,
@@ -35,9 +36,20 @@ import {
 } from '../../../components/ui';
 
 const ManagerCustomersPage = () => {
-    const { storeId } = useAuth();
+    const { storeId, hasAnyPermission } = useAuth();
 
-    const [activeTab, setActiveTab] = useState('customers'); // 'customers' | 'coupons' | 'reviews'
+    const visibleCustomerTabs = useMemo(() => {
+        const all = [
+            { id: 'customers', label: 'Customers', icon: <BsPeopleFill size={14} />, perms: ['customers:read'] },
+            { id: 'coupons', label: 'Coupons', icon: <BsTicketPerforated size={14} />, perms: ['customers:read', 'coupons:read'] },
+            { id: 'reviews', label: 'Reviews', icon: <BsChatQuote size={14} />, perms: ['reviews:read'] },
+        ];
+        const filtered = all.filter((t) => hasAnyPermission(t.perms));
+        return filtered.length > 0 ? filtered : all;
+    }, [hasAnyPermission]);
+
+    const allowedTabIds = useMemo(() => visibleCustomerTabs.map((t) => t.id), [visibleCustomerTabs]);
+    const [activeTab, setActiveTab] = useManagerTabParam(allowedTabIds, 'customers'); // 'customers' | 'coupons' | 'reviews'
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
@@ -106,6 +118,10 @@ const ManagerCustomersPage = () => {
             setLoading(false);
         }
     }, [storeId, activeTab, search, page, pageSize]);
+
+    useEffect(() => {
+        setPage(1);
+    }, [activeTab]);
 
     useEffect(() => {
         loadData();
@@ -310,11 +326,7 @@ const ManagerCustomersPage = () => {
             <TabGroup
                 activeTab={activeTab}
                 onChange={(id) => { setActiveTab(id); setPage(1); }}
-                tabs={[
-                    { id: 'customers', label: 'Customers', icon: <BsPeopleFill size={14} /> },
-                    { id: 'coupons', label: 'Coupons', icon: <BsTicketPerforated size={14} /> },
-                    { id: 'reviews', label: 'Reviews', icon: <BsChatQuote size={14} /> },
-                ]}
+                tabs={visibleCustomerTabs}
             />
 
             <ManagerDataTable

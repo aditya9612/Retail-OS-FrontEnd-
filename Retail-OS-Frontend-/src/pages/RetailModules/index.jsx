@@ -15357,6 +15357,20 @@ export const RolesPermissionsPage = () => {
 
     // Dynamic Roles state
     const [roles, setRoles] = useState(defaultRolesList);
+    const [permissionGroups, setPermissionGroups] = useState([]);
+    const [matrixLoading, setMatrixLoading] = useState(false);
+    const [matrixError, setMatrixError] = useState('');
+    const [permSearch, setPermSearch] = useState('');
+    const [draftPermissions, setDraftPermissions] = useState([]);
+    const [permSaving, setPermSaving] = useState(false);
+    const [permSaveBanner, setPermSaveBanner] = useState(null);
+
+    // Create Role Modal state
+    const [isCreateRoleOpen, setIsCreateRoleOpen] = useState(false);
+    const [newRoleName, setNewRoleName] = useState('');
+    const [newRoleDesc, setNewRoleDesc] = useState('');
+    const [createRoleBusy, setCreateRoleBusy] = useState(false);
+    const [createRoleErr, setCreateRoleErr] = useState('');
 
     // Reassign Users state
     const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
@@ -15375,32 +15389,95 @@ export const RolesPermissionsPage = () => {
     const [resetError, setResetError] = useState(null);
     const [resetSuccessBanner, setResetSuccessBanner] = useState(null);
 
-    // Fetch dynamic roles list from API
+    const normalizePermissionCatalog = useCallback((matrixData, permCatalogData) => {
+        const modules = Array.isArray(matrixData?.modules) ? matrixData.modules : [];
+        if (modules.length > 0) {
+            return modules.map((m) => ({
+                module: m.module || m.label || 'general',
+                label: m.label || m.module || 'General',
+                permissions: Array.isArray(m.permissions)
+                    ? m.permissions.map((p) => ({
+                          code: p.code,
+                          label: p.label || p.code,
+                          description: p.description || '',
+                          role_access: p.role_access || {},
+                      }))
+                    : [],
+            }));
+        }
+        if (Array.isArray(permCatalogData)) {
+            return permCatalogData.map((m) => ({
+                module: m.module || m.label || 'general',
+                label: m.label || m.module || 'General',
+                permissions: Array.isArray(m.permissions)
+                    ? m.permissions.map((p) =>
+                          typeof p === 'string'
+                              ? { code: p, label: p, description: '' }
+                              : { code: p.code, label: p.label || p.code, description: p.description || '' }
+                      )
+                    : [],
+            }));
+        }
+        if (permCatalogData && typeof permCatalogData === 'object') {
+            return Object.entries(permCatalogData)
+                .filter(([, list]) => Array.isArray(list))
+                .map(([key, list]) => ({
+                    module: key,
+                    label: key.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase()),
+                    permissions: list.map((p) =>
+                        typeof p === 'string'
+                            ? { code: p, label: p, description: '' }
+                            : { code: p.code, label: p.label || p.code, description: p.description || '' }
+                    ),
+                }));
+        }
+        return [];
+    }, []);
+
+    // Fetch dynamic roles list & RBAC permission matrix from API
     const fetchRoles = useCallback(async () => {
+        setMatrixLoading(true);
+        setMatrixError('');
         try {
-            const res = await userService.getRoles();
-            const list = res?.data?.data || res?.data || (Array.isArray(res) ? res : []);
-            if (Array.isArray(list) && list.length > 0) {
-                const mapped = list.map(r => {
-                    const existing = defaultRolesList.find(x => x.id === r.id);
+            const [rolesRes, matrixRes, permRes] = await Promise.all([
+                userService.getRoles(),
+                userService.getRoleMatrix().catch(() => null),
+                userService.getPermissions().catch(() => null),
+            ]);
+            const rawRoles = rolesRes?.data?.items || rolesRes?.data?.data || rolesRes?.data || (Array.isArray(rolesRes) ? rolesRes : []);
+            const matrixData = matrixRes?.data?.data || matrixRes?.data || matrixRes;
+            const permCatalogData = permRes?.data?.data || permRes?.data || permRes;
+            const groups = normalizePermissionCatalog(matrixData, permCatalogData);
+            setPermissionGroups(groups);
+
+            if (Array.isArray(rawRoles) && rawRoles.length > 0) {
+                const mapped = rawRoles.map((r) => {
+                    const existing = defaultRolesList.find((x) => x.id === r.id);
+                    const perms = Array.isArray(r.permissions) ? r.permissions : [];
                     return {
                         id: r.id,
                         role: r.name ? (r.name.charAt(0).toUpperCase() + r.name.slice(1).replace(/_/g, ' ')) : (existing?.role || `Role #${r.id}`),
                         name: r.name,
-                        pos: existing?.pos || (r.permissions?.includes('billing:write') ? 'Full' : 'Standard'),
-                        disc: existing?.disc || 'Standard',
-                        inv: existing?.inv || (r.permissions?.includes('inventory:write') ? 'Full Control' : 'View Only'),
-                        tax: existing?.tax || 'Standard',
+                        description: r.description || '',
+                        permissions: perms,
+                        pos: perms.includes('*') ? 'Full' : (perms.some((p) => p.startsWith('billing:')) ? 'Permitted' : (existing?.pos || 'Restricted')),
+                        disc: perms.includes('*') ? 'Unlimited' : (perms.includes('billing:price_override') ? 'Override Enabled' : (existing?.disc || 'Standard')),
+                        inv: perms.includes('*') ? 'Full Control' : (perms.some((p) => p.startsWith('inventory:')) ? 'Permitted' : (existing?.inv || 'Restricted')),
+                        tax: perms.includes('*') ? 'Full Control' : (perms.some((p) => p.startsWith('reports:') || p.startsWith('gst')) ? 'Permitted' : (existing?.tax || 'Standard')),
                         user_count: r.user_count,
-                        is_system: r.is_system
+                        is_system: r.is_system,
                     };
                 });
                 setRoles(mapped);
+            } else if (groups.length === 0) {
+                setMatrixError('Could not load role permission matrix from backend.');
             }
-        } catch {
-            // retain default fallback roles
+        } catch (err) {
+            setMatrixError(err?.response?.data?.detail || err?.message || 'Failed to load RBAC matrix.');
+        } finally {
+            setMatrixLoading(false);
         }
-    }, []);
+    }, [normalizePermissionCatalog]);
 
     useEffect(() => {
         fetchRoles();
@@ -15493,6 +15570,119 @@ export const RolesPermissionsPage = () => {
 
     const selectedRoleObj = roles.find(r => Number(r.id) === Number(selectedRoleId)) || { id: selectedRoleId, role: `Role #${selectedRoleId}` };
     const resetRoleObj = roles.find(r => Number(r.id) === Number(resetRoleId)) || { id: resetRoleId, role: `Role #${resetRoleId}` };
+
+    useEffect(() => {
+        const currentPerms = Array.isArray(selectedRoleObj?.permissions)
+            ? selectedRoleObj.permissions
+            : [];
+        setDraftPermissions(currentPerms);
+        setPermSaveBanner(null);
+    }, [selectedRoleId, selectedRoleObj?.permissions]);
+
+    const selectedRoleHasWildcard = Array.isArray(selectedRoleObj?.permissions) && selectedRoleObj.permissions.includes('*');
+    const savedPermSet = useMemo(
+        () => new Set(Array.isArray(selectedRoleObj?.permissions) ? selectedRoleObj.permissions : []),
+        [selectedRoleObj?.permissions]
+    );
+    const draftPermSet = useMemo(() => new Set(draftPermissions), [draftPermissions]);
+    const hasUnsavedPermChanges = useMemo(() => {
+        if (selectedRoleHasWildcard) return false;
+        if (savedPermSet.size !== draftPermSet.size) return true;
+        for (const p of draftPermSet) {
+            if (!savedPermSet.has(p)) return true;
+        }
+        return false;
+    }, [selectedRoleHasWildcard, savedPermSet, draftPermSet]);
+
+    const handleTogglePermission = (code) => {
+        if (selectedRoleHasWildcard || permSaving) return;
+        setDraftPermissions((prev) =>
+            prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+        );
+    };
+
+    const handleToggleModuleGroup = (groupCodes, shouldEnable) => {
+        if (selectedRoleHasWildcard || permSaving) return;
+        setDraftPermissions((prev) => {
+            const next = new Set(prev);
+            groupCodes.forEach((code) => {
+                if (shouldEnable) next.add(code);
+                else next.delete(code);
+            });
+            return Array.from(next);
+        });
+    };
+
+    const handleSaveRolePermissions = async () => {
+        if (!selectedRoleId || selectedRoleHasWildcard || permSaving) return;
+        setPermSaving(true);
+        setPermSaveBanner(null);
+        setMatrixError('');
+        try {
+            await userService.updateRole(Number(selectedRoleId), {
+                permissions: draftPermissions,
+            });
+            setPermSaveBanner({
+                variant: 'success',
+                message: `Updated ${draftPermissions.length} permission(s) for ${selectedRoleObj.role}. Users with this role will pick up changes on session refresh.`,
+            });
+            await fetchRoles();
+        } catch (err) {
+            const msg =
+                err?.response?.data?.detail?.message ||
+                err?.response?.data?.detail ||
+                err?.response?.data?.message ||
+                err?.message ||
+                'Failed to update role permissions.';
+            setPermSaveBanner({
+                variant: 'error',
+                message: typeof msg === 'string' ? msg : JSON.stringify(msg),
+            });
+        } finally {
+            setPermSaving(false);
+        }
+    };
+
+    const handleCreateRoleSubmit = async (e) => {
+        e.preventDefault();
+        if (createRoleBusy) return;
+        const cleanName = newRoleName.trim().toLowerCase().replace(/\s+/g, '_');
+        if (cleanName.length < 2) {
+            setCreateRoleErr('Role name must be at least 2 characters.');
+            return;
+        }
+        setCreateRoleBusy(true);
+        setCreateRoleErr('');
+        try {
+            const res = await userService.createRole({
+                name: cleanName,
+                ...(newRoleDesc.trim() ? { description: newRoleDesc.trim() } : {}),
+                permissions: [],
+            });
+            const created = res?.data?.data || res?.data;
+            setIsCreateRoleOpen(false);
+            setNewRoleName('');
+            setNewRoleDesc('');
+            await fetchRoles();
+            if (created?.id) {
+                setSelectedRoleId(Number(created.id));
+            }
+            setPermSaveBanner({
+                variant: 'success',
+                message: `Role "${cleanName}" created. Select permissions below and click Save Role Permissions.`,
+            });
+        } catch (err) {
+            const msg =
+                err?.response?.data?.detail?.message ||
+                err?.response?.data?.detail ||
+                err?.response?.data?.message ||
+                err?.message ||
+                'Failed to create role.';
+            setCreateRoleErr(typeof msg === 'string' ? msg : JSON.stringify(msg));
+        } finally {
+            setCreateRoleBusy(false);
+        }
+    };
 
     const handleOpenResetModal = (roleId = null) => {
         const targetId = roleId ? Number(roleId) : Number(selectedRoleId);
@@ -15669,10 +15859,19 @@ export const RolesPermissionsPage = () => {
                     >
                         <BsArrowLeftRight size={14} /> Reassign Role Users
                     </button>
-                    <button style={{
-                        background: '#6366f1', color: '#fff', border: 'none', padding: '10px 18px',
-                        borderRadius: 8, fontWeight: 600, fontSize: 13.5, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6
-                    }}>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setNewRoleName('');
+                            setNewRoleDesc('');
+                            setCreateRoleErr('');
+                            setIsCreateRoleOpen(true);
+                        }}
+                        style={{
+                            background: '#6366f1', color: '#fff', border: 'none', padding: '10px 18px',
+                            borderRadius: 8, fontWeight: 600, fontSize: 13.5, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6
+                        }}
+                    >
                         <BsPlus size={18} /> Create New Role
                     </button>
                 </div>
@@ -15730,6 +15929,168 @@ export const RolesPermissionsPage = () => {
                         })}
                     </tbody>
                 </table>
+            </div>
+
+            {/* Granular Module & Action Permission Matrix Editor */}
+            <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', overflow: 'hidden', marginBottom: 28 }}>
+                <div style={{ padding: '16px 20px', borderBottom: '1px solid #e5e7eb', background: '#f9fafb', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+                    <div>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: '#111827' }}>
+                            Module &amp; Action Permissions: <span style={{ color: '#4f46e5' }}>{selectedRoleObj?.role}</span>
+                        </h3>
+                        <p style={{ margin: '3px 0 0', fontSize: 12, color: '#6b7280' }}>
+                            Control module visibility and individual action permissions returned by <code>/roles/matrix</code>
+                        </p>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                        <div style={{ position: 'relative', width: 220 }}>
+                            <BsSearch style={{ position: 'absolute', left: 10, top: 10, color: '#9ca3af', fontSize: 12 }} />
+                            <input
+                                type="text"
+                                placeholder="Filter permission or module…"
+                                value={permSearch}
+                                onChange={(e) => setPermSearch(e.target.value)}
+                                style={{ width: '100%', padding: '7px 10px 7px 30px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 12.5 }}
+                            />
+                        </div>
+                        {!selectedRoleHasWildcard && (
+                            <button
+                                type="button"
+                                onClick={handleSaveRolePermissions}
+                                disabled={!hasUnsavedPermChanges || permSaving}
+                                style={{
+                                    background: !hasUnsavedPermChanges || permSaving ? '#9ca3af' : '#4f46e5',
+                                    color: '#ffffff',
+                                    border: 'none',
+                                    borderRadius: 8,
+                                    padding: '8px 16px',
+                                    fontSize: 13,
+                                    fontWeight: 700,
+                                    cursor: !hasUnsavedPermChanges || permSaving ? 'not-allowed' : 'pointer',
+                                }}
+                            >
+                                {permSaving ? 'Saving Permissions…' : `Save Permissions (${draftPermissions.length})`}
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                {permSaveBanner && (
+                    <div style={{
+                        padding: '10px 20px',
+                        borderBottom: '1px solid #e5e7eb',
+                        background: permSaveBanner.variant === 'error' ? '#fef2f2' : '#ecfdf5',
+                        color: permSaveBanner.variant === 'error' ? '#991b1b' : '#065f46',
+                        fontSize: 13,
+                        fontWeight: 600,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                    }}>
+                        <span>{permSaveBanner.message}</span>
+                        <button type="button" onClick={() => setPermSaveBanner(null)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 700 }}>✕</button>
+                    </div>
+                )}
+
+                {matrixError && (
+                    <div style={{ padding: '12px 20px', background: '#fef2f2', color: '#991b1b', fontSize: 13, borderBottom: '1px solid #fecaca' }}>
+                        {matrixError}
+                    </div>
+                )}
+
+                {selectedRoleHasWildcard ? (
+                    <div style={{ padding: '18px 20px', background: '#fffbeb', color: '#92400e', fontSize: 13, fontWeight: 600 }}>
+                        ★ This role holds wildcard full access (<code>*</code>) across all modules and actions and cannot be restricted here. Select <strong>Store Manager</strong> or another role above to edit granular permissions.
+                    </div>
+                ) : matrixLoading && permissionGroups.length === 0 ? (
+                    <div style={{ padding: 28, textAlign: 'center', color: '#6b7280', fontSize: 13 }}>
+                        Loading backend permission matrix…
+                    </div>
+                ) : permissionGroups.length === 0 ? (
+                    <div style={{ padding: 24, textAlign: 'center', color: '#6b7280', fontSize: 13 }}>
+                        No permission catalog entries returned from backend.
+                    </div>
+                ) : (
+                    <div style={{ padding: 18, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 14 }}>
+                        {permissionGroups
+                            .map((grp) => {
+                                const q = permSearch.trim().toLowerCase();
+                                const filteredPerms = !q
+                                    ? grp.permissions
+                                    : grp.permissions.filter(
+                                          (p) =>
+                                              String(grp.label || '').toLowerCase().includes(q) ||
+                                              String(p.code || '').toLowerCase().includes(q) ||
+                                              String(p.label || '').toLowerCase().includes(q)
+                                      );
+                                return { ...grp, filteredPerms };
+                            })
+                            .filter((grp) => grp.filteredPerms.length > 0)
+                            .map((grp) => {
+                                const codes = grp.filteredPerms.map((p) => p.code);
+                                const enabledCount = codes.filter((c) => draftPermSet.has(c)).length;
+                                const allEnabled = codes.length > 0 && enabledCount === codes.length;
+                                return (
+                                    <div key={grp.module} style={{ border: '1px solid #e5e7eb', borderRadius: 10, padding: 14, background: '#fcfcfd' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid #f1f5f9' }}>
+                                            <div>
+                                                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a' }}>{grp.label}</div>
+                                                <div style={{ fontSize: 11, color: '#64748b' }}>{enabledCount} / {codes.length} enabled</div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleToggleModuleGroup(codes, !allEnabled)}
+                                                style={{
+                                                    border: '1px solid #c7d2fe',
+                                                    background: allEnabled ? '#eef2ff' : '#ffffff',
+                                                    color: '#4f46e5',
+                                                    borderRadius: 6,
+                                                    padding: '3px 8px',
+                                                    fontSize: 11,
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer',
+                                                }}
+                                            >
+                                                {allEnabled ? 'Clear All' : 'Enable All'}
+                                            </button>
+                                        </div>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                                            {grp.filteredPerms.map((perm) => {
+                                                const checked = draftPermSet.has(perm.code);
+                                                return (
+                                                    <label
+                                                        key={perm.code}
+                                                        style={{
+                                                            display: 'flex',
+                                                            alignItems: 'flex-start',
+                                                            gap: 8,
+                                                            cursor: 'pointer',
+                                                            fontSize: 12.5,
+                                                            color: '#1f2937',
+                                                        }}
+                                                    >
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={checked}
+                                                            onChange={() => handleTogglePermission(perm.code)}
+                                                            style={{ marginTop: 2, cursor: 'pointer' }}
+                                                        />
+                                                        <span style={{ lineHeight: 1.35 }}>
+                                                            <strong style={{ display: 'block', fontSize: 12 }}>{perm.label}</strong>
+                                                            <code style={{ fontSize: 11, color: '#4f46e5' }}>{perm.code}</code>
+                                                            {perm.description && (
+                                                                <span style={{ display: 'block', fontSize: 11, color: '#6b7280' }}>{perm.description}</span>
+                                                            )}
+                                                        </span>
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                    </div>
+                )}
             </div>
 
             {/* Assigned Role Users Section */}
@@ -16396,6 +16757,60 @@ export const RolesPermissionsPage = () => {
                                 {resetSubmitting ? 'Resetting to Defaults...' : 'Confirm & Reset to Default'}
                             </button>
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Create New Role Modal */}
+            {isCreateRoleOpen && (
+                <div style={{
+                    position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+                    background: 'rgba(17, 24, 39, 0.55)', backdropFilter: 'blur(3px)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999,
+                    padding: 16
+                }}>
+                    <div style={{
+                        background: '#fff', borderRadius: 14, width: '100%', maxWidth: 460,
+                        boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)', overflow: 'hidden', border: '1px solid #e5e7eb'
+                    }}>
+                        <div style={{ padding: '16px 22px', borderBottom: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f9fafb' }}>
+                            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>Create New Role</h3>
+                            <button type="button" onClick={() => !createRoleBusy && setIsCreateRoleOpen(false)} style={{ background: 'transparent', border: 'none', fontSize: 18, color: '#9ca3af', cursor: 'pointer' }}>✕</button>
+                        </div>
+                        <form onSubmit={handleCreateRoleSubmit} style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+                            {createRoleErr && (
+                                <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', color: '#991b1b', fontSize: 12.5 }}>
+                                    {createRoleErr}
+                                </div>
+                            )}
+                            <div>
+                                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 5 }}>Role Name *</label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={newRoleName}
+                                    onChange={(e) => setNewRoleName(e.target.value)}
+                                    placeholder="e.g. assistant_manager"
+                                    style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
+                                />
+                            </div>
+                            <div>
+                                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 5 }}>Description</label>
+                                <input
+                                    type="text"
+                                    value={newRoleDesc}
+                                    onChange={(e) => setNewRoleDesc(e.target.value)}
+                                    placeholder="Role responsibilities…"
+                                    style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
+                                />
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 6 }}>
+                                <button type="button" onClick={() => setIsCreateRoleOpen(false)} disabled={createRoleBusy} style={{ padding: '8px 16px', background: '#fff', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
+                                <button type="submit" disabled={createRoleBusy} style={{ padding: '8px 18px', background: '#4f46e5', color: '#fff', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                                    {createRoleBusy ? 'Creating…' : 'Create Role'}
+                                </button>
+                            </div>
+                        </form>
                     </div>
                 </div>
             )}

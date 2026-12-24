@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-toastify';
 import {
     BsBagCheck,
@@ -27,6 +27,7 @@ import DocumentPreviewModal from '../../../components/manager/DocumentPreviewMod
 import SupervisorPinModal from '../../../components/manager/SupervisorPinModal';
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
+import useManagerTabParam from '../../../components/manager/useManagerTabParam';
 import {
     ActionButton,
     ActionButtonGroup,
@@ -45,9 +46,22 @@ import {
 } from '../../../components/ui';
 
 const ManagerSalesPage = () => {
-    const { storeId } = useAuth();
+    const { storeId, hasAnyPermission } = useAuth();
 
-    const [activeTab, setActiveTab] = useState('invoices'); // 'invoices' | 'orders' | 'sales' | 'held' | 'credit_notes'
+    const visibleSalesTabs = useMemo(() => {
+        const all = [
+            { id: 'invoices', label: 'Invoices', icon: <BsReceiptCutoff size={14} />, perms: ['invoices:read', 'sales:read'] },
+            { id: 'orders', label: 'Orders', icon: <BsBagCheck size={14} />, perms: ['orders:read', 'sales:read'] },
+            { id: 'sales', label: 'POS Sales & Void', icon: <BsSlashCircle size={14} />, perms: ['sales:read'] },
+            { id: 'held', label: 'Held POS Carts', icon: <BsCartDash size={14} />, perms: ['sales:read', 'billing:read', 'billing:write'] },
+            { id: 'credit_notes', label: 'Credit Notes', icon: <BsFileEarmarkPdf size={14} />, perms: ['credit_notes:read', 'billing:refund', 'invoices:read', 'sales:read'] },
+        ];
+        const filtered = all.filter((t) => hasAnyPermission(t.perms));
+        return filtered.length > 0 ? filtered : all;
+    }, [hasAnyPermission]);
+
+    const allowedTabIds = useMemo(() => visibleSalesTabs.map((t) => t.id), [visibleSalesTabs]);
+    const [activeTab, setActiveTab] = useManagerTabParam(allowedTabIds, 'invoices'); // 'invoices' | 'orders' | 'sales' | 'held' | 'credit_notes'
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
@@ -126,6 +140,10 @@ const ManagerSalesPage = () => {
             setLoading(false);
         }
     }, [storeId, activeTab, search, page, pageSize]);
+
+    useEffect(() => {
+        setPage(1);
+    }, [activeTab]);
 
     useEffect(() => {
         loadData();
@@ -337,13 +355,7 @@ const ManagerSalesPage = () => {
                     setActiveTab(id);
                     setPage(1);
                 }}
-                tabs={[
-                    { id: 'invoices', label: 'Invoices', icon: <BsReceiptCutoff size={14} /> },
-                    { id: 'orders', label: 'Orders', icon: <BsBagCheck size={14} /> },
-                    { id: 'sales', label: 'POS Sales & Void', icon: <BsSlashCircle size={14} /> },
-                    { id: 'held', label: 'Held POS Carts', icon: <BsCartDash size={14} /> },
-                    { id: 'credit_notes', label: 'Credit Notes', icon: <BsFileEarmarkPdf size={14} /> },
-                ]}
+                tabs={visibleSalesTabs}
             />
 
             <ManagerDataTable

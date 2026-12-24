@@ -11,6 +11,7 @@ import { getAuditLogs, getCashierPerformanceReport } from '../../../services/man
 import { formatExactCurrency } from '../../../utils/currencyFormat';
 import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
+import useManagerTabParam from '../../../components/manager/useManagerTabParam';
 import {
     Button,
     DateInput,
@@ -29,7 +30,7 @@ import {
 const ManagerReportsPage = () => {
     const { storeId } = useAuth();
 
-    const [activeTab, setActiveTab] = useState('reports'); // 'reports' | 'cashier' | 'audit'
+    const [activeTab, setActiveTab] = useManagerTabParam(['reports', 'cashier', 'audit'], 'reports'); // 'reports' | 'cashier' | 'audit'
     const [reportType, setReportType] = useState('sales_monthly'); // 'sales_daily' | 'sales_monthly' | 'profit_loss' | 'gst_sales'
     const [startDate, setStartDate] = useState(new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10));
     const [endDate, setEndDate] = useState(new Date().toISOString().slice(0, 10));
@@ -82,6 +83,10 @@ const ManagerReportsPage = () => {
             setLoading(false);
         }
     }, [storeId, activeTab, reportType, startDate, endDate, auditPage, auditPageSize, auditActionFilter]);
+
+    useEffect(() => {
+        setAuditPage(1);
+    }, [activeTab]);
 
     useEffect(() => {
         loadData();

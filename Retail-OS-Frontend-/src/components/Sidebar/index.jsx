@@ -121,11 +121,11 @@ export const menuGroups = [
         ],
     },
     {
-        id: 'whatsapp',
-        label: 'WHATSAPP',
+        id: 'communication_channels',
+        label: 'COMMUNICATION CHANNELS',
         items: [
-            { name: 'Campaigns', icon: <BsMegaphone />, path: '/whatsapp/campaigns' },
-            { name: 'Support Chat', icon: <BsChatDots />, path: '/whatsapp/chat', badge: 'Chat', badgeType: 'beta' },
+            { name: 'WhatsApp', icon: <BsChatDots />, path: '/whatsapp/campaigns', aliasPaths: ['/communication/whatsapp', '/whatsapp/chat'] },
+            { name: 'SMS', icon: <BsMegaphone />, path: '/communication/sms' },
         ],
     },
     {
