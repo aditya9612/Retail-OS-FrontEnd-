@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+const formatINR = (n) => "₹" + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 import { useStore } from "../../context/StoreContext";
 import { formatCompactCurrency } from "../../utils/currencyFormat";
 import { useSearchParams } from "react-router-dom";
@@ -13,6 +14,7 @@ import {
   StatusBadge,
   Pagination,
 } from "../../components/Common";
+import { BsDownload } from "react-icons/bs";
 
 import {
   getPurchaseOrders,
@@ -550,7 +552,7 @@ const PurchaseFormModal = ({
           </div>
 
           <div className="ec-field">
-            <label>Purchase Date</label>
+            <label>Expected Delivery Date</label>
 
             <input
               className="ec-input"
@@ -566,79 +568,104 @@ const PurchaseFormModal = ({
           </div>
         </div>
 
-        {/* Product & Quantity (for new purchase) */}
-        {isNew && (
-          <div className="ec-form-row">
+        {/* Main Body: Warehouse & Shipping Charges */}
+        <div className="ec-form-row">
             <div className="ec-field">
-              <label>Product <span style={{ color: "#ef4444" }}>*</span></label>
+              <label>Warehouse</label>
               <select
                 className="ec-input"
-                value={form.productId || ""}
-                onChange={(e) => {
-                  const pid = e.target.value;
-                  set("productId", pid);
-                  const selProd = (Array.isArray(products) ? products : []).find((p) => String(p.id) === String(pid));
-                  if (selProd) {
-                    const price = Number(selProd.cost_price || selProd.purchase_price || selProd.price || 100);
-                    const qty = Number(form.items) || 1;
-                    set("subtotal", String(price * qty));
-                    set("total", String(price * qty));
-                  }
-                }}
+                value={form.warehouseId || ""}
+                onChange={(e) => set("warehouseId", e.target.value)}
               >
-                <option value="">-- Select Product --</option>
-                {(Array.isArray(products) ? products : []).map((p) => (
-                  <option key={p.id} value={String(p.id)}>
-                    {p.name || p.product_name || `Product #${p.id}`} {p.sku ? `(${p.sku})` : ""}
+                <option value="">-- Select Warehouse --</option>
+                {(Array.isArray(warehouses) ? warehouses : []).map((w) => (
+                  <option key={w.id} value={String(w.id)}>
+                    {w.name || w.warehouse_name || `Warehouse #${w.id}`}
                   </option>
                 ))}
               </select>
             </div>
 
             <div className="ec-field">
-              <label>Quantity <span style={{ color: "#ef4444" }}>*</span></label>
+              <label>Shipping Charges (₹)</label>
               <input
                 className="ec-input"
                 type="number"
-                min="1"
-                value={form.items}
-                onChange={(e) => set("items", e.target.value)}
-                placeholder="1"
+                min="0"
+                step="0.01"
+                value={form.shippingCharges ?? ""}
+                onChange={(e) => set("shippingCharges", e.target.value)}
+                placeholder="0"
               />
             </div>
           </div>
-        )}
 
-        {/* Warehouse, Shipping & Item Details (for new purchase) */}
-        {isNew && (
-          <>
+        {/* Discount & Notes (above Item Details) */}
+        <div className="ec-form-row">
+          <div className="ec-field">
+            <label>Discount (₹)</label>
+            <input
+              className="ec-input"
+              type="number"
+              min="0"
+              value={form.discount}
+              onChange={(e) => set("discount", e.target.value)}
+              placeholder="0"
+            />
+          </div>
+
+          <div className="ec-field">
+            <label>Notes</label>
+            <input
+              className="ec-input"
+              value={form.remarks}
+              onChange={(e) => set("remarks", e.target.value)}
+              placeholder="Optional notes"
+            />
+          </div>
+        </div>
+
+        {/* Sub-body: Product & Item Details */}
+        <div style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: "12px 14px", background: "#f8fafc", marginBottom: 14 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "#475569", marginBottom: 10, textTransform: "uppercase" }}>
+              Item Details
+            </div>
             <div className="ec-form-row">
               <div className="ec-field">
-                <label>Warehouse</label>
+                <label>Product <span style={{ color: "#ef4444" }}>*</span></label>
                 <select
                   className="ec-input"
-                  value={form.warehouseId || ""}
-                  onChange={(e) => set("warehouseId", e.target.value)}
+                  value={form.productId || (Array.isArray(products) && products[0]?.id ? String(products[0].id) : "")}
+                  onChange={(e) => {
+                    const pid = e.target.value;
+                    set("productId", pid);
+                    const selProd = (Array.isArray(products) ? products : []).find((p) => String(p.id) === String(pid));
+                    if (selProd) {
+                      const price = Number(selProd.cost_price || selProd.purchase_price || selProd.price || 100);
+                      const qty = Number(form.items) || 1;
+                      set("subtotal", String(price * qty));
+                      set("total", String(price * qty));
+                    }
+                  }}
                 >
-                  <option value="">-- Select Warehouse --</option>
-                  {(Array.isArray(warehouses) ? warehouses : []).map((w) => (
-                    <option key={w.id} value={String(w.id)}>
-                      {w.name || w.warehouse_name || `Warehouse #${w.id}`}
+                  <option value="">-- Select Product --</option>
+                  {(Array.isArray(products) ? products : []).map((p) => (
+                    <option key={p.id} value={String(p.id)}>
+                      {p.name || p.product_name || `Product #${p.id}`} {p.sku ? `(${p.sku})` : ""}
                     </option>
                   ))}
                 </select>
               </div>
 
               <div className="ec-field">
-                <label>Shipping Charges (₹)</label>
+                <label>Quantity <span style={{ color: "#ef4444" }}>*</span></label>
                 <input
                   className="ec-input"
                   type="number"
-                  min="0"
-                  step="0.01"
-                  value={form.shippingCharges ?? ""}
-                  onChange={(e) => set("shippingCharges", e.target.value)}
-                  placeholder="0"
+                  min="1"
+                  value={form.items}
+                  onChange={(e) => set("items", e.target.value)}
+                  placeholder="Enter quantity"
                 />
               </div>
             </div>
@@ -696,7 +723,9 @@ const PurchaseFormModal = ({
                   placeholder="e.g. 1234"
                 />
               </div>
+            </div>
 
+            <div className="ec-form-row">
               <div className="ec-field">
                 <label>Unit of Measure</label>
                 <select
@@ -712,184 +741,9 @@ const PurchaseFormModal = ({
                 </select>
               </div>
             </div>
-          </>
-        )}
-
-        {/* Items */}
-
-        <div className="ec-form-row">
-          <div className="ec-field">
-            <label>Total Items <span style={{ color: "#ef4444" }}>*</span></label>
-
-            <input
-              className="ec-input"
-              type="number"
-              min="1"
-              value={form.items}
-              onChange={(e) =>
-                set("items", e.target.value)
-              }
-              placeholder="0"
-            />
           </div>
 
-          <div className="ec-field">
-            <label>Subtotal (₹)</label>
-
-            <input
-              className="ec-input"
-              type="number"
-              min="0"
-              value={form.subtotal}
-              onChange={(e) =>
-                set(
-                  "subtotal",
-                  e.target.value
-                )
-              }
-              placeholder="0"
-            />
-          </div>
-        </div>
-
-        {/* GST + Discount */}
-
-        <div className="ec-form-row">
-          <div className="ec-field">
-            <label>GST (₹)</label>
-
-            <input
-              className="ec-input"
-              type="number"
-              min="0"
-              value={form.gst}
-              onChange={(e) =>
-                set("gst", e.target.value)
-              }
-              placeholder="0"
-            />
-          </div>
-
-          <div className="ec-field">
-            <label>Discount (₹)</label>
-
-            <input
-              className="ec-input"
-              type="number"
-              min="0"
-              value={form.discount}
-              onChange={(e) =>
-                set(
-                  "discount",
-                  e.target.value
-                )
-              }
-              placeholder="0"
-            />
-          </div>
-        </div>
-
-        {/* Total */}
-
-        <div className="ec-form-row">
-          <div className="ec-field">
-            <label>Total Amount (₹)</label>
-
-            <input
-              className="ec-input"
-              type="number"
-              min="0"
-              value={form.total}
-              onChange={(e) =>
-                set("total", e.target.value)
-              }
-              placeholder="0"
-            />
-          </div>
-
-          <div className="ec-field">
-            <label>Payment Status</label>
-
-            <select
-              className="ec-input"
-              value={form.paymentStatus}
-              onChange={(e) =>
-                set(
-                  "paymentStatus",
-                  e.target.value
-                )
-              }
-            >
-              <option value="">
-                Select payment status
-              </option>
-              <option value="Pending">
-                Pending
-              </option>
-
-              <option value="Paid">
-                Paid
-              </option>
-
-              <option value="Partial">
-                Partial
-              </option>
-            </select>
-          </div>
-        </div>
-
-        {/* Purchase Status */}
-
-        <div className="ec-form-row">
-          <div className="ec-field">
-            <label>Purchase Status</label>
-
-            <select
-              className="ec-input"
-              value={form.status}
-              onChange={(e) => {
-                const status = e.target.value;
-
-                set("status", status);
-
-                if (status === "Received") {
-                  set(
-                    "paymentStatus",
-                    "Paid"
-                  );
-                }
-              }}
-            >
-              <option value="Pending">
-                Pending
-              </option>
-
-              <option value="Received">
-                Received
-              </option>
-
-              <option value="Cancelled">
-                Cancelled
-              </option>
-            </select>
-          </div>
-
-          <div className="ec-field">
-            <label>Remarks</label>
-
-            <input
-              className="ec-input"
-              value={form.remarks}
-              onChange={(e) =>
-                set(
-                  "remarks",
-                  e.target.value
-                )
-              }
-              placeholder="Optional remarks"
-            />
-          </div>
-        </div>
+        {/* Footer Buttons */}
 
         {/* Buttons */}
 
@@ -2439,6 +2293,48 @@ const Purchases = () => {
   /* =====================================================
      DOWNLOAD PURCHASE ORDER PDF
   ===================================================== */
+  const [openDownloadMenuId, setOpenDownloadMenuId] = useState(null);
+  const [openPreviewMenuId, setOpenPreviewMenuId] = useState(null);
+  const [docActionModal, setDocActionModal] = useState(null);
+  const [showInlinePreview, setShowInlinePreview] = useState(false);
+
+  const handleDownloadPurchaseCsv = (purchase) => {
+    const rows = [
+      ["PO Number", "Supplier", "Invoice Number", "Date", "Items", "Total Amount", "Payment Status", "Status"],
+      [
+        purchase.id || "",
+        purchase.supplier || "",
+        purchase.invoiceNumber || "",
+        purchase.purchaseDate || "",
+        purchase.items ?? "",
+        purchase.total ?? 0,
+        purchase.paymentStatus || "",
+        purchase.status || "",
+      ],
+    ];
+    const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `Purchase_Order_${purchase.id || purchase.backendId || "export"}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setOpenDownloadMenuId(null);
+  };
+
+  const handleDownloadPurchaseExcel = (purchase) => {
+    const html = `<table><tr><th>PO Number</th><th>Supplier</th><th>Invoice Number</th><th>Date</th><th>Items</th><th>Total Amount</th><th>Payment Status</th><th>Status</th></tr><tr><td>${purchase.id || ""}</td><td>${purchase.supplier || ""}</td><td>${purchase.invoiceNumber || ""}</td><td>${purchase.purchaseDate || ""}</td><td>${purchase.items ?? ""}</td><td>${purchase.total ?? 0}</td><td>${purchase.paymentStatus || ""}</td><td>${purchase.status || ""}</td></tr></table>`;
+    const blob = new Blob([html], { type: "application/vnd.ms-excel;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `Purchase_Order_${purchase.id || purchase.backendId || "export"}.xls`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setOpenDownloadMenuId(null);
+  };
+
   const handleDownloadPdf = async (purchase) => {
     const actualId =
       purchase?.backendId ??
@@ -4032,6 +3928,19 @@ const Purchases = () => {
                                 flexWrap: "nowrap",
                               }}
                             >
+                              {/* VIEW PURCHASE ORDER (GET /api/v1/purchase-orders/{id}) */}
+                              {showDownload && (
+                                <button
+                                  type="button"
+                                  className="adm-btn-action adm-btn-view"
+                                  data-tooltip="View Purchase Order"
+                                  aria-label="View Purchase Order"
+                                  onClick={() => handleViewPurchase(purchase)}
+                                >
+                                  <BsEye size={14} />
+                                </button>
+                              )}
+
                               {/* EDIT */}
                               {showEdit && (
                                 <button
@@ -4129,50 +4038,83 @@ const Purchases = () => {
                                 <BsBoxSeam size={14} />
                               </button>
 
-                              {/* PREVIEW PDF */}
+                              {/* DOWNLOAD / PDF / CSV / EXCEL */}
                               {showDownload && (
-                                <button
-                                  type="button"
-                                  className="adm-btn-action adm-btn-view"
-                                  data-tooltip="Preview Purchase Order PDF"
-                                  aria-label="Preview Purchase Order PDF"
-                                  disabled={previewingId === pKey}
-                                  onClick={() =>
-                                    handlePreviewPdf(purchase)
-                                  }
-                                >
-                                  {previewingId === pKey ? (
-                                    <BsArrowRepeat
-                                      className="animate-spin"
-                                      size={14}
-                                    />
-                                  ) : (
-                                    <BsEye size={14} />
+                                <div style={{ position: "relative", display: "inline-block" }}>
+                                  <button
+                                    type="button"
+                                    className="adm-btn-action adm-btn-pdf"
+                                    data-tooltip="Download (PDF / CSV / Excel)"
+                                    aria-label="Download Purchase Order"
+                                    disabled={downloadingId === pKey}
+                                    onClick={() =>
+                                      setOpenDownloadMenuId((prev) => (prev === pKey ? null : pKey))
+                                    }
+                                  >
+                                    {downloadingId === pKey ? (
+                                      <BsArrowRepeat
+                                        className="animate-spin"
+                                        size={14}
+                                      />
+                                    ) : (
+                                      <BsFileEarmarkPdf size={14} />
+                                    )}
+                                  </button>
+                                  {openDownloadMenuId === pKey && (
+                                    <div
+                                      style={{
+                                        position: "absolute",
+                                        right: 0,
+                                        bottom: "100%",
+                                        marginBottom: 4,
+                                        background: "#ffffff",
+                                        border: "1px solid #e2e8f0",
+                                        borderRadius: 8,
+                                        boxShadow: "0 8px 20px rgba(15,23,42,0.12)",
+                                        zIndex: 50,
+                                        minWidth: 110,
+                                        padding: 4,
+                                        display: "flex",
+                                        flexDirection: "column",
+                                        gap: 2,
+                                      }}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setOpenDownloadMenuId(null);
+                                          setShowInlinePreview(false);
+                                          setDocActionModal({ purchase, format: "PDF" });
+                                        }}
+                                        style={{ textAlign: "left", padding: "6px 10px", fontSize: 12, fontWeight: 600, background: "transparent", border: "none", borderRadius: 6, cursor: "pointer", color: "#0f172a" }}
+                                      >
+                                        PDF
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setOpenDownloadMenuId(null);
+                                          setShowInlinePreview(false);
+                                          setDocActionModal({ purchase, format: "CSV" });
+                                        }}
+                                        style={{ textAlign: "left", padding: "6px 10px", fontSize: 12, fontWeight: 600, background: "transparent", border: "none", borderRadius: 6, cursor: "pointer", color: "#0f172a" }}
+                                      >
+                                        CSV
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setOpenDownloadMenuId(null);
+                                          setShowInlinePreview(false);
+                                          setDocActionModal({ purchase, format: "Excel" });
+                                        }}
+                                        style={{ textAlign: "left", padding: "6px 10px", fontSize: 12, fontWeight: 600, background: "transparent", border: "none", borderRadius: 6, cursor: "pointer", color: "#0f172a" }}
+                                      >
+                                        Excel
+                                      </button>
+                                    </div>
                                   )}
-                                </button>
-                              )}
-
-                              {/* DOWNLOAD / PDF */}
-                              {showDownload && (
-                                <button
-                                  type="button"
-                                  className="adm-btn-action adm-btn-pdf"
-                                  data-tooltip="Download Purchase Order PDF"
-                                  aria-label="Download Purchase Order PDF"
-                                  disabled={downloadingId === pKey}
-                                  onClick={() =>
-                                    handleDownloadPdf(purchase)
-                                  }
-                                >
-                                  {downloadingId === pKey ? (
-                                    <BsArrowRepeat
-                                      className="animate-spin"
-                                      size={14}
-                                    />
-                                  ) : (
-                                    <BsFileEarmarkPdf size={14} />
-                                  )}
-                                </button>
+                                </div>
                               )}
 
                               {/* DELETE */}
@@ -4315,7 +4257,127 @@ const Purchases = () => {
           />
         )}
 
-        {/* VIEW MODAL */}
+        {/* SMALL DOCUMENT ACTION MODAL (PDF / CSV / EXCEL) */}
+      {docActionModal && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.45)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: 12,
+              width: "100%",
+              maxWidth: showInlinePreview ? 620 : 380,
+              padding: 20,
+              boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.15)",
+              border: "1px solid #e2e8f0",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <div>
+                <h4 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "#0f172a" }}>
+                  {docActionModal.format} Options
+                </h4>
+                <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                  PO: {docActionModal.purchase?.id || docActionModal.purchase?.backendId}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDocActionModal(null)}
+                style={{ background: "transparent", border: "none", fontSize: 18, cursor: "pointer", color: "#64748b" }}
+              >
+                &times;
+              </button>
+            </div>
+
+            {showInlinePreview && (
+              <div style={{ overflowX: "auto", marginBottom: 14, border: "1px solid #e2e8f0", borderRadius: 8 }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                  <thead>
+                    <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+                      <th style={{ padding: "8px 10px", textAlign: "left" }}>PO Number</th>
+                      <th style={{ padding: "8px 10px", textAlign: "left" }}>Supplier</th>
+                      <th style={{ padding: "8px 10px", textAlign: "left" }}>Date</th>
+                      <th style={{ padding: "8px 10px", textAlign: "right" }}>Total</th>
+                      <th style={{ padding: "8px 10px", textAlign: "left" }}>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td style={{ padding: "8px 10px" }}>{docActionModal.purchase?.id || "—"}</td>
+                      <td style={{ padding: "8px 10px" }}>{docActionModal.purchase?.supplier || "—"}</td>
+                      <td style={{ padding: "8px 10px" }}>{docActionModal.purchase?.purchaseDate || "—"}</td>
+                      <td style={{ padding: "8px 10px", textAlign: "right" }}>{formatINR(docActionModal.purchase?.total || 0)}</td>
+                      <td style={{ padding: "8px 10px" }}>{docActionModal.purchase?.status || "—"}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (docActionModal.format === "PDF") {
+                    const p = docActionModal.purchase;
+                    setDocActionModal(null);
+                    handlePreviewPdf(p);
+                  } else {
+                    setShowInlinePreview(true);
+                  }
+                }}
+                style={{
+                  padding: "8px 14px",
+                  borderRadius: 8,
+                  border: "1px solid #cbd5e1",
+                  background: "#ffffff",
+                  color: "#0f172a",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Preview
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { purchase: p, format } = docActionModal;
+                  setDocActionModal(null);
+                  if (format === "PDF") handleDownloadPdf(p);
+                  else if (format === "CSV") handleDownloadPurchaseCsv(p);
+                  else handleDownloadPurchaseExcel(p);
+                }}
+                style={{
+                  padding: "8px 14px",
+                  borderRadius: 8,
+                  border: "none",
+                  background: "#4f46e5",
+                  color: "#ffffff",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Download
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* VIEW MODAL */}
 
         {modal?.type === "view" && (
           <PurchaseDetailsModal

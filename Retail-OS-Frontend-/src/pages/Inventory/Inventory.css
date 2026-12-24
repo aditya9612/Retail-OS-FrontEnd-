@@ -402,6 +402,15 @@ main:has(.inv-page) {
     transition: transform 0.2s ease;
 }
 
+.inv-kpi-card:hover,
+.inv-page .common-kpi-card:hover,
+.inv-page .kpi-card:hover,
+.inv-page .category-card:hover {
+    border-color: #6366f1 !important;
+    box-shadow: 0 4px 14px rgba(99, 102, 241, 0.14) !important;
+    transform: translateY(-2px);
+}
+
 .inv-kpi-card:hover .inv-kpi-icon-wrap {
     transform: scale(1.08);
 }

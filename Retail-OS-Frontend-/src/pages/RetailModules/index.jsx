@@ -907,7 +907,7 @@ export const BarcodePage = () => {
                         onClick={() => setStatusMessage(null)}
                         style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 700 }}
                     >
-                        Ã¢Å“â€¢
+                        &times;
                     </button>
                 </div>
             )}
@@ -1908,12 +1908,6 @@ export const WarehousesPage = () => {
         if (!warehouse || !warehouse.id || togglingStatusId) return;
         const currentActive = warehouse.is_active === true || warehouse.status === 'Active' || warehouse.status === 'active';
         const newActive = !currentActive;
-        const whName = warehouse.name || warehouse.warehouse_name || `Warehouse #${warehouse.id}`;
-
-        const confirmed = window.confirm(
-            `Are you sure you want to change status of "${whName}" to ${newActive ? 'Active' : 'Inactive'}?`
-        );
-        if (!confirmed) return;
 
         try {
             setTogglingStatusId(warehouse.id);
@@ -2426,8 +2420,7 @@ export const WarehousesPage = () => {
             {/* 1. Page Header */}
             <PageHeader
                 title="Warehouses"
-                subtitle="Central depots, store stockrooms, transit hubs and multi-location inventory levels"
-                icon={<BsBuildings />}
+                                icon={<BsBuildings />}
                 actions={
                     <>
                         <button
@@ -2595,7 +2588,7 @@ export const WarehousesPage = () => {
                         }}
                         title="Dismiss"
                     >
-                        Ã¢Å“â€¢
+                        &times;
                     </button>
                 </div>
             )}
@@ -2640,7 +2633,7 @@ export const WarehousesPage = () => {
                         }}
                         title="Dismiss"
                     >
-                        Ã¢Å“â€¢
+                        &times;
                     </button>
                 </div>
             )}
@@ -2903,6 +2896,49 @@ export const WarehousesPage = () => {
                                                 <td className="wh-col-action wh-td-action" style={{ textAlign: 'center' }}>
                                                     <div className="wh-actions">
                                                         {/* VIEW */}
+                                                        <button
+                                                            type="button"
+                                                            className="adm-btn-action"
+                                                            onClick={() => handleToggleStatus(wh)}
+                                                            disabled={togglingStatusId === wh.id}
+                                                            data-tooltip={wh.is_active ? "Deactivate Warehouse" : "Activate Warehouse"}
+                                                            title={wh.is_active ? "Deactivate Warehouse" : "Activate Warehouse"}
+                                                            aria-label={wh.is_active ? "Deactivate Warehouse" : "Activate Warehouse"}
+                                                            style={{
+                                                                background: wh.is_active ? '#fef3c7' : '#dcfce7',
+                                                                color: wh.is_active ? '#d97706' : '#15803d',
+                                                                border: 'none',
+                                                                borderRadius: 6,
+                                                                padding: '6px 8px',
+                                                                cursor: togglingStatusId === wh.id ? 'not-allowed' : 'pointer',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center'
+                                                            }}
+                                                        >
+                                                            <BsArrowRepeat size={14} />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="adm-btn-action"
+                                                            onClick={() => handleViewWarehouse(wh.id)}
+                                                            data-tooltip="View Transfers"
+                                                            title="View Transfers"
+                                                            aria-label="View Transfers"
+                                                            style={{
+                                                                background: '#eef2ff',
+                                                                color: '#4f46e5',
+                                                                border: 'none',
+                                                                borderRadius: 6,
+                                                                padding: '6px 8px',
+                                                                cursor: 'pointer',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center'
+                                                            }}
+                                                        >
+                                                            <BsArrowLeftRight size={14} />
+                                                        </button>
                                                         <button
                                                             type="button"
                                                             className="wh-action-btn wh-btn-view"
@@ -3170,6 +3206,8 @@ export const WarehousesPage = () => {
                         background: '#ffffff',
                         borderRadius: 14,
                         width: '100%',
+                        maxHeight: '90vh',
+                        overflowY: 'auto',
                         maxWidth: 780,
                         maxHeight: '90vh',
                         display: 'flex',
@@ -3323,7 +3361,7 @@ export const WarehousesPage = () => {
                                         </div>
                                         <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 14px' }}>
                                             <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Tenant ID</span>
-                                            <strong style={{ fontSize: 14, color: '#10b981' }}>#{selectedWarehouse.tenant_id}</strong>
+                                            <strong style={{ fontSize: 14, color: '#10b981' }}>{selectedWarehouse.tenant_id}</strong>
                                         </div>
                                         <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 14px' }}>
                                             <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Store Name</span>
@@ -3334,7 +3372,7 @@ export const WarehousesPage = () => {
                                         <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 14px' }}>
                                             <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Store ID</span>
                                             <strong style={{ fontSize: 14, color: '#0f172a' }}>
-                                                {selectedWarehouse.store_id != null ? `#${selectedWarehouse.store_id}` : 'None (Unassigned)'}
+                                                {selectedWarehouse.store_id != null ? `${selectedWarehouse.store_id}` : 'None (Unassigned)'}
                                             </strong>
                                         </div>
                                         <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 14px' }}>
@@ -3769,13 +3807,13 @@ export const WarehousesPage = () => {
                                     padding: '4px 6px'
                                 }}
                             >
-                                Ã¢Å“â€¢
+                                &times;
                             </button>
                         </div>
 
                         <div style={{ padding: '22px 24px', overflowY: 'auto', flex: 1 }}>
                             <p style={{ margin: '0 0 14px 0', fontSize: 14, color: '#1f2937', lineHeight: 1.5 }}>
-                                Are you sure you want to delete warehouse <strong>{warehouseToDelete.name || `Warehouse #${warehouseToDelete.id}`}</strong> (ID: #{warehouseToDelete.id})?
+                                Are you sure you want to delete warehouse <strong>{warehouseToDelete.name || 'this warehouse'}</strong>?
                             </p>
 
                             {blockingLoading && (
@@ -3856,7 +3894,6 @@ export const WarehousesPage = () => {
                                         <table style={{ width: '100%', minWidth: 660, borderCollapse: 'collapse', fontSize: 12.5, textAlign: 'left' }}>
                                             <thead>
                                                 <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                                                    <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>Product ID</th>
                                                     <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569' }}>Product Name</th>
                                                     <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>SKU</th>
                                                     <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>Product Status</th>
@@ -3867,7 +3904,6 @@ export const WarehousesPage = () => {
                                             <tbody>
                                                 {blockingProducts.map((bp) => (
                                                     <tr key={bp.productId} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                                        <td style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600 }}>#{bp.productId}</td>
                                                         <td style={{ padding: '10px 12px', color: '#0f172a', fontWeight: 600 }}>{bp.productName}</td>
                                                         <td style={{ padding: '10px 12px', color: '#475569', fontFamily: 'monospace' }}>{bp.sku}</td>
                                                         <td style={{ padding: '10px 12px' }}>
@@ -4140,7 +4176,7 @@ export const WarehousesPage = () => {
                                 }}
                                 title="Close"
                             >
-                                Ã¢Å“â€¢
+                                &times;
                             </button>
                         </div>
 
@@ -4461,7 +4497,26 @@ export const WarehousesPage = () => {
                                         Edit Warehouse
                                     </h3>
                                 </div>
-                            </div>
+                            
+                            <button
+                                type="button"
+                                onClick={handleCloseEditModal}
+                                style={{
+                                    background: 'transparent',
+                                    border: 'none',
+                                    fontSize: 22,
+                                    lineHeight: 1,
+                                    cursor: 'pointer',
+                                    color: '#111827',
+                                    padding: '4px 8px',
+                                    flexShrink: 0,
+                                    marginLeft: 'auto'
+                                }}
+                                title="Close"
+                            >
+                                &times;
+                            </button>
+                        </div>
                         </div>
 
                         {/* Modal Body / Form */}
@@ -4632,8 +4687,8 @@ export const WarehousesPage = () => {
                                             }}
                                             disabled={isSubmittingEdit}
                                         >
-                                            <option value="active">Active (Ready for Inward & Dispatch)</option>
-                                            <option value="inactive">Inactive (Operations Paused)</option>
+                                            <option value="active">Active</option>
+                                            <option value="inactive">Inactive</option>
                                         </select>
                                     </div>
 
@@ -4777,7 +4832,9 @@ export const GRNPage = () => {
     // Metadata for creating GRN and filtering
     const [purchaseOrders, setPurchaseOrders] = useState([]);
     const [warehouses, setWarehouses] = useState([]);
+    const { stores: contextStores, selectedStoreId: globalStoreId } = useStore();
     const [stores, setStores] = useState([]);
+    const effectiveStores = stores.length > 0 ? stores : (Array.isArray(contextStores) ? contextStores : []);
     const [suppliers, setSuppliers] = useState([]);
 
     // Create Modal State
@@ -4789,7 +4846,7 @@ export const GRNPage = () => {
     // Form fields
     const [selectedPoId, setSelectedPoId] = useState('');
     const [selectedWarehouseId, setSelectedWarehouseId] = useState('');
-    const [selectedStoreId, setSelectedStoreId] = useState('');
+    const [selectedStoreId, setSelectedStoreId] = useState(() => { const id = getSelectedStoreId(); return id ? String(id) : ''; });
     const [invoiceNumber, setInvoiceNumber] = useState('');
     const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().split('T')[0]);
     const [vehicleNumber, setVehicleNumber] = useState('');
@@ -6895,7 +6952,8 @@ export const GRNPage = () => {
         setFormSuccess(null);
         setSelectedPoId('');
         setSelectedWarehouseId(warehouses[0]?.id ? String(warehouses[0].id) : '');
-        setSelectedStoreId(stores[0]?.id ? String(stores[0].id) : '');
+        const activeId = getSelectedStoreId() || globalStoreId;
+        setSelectedStoreId(activeId ? String(activeId) : (effectiveStores[0]?.id ? String(effectiveStores[0].id) : ''));
         setInvoiceNumber('');
         setInvoiceDate(new Date().toISOString().split('T')[0]);
         setVehicleNumber('');
@@ -9087,7 +9145,7 @@ export const GRNPage = () => {
                                         required
                                     >
                                         <option value="">-- Select Store --</option>
-                                        {stores.map(st => (
+                                        {effectiveStores.map(st => (
                                             <option key={st.id} value={st.id}>{st.name || `Store #${st.id}`}</option>
                                         ))}
                                     </select>
@@ -12405,43 +12463,6 @@ export const StoreTransfersPage = () => {
             }
         >
             {/* Summary KPI Cards */}
-            <KpiGrid columns={5} ariaLabel="Store Transfer Summary">
-                <KpiCard
-                    title="Total Transfers"
-                    value={totalTransfersVal}
-                    subtitle="All store transfers"
-                    icon={<BsArrowLeftRight size={18} />}
-                    variant="indigo"
-                />
-                <KpiCard
-                    title="Pending"
-                    value={pendingTransfersVal}
-                    subtitle="Awaiting approval"
-                    icon={<BsClockHistory size={18} />}
-                    variant="amber"
-                />
-                <KpiCard
-                    title="Approved"
-                    value={approvedTransfersVal}
-                    subtitle="Ready to dispatch"
-                    icon={<BsCheckCircle size={18} />}
-                    variant="blue"
-                />
-                <KpiCard
-                    title="In Transit"
-                    value={inTransitTransfersVal}
-                    subtitle="Dispatched transfers"
-                    icon={<BsTruck size={18} />}
-                    variant="purple"
-                />
-                <KpiCard
-                    title="Received"
-                    value={receivedTransfersVal}
-                    subtitle="Completed transfers"
-                    icon={<BsBoxSeam size={18} />}
-                    variant="emerald"
-                />
-            </KpiGrid>
 
             {/* Create Success Banner */}
             {createSuccessMsg && (

@@ -88,6 +88,14 @@
   min-width: 210px;
 }
 
+.inventory-filters .filter-group.search-product-group input {
+  padding-left: 36px !important;
+}
+
+.inventory-filters .filter-group.search-product-group .common-search-icon {
+  left: 12px !important;
+}
+
 .inventory-filters .filter-group.filter-action-group {
   flex: 0 0 auto;
   min-width: auto;
@@ -833,4 +841,12 @@
   .inventory-filters .export-btn:hover {
     transform: none;
   }
+}
+
+/* Ensure search icon and placeholder never overlap in Stock search bar */
+.inventory-filters .filter-group.search-product-group input {
+  padding-left: 38px !important;
+}
+.inventory-filters .filter-group.search-product-group svg {
+  left: 12px !important;
 }

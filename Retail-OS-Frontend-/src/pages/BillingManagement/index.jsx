@@ -419,7 +419,7 @@ const BillingManagement = () => {
         customer_id: null,
         same_state: true,
         items: [
-            { product_id: '', variant_id: null, quantity: 1, unit_price: 0, discount: 0 },
+            { product_id: '', variant_id: null, quantity: '', unit_price: 0, discount: 0 },
         ],
         payments: [
             { payment_mode: 'cash', amount: 0, transaction_reference: '' },
@@ -562,7 +562,7 @@ const BillingManagement = () => {
                             {
                                 product_id: firstProd.id,
                                 variant_id: null,
-                                quantity: 1,
+                                quantity: '',
                                 unit_price: price,
                                 discount: 0,
                             }
@@ -1457,7 +1457,7 @@ const BillingManagement = () => {
                 {
                     product_id: prodId,
                     variant_id: null,
-                    quantity: 1,
+                    quantity: '',
                     unit_price: price,
                     discount: 0,
                 }
@@ -3290,7 +3290,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                                 const newItem = {
                                                     product_id: defaultProd?.id || 1,
                                                     variant_id: null,
-                                                    quantity: 1,
+                                                    quantity: '',
                                                     unit_price: Number(defaultProd?.price || defaultProd?.selling_price || 100),
                                                     discount: 0
                                                 };

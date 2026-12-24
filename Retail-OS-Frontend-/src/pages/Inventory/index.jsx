@@ -2598,9 +2598,9 @@ const BulkAdjustModal = ({
                                 <table className="bulk-adj-table">
                                     <thead>
                                         <tr>
-                                            <th style={{ width: "42%" }}>Product *</th>
-                                            <th style={{ width: "15%" }}>Counted Qty *</th>
-                                            <th style={{ width: "34%" }}>Reason *</th>
+                                            <th style={{ width: "42%" }}>Product <span style={{ color: "#ef4444" }}>*</span></th>
+                                            <th style={{ width: "15%" }}>Counted Qty <span style={{ color: "#ef4444" }}>*</span></th>
+                                            <th style={{ width: "34%" }}>Reason <span style={{ color: "#ef4444" }}>*</span></th>
                                             <th style={{ width: "9%", textAlign: "right", paddingRight: "16px" }}>Action</th>
                                         </tr>
                                     </thead>
@@ -3533,7 +3533,10 @@ const Inventory = () => {
                     low_stock_only: false,
                     group_by_status: false,
                 };
-                const effectiveStoreId = storeInfo.validStoreId != null ? Number(storeInfo.validStoreId) : Number(selectedStoreId);
+                const effectiveStoreId =
+                    Number(selectedStoreId) > 0
+                        ? Number(selectedStoreId)
+                        : Number(storeInfo.validStoreId);
                 if (Number.isInteger(effectiveStoreId) && effectiveStoreId > 0) {
                     apiParams.store_id = effectiveStoreId;
                 }
@@ -5354,7 +5357,7 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
     const handleExportInventory = () => {
         const dataToExport = Array.isArray(filtered) && filtered.length > 0 ? filtered : inventory;
         if (!dataToExport || dataToExport.length === 0) {
-            alert("No inventory data available to export");
+            setError("No inventory data available to export.");
             return;
         }
 

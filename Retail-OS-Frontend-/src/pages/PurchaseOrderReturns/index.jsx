@@ -957,9 +957,14 @@ const PurchaseOrderReturns = () => {
   const handleEditReturn = (item) => {
     setEditingReturn(item);
 
+    const firstItem = Array.isArray(item?.items) && item.items.length > 0 ? item.items[0] : {};
     setEditForm({
       reason: item?.reason || "",
       debit_note_number: item?.debit_note_number || "",
+      purchase_order_item_id: firstItem?.purchase_order_item_id ?? firstItem?.id ?? "",
+      quantity: firstItem?.quantity ?? "",
+      batch_number: firstItem?.batch_number || "",
+      item_reason: firstItem?.item_reason || "",
     });
 
     setActionError("");
@@ -979,6 +984,10 @@ const PurchaseOrderReturns = () => {
     setEditForm({
       reason: "",
       debit_note_number: "",
+      purchase_order_item_id: "",
+      quantity: "",
+      batch_number: "",
+      item_reason: "",
     });
   };
 
@@ -1013,6 +1022,19 @@ const PurchaseOrderReturns = () => {
 
       const payload = {
         reason: trimmedReason.slice(0, 100),
+        ...(editForm.debit_note_number ? { debit_note_number: String(editForm.debit_note_number).trim() } : {}),
+        ...(Number(editForm.purchase_order_item_id) > 0
+          ? {
+              items: [
+                {
+                  purchase_order_item_id: Number(editForm.purchase_order_item_id),
+                  quantity: Number(editForm.quantity) || 1,
+                  batch_number: String(editForm.batch_number || "").trim(),
+                  item_reason: String(editForm.item_reason || "").trim(),
+                },
+              ],
+            }
+          : {}),
       };
 
       if (editForm.debit_note_number && editForm.debit_note_number.trim()) {
@@ -1888,7 +1910,7 @@ const PurchaseOrderReturns = () => {
                 <option value="">Select Store</option>
                 {stores.map((st) => (
                   <option key={st.id} value={st.id}>
-                    {st.name || st.store_name || `Store #${st.id}`} (ID: {st.id})
+                    {st.name || st.store_name || `Store #${st.id}`}
                   </option>
                 ))}
               </select>
@@ -2442,6 +2464,56 @@ const PurchaseOrderReturns = () => {
                 onChange={handleEditInputChange}
                 placeholder="e.g. DN-20261105-001"
                 maxLength={100}
+              />
+            </label>
+          </div>
+
+          <div className="purchase-order-return-details-grid">
+            <label>
+              Purchase Order Item ID *
+              <input
+                type="number"
+                min="1"
+                name="purchase_order_item_id"
+                value={editForm.purchase_order_item_id ?? ""}
+                onChange={handleEditInputChange}
+                placeholder="e.g. 1"
+                required
+              />
+            </label>
+
+            <label>
+              Quantity *
+              <input
+                type="number"
+                min="1"
+                name="quantity"
+                value={editForm.quantity ?? ""}
+                onChange={handleEditInputChange}
+                placeholder="e.g. 1"
+                required
+              />
+            </label>
+
+            <label>
+              Batch Number
+              <input
+                type="text"
+                name="batch_number"
+                value={editForm.batch_number || ""}
+                onChange={handleEditInputChange}
+                placeholder="e.g. BATCH-001"
+              />
+            </label>
+
+            <label>
+              Item Reason
+              <input
+                type="text"
+                name="item_reason"
+                value={editForm.item_reason || ""}
+                onChange={handleEditInputChange}
+                placeholder="Enter item reason"
               />
             </label>
           </div>

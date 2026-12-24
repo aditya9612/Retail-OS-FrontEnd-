@@ -1519,3 +1519,16 @@ main:has(.grn-page-root) {
     padding: 12px 14px;
     vertical-align: middle;
 }
+
+/* Blue/indigo hover highlight on Warehouses KPI cards */
+.warehouse-page-root .common-kpi-card:hover {
+    border-color: #6366f1 !important;
+    box-shadow: 0 4px 14px rgba(99, 102, 241, 0.14) !important;
+}
+
+@media (max-width: 1024px) {
+    .warehouse-page-root {
+        min-height: auto;
+        padding-bottom: 16px;
+    }
+}
