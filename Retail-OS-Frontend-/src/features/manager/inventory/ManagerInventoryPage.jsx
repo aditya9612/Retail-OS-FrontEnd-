@@ -18,6 +18,7 @@ import {
     bulkAdjustInventory,
     getInventoryByProductId,
     getInventoryExpiry,
+    getNearExpiryInventory,
     inventoryDashboard,
     listInventory,
     listMovements,
@@ -142,8 +143,13 @@ const ManagerInventoryPage = () => {
                 setTotal(list.length);
                 setTotalPages(1);
             } else if (activeTab === 'expiry') {
-                const res = await getInventoryExpiry(storeId);
-                const list = Array.isArray(res) ? res : (res?.items || res?.data || res?.batches || []);
+                const [nearRes, expRes] = await Promise.all([
+                    getNearExpiryInventory(30, storeId).catch(() => null),
+                    getInventoryExpiry(storeId).catch(() => null),
+                ]);
+                const nearList = Array.isArray(nearRes) ? nearRes : (nearRes?.items || nearRes?.data || []);
+                const expList = Array.isArray(expRes) ? expRes : (expRes?.items || expRes?.data || []);
+                const list = nearList.length > 0 ? nearList : expList;
                 setRows(list);
                 setTotal(list.length);
                 setTotalPages(1);
@@ -448,6 +454,10 @@ const ManagerInventoryPage = () => {
                             View
                         </ActionButton>
                         <PermissionGate anyOf={['inventory:update', 'inventory:create']}>
+                            <ActionButton size="xs" intent="delete" onClick={() => openStockModal('out', r)}>-Out</ActionButton>
+                            <ActionButton size="xs" intent="neutral" onClick={() => openStockModal('adjust', r)}>Adjust</ActionButton>
+                        </PermissionGate>
+                        <PermissionGate anyOf={['inventory:update', 'inventory:create']}>
                             <ActionButton size="xs" intent="approve" onClick={() => openStockModal('in', r)}>+In</ActionButton>
                         </PermissionGate>
                     </ActionButtonGroup>
@@ -459,6 +469,39 @@ const ManagerInventoryPage = () => {
             { key: 'batch', label: 'Batch Number', render: (r) => r.batch_number || '—' },
             { key: 'qty', label: 'Qty', align: 'right', render: (r) => r.quantity ?? 0 },
             { key: 'expiry', label: 'Expiry Date', render: (r) => <span style={{ color: '#d97706', fontWeight: 700 }}>{r.expiry_date || '—'}</span> },
+            {
+                key: 'actions',
+                label: 'Actions',
+                align: 'right',
+                render: (r) => (
+                    <ActionButtonGroup align="end">
+                        <ActionButton
+                            size="xs"
+                            intent="neutral"
+                            onClick={async () => {
+                                const invId = r.inventory_id ?? r.id;
+                                if (!invId) {
+                                    setViewStockModal({ open: true, loading: false, data: r });
+                                    return;
+                                }
+                                setViewStockModal({ open: true, loading: true, data: null });
+                                try {
+                                    const res = await getInventoryByProductId(invId);
+                                    setViewStockModal({ open: true, loading: false, data: res?.data ?? res ?? r });
+                                } catch {
+                                    setViewStockModal({ open: true, loading: false, data: r });
+                                }
+                            }}
+                        >
+                            View
+                        </ActionButton>
+                        <PermissionGate anyOf={['inventory:update', 'inventory:create']}>
+                            <ActionButton size="xs" intent="delete" onClick={() => openStockModal('out', r)}>-Out</ActionButton>
+                            <ActionButton size="xs" intent="neutral" onClick={() => openStockModal('adjust', r)}>Adjust</ActionButton>
+                        </PermissionGate>
+                    </ActionButtonGroup>
+                ),
+            },
         ],
         movements: [
             { key: 'product', label: 'Product', render: (r) => <strong>{r.product_name || r.name || 'Product'}</strong> },
@@ -466,6 +509,35 @@ const ManagerInventoryPage = () => {
             { key: 'qty', label: 'Qty', align: 'right', render: (r) => r.quantity ?? 0 },
             { key: 'reason', label: 'Reason / Notes', render: (r) => r.reason || r.notes || '—' },
             { key: 'date', label: 'Date', render: (r) => (r.created_at ? new Date(r.created_at).toLocaleString('en-IN') : '—') },
+            {
+                key: 'actions',
+                label: 'Actions',
+                align: 'right',
+                render: (r) => (
+                    <ActionButtonGroup align="end">
+                        <ActionButton
+                            size="xs"
+                            intent="neutral"
+                            onClick={async () => {
+                                const invId = r.inventory_id ?? r.id;
+                                if (!invId) {
+                                    setViewStockModal({ open: true, loading: false, data: r });
+                                    return;
+                                }
+                                setViewStockModal({ open: true, loading: true, data: null });
+                                try {
+                                    const res = await getInventoryByProductId(invId);
+                                    setViewStockModal({ open: true, loading: false, data: res?.data ?? res ?? r });
+                                } catch {
+                                    setViewStockModal({ open: true, loading: false, data: r });
+                                }
+                            }}
+                        >
+                            View
+                        </ActionButton>
+                    </ActionButtonGroup>
+                ),
+            },
         ],
         grn: [
             { key: 'grn_number', label: 'GRN Number', render: (r) => <strong>{r.grn_number || r.id || '—'}</strong> },
