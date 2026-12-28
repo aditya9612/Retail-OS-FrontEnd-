@@ -94,7 +94,14 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
         isProductModule ||
         isCategoryModule ||
         isStoreModule ||
-        isOrderReturns
+        isOrderReturns ||
+        location.pathname.startsWith('/ecommerce/coupons') ||
+        location.pathname.startsWith('/ecommerce/delivery') ||
+        location.pathname.startsWith('/ecommerce/products') ||
+        location.pathname.startsWith('/ecommerce/catalog') ||
+        location.pathname.startsWith('/ecommerce/product-catalog') ||
+        location.pathname.startsWith('/ecommerce/orders') ||
+        location.pathname.startsWith('/ecommerce/reviews')
     );
     const isSearchHidden = shouldHideSearchBar;
     const hideSearch = shouldHideSearchBar;
