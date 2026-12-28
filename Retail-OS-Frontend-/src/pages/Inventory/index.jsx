@@ -937,7 +937,7 @@ const StockUpdateModal = ({
                         >
                             {item?.name === "Add Inventory" && !item?.product_id && !selectedProduct ? (
                                 <span>Add new stock item to inventory</span>
-                            ) : (
+                            ) : !item?.product_id ? null : (
                                 <>
                                     <span style={{ fontWeight: 500, color: '#374151' }}>
                                         {selectedProductData?.name ||
@@ -2598,9 +2598,9 @@ const BulkAdjustModal = ({
                                 <table className="bulk-adj-table">
                                     <thead>
                                         <tr>
-                                            <th style={{ width: "42%" }}>Product *</th>
-                                            <th style={{ width: "15%" }}>Counted Qty *</th>
-                                            <th style={{ width: "34%" }}>Reason *</th>
+                                            <th style={{ width: "42%" }}>Product <span style={{ color: "#ef4444" }}>*</span></th>
+                                            <th style={{ width: "15%" }}>Counted Qty <span style={{ color: "#ef4444" }}>*</span></th>
+                                            <th style={{ width: "34%" }}>Reason <span style={{ color: "#ef4444" }}>*</span></th>
                                             <th style={{ width: "9%", textAlign: "right", paddingRight: "16px" }}>Action</th>
                                         </tr>
                                     </thead>
@@ -3069,7 +3069,6 @@ const NearExpiryModal = ({
                             <table className="near-exp-table">
                                 <thead>
                                     <tr>
-                                        <th style={{ minWidth: "82px" }}>Inv ID</th>
                                         <th style={{ minWidth: "210px" }}>Product</th>
                                         <th style={{ minWidth: "120px" }}>SKU / ID</th>
                                         <th style={{ minWidth: "130px" }}>Category</th>
@@ -3084,7 +3083,6 @@ const NearExpiryModal = ({
                                 <tbody>
                                     {items.map((it, idx) => (
                                         <tr key={it.inventory_id ?? `${it.product_id}-${it.store_id}-${idx}`}>
-                                            <td className="near-exp-id">#{it.inventory_id ?? "—"}</td>
                                             <td className="near-exp-product">
                                                 {it.product_name || (it.product_id ? `Product #${it.product_id}` : "—")}
                                             </td>
@@ -3533,7 +3531,10 @@ const Inventory = () => {
                     low_stock_only: false,
                     group_by_status: false,
                 };
-                const effectiveStoreId = storeInfo.validStoreId != null ? Number(storeInfo.validStoreId) : Number(selectedStoreId);
+                const effectiveStoreId =
+                    Number(selectedStoreId) > 0
+                        ? Number(selectedStoreId)
+                        : Number(storeInfo.validStoreId);
                 if (Number.isInteger(effectiveStoreId) && effectiveStoreId > 0) {
                     apiParams.store_id = effectiveStoreId;
                 }
@@ -5354,7 +5355,7 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
     const handleExportInventory = () => {
         const dataToExport = Array.isArray(filtered) && filtered.length > 0 ? filtered : inventory;
         if (!dataToExport || dataToExport.length === 0) {
-            alert("No inventory data available to export");
+            setError("No inventory data available to export.");
             return;
         }
 
@@ -6114,7 +6115,7 @@ if (action === "transfer") {
             <KpiGrid columns={5} ariaLabel="Stock Summary Indicators">
                 {kpis.map((item) => {
                     const isClickable = Boolean(item.filterKey);
-                    const isActive = isClickable && filterStatus === item.filterKey;
+                    const isActive = isClickable && item.filterKey !== "All" && filterStatus === item.filterKey;
                     return (
                         <KpiCard
                             key={item.label}

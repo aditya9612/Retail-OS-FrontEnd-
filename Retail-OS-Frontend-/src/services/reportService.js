@@ -178,3 +178,150 @@ export const exportReport = async ({ report_type = 'gst_sales', format = 'xlsx',
         throw e;
     }
 };
+
+export const getCustomerAnalytics = async (params = {}) => {
+    const query = {};
+    if (params.store_id != null && params.store_id !== '') {
+        query.store_id = Number(params.store_id);
+    }
+    const response = await api.get('/analytics/customers', { params: query });
+    return response.data;
+};
+
+export const getDeadStockAnalytics = async (params = {}) => {
+    const query = {
+        days: params.days ?? 60,
+        limit: params.limit ?? 50,
+    };
+    if (params.store_id != null && params.store_id !== '') {
+        query.store_id = Number(params.store_id);
+    }
+    const response = await api.get('/analytics/dead-stock', { params: query });
+    return response.data;
+};
+
+export const getSalesTrendsAnalytics = async (params = {}) => {
+    const query = {
+        interval: params.interval ?? 'daily',
+        period: params.period ?? 'this_month',
+    };
+    if (params.store_id != null && params.store_id !== '') {
+        query.store_id = Number(params.store_id);
+    }
+    const response = await api.get('/analytics/sales-trends', { params: query });
+    return response.data;
+};
+
+export const getCustomerSegmentsAnalytics = async (params = {}) => {
+    const query = {};
+    if (params.store_id != null && params.store_id !== '') {
+        query.store_id = Number(params.store_id);
+    }
+    const response = await api.get('/analytics/customer-segments', { params: query });
+    return response.data;
+};
+
+export const getForecastAnalytics = async (params = {}) => {
+    const query = {
+        days_ahead: params.days_ahead ?? 7,
+    };
+    if (params.store_id != null && params.store_id !== '') {
+        query.store_id = Number(params.store_id);
+    }
+    const response = await api.get('/analytics/forecast', { params: query });
+    return response.data;
+};
+
+export const getAiReorderPrediction = async (params = {}) => {
+    const query = {};
+    if (params.store_id != null && params.store_id !== '') {
+        query.store_id = Number(params.store_id);
+    }
+    const response = await api.get('/ai/reorder-prediction', { params: query });
+    return response.data;
+};
+
+export const getAiDemandForecast = async (productId = 1, params = {}) => {
+    const query = {
+        days: params.days ?? 30,
+    };
+    const response = await api.get(`/ai/demand-forecast/${Number(productId) || 1}`, { params: query });
+    return response.data;
+};
+
+export const getAiBestSellers = async (params = {}) => {
+    const query = {
+        limit: params.limit ?? 10,
+        period: params.period ?? 'all_time',
+        sort_by: params.sort_by ?? 'quantity',
+    };
+    if (params.store_id != null && params.store_id !== '') {
+        query.store_id = Number(params.store_id);
+    }
+    const response = await api.get('/ai/best-sellers', { params: query });
+    return response.data;
+};
+
+export const getAiCustomerPatterns = async (customerId = 1, params = {}) => {
+    const query = {};
+    if (params.store_id != null && params.store_id !== '') {
+        query.store_id = Number(params.store_id);
+    }
+    const response = await api.get(`/ai/customer-patterns/${Number(customerId) || 1}`, { params: query });
+    return response.data;
+};
+
+export const getAiOfferRecommendations = async (customerId = 1, params = {}) => {
+    const query = {};
+    if (params.store_id != null && params.store_id !== '') {
+        query.store_id = Number(params.store_id);
+    }
+    const response = await api.get(`/ai/offer-recommendations/${Number(customerId) || 1}`, { params: query });
+    return response.data;
+};
+
+export const getAiFrequentlyBoughtTogether = async (productId = 1, params = {}) => {
+    const query = {
+        limit: params.limit ?? 5,
+    };
+    if (params.store_id != null && params.store_id !== '') {
+        query.store_id = Number(params.store_id);
+    }
+    const response = await api.get(`/ai/frequently-bought-together/${Number(productId) || 1}`, { params: query });
+    return response.data;
+};
+
+export const getAiCustomerChurnRisk = async (params = {}) => {
+    const query = {
+        inactive_days: params.inactive_days ?? 45,
+        limit: params.limit ?? 50,
+    };
+    if (params.store_id != null && params.store_id !== '') {
+        query.store_id = Number(params.store_id);
+    }
+    const response = await api.get('/ai/customer-churn-risk', { params: query });
+    return response.data;
+};
+
+export const getAiSlowMovingStock = async (params = {}) => {
+    const query = {
+        days: params.days ?? 60,
+        threshold_sales: params.threshold_sales ?? 2,
+        limit: params.limit ?? 50,
+    };
+    if (params.store_id != null && params.store_id !== '') {
+        query.store_id = Number(params.store_id);
+    }
+    const response = await api.get('/ai/slow-moving-stock', { params: query });
+    return response.data;
+};
+
+export const postAiChat = async (payload = {}) => {
+    const response = await api.post('/ai/chat', payload);
+    return response.data;
+};
+
+export const postAiVoice = async (payload = {}) => {
+    const response = await api.post('/ai/voice', payload);
+    return response.data;
+};

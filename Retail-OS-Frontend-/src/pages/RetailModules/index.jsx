@@ -4,6 +4,7 @@ import apiClient from '../../services/api';
 import { getInvoices } from '../../services/billingService';
 import productService from '../../services/product';
 import { generateBarcodeDataUrl, generateBarcodeLabelsPDF, downloadBarcodeImage, generateBarcodeSVG, generateLabelSVG, downloadBarcodeSVG, downloadLabelSVG, downloadBlob } from './barcodeUtils';
+import { formatCompactCurrency } from '../../utils/currencyFormat';
 import { getWarehouses, getWarehouseDashboard, getWarehouseById, createWarehouse, updateWarehouse, getWarehouseStatus, updateWarehouseStatus, deleteWarehouse, getWarehouseTransfers, getWarehouseStock, getWarehouseBlockingProducts } from '../../api/warehouseApi';
 import { warehouseService } from '../../services/warehouseService';
 import userService from '../../services/userService';
@@ -907,7 +908,7 @@ export const BarcodePage = () => {
                         onClick={() => setStatusMessage(null)}
                         style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 700 }}
                     >
-                        Ã¢Å“â€¢
+                        &times;
                     </button>
                 </div>
             )}
@@ -1908,12 +1909,6 @@ export const WarehousesPage = () => {
         if (!warehouse || !warehouse.id || togglingStatusId) return;
         const currentActive = warehouse.is_active === true || warehouse.status === 'Active' || warehouse.status === 'active';
         const newActive = !currentActive;
-        const whName = warehouse.name || warehouse.warehouse_name || `Warehouse #${warehouse.id}`;
-
-        const confirmed = window.confirm(
-            `Are you sure you want to change status of "${whName}" to ${newActive ? 'Active' : 'Inactive'}?`
-        );
-        if (!confirmed) return;
 
         try {
             setTogglingStatusId(warehouse.id);
@@ -2398,7 +2393,7 @@ export const WarehousesPage = () => {
     const totalStockValue = dashboardLoading
         ? "..."
         : (dashboardData?.total_stock_value !== undefined && dashboardData?.total_stock_value !== null)
-            ? formatWarehouseStockValue(dashboardData.total_stock_value)
+            ? formatCompactCurrency(Number(dashboardData.total_stock_value) || 0)
             : "--";
 
     const WarehouseStatCard = ({ label, value, sub, icon, iconBg, iconColor, accentColor, trendType }) => (
@@ -2426,8 +2421,7 @@ export const WarehousesPage = () => {
             {/* 1. Page Header */}
             <PageHeader
                 title="Warehouses"
-                subtitle="Central depots, store stockrooms, transit hubs and multi-location inventory levels"
-                icon={<BsBuildings />}
+                                icon={<BsBuildings />}
                 actions={
                     <>
                         <button
@@ -2455,7 +2449,7 @@ export const WarehousesPage = () => {
                     accentColor="#6366f1"
                     valueColor="#4338ca"
                     loading={dashboardLoading}
-                    active={statusFilter === 'all'}
+                    active={false}
                     tooltip="Show all warehouses"
                     onClick={() => {
                         setStatusFilter('all');
@@ -2595,7 +2589,7 @@ export const WarehousesPage = () => {
                         }}
                         title="Dismiss"
                     >
-                        Ã¢Å“â€¢
+                        &times;
                     </button>
                 </div>
             )}
@@ -2640,7 +2634,7 @@ export const WarehousesPage = () => {
                         }}
                         title="Dismiss"
                     >
-                        Ã¢Å“â€¢
+                        &times;
                     </button>
                 </div>
             )}
@@ -2903,6 +2897,49 @@ export const WarehousesPage = () => {
                                                 <td className="wh-col-action wh-td-action" style={{ textAlign: 'center' }}>
                                                     <div className="wh-actions">
                                                         {/* VIEW */}
+                                                        <button
+                                                            type="button"
+                                                            className="adm-btn-action"
+                                                            onClick={() => handleToggleStatus(wh)}
+                                                            disabled={togglingStatusId === wh.id}
+                                                            data-tooltip={wh.is_active ? "Deactivate Warehouse" : "Activate Warehouse"}
+                                                            title={wh.is_active ? "Deactivate Warehouse" : "Activate Warehouse"}
+                                                            aria-label={wh.is_active ? "Deactivate Warehouse" : "Activate Warehouse"}
+                                                            style={{
+                                                                background: wh.is_active ? '#fef3c7' : '#dcfce7',
+                                                                color: wh.is_active ? '#d97706' : '#15803d',
+                                                                border: 'none',
+                                                                borderRadius: 6,
+                                                                padding: '6px 8px',
+                                                                cursor: togglingStatusId === wh.id ? 'not-allowed' : 'pointer',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center'
+                                                            }}
+                                                        >
+                                                            <BsArrowRepeat size={14} />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="adm-btn-action"
+                                                            onClick={() => handleViewWarehouse(wh.id)}
+                                                            data-tooltip="View Transfers"
+                                                            title="View Transfers"
+                                                            aria-label="View Transfers"
+                                                            style={{
+                                                                background: '#eef2ff',
+                                                                color: '#4f46e5',
+                                                                border: 'none',
+                                                                borderRadius: 6,
+                                                                padding: '6px 8px',
+                                                                cursor: 'pointer',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center'
+                                                            }}
+                                                        >
+                                                            <BsArrowLeftRight size={14} />
+                                                        </button>
                                                         <button
                                                             type="button"
                                                             className="wh-action-btn wh-btn-view"
@@ -3172,11 +3209,12 @@ export const WarehousesPage = () => {
                         width: '100%',
                         maxWidth: 780,
                         maxHeight: '90vh',
+                        overflowX: 'auto',
+                        overflowY: 'auto',
                         display: 'flex',
                         flexDirection: 'column',
                         boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',
-                        border: '1px solid #e5e7eb',
-                        overflow: 'hidden'
+                        border: '1px solid #e5e7eb'
                     }}>
                         <div style={{
                             padding: '18px 24px',
@@ -3322,19 +3360,9 @@ export const WarehousesPage = () => {
                                             </strong>
                                         </div>
                                         <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 14px' }}>
-                                            <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Tenant ID</span>
-                                            <strong style={{ fontSize: 14, color: '#10b981' }}>#{selectedWarehouse.tenant_id}</strong>
-                                        </div>
-                                        <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 14px' }}>
                                             <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Store Name</span>
                                             <strong style={{ fontSize: 13.5, color: '#0f172a' }}>
                                                 {selectedWarehouse.store_name || '-'}
-                                            </strong>
-                                        </div>
-                                        <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 14px' }}>
-                                            <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Store ID</span>
-                                            <strong style={{ fontSize: 14, color: '#0f172a' }}>
-                                                {selectedWarehouse.store_id != null ? `#${selectedWarehouse.store_id}` : 'None (Unassigned)'}
                                             </strong>
                                         </div>
                                         <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 14px' }}>
@@ -3406,7 +3434,7 @@ export const WarehousesPage = () => {
                                                         No stock items found in this warehouse.
                                                     </div>
                                                 ) : (
-                                                    <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflowX: 'auto', maxHeight: 260, overflowY: 'auto' }}>
+                                                    <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflowX: 'auto' }}>
                                                         <table style={{ width: '100%', minWidth: 820, borderCollapse: 'collapse', fontSize: 12, textAlign: 'left' }}>
                                                             <thead>
                                                                 <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
@@ -3473,26 +3501,6 @@ export const WarehousesPage = () => {
                                                     </span>
                                                 )}
                                             </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => fetchTransfersForWarehouse(selectedWarehouseId)}
-                                                disabled={transfersLoading}
-                                                style={{
-                                                    background: '#f3f4f6',
-                                                    border: '1px solid #d1d5db',
-                                                    borderRadius: 6,
-                                                    padding: '5px 12px',
-                                                    fontSize: 12,
-                                                    fontWeight: 600,
-                                                    color: '#374151',
-                                                    cursor: transfersLoading ? 'not-allowed' : 'pointer',
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    gap: 5
-                                                }}
-                                            >
-                                                <BsArrowRepeat size={13} /> {transfersLoading ? 'Refreshing...' : 'Refresh'}
-                                            </button>
                                         </div>
 
                                         {transfersLoading ? (
@@ -3769,13 +3777,13 @@ export const WarehousesPage = () => {
                                     padding: '4px 6px'
                                 }}
                             >
-                                Ã¢Å“â€¢
+                                &times;
                             </button>
                         </div>
 
                         <div style={{ padding: '22px 24px', overflowY: 'auto', flex: 1 }}>
                             <p style={{ margin: '0 0 14px 0', fontSize: 14, color: '#1f2937', lineHeight: 1.5 }}>
-                                Are you sure you want to delete warehouse <strong>{warehouseToDelete.name || `Warehouse #${warehouseToDelete.id}`}</strong> (ID: #{warehouseToDelete.id})?
+                                Are you sure you want to delete warehouse <strong>{warehouseToDelete.name || 'this warehouse'}</strong>?
                             </p>
 
                             {blockingLoading && (
@@ -3856,7 +3864,6 @@ export const WarehousesPage = () => {
                                         <table style={{ width: '100%', minWidth: 660, borderCollapse: 'collapse', fontSize: 12.5, textAlign: 'left' }}>
                                             <thead>
                                                 <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                                                    <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>Product ID</th>
                                                     <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569' }}>Product Name</th>
                                                     <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>SKU</th>
                                                     <th style={{ padding: '10px 12px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>Product Status</th>
@@ -3867,7 +3874,6 @@ export const WarehousesPage = () => {
                                             <tbody>
                                                 {blockingProducts.map((bp) => (
                                                     <tr key={bp.productId} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                                        <td style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600 }}>#{bp.productId}</td>
                                                         <td style={{ padding: '10px 12px', color: '#0f172a', fontWeight: 600 }}>{bp.productName}</td>
                                                         <td style={{ padding: '10px 12px', color: '#475569', fontFamily: 'monospace' }}>{bp.sku}</td>
                                                         <td style={{ padding: '10px 12px' }}>
@@ -4140,7 +4146,7 @@ export const WarehousesPage = () => {
                                 }}
                                 title="Close"
                             >
-                                Ã¢Å“â€¢
+                                &times;
                             </button>
                         </div>
 
@@ -4421,6 +4427,7 @@ export const WarehousesPage = () => {
                 >
                     <div
                         style={{
+                            position: 'relative',
                             background: '#ffffff',
                             borderRadius: 14,
                             width: '100%',
@@ -4461,7 +4468,27 @@ export const WarehousesPage = () => {
                                         Edit Warehouse
                                     </h3>
                                 </div>
-                            </div>
+                            <button
+                                type="button"
+                                onClick={handleCloseEditModal}
+                                style={{
+                                    position: 'absolute',
+                                    right: 20,
+                                    top: 18,
+                                    zIndex: 10,
+                                    background: 'transparent',
+                                    border: 'none',
+                                    fontSize: 22,
+                                    lineHeight: 1,
+                                    cursor: 'pointer',
+                                    color: '#111827',
+                                    padding: '4px 8px'
+                                }}
+                                title="Close"
+                            >
+                                &times;
+                            </button>
+                        </div>
                         </div>
 
                         {/* Modal Body / Form */}
@@ -4632,8 +4659,8 @@ export const WarehousesPage = () => {
                                             }}
                                             disabled={isSubmittingEdit}
                                         >
-                                            <option value="active">Active (Ready for Inward & Dispatch)</option>
-                                            <option value="inactive">Inactive (Operations Paused)</option>
+                                            <option value="active">Active</option>
+                                            <option value="inactive">Inactive</option>
                                         </select>
                                     </div>
 
@@ -4684,23 +4711,6 @@ export const WarehousesPage = () => {
                                 justifyContent: 'flex-end',
                                 gap: 10
                             }}>
-                                <button
-                                    type="button"
-                                    onClick={handleCloseEditModal}
-                                    disabled={isSubmittingEdit}
-                                    style={{
-                                        background: '#f3f4f6',
-                                        color: '#374151',
-                                        border: '1px solid #d1d5db',
-                                        padding: '9px 18px',
-                                        borderRadius: 8,
-                                        fontSize: 13,
-                                        fontWeight: 600,
-                                        cursor: isSubmittingEdit ? 'not-allowed' : 'pointer'
-                                    }}
-                                >
-                                    Cancel
-                                </button>
                                 <button
                                     type="submit"
                                     disabled={isSubmittingEdit}
@@ -4777,7 +4787,9 @@ export const GRNPage = () => {
     // Metadata for creating GRN and filtering
     const [purchaseOrders, setPurchaseOrders] = useState([]);
     const [warehouses, setWarehouses] = useState([]);
+    const { stores: contextStores, selectedStoreId: globalStoreId } = useStore();
     const [stores, setStores] = useState([]);
+    const effectiveStores = stores.length > 0 ? stores : (Array.isArray(contextStores) ? contextStores : []);
     const [suppliers, setSuppliers] = useState([]);
 
     // Create Modal State
@@ -4789,7 +4801,7 @@ export const GRNPage = () => {
     // Form fields
     const [selectedPoId, setSelectedPoId] = useState('');
     const [selectedWarehouseId, setSelectedWarehouseId] = useState('');
-    const [selectedStoreId, setSelectedStoreId] = useState('');
+    const [selectedStoreId, setSelectedStoreId] = useState(() => { const id = getSelectedStoreId(); return id ? String(id) : ''; });
     const [invoiceNumber, setInvoiceNumber] = useState('');
     const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().split('T')[0]);
     const [vehicleNumber, setVehicleNumber] = useState('');
@@ -6895,7 +6907,8 @@ export const GRNPage = () => {
         setFormSuccess(null);
         setSelectedPoId('');
         setSelectedWarehouseId(warehouses[0]?.id ? String(warehouses[0].id) : '');
-        setSelectedStoreId(stores[0]?.id ? String(stores[0].id) : '');
+        const activeId = getSelectedStoreId() || globalStoreId;
+        setSelectedStoreId(activeId ? String(activeId) : (effectiveStores[0]?.id ? String(effectiveStores[0].id) : ''));
         setInvoiceNumber('');
         setInvoiceDate(new Date().toISOString().split('T')[0]);
         setVehicleNumber('');
@@ -8245,7 +8258,7 @@ export const GRNPage = () => {
             )}
 
             {/* Stat Cards strictly mapped from GET /api/v1/grn/stats */}
-            <KpiGrid columns={3} ariaLabel="GRN Summary Indicators">
+            <KpiGrid columns={5} ariaLabel="GRN Summary Indicators">
                 <KpiCard
                     title="Total GRNs"
                     value={statsLoading ? '...' : String(stats?.total_grns ?? 0)}
@@ -8255,7 +8268,7 @@ export const GRNPage = () => {
                     accentColor="#6366f1"
                     valueColor="#4338ca"
                     loading={statsLoading}
-                    active={!filterStatus || filterStatus === 'all'}
+                    active={false}
                     tooltip="Show all GRNs"
                     onClick={() => handleFilterChange('status', '')}
                 />
@@ -9087,7 +9100,7 @@ export const GRNPage = () => {
                                         required
                                     >
                                         <option value="">-- Select Store --</option>
-                                        {stores.map(st => (
+                                        {effectiveStores.map(st => (
                                             <option key={st.id} value={st.id}>{st.name || `Store #${st.id}`}</option>
                                         ))}
                                     </select>
@@ -12394,54 +12407,17 @@ export const StoreTransfersPage = () => {
                     <button
                         type="button"
                         onClick={() => setIsCreateModalOpen(true)}
-                        title="Request Stock Transfer"
-                        aria-label="Request Stock Transfer"
+                        title="Request Store Transfer"
+                        aria-label="Request Store Transfer"
                         className="adm-btn-primary"
                     >
                         <BsPlus size={18} />
-                        <span>Request Stock Transfer</span>
+                        <span>Request Store Transfer</span>
                     </button>
                 </>
             }
         >
             {/* Summary KPI Cards */}
-            <KpiGrid columns={5} ariaLabel="Store Transfer Summary">
-                <KpiCard
-                    title="Total Transfers"
-                    value={totalTransfersVal}
-                    subtitle="All store transfers"
-                    icon={<BsArrowLeftRight size={18} />}
-                    variant="indigo"
-                />
-                <KpiCard
-                    title="Pending"
-                    value={pendingTransfersVal}
-                    subtitle="Awaiting approval"
-                    icon={<BsClockHistory size={18} />}
-                    variant="amber"
-                />
-                <KpiCard
-                    title="Approved"
-                    value={approvedTransfersVal}
-                    subtitle="Ready to dispatch"
-                    icon={<BsCheckCircle size={18} />}
-                    variant="blue"
-                />
-                <KpiCard
-                    title="In Transit"
-                    value={inTransitTransfersVal}
-                    subtitle="Dispatched transfers"
-                    icon={<BsTruck size={18} />}
-                    variant="purple"
-                />
-                <KpiCard
-                    title="Received"
-                    value={receivedTransfersVal}
-                    subtitle="Completed transfers"
-                    icon={<BsBoxSeam size={18} />}
-                    variant="emerald"
-                />
-            </KpiGrid>
 
             {/* Create Success Banner */}
             {createSuccessMsg && (
@@ -12876,7 +12852,7 @@ export const StoreTransfersPage = () => {
 
 
             {/* Summary KPI Cards */}
-            <KpiGrid columns={6} ariaLabel="Store Transfer Summary Indicators">
+            <KpiGrid columns={5} ariaLabel="Store Transfer Summary Indicators">
                 <KpiCard
                     title="Total Transfers"
                     value={loading && safeTransfers.length === 0 ? '...' : safeTransfers.length.toLocaleString('en-IN')}
@@ -12886,7 +12862,7 @@ export const StoreTransfersPage = () => {
                     accentColor="#6366f1"
                     valueColor="#4338ca"
                     loading={loading && safeTransfers.length === 0}
-                    active={statusFilter === 'all'}
+                    active={false}
                     tooltip="Show all transfers"
                     onClick={() => {
                         setStatusFilter('all');
@@ -13163,7 +13139,7 @@ export const StoreTransfersPage = () => {
             >
                 <div className="st-toolbar-controls">
                     {/* Search Input */}
-                    <div className="st-search-input-container">
+                    <div className="st-search-input-container" style={{ maxWidth: 340 }}>
                         <SearchInput
                             className="st-search-input-wrap"
                             placeholder="Search transfer #, store, product, SKU..."
@@ -13205,12 +13181,12 @@ export const StoreTransfersPage = () => {
                             }}
                             className="st-filter-select"
                         >
-                            <option value="all">All Status ({safeTransfers.length})</option>
-                            <option value="Pending">Pending ({pendingTransfersVal})</option>
-                            <option value="Approved">Approved ({approvedTransfersVal})</option>
-                            <option value="Dispatched">Dispatched ({dispatchedTransfersVal})</option>
-                            <option value="Received">Received ({receivedTransfersVal})</option>
-                            <option value="Rejected">Rejected ({rejectedTransfersVal})</option>
+                            <option value="all">All Status</option>
+                            <option value="Pending">Pending</option>
+                            <option value="Approved">Approved</option>
+                            <option value="Dispatched">Dispatched</option>
+                            <option value="Received">Received</option>
+                            <option value="Rejected">Rejected</option>
                         </select>
                     </div>
 
@@ -13975,43 +13951,6 @@ export const StoreTransfersPage = () => {
                         {/* Modal Footer */}
                         <div className="store-transfers-modal-footer">
                             <div className="store-transfers-modal-actions-left">
-                                {detailsData && normalizeStatus(detailsData.status) === 'pending' && (
-                                    <>
-                                        <button
-                                            type="button"
-                                            className="store-transfer-modal-btn store-transfer-modal-btn-approve"
-                                            disabled={
-                                                (detailsData.source_store_id != null && inactiveStoreIds.has(Number(detailsData.source_store_id))) ||
-                                                approvingTransferId === detailsData.id ||
-                                                rejectingTransferId === detailsData.id
-                                            }
-                                            onClick={() => handleRequestApprove(detailsData)}
-                                            title={
-                                                detailsData.source_store_id != null && inactiveStoreIds.has(Number(detailsData.source_store_id))
-                                                    ? "Cannot approve this transfer because its source store is inactive or has been deleted."
-                                                    : "Approve this stock transfer"
-                                            }
-                                            style={
-                                                detailsData.source_store_id != null && inactiveStoreIds.has(Number(detailsData.source_store_id))
-                                                    ? { background: '#9ca3af', borderColor: '#9ca3af', cursor: 'not-allowed' }
-                                                    : {}
-                                            }
-                                        >
-                                            <BsCheckCircleFill size={14} />
-                                            {approvingTransferId === detailsData.id ? 'Approving...' : 'Approve Transfer'}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="store-transfer-modal-btn store-transfer-modal-btn-reject"
-                                            disabled={rejectingTransferId === detailsData.id || approvingTransferId === detailsData.id}
-                                            onClick={() => handleRequestReject(detailsData)}
-                                            title="Reject this stock transfer"
-                                        >
-                                            <BsXCircleFill size={14} />
-                                            {rejectingTransferId === detailsData.id ? 'Rejecting...' : 'Reject Transfer'}
-                                        </button>
-                                    </>
-                                )}
                                 {detailsData && normalizeStatus(detailsData.status) === 'approved' && (
                                     <button
                                         type="button"
@@ -14053,6 +13992,7 @@ export const StoreTransfersPage = () => {
                                 type="button"
                                 className="store-transfer-modal-btn store-transfer-modal-btn-close"
                                 onClick={handleCloseDetailsModal}
+                                style={{ marginLeft: 'auto' }}
                             >
                                 Close
                             </button>

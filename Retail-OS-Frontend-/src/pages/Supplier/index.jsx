@@ -1468,57 +1468,10 @@ const SupplierDetailsModal = ({
           </div>
         </div>
 
-        <div className="sup-modal-footer" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <div style={{ display: "flex", gap: 8 }}>
-            {onViewProducts && (
-              <button
-                type="button"
-                className="sup-btn-action"
-                style={{ width: "auto", padding: "6px 12px", gap: 6, display: "inline-flex", alignItems: "center", fontSize: 12 }}
-                onClick={() => {
-                  onClose();
-                  onViewProducts(s);
-                }}
-              >
-                <BsBoxSeam size={14} style={{ color: "#0d9488" }} />
-                <span>View Products</span>
-              </button>
-            )}
-            {onViewHistory && (
-              <button
-                type="button"
-                className="sup-btn-action"
-                style={{ width: "auto", padding: "6px 12px", gap: 6, display: "inline-flex", alignItems: "center", fontSize: 12 }}
-                onClick={() => {
-                  onClose();
-                  onViewHistory(s);
-                }}
-              >
-                <BsClockHistory size={14} style={{ color: "#2563eb" }} />
-                <span>Purchase History</span>
-              </button>
-            )}
-          </div>
-
-          <div style={{ display: "flex", gap: 8 }}>
-            {onEdit && (
-              <button
-                type="button"
-                className="sup-btn-action"
-                style={{ width: "auto", padding: "6px 12px", gap: 6, display: "inline-flex", alignItems: "center", fontSize: 12 }}
-                onClick={() => {
-                  onClose();
-                  onEdit(s);
-                }}
-              >
-                <BsPencilFill size={12} style={{ color: "#d97706" }} />
-                <span>Edit</span>
-              </button>
-            )}
-            <button type="button" className="sup-btn-cancel" onClick={onClose}>
-              Close
-            </button>
-          </div>
+        <div className="sup-modal-footer" style={{ display: "flex", justifyContent: "flex-end", alignItems: "center" }}>
+          <button type="button" className="sup-btn-cancel" onClick={onClose}>
+            Close
+          </button>
         </div>
       </div>
     </div>
@@ -2218,7 +2171,7 @@ const Supplier = () => {
           accentColor="#6366f1"
           valueColor="#4338ca"
           loading={statsLoading}
-          active={statusFilter === "all"}
+          active={false}
           tooltip="Show all suppliers"
           onClick={() => {
             setStatusFilter("all");

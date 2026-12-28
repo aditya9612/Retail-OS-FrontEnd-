@@ -1276,18 +1276,18 @@ main:has(.purchase-order-returns-page)::-webkit-scrollbar-thumb:hover {
   transform: translateX(-50%) translateY(0);
 }
 
-/* First row tooltip opens downwards */
-.purchase-order-returns-table tbody tr:first-child .por-action-btn[aria-label]::after {
+/* First row tooltip opens downwards only when there are multiple rows */
+.purchase-order-returns-table tbody tr:first-child:not(:last-child) .por-action-btn[aria-label]::after {
   bottom: auto;
   top: calc(100% + 7px);
   transform: translateX(-50%) translateY(-4px);
 }
 
-.purchase-order-returns-table tbody tr:first-child .por-action-btn[aria-label]:hover:not(:disabled)::after {
+.purchase-order-returns-table tbody tr:first-child:not(:last-child) .por-action-btn[aria-label]:hover:not(:disabled)::after {
   transform: translateX(-50%) translateY(0);
 }
 
-.purchase-order-returns-table tbody tr:first-child .por-action-btn[aria-label]::before {
+.purchase-order-returns-table tbody tr:first-child:not(:last-child) .por-action-btn[aria-label]::before {
   bottom: auto;
   top: calc(100% + 2px);
   border-width: 0 5px 5px 5px;
@@ -1613,9 +1613,9 @@ main:has(.purchase-order-returns-page)::-webkit-scrollbar-thumb:hover {
 
 .purchase-order-return-details-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
 }
 
 .purchase-order-return-details-text {
@@ -2057,4 +2057,10 @@ main:has(.purchase-order-returns-page) {
   .return-stock-grid {
     grid-template-columns: 1fr !important;
   }
+}
+
+/* Prevent action button tooltips from clipping at top of table wrapper */
+.purchase-order-returns-table-wrapper {
+  padding-top: 28px;
+  margin-top: -28px;
 }

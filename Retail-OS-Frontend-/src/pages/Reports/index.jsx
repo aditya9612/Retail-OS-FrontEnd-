@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { Pagination } from '../../components/Common';
 import {
     AreaChart,
     Area,
@@ -48,6 +49,21 @@ import {
     getPaymentSummaryReport,
     getProfitLossReport,
     exportReportFile,
+    getCustomerAnalytics,
+    getDeadStockAnalytics,
+    getSalesTrendsAnalytics,
+    getCustomerSegmentsAnalytics,
+    getForecastAnalytics,
+    getAiReorderPrediction,
+    getAiDemandForecast,
+    getAiBestSellers,
+    getAiCustomerPatterns,
+    getAiOfferRecommendations,
+    getAiFrequentlyBoughtTogether,
+    getAiCustomerChurnRisk,
+    getAiSlowMovingStock,
+    postAiChat,
+    postAiVoice,
 } from '../../services/reportService';
 import './Reports.css';
 
@@ -288,6 +304,25 @@ const Reports = () => {
     const [salesReport, setSalesReport] = useState(null);
     const [yearlySalesReport, setYearlySalesReport] = useState(null);
     const [topProductsApi, setTopProductsApi] = useState([]);
+    const [customerAnalytics, setCustomerAnalytics] = useState(null);
+    const [deadStockAnalytics, setDeadStockAnalytics] = useState(null);
+    const [salesTrendsAnalytics, setSalesTrendsAnalytics] = useState(null);
+    const [customerSegmentsAnalytics, setCustomerSegmentsAnalytics] = useState(null);
+    const [forecastAnalytics, setForecastAnalytics] = useState(null);
+    const [aiReorderPredictions, setAiReorderPredictions] = useState([]);
+    const [aiDemandForecast, setAiDemandForecast] = useState(null);
+    const [aiBestSellers, setAiBestSellers] = useState([]);
+    const [aiCustomerPatterns, setAiCustomerPatterns] = useState(null);
+    const [aiOfferRecommendations, setAiOfferRecommendations] = useState([]);
+    const [aiFrequentlyBought, setAiFrequentlyBought] = useState([]);
+    const [aiChurnRisk, setAiChurnRisk] = useState([]);
+    const [aiSlowMovingStock, setAiSlowMovingStock] = useState([]);
+    const [aiChatQuery, setAiChatQuery] = useState('');
+    const [aiChatResponse, setAiChatResponse] = useState(null);
+    const [aiChatLoading, setAiChatLoading] = useState(false);
+    const [aiVoiceQuery, setAiVoiceQuery] = useState('');
+    const [aiVoiceResponse, setAiVoiceResponse] = useState(null);
+    const [aiVoiceLoading, setAiVoiceLoading] = useState(false);
     const [paymentSummaryApi, setPaymentSummaryApi] = useState(null);
     const [profitLossApi, setProfitLossApi] = useState(null);
 
@@ -326,9 +361,10 @@ const Reports = () => {
 
     // Load base stores, invoices, orders, products once
     const loadBaseRecords = useCallback(async () => {
-        const storeParam = selectedStoreId ? { store_id: Number(selectedStoreId) } : {};
+        const activeStoreId = Number(selectedStoreId) > 0 ? Number(selectedStoreId) : 1;
+        const storeParam = { store_id: activeStoreId };
         const [storesRes, invRes, ordRes, prodRes] = await Promise.allSettled([
-            getStores(),
+            Promise.resolve([]),
             getInvoices(storeParam),
             getOrders({ ...storeParam, page: 1, page_size: 100 }),
             productService.getAll(),
@@ -339,17 +375,7 @@ const Reports = () => {
         }
 
         const apiInvoices = invRes.status === 'fulfilled' ? normalizeList(invRes.value) : [];
-        let localInvoices = [];
-        try {
-            const stored = JSON.parse(localStorage.getItem('gst_invoices') || '[]');
-            if (Array.isArray(stored)) localInvoices = stored;
-        } catch (_) {}
-        const mergedInvoices = [...apiInvoices];
-        localInvoices.forEach((loc) => {
-            const exists = mergedInvoices.some((inv) => String(inv.id || inv.invoice_number) === String(loc.id));
-            if (!exists) mergedInvoices.push(loc);
-        });
-        setInvoices(mergedInvoices);
+        setInvoices(apiInvoices);
 
         const apiOrders = ordRes.status === 'fulfilled' ? normalizeList(ordRes.value) : [];
         setOrders(apiOrders);
@@ -361,11 +387,11 @@ const Reports = () => {
     // Load backend /api/v1/reports/* analytics for active window & store
     const loadReportsData = useCallback(async () => {
         setLoading(true);
-        const storeIdNum = selectedStoreId ? Number(selectedStoreId) : undefined;
+        const storeIdNum = Number(selectedStoreId) > 0 ? Number(selectedStoreId) : 1;
         const { startDate, endDate, targetDate, year, month, apiSalesPeriod } = dateWindow;
 
         try {
-            const [salesRes, yearlyRes, topProdRes, payRes, pnlRes] = await Promise.allSettled([
+            const [salesRes, yearlyRes, topProdRes, custAnalyticsRes, deadStockRes, salesTrendsRes, custSegmentsRes, forecastRes, aiReorderRes, aiDemandRes, aiBestSellersRes, aiCustPatternsRes, aiOfferRes, aiFbtRes, aiChurnRes, aiSlowRes, payRes, pnlRes] = await Promise.allSettled([
                 getSalesReport({
                     period: apiSalesPeriod,
                     target_date: targetDate,
@@ -384,6 +410,19 @@ const Reports = () => {
                     limit: 50,
                     store_id: storeIdNum,
                 }),
+                getCustomerAnalytics({ store_id: storeIdNum }),
+                getDeadStockAnalytics({ days: 60, limit: 50, store_id: storeIdNum }),
+                getSalesTrendsAnalytics({ interval: 'daily', period: 'this_month', store_id: storeIdNum }),
+                getCustomerSegmentsAnalytics({ store_id: storeIdNum }),
+                getForecastAnalytics({ days_ahead: 7, store_id: storeIdNum }),
+                getAiReorderPrediction({ store_id: storeIdNum }),
+                getAiDemandForecast(1, { days: 30 }),
+                getAiBestSellers({ limit: 10, period: 'all_time', sort_by: 'quantity', store_id: storeIdNum }),
+                getAiCustomerPatterns(1, { store_id: storeIdNum ?? 1 }),
+                getAiOfferRecommendations(1, { store_id: storeIdNum ?? 1 }),
+                getAiFrequentlyBoughtTogether(1, { limit: 5, store_id: storeIdNum ?? 1 }),
+                getAiCustomerChurnRisk({ inactive_days: 45, limit: 50, store_id: storeIdNum }),
+                getAiSlowMovingStock({ days: 60, threshold_sales: 2, store_id: storeIdNum ?? 1, limit: 50 }),
                 getPaymentSummaryReport({
                     start_date: startDate,
                     end_date: endDate,
@@ -419,6 +458,97 @@ const Reports = () => {
                 if (Array.isArray(list)) syncedAny = true;
             } else {
                 setTopProductsApi([]);
+            }
+
+            if (aiSlowRes.status === 'fulfilled' && Array.isArray(aiSlowRes.value)) {
+                setAiSlowMovingStock(aiSlowRes.value);
+                syncedAny = true;
+            } else {
+                setAiSlowMovingStock([]);
+            }
+
+            if (aiChurnRes.status === 'fulfilled' && Array.isArray(aiChurnRes.value)) {
+                setAiChurnRisk(aiChurnRes.value);
+                syncedAny = true;
+            } else {
+                setAiChurnRisk([]);
+            }
+
+            if (aiFbtRes.status === 'fulfilled' && Array.isArray(aiFbtRes.value)) {
+                setAiFrequentlyBought(aiFbtRes.value);
+                syncedAny = true;
+            } else {
+                setAiFrequentlyBought([]);
+            }
+
+            if (aiOfferRes.status === 'fulfilled' && Array.isArray(aiOfferRes.value)) {
+                setAiOfferRecommendations(aiOfferRes.value);
+                syncedAny = true;
+            } else {
+                setAiOfferRecommendations([]);
+            }
+
+            if (aiCustPatternsRes.status === 'fulfilled' && aiCustPatternsRes.value && typeof aiCustPatternsRes.value === 'object') {
+                setAiCustomerPatterns(aiCustPatternsRes.value);
+                syncedAny = true;
+            } else {
+                setAiCustomerPatterns(null);
+            }
+
+            if (aiBestSellersRes.status === 'fulfilled' && Array.isArray(aiBestSellersRes.value)) {
+                setAiBestSellers(aiBestSellersRes.value);
+                syncedAny = true;
+            } else {
+                setAiBestSellers([]);
+            }
+
+            if (aiDemandRes.status === 'fulfilled' && aiDemandRes.value && typeof aiDemandRes.value === 'object') {
+                setAiDemandForecast(aiDemandRes.value);
+                syncedAny = true;
+            } else {
+                setAiDemandForecast(null);
+            }
+
+            if (aiReorderRes.status === 'fulfilled' && Array.isArray(aiReorderRes.value)) {
+                setAiReorderPredictions(aiReorderRes.value);
+                syncedAny = true;
+            } else {
+                setAiReorderPredictions([]);
+            }
+
+            if (forecastRes.status === 'fulfilled' && forecastRes.value && typeof forecastRes.value === 'object') {
+                setForecastAnalytics(forecastRes.value);
+                syncedAny = true;
+            } else {
+                setForecastAnalytics(null);
+            }
+
+            if (custSegmentsRes.status === 'fulfilled' && custSegmentsRes.value && typeof custSegmentsRes.value === 'object') {
+                setCustomerSegmentsAnalytics(custSegmentsRes.value);
+                syncedAny = true;
+            } else {
+                setCustomerSegmentsAnalytics(null);
+            }
+
+            if (salesTrendsRes.status === 'fulfilled' && salesTrendsRes.value && typeof salesTrendsRes.value === 'object') {
+                setSalesTrendsAnalytics(salesTrendsRes.value);
+                syncedAny = true;
+            } else {
+                setSalesTrendsAnalytics(null);
+            }
+
+            if (deadStockRes.status === 'fulfilled' && deadStockRes.value && typeof deadStockRes.value === 'object') {
+                setDeadStockAnalytics(deadStockRes.value);
+                syncedAny = true;
+            } else {
+                setDeadStockAnalytics(null);
+            }
+
+            if (custAnalyticsRes.status === 'fulfilled' && custAnalyticsRes.value && typeof custAnalyticsRes.value === 'object') {
+                setCustomerAnalytics(custAnalyticsRes.value);
+                syncedAny = true;
+            } else {
+                setCustomerAnalytics(null);
             }
 
             if (payRes.status === 'fulfilled' && payRes.value && typeof payRes.value === 'object') {
@@ -469,7 +599,7 @@ const Reports = () => {
             const total = toNum(inv.total_amount ?? inv.grand_total ?? inv.total ?? inv.amount);
             const tax = toNum(
                 inv.tax_amount ??
-                    (toNum(inv.cgst_amount) + toNum(inv.sgst_amount) + toNum(inv.igst_amount))
+                (toNum(inv.cgst_amount) + toNum(inv.sgst_amount) + toNum(inv.igst_amount))
             );
             const discount = toNum(inv.discount_amount ?? inv.discount);
             const isOnline = isOnlineOrderRecord(inv);
@@ -501,49 +631,12 @@ const Reports = () => {
             });
         });
 
-        orders.forEach((ord, idx) => {
-            const rawDate = ord.created_at || ord.createdAt || ord.order_date || ord.date;
-            if (!isInDateWindow(rawDate, dateWindow.startDate, dateWindow.endDate)) return;
-            const ref = String(ord.order_number || ('ORD-' + (ord.id || idx + 1)));
-            if (seenKeys.has(ref) || (ord.id && seenKeys.has(`ORDID:${ord.id}`))) return;
-            const total = toNum(ord.total_amount ?? ord.grand_total ?? ord.total ?? ord.amount);
-            const tax = toNum(ord.tax_amount ?? ord.tax);
-            const discount = toNum(ord.discount_amount ?? ord.discount);
-            const isOnline = isOnlineOrderRecord(ord);
-            const status = ord.status
-                ? String(ord.status).charAt(0).toUpperCase() + String(ord.status).slice(1).toLowerCase()
-                : 'Pending';
-
-            rows.push({
-                id: ref,
-                dateRaw: rawDate,
-                dateFormatted: (parseRecordDate(rawDate) || new Date()).toLocaleDateString('en-GB', {
-                    day: '2-digit',
-                    month: 'short',
-                    year: 'numeric',
-                }),
-                customer:
-                    ord.customer_name ||
-                    (typeof ord.customer === 'object' ? ord.customer?.name : ord.customer) ||
-                    'Customer',
-                channel: isOnline ? 'Online' : 'POS',
-                paymentMode: String(ord.payment_mode || (isOnline ? 'UPI' : 'Cash')).toUpperCase(),
-                gross: Math.max(total + discount - tax, total),
-                discount,
-                tax,
-                total,
-                status,
-                negative: isTerminalNegativeStatus(status),
-                items: Array.isArray(ord.items) ? ord.items : (ord.order_items || []),
-            });
-        });
-
         return rows.sort((a, b) => {
             const da = parseRecordDate(a.dateRaw)?.getTime() || 0;
             const db = parseRecordDate(b.dateRaw)?.getTime() || 0;
             return db - da;
         });
-    }, [invoices, orders, dateWindow]);
+    }, [invoices, dateWindow]);
 
     const activeTransactions = useMemo(
         () => combinedTransactions.filter((t) => !t.negative),
@@ -902,7 +995,8 @@ const Reports = () => {
     }, [combinedTransactions, txSearch, txChannelFilter, txStatusFilter]);
 
     const TX_PAGE_SIZE = 10;
-    const txTotalPages = Math.max(1, Math.ceil(filteredTransactions.length / TX_PAGE_SIZE));
+    const [txPageSize, setTxPageSize] = useState(10);
+    const txTotalPages = Math.max(1, Math.ceil(filteredTransactions.length / txPageSize));
     const safeTxPage = Math.min(txPage, txTotalPages);
     const paginatedTransactions = useMemo(() => {
         const start = (safeTxPage - 1) * TX_PAGE_SIZE;
@@ -992,7 +1086,7 @@ const Reports = () => {
                 target_date: dateWindow.targetDate,
                 year: dateWindow.year,
                 month: dateWindow.month,
-                store_id: selectedStoreId ? Number(selectedStoreId) : undefined,
+                store_id: Number(selectedStoreId) > 0 ? Number(selectedStoreId) : 1,
                 limit: 50,
             });
             triggerBlobDownload(blob, filename);
@@ -1118,36 +1212,6 @@ const Reports = () => {
                         </div>
                     )}
 
-                    {stores.length > 0 && (
-                        <div className="rep-date-group" style={{ paddingRight: 4 }}>
-                            <BsShop size={13} color="#6366f1" />
-                            <select
-                                aria-label="Filter by store"
-                                value={selectedStoreId}
-                                onChange={(e) => {
-                                    setSelectedStoreId(e.target.value);
-                                    setTxPage(1);
-                                }}
-                                style={{
-                                    border: 'none',
-                                    outline: 'none',
-                                    background: 'transparent',
-                                    fontSize: 12.5,
-                                    fontWeight: 600,
-                                    color: '#374151',
-                                    cursor: 'pointer',
-                                }}
-                            >
-                                <option value="">All Stores</option>
-                                {stores.map((s) => (
-                                    <option key={s.id} value={s.id}>
-                                        {s.name || s.store_name || `Store #${s.id}`}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-                    )}
-
                     <div className="rep-export-menu-wrap" ref={exportMenuRef}>
                         <button
                             type="button"
@@ -1191,21 +1255,6 @@ const Reports = () => {
                                     </span>
                                     <span style={{ fontSize: 10, color: '#9ca3af' }}>.pdf</span>
                                 </button>
-                                <button
-                                    type="button"
-                                    className="rep-export-option"
-                                    onClick={() => {
-                                        setExportMenuOpen(false);
-                                        exportTableCsv();
-                                        setFeedbackMsg({ type: 'success', text: 'Downloaded current table view as CSV.' });
-                                        setTimeout(() => setFeedbackMsg(null), 3500);
-                                    }}
-                                >
-                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                                        <BsDownload size={13} color="#6366f1" /> Table CSV
-                                    </span>
-                                    <span style={{ fontSize: 10, color: '#9ca3af' }}>Instant</span>
-                                </button>
                             </div>
                         )}
                     </div>
@@ -1238,11 +1287,10 @@ const Reports = () => {
                             feedbackMsg.type === 'warning'
                                 ? '#92400e'
                                 : (feedbackMsg.type === 'info' ? '#075985' : '#065f46'),
-                        border: `1px solid ${
-                            feedbackMsg.type === 'warning'
+                        border: `1px solid ${feedbackMsg.type === 'warning'
                                 ? '#fde68a'
                                 : (feedbackMsg.type === 'info' ? '#bae6fd' : '#a7f3d0')
-                        }`,
+                            }`,
                     }}
                 >
                     <BsCheckCircleFill size={14} />
@@ -1546,6 +1594,849 @@ const Reports = () => {
             )}
 
             {/* ── TAB 2: Monthly & Yearly Comparison ───────────────────────────────── */}
+            {/* ── Customer Analytics (GET /api/v1/analytics/customers) ── */}
+            {activeTab === 'Sales & Revenue' && customerAnalytics && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>Customer Analytics</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Live customer metrics</p>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
+                        {[
+                            { label: 'Store ID', value: customerAnalytics.store_id ?? 'All Stores' },
+                            { label: 'Total Customers', value: Number(customerAnalytics.total_customers ?? 0).toLocaleString('en-IN') },
+                            { label: 'Active Customers', value: Number(customerAnalytics.active_customers ?? 0).toLocaleString('en-IN') },
+                            { label: 'Repeat Customers', value: Number(customerAnalytics.repeat_customers ?? 0).toLocaleString('en-IN') },
+                            { label: 'One-Time Customers', value: Number(customerAnalytics.one_time_customers ?? 0).toLocaleString('en-IN') },
+                            { label: 'Zero-Order Customers', value: Number(customerAnalytics.zero_order_customers ?? 0).toLocaleString('en-IN') },
+                            { label: 'Repeat Rate (%)', value: `${Number(customerAnalytics.repeat_rate_percentage ?? 0)}%` },
+                            { label: 'Total Orders', value: Number(customerAnalytics.total_orders ?? 0).toLocaleString('en-IN') },
+                            { label: 'Total Revenue', value: fmtCurrency(customerAnalytics.total_revenue ?? 0) },
+                            { label: 'Average Order Value', value: fmtCurrency(customerAnalytics.average_order_value ?? 0) },
+                        ].map((item) => (
+                            <div
+                                key={item.label}
+                                style={{
+                                    background: '#f8fafc',
+                                    border: '1px solid #e2e8f0',
+                                    borderRadius: 10,
+                                    padding: '12px 14px',
+                                }}
+                            >
+                                <div style={{ fontSize: 11.5, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>
+                                    {item.label}
+                                </div>
+                                <div style={{ fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                                    {item.value}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            {/* ── Dead Stock Analytics (GET /api/v1/analytics/dead-stock) ── */}
+            {activeTab === 'Sales & Revenue' && deadStockAnalytics && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>Dead Stock Analytics</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Slow-moving / dead stock items</p>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, marginBottom: 16 }}>
+                        {[
+                            { label: 'Store ID', value: deadStockAnalytics.store_id ?? 'All Stores' },
+                            { label: 'Threshold Days', value: Number(deadStockAnalytics.threshold_days ?? 60) },
+                            { label: 'Total Dead Stock Items', value: Number(deadStockAnalytics.total_dead_stock_items ?? 0).toLocaleString('en-IN') },
+                            { label: 'Total Tied Capital', value: fmtCurrency(deadStockAnalytics.total_tied_capital ?? 0) },
+                        ].map((item) => (
+                            <div key={item.label} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                                <div style={{ fontSize: 11.5, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>{item.label}</div>
+                                <div style={{ fontSize: 16, fontWeight: 700, color: '#0f172a' }}>{item.value}</div>
+                            </div>
+                        ))}
+                    </div>
+                    <div className="rep-table-scroll">
+                        <table className="dash-table ec-table">
+                            <thead>
+                                <tr>
+                                    <th>Product ID</th>
+                                    <th>Product Name</th>
+                                    <th>SKU</th>
+                                    <th>Category</th>
+                                    <th>Current Stock</th>
+                                    <th>Cost Price</th>
+                                    <th>Stock Value</th>
+                                    <th>Days Inactive</th>
+                                    <th>Last Sold Date</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {Array.isArray(deadStockAnalytics.items) && deadStockAnalytics.items.length > 0 ? (
+                                    deadStockAnalytics.items.map((it) => (
+                                        <tr key={it.product_id}>
+                                            <td className="dash-table-id">{it.product_id}</td>
+                                            <td style={{ fontWeight: 600, color: '#111827' }}>{it.product_name}</td>
+                                            <td>{it.sku}</td>
+                                            <td style={{ color: '#6b7280' }}>{it.category_name}</td>
+                                            <td>{Number(it.current_stock ?? 0).toLocaleString('en-IN')}</td>
+                                            <td>{fmtCurrency(it.cost_price ?? 0)}</td>
+                                            <td className="dash-table-amount">{fmtCurrency(it.stock_value ?? 0)}</td>
+                                            <td>{Number(it.days_inactive ?? 0)}</td>
+                                            <td>{it.last_sold_date ? new Date(it.last_sold_date).toLocaleDateString('en-IN') : '—'}</td>
+                                        </tr>
+                                    ))
+                                ) : (
+                                    <tr>
+                                        <td colSpan="9" style={{ textAlign: 'center', padding: '20px', color: '#9ca3af' }}>
+                                            No dead stock items found
+                                        </td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+
+            {/* ── Sales Trends Analytics (GET /api/v1/analytics/sales-trends) ── */}
+            {activeTab === 'Sales & Revenue' && salesTrendsAnalytics && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>Sales Trends Analytics</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Daily sales trends for this month</p>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, marginBottom: 16 }}>
+                        {[
+                            { label: 'Store ID', value: salesTrendsAnalytics.store_id ?? 'All Stores' },
+                            { label: 'Interval', value: salesTrendsAnalytics.interval ?? 'daily' },
+                            { label: 'Total Revenue', value: fmtCurrency(salesTrendsAnalytics.total_revenue ?? 0) },
+                            { label: 'Total Orders', value: Number(salesTrendsAnalytics.total_orders ?? 0).toLocaleString('en-IN') },
+                            { label: 'Overall AOV', value: fmtCurrency(salesTrendsAnalytics.overall_aov ?? 0) },
+                        ].map((item) => (
+                            <div key={item.label} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                                <div style={{ fontSize: 11.5, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>{item.label}</div>
+                                <div style={{ fontSize: 16, fontWeight: 700, color: '#0f172a' }}>{item.value}</div>
+                            </div>
+                        ))}
+                    </div>
+                    <div className="rep-table-scroll">
+                        <table className="dash-table ec-table">
+                            <thead>
+                                <tr>
+                                    <th>Period Label</th>
+                                    <th>Order Count</th>
+                                    <th>Total Revenue</th>
+                                    <th>Total COGS</th>
+                                    <th>Gross Profit</th>
+                                    <th>Average Order Value</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {Array.isArray(salesTrendsAnalytics.trends) && salesTrendsAnalytics.trends.length > 0 ? (
+                                    salesTrendsAnalytics.trends.map((tr) => (
+                                        <tr key={tr.period_label}>
+                                            <td className="dash-table-id">{tr.period_label}</td>
+                                            <td>{Number(tr.order_count ?? 0).toLocaleString('en-IN')}</td>
+                                            <td className="dash-table-amount">{fmtCurrency(tr.total_revenue ?? 0)}</td>
+                                            <td>{fmtCurrency(tr.total_cogs ?? 0)}</td>
+                                            <td>{fmtCurrency(tr.gross_profit ?? 0)}</td>
+                                            <td>{fmtCurrency(tr.average_order_value ?? 0)}</td>
+                                        </tr>
+                                    ))
+                                ) : (
+                                    <tr>
+                                        <td colSpan="6" style={{ textAlign: 'center', padding: '20px', color: '#9ca3af' }}>
+                                            No sales trends found
+                                        </td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+
+            {/* ── Customer Segments Analytics (GET /api/v1/analytics/customer-segments) ── */}
+            {activeTab === 'Sales & Revenue' && customerSegmentsAnalytics && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>Customer Segments</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Customer segmentation breakdown</p>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, marginBottom: 16 }}>
+                        {[
+                            { label: 'Store ID', value: customerSegmentsAnalytics.store_id ?? 'All Stores' },
+                            { label: 'Total Customers', value: Number(customerSegmentsAnalytics.total_customers ?? 0).toLocaleString('en-IN') },
+                        ].map((item) => (
+                            <div key={item.label} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                                <div style={{ fontSize: 11.5, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>{item.label}</div>
+                                <div style={{ fontSize: 16, fontWeight: 700, color: '#0f172a' }}>{item.value}</div>
+                            </div>
+                        ))}
+                    </div>
+                    <div className="rep-table-scroll">
+                        <table className="dash-table ec-table">
+                            <thead>
+                                <tr>
+                                    <th>Segment</th>
+                                    <th>Customer Count</th>
+                                    <th>Percentage of Total</th>
+                                    <th>Total Revenue</th>
+                                    <th>Average Spend</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {Array.isArray(customerSegmentsAnalytics.segments) && customerSegmentsAnalytics.segments.length > 0 ? (
+                                    customerSegmentsAnalytics.segments.map((seg) => (
+                                        <tr key={seg.segment}>
+                                            <td style={{ fontWeight: 600, color: '#111827' }}>{seg.segment}</td>
+                                            <td>{Number(seg.customer_count ?? 0).toLocaleString('en-IN')}</td>
+                                            <td>{Number(seg.percentage_of_total ?? 0)}%</td>
+                                            <td className="dash-table-amount">{fmtCurrency(seg.total_revenue ?? 0)}</td>
+                                            <td>{fmtCurrency(seg.average_spend ?? 0)}</td>
+                                        </tr>
+                                    ))
+                                ) : (
+                                    <tr>
+                                        <td colSpan="5" style={{ textAlign: 'center', padding: '20px', color: '#9ca3af' }}>
+                                            No customer segments found
+                                        </td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+
+            {/* ── Sales Forecast Analytics (GET /api/v1/analytics/forecast) ── */}
+            {activeTab === 'Sales & Revenue' && forecastAnalytics && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>Sales Forecast</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Predicted revenue and orders</p>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, marginBottom: 16 }}>
+                        {[
+                            { label: 'Store ID', value: forecastAnalytics.store_id ?? 'All Stores' },
+                            { label: 'Days Ahead', value: Number(forecastAnalytics.days_ahead ?? 7) },
+                            { label: 'Historical Days Analyzed', value: Number(forecastAnalytics.historical_days_analyzed ?? 0) },
+                            { label: 'Daily Average Revenue', value: fmtCurrency(forecastAnalytics.daily_average_revenue ?? 0) },
+                            { label: 'Daily Average Orders', value: Number(forecastAnalytics.daily_average_orders ?? 0) },
+                            { label: 'Growth Rate (%)', value: `${Number(forecastAnalytics.growth_rate_percentage ?? 0)}%` },
+                            { label: 'Total Forecasted Revenue', value: fmtCurrency(forecastAnalytics.total_forecasted_revenue ?? 0) },
+                            { label: 'Total Forecasted Orders', value: Number(forecastAnalytics.total_forecasted_orders ?? 0).toLocaleString('en-IN') },
+                        ].map((item) => (
+                            <div key={item.label} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                                <div style={{ fontSize: 11.5, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>{item.label}</div>
+                                <div style={{ fontSize: 16, fontWeight: 700, color: '#0f172a' }}>{item.value}</div>
+                            </div>
+                        ))}
+                    </div>
+                    <div className="rep-table-scroll">
+                        <table className="dash-table ec-table">
+                            <thead>
+                                <tr>
+                                    <th>Date</th>
+                                    <th>Predicted Revenue</th>
+                                    <th>Predicted Orders</th>
+                                    <th>Confidence Score</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {Array.isArray(forecastAnalytics.forecast) && forecastAnalytics.forecast.length > 0 ? (
+                                    forecastAnalytics.forecast.map((fc) => (
+                                        <tr key={fc.date}>
+                                            <td className="dash-table-id">{fc.date}</td>
+                                            <td className="dash-table-amount">{fmtCurrency(fc.predicted_revenue ?? 0)}</td>
+                                            <td>{Number(fc.predicted_orders ?? 0).toLocaleString('en-IN')}</td>
+                                            <td>{Number(fc.confidence_score ?? 0)}</td>
+                                        </tr>
+                                    ))
+                                ) : (
+                                    <tr>
+                                        <td colSpan="4" style={{ textAlign: 'center', padding: '20px', color: '#9ca3af' }}>
+                                            No forecast data found
+                                        </td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+
+            {/* ── AI Reorder Prediction (GET /api/v1/ai/reorder-prediction) ── */}
+            {activeTab === 'Sales & Revenue' && aiReorderPredictions.length > 0 && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>AI Reorder Prediction</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Automated stock reorder recommendations</p>
+                    </div>
+                    <div className="rep-table-scroll">
+                        <table className="dash-table ec-table">
+                            <thead>
+                                <tr>
+                                    <th>Product ID</th>
+                                    <th>Product Name</th>
+                                    <th>SKU</th>
+                                    <th>Store ID</th>
+                                    <th>Current Stock</th>
+                                    <th>Min Stock Level</th>
+                                    <th>Reorder Level</th>
+                                    <th>Daily Run Rate</th>
+                                    <th>Est. Runout Days</th>
+                                    <th>Pending Order Qty</th>
+                                    <th>Recommended Order</th>
+                                    <th>Urgency</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {aiReorderPredictions.map((item) => (
+                                    <tr key={`${item.product_id}-${item.store_id}`}>
+                                        <td className="dash-table-id">{item.product_id}</td>
+                                        <td style={{ fontWeight: 600, color: '#111827' }}>{item.product_name}</td>
+                                        <td>{item.sku}</td>
+                                        <td>{item.store_id}</td>
+                                        <td>{Number(item.current_stock ?? 0).toLocaleString('en-IN')}</td>
+                                        <td>{Number(item.min_stock_level ?? 0).toLocaleString('en-IN')}</td>
+                                        <td>{Number(item.reorder_level ?? 0).toLocaleString('en-IN')}</td>
+                                        <td>{Number(item.daily_run_rate ?? 0)}</td>
+                                        <td>{Number(item.estimated_runout_days ?? 0)}</td>
+                                        <td>{Number(item.pending_order_qty ?? 0).toLocaleString('en-IN')}</td>
+                                        <td className="dash-table-amount">{Number(item.recommended_order ?? 0).toLocaleString('en-IN')}</td>
+                                        <td>
+                                            <span
+                                                className="rep-status-pill"
+                                                style={{
+                                                    background: item.urgency === 'CRITICAL' ? '#fef2f2' : '#fffbeb',
+                                                    color: item.urgency === 'CRITICAL' ? '#dc2626' : '#d97706',
+                                                }}
+                                            >
+                                                {item.urgency}
+                                            </span>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+
+            {/* ── AI Demand Forecast (GET /api/v1/ai/demand-forecast/{product_id}) ── */}
+            {activeTab === 'Sales & Revenue' && aiDemandForecast && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>AI Demand Forecast</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Product demand forecast (30 days)</p>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
+                        {[
+                            { label: 'Product ID', value: aiDemandForecast.product_id },
+                            { label: 'Product Name', value: aiDemandForecast.product_name },
+                            { label: 'SKU', value: aiDemandForecast.sku },
+                            { label: 'Period Days', value: Number(aiDemandForecast.period_days ?? 30) },
+                            { label: 'Total Sold', value: Number(aiDemandForecast.total_sold ?? 0).toLocaleString('en-IN') },
+                            { label: 'Daily Average', value: Number(aiDemandForecast.daily_average ?? 0) },
+                            { label: 'Forecast Next 7 Days', value: Number(aiDemandForecast.forecast_next_7_days ?? 0).toLocaleString('en-IN') },
+                            { label: 'Forecast Next 30 Days', value: Number(aiDemandForecast.forecast_next_30_days ?? 0).toLocaleString('en-IN') },
+                            { label: 'Trend', value: aiDemandForecast.trend ?? 'stable' },
+                        ].map((item) => (
+                            <div key={item.label} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                                <div style={{ fontSize: 11.5, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>{item.label}</div>
+                                <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a' }}>{item.value}</div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            {/* ── AI Best Sellers (GET /api/v1/ai/best-sellers) ── */}
+            {activeTab === 'Sales & Revenue' && aiBestSellers.length > 0 && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>AI Best Sellers</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Top selling products by quantity</p>
+                    </div>
+                    <div className="rep-table-scroll">
+                        <table className="dash-table ec-table">
+                            <thead>
+                                <tr>
+                                    <th>Product ID</th>
+                                    <th>Product Name</th>
+                                    <th>SKU</th>
+                                    <th>Quantity Sold</th>
+                                    <th>Total Revenue</th>
+                                    <th>Current Stock</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {aiBestSellers.map((item) => (
+                                    <tr key={item.product_id}>
+                                        <td className="dash-table-id">{item.product_id}</td>
+                                        <td style={{ fontWeight: 600, color: '#111827' }}>{item.product_name}</td>
+                                        <td>{item.sku}</td>
+                                        <td>{Number(item.quantity_sold ?? 0).toLocaleString('en-IN')}</td>
+                                        <td className="dash-table-amount">{fmtCurrency(item.total_revenue ?? 0)}</td>
+                                        <td>{Number(item.current_stock ?? 0).toLocaleString('en-IN')}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+
+            {/* ── AI Customer Patterns (GET /api/v1/ai/customer-patterns/{customer_id}) ── */}
+            {activeTab === 'Sales & Revenue' && aiCustomerPatterns && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>AI Customer Patterns</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Customer purchase behavior insights</p>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
+                        {[
+                            { label: 'Customer ID', value: aiCustomerPatterns.customer_id },
+                            { label: 'Customer Name', value: aiCustomerPatterns.customer_name || '—' },
+                            { label: 'Phone', value: aiCustomerPatterns.phone || '—' },
+                            { label: 'Order Count', value: Number(aiCustomerPatterns.order_count ?? 0).toLocaleString('en-IN') },
+                            { label: 'Total Spent', value: fmtCurrency(aiCustomerPatterns.total_spent ?? 0) },
+                            { label: 'Average Order Value', value: fmtCurrency(aiCustomerPatterns.average_order_value ?? 0) },
+                            { label: 'Preferred Day', value: aiCustomerPatterns.preferred_day || '—' },
+                            { label: 'Preferred Category', value: aiCustomerPatterns.preferred_category || '—' },
+                            { label: 'Last Purchase Date', value: aiCustomerPatterns.last_purchase_date ? new Date(aiCustomerPatterns.last_purchase_date).toLocaleDateString('en-IN') : '—' },
+                            { label: 'Days Since Last Purchase', value: aiCustomerPatterns.days_since_last_purchase ?? '—' },
+                        ].map((item) => (
+                            <div key={item.label} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                                <div style={{ fontSize: 11.5, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>{item.label}</div>
+                                <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a' }}>{item.value}</div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            {/* ── AI Offer Recommendations (GET /api/v1/ai/offer-recommendations/{customer_id}) ── */}
+            {activeTab === 'Sales & Revenue' && aiOfferRecommendations.length > 0 && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>AI Offer Recommendations</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Personalized customer offer recommendations</p>
+                    </div>
+                    <div className="rep-table-scroll">
+                        <table className="dash-table ec-table">
+                            <thead>
+                                <tr>
+                                    <th>Type</th>
+                                    <th>Message</th>
+                                    <th>Discount Type</th>
+                                    <th>Discount Value</th>
+                                    <th>Coupon Code</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {aiOfferRecommendations.map((offer, idx) => (
+                                    <tr key={`${offer.coupon_code || offer.type}-${idx}`}>
+                                        <td style={{ fontWeight: 600, color: '#111827' }}>{offer.type}</td>
+                                        <td>{offer.message}</td>
+                                        <td>{offer.discount_type}</td>
+                                        <td>{Number(offer.discount_value ?? 0)}</td>
+                                        <td>
+                                            <span className="rep-status-pill" style={{ background: '#eef2ff', color: '#4f46e5' }}>
+                                                {offer.coupon_code}
+                                            </span>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+
+            {/* ── AI Frequently Bought Together (GET /api/v1/ai/frequently-bought-together/{product_id}) ── */}
+            {activeTab === 'Sales & Revenue' && aiFrequentlyBought.length > 0 && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>AI Frequently Bought Together</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Product co-occurrence & correlation</p>
+                    </div>
+                    <div className="rep-table-scroll">
+                        <table className="dash-table ec-table">
+                            <thead>
+                                <tr>
+                                    <th>Product ID</th>
+                                    <th>Product Name</th>
+                                    <th>SKU</th>
+                                    <th>Co-Occurrence Count</th>
+                                    <th>Correlation Percentage</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {aiFrequentlyBought.map((item) => (
+                                    <tr key={item.product_id}>
+                                        <td className="dash-table-id">{item.product_id}</td>
+                                        <td style={{ fontWeight: 600, color: '#111827' }}>{item.product_name}</td>
+                                        <td>{item.sku}</td>
+                                        <td>{Number(item.co_occurrence_count ?? 0).toLocaleString('en-IN')}</td>
+                                        <td>
+                                            <span className="rep-status-pill" style={{ background: '#ecfdf5', color: '#059669' }}>
+                                                {Number(item.correlation_percentage ?? 0)}%
+                                            </span>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+
+            {/* ── AI Customer Churn Risk (GET /api/v1/ai/customer-churn-risk) ── */}
+            {activeTab === 'Sales & Revenue' && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>AI Customer Churn Risk</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Customers inactive for 45+ days</p>
+                    </div>
+                    <div className="rep-table-scroll">
+                        <table className="dash-table ec-table">
+                            <thead>
+                                <tr>
+                                    <th>Customer ID</th>
+                                    <th>Customer Name</th>
+                                    <th>Phone</th>
+                                    <th>Email</th>
+                                    <th>Last Purchase Date</th>
+                                    <th>Days Inactive</th>
+                                    <th>Total Orders</th>
+                                    <th>Total Spent</th>
+                                    <th>Risk Level</th>
+                                    <th>Recommended Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {aiChurnRisk.length > 0 ? (
+                                    aiChurnRisk.map((item) => (
+                                        <tr key={item.customer_id}>
+                                            <td className="dash-table-id">{item.customer_id}</td>
+                                            <td style={{ fontWeight: 600, color: '#111827' }}>{item.customer_name}</td>
+                                            <td>{item.phone || '—'}</td>
+                                            <td>{item.email || '—'}</td>
+                                            <td>{item.last_purchase_date ? new Date(item.last_purchase_date).toLocaleDateString('en-IN') : '—'}</td>
+                                            <td>{Number(item.days_inactive ?? 0)}</td>
+                                            <td>{Number(item.total_orders ?? 0).toLocaleString('en-IN')}</td>
+                                            <td className="dash-table-amount">{fmtCurrency(item.total_spent ?? 0)}</td>
+                                            <td>
+                                                <span
+                                                    className="rep-status-pill"
+                                                    style={{
+                                                        background: item.risk_level === 'CRITICAL' ? '#fef2f2' : '#fffbeb',
+                                                        color: item.risk_level === 'CRITICAL' ? '#dc2626' : '#d97706',
+                                                    }}
+                                                >
+                                                    {item.risk_level}
+                                                </span>
+                                            </td>
+                                            <td>{item.recommended_action || '—'}</td>
+                                        </tr>
+                                    ))
+                                ) : (
+                                    <tr>
+                                        <td colSpan="10" style={{ textAlign: 'center', padding: '20px', color: '#9ca3af' }}>
+                                            No at-risk customers found
+                                        </td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+
+            {/* ── AI Slow-Moving Stock (GET /api/v1/ai/slow-moving-stock) ── */}
+            {activeTab === 'Sales & Revenue' && aiSlowMovingStock.length > 0 && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>AI Slow-Moving Stock</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Slow-moving inventory & recommended discounts</p>
+                    </div>
+                    <div className="rep-table-scroll">
+                        <table className="dash-table ec-table">
+                            <thead>
+                                <tr>
+                                    <th>Product ID</th>
+                                    <th>Product Name</th>
+                                    <th>SKU</th>
+                                    <th>Store ID</th>
+                                    <th>Current Stock</th>
+                                    <th>Stock Value</th>
+                                    <th>Quantity Sold In Period</th>
+                                    <th>Days Since Last Sold</th>
+                                    <th>Recommended Discount (%)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {aiSlowMovingStock.map((item) => (
+                                    <tr key={`${item.product_id}-${item.store_id}`}>
+                                        <td className="dash-table-id">{item.product_id}</td>
+                                        <td style={{ fontWeight: 600, color: '#111827' }}>{item.product_name}</td>
+                                        <td>{item.sku}</td>
+                                        <td>{item.store_id}</td>
+                                        <td>{Number(item.current_stock ?? 0).toLocaleString('en-IN')}</td>
+                                        <td className="dash-table-amount">{fmtCurrency(item.stock_value ?? 0)}</td>
+                                        <td>{Number(item.quantity_sold_in_period ?? 0).toLocaleString('en-IN')}</td>
+                                        <td>{Number(item.days_since_last_sold ?? 0)}</td>
+                                        <td>
+                                            <span className="rep-status-pill" style={{ background: '#fffbeb', color: '#d97706' }}>
+                                                {Number(item.recommended_discount_percent ?? 0)}%
+                                            </span>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+
+            {/* ── AI Chat (POST /api/v1/ai/chat) ── */}
+            {activeTab === 'Sales & Revenue' && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>AI Assistant Chat</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Ask questions about store sales, stock, and orders</p>
+                    </div>
+                    <form
+                        onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (!aiChatQuery.trim() || aiChatLoading) return;
+                            setAiChatLoading(true);
+                            try {
+                                const res = await postAiChat({
+                                    query: aiChatQuery.trim(),
+                                    ...(selectedStoreId ? { store_id: Number(selectedStoreId) } : {}),
+                                });
+                                setAiChatResponse(res);
+                            } catch (err) {
+                                console.error('AI Chat error:', err);
+                            } finally {
+                                setAiChatLoading(false);
+                            }
+                        }}
+                        style={{ display: 'flex', gap: 10, marginBottom: aiChatResponse ? 16 : 0 }}
+                    >
+                        <input
+                            type="text"
+                            value={aiChatQuery}
+                            onChange={(e) => setAiChatQuery(e.target.value)}
+                            placeholder="Ask AI about your store..."
+                            style={{
+                                flex: 1,
+                                height: 38,
+                                padding: '0 12px',
+                                borderRadius: 8,
+                                border: '1px solid #cbd5e1',
+                                fontSize: 13.5,
+                            }}
+                        />
+                        <button
+                            type="submit"
+                            disabled={aiChatLoading || !aiChatQuery.trim()}
+                            className="rep-btn rep-btn-primary"
+                        >
+                            {aiChatLoading ? 'Asking...' : 'Ask AI'}
+                        </button>
+                    </form>
+                    {aiChatResponse && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '14px 16px', fontSize: 13 }}>
+                            <div><strong>Query:</strong> {aiChatResponse.query}</div>
+                            <div><strong>Intent:</strong> {aiChatResponse.intent}</div>
+                            <div style={{ whiteSpace: 'pre-wrap' }}><strong>Answer:</strong> {aiChatResponse.answer}</div>
+                            <div><strong>Speech Text:</strong> {aiChatResponse.speech_text}</div>
+                            {aiChatResponse.data && typeof aiChatResponse.data === 'object' && (
+                                <div>
+                                    <strong>Data:</strong>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8, marginTop: 6 }}>
+                                        {Object.entries(aiChatResponse.data).map(([k, v]) => (
+                                            <div key={k} style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
+                                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>{k}</div>
+                                                <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>{String(v ?? '—')}</div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                            {Array.isArray(aiChatResponse.suggested_actions) && aiChatResponse.suggested_actions.length > 0 && (
+                                <div>
+                                    <strong>Suggested Actions:</strong>
+                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+                                        {aiChatResponse.suggested_actions.map((act) => (
+                                            <button
+                                                key={act}
+                                                type="button"
+                                                onClick={() => setAiChatQuery(act)}
+                                                style={{
+                                                    background: '#eef2ff',
+                                                    color: '#4f46e5',
+                                                    border: '1px solid #c7d2fe',
+                                                    borderRadius: 6,
+                                                    padding: '4px 10px',
+                                                    fontSize: 12,
+                                                    fontWeight: 600,
+                                                    cursor: 'pointer',
+                                                }}
+                                            >
+                                                {act}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* ── AI Voice (POST /api/v1/ai/voice) ── */}
+            {activeTab === 'Sales & Revenue' && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>AI Voice Assistant</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>Voice query & speech response</p>
+                    </div>
+                    <form
+                        onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (!aiVoiceQuery.trim() || aiVoiceLoading) return;
+                            setAiVoiceLoading(true);
+                            try {
+                                const res = await postAiVoice({
+                                    query: aiVoiceQuery.trim(),
+                                    ...(selectedStoreId ? { store_id: Number(selectedStoreId) } : {}),
+                                });
+                                setAiVoiceResponse(res);
+                            } catch (err) {
+                                console.error('AI Voice error:', err);
+                            } finally {
+                                setAiVoiceLoading(false);
+                            }
+                        }}
+                        style={{ display: 'flex', gap: 10, marginBottom: aiVoiceResponse ? 16 : 0 }}
+                    >
+                        <input
+                            type="text"
+                            value={aiVoiceQuery}
+                            onChange={(e) => setAiVoiceQuery(e.target.value)}
+                            placeholder="e.g. What are today's total sales?"
+                            style={{
+                                flex: 1,
+                                height: 38,
+                                padding: '0 12px',
+                                borderRadius: 8,
+                                border: '1px solid #cbd5e1',
+                                fontSize: 13.5,
+                            }}
+                        />
+                        <button
+                            type="submit"
+                            disabled={aiVoiceLoading || !aiVoiceQuery.trim()}
+                            className="rep-btn rep-btn-primary"
+                        >
+                            {aiVoiceLoading ? 'Asking...' : 'Ask Voice AI'}
+                        </button>
+                    </form>
+                    {aiVoiceResponse && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '14px 16px', fontSize: 13 }}>
+                            <div><strong>Query:</strong> {aiVoiceResponse.query}</div>
+                            <div><strong>Intent:</strong> {aiVoiceResponse.intent}</div>
+                            <div style={{ whiteSpace: 'pre-wrap' }}><strong>Answer:</strong> {aiVoiceResponse.answer}</div>
+                            <div><strong>Speech Text:</strong> {aiVoiceResponse.speech_text}</div>
+                            <div><strong>Language:</strong> {aiVoiceResponse.language || 'en-IN'}</div>
+                            {aiVoiceResponse.data && typeof aiVoiceResponse.data === 'object' && (
+                                <div>
+                                    <strong>Data:</strong>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8, marginTop: 6 }}>
+                                        {Object.entries(aiVoiceResponse.data).map(([k, v]) => (
+                                            <div key={k} style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
+                                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>{k}</div>
+                                                <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>{String(v ?? '—')}</div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                            {Array.isArray(aiVoiceResponse.suggested_actions) && aiVoiceResponse.suggested_actions.length > 0 && (
+                                <div>
+                                    <strong>Suggested Actions:</strong>
+                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+                                        {aiVoiceResponse.suggested_actions.map((act) => (
+                                            <button
+                                                key={act}
+                                                type="button"
+                                                onClick={() => setAiVoiceQuery(act)}
+                                                style={{
+                                                    background: '#eef2ff',
+                                                    color: '#4f46e5',
+                                                    border: '1px solid #c7d2fe',
+                                                    borderRadius: 6,
+                                                    padding: '4px 10px',
+                                                    fontSize: 12,
+                                                    fontWeight: 600,
+                                                    cursor: 'pointer',
+                                                }}
+                                            >
+                                                {act}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* ── Profit & Loss Report (GET /api/v1/reports/profit-loss) ── */}
+            {activeTab === 'Sales & Revenue' && profitLossApi && (
+                <div className="dash-card" style={{ padding: '20px 22px', marginBottom: 20 }}>
+                    <div style={{ marginBottom: 14 }}>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>Profit &amp; Loss Report</h3>
+                        <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>
+                            {profitLossApi.start_date} to {profitLossApi.end_date}
+                        </p>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                        {[
+                            { label: 'Start Date', value: profitLossApi.start_date || '—' },
+                            { label: 'End Date', value: profitLossApi.end_date || '—' },
+                            { label: 'Store ID', value: profitLossApi.store_id ?? 'All Stores' },
+                            { label: 'Gross Sales', value: fmtCurrency(profitLossApi.gross_sales ?? 0) },
+                            { label: 'Discounts', value: fmtCurrency(profitLossApi.discounts ?? 0) },
+                            { label: 'Tax Amount', value: fmtCurrency(profitLossApi.tax_amount ?? 0) },
+                            { label: 'Invoiced Revenue', value: fmtCurrency(profitLossApi.invoiced_revenue ?? 0) },
+                            { label: 'Net Revenue (Tax Excl.)', value: fmtCurrency(profitLossApi.net_revenue_tax_exclusive ?? 0) },
+                            { label: 'Refund Amount', value: fmtCurrency(profitLossApi.refund_amount ?? 0) },
+                            { label: 'COGS', value: fmtCurrency(profitLossApi.cogs ?? 0) },
+                            { label: 'Operating Expenses', value: fmtCurrency(profitLossApi.operating_expenses ?? 0) },
+                            { label: 'Gross Profit', value: fmtCurrency(profitLossApi.gross_profit ?? 0) },
+                            { label: 'Net Profit', value: fmtCurrency(profitLossApi.net_profit ?? 0) },
+                        ].map((item) => (
+                            <div key={item.label} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                                <div style={{ fontSize: 11.5, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>{item.label}</div>
+                                <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a' }}>{item.value}</div>
+                            </div>
+                        ))}
+                    </div>
+                    {profitLossApi.cogs_data_limitation && (
+                        <div style={{ marginTop: 12, fontSize: 12, color: '#64748b' }}>
+                            <strong>COGS Data Limitation:</strong> {profitLossApi.cogs_data_limitation}
+                        </div>
+                    )}
+                </div>
+            )}
+
             {activeTab === 'Monthly & Yearly' && (
                 <>
                     <div className="rep-charts-2col">
@@ -1909,34 +2800,17 @@ const Reports = () => {
                     </div>
 
                     {filteredTransactions.length > 0 && (
-                        <div className="rep-pagination">
-                            <span>
-                                Showing {(safeTxPage - 1) * TX_PAGE_SIZE + 1} to{' '}
-                                {Math.min(safeTxPage * TX_PAGE_SIZE, filteredTransactions.length)} of{' '}
-                                {filteredTransactions.length} records
-                            </span>
-                            <div className="rep-page-btns">
-                                <button
-                                    type="button"
-                                    className="rep-page-btn"
-                                    disabled={safeTxPage <= 1}
-                                    onClick={() => setTxPage((p) => Math.max(1, p - 1))}
-                                >
-                                    <BsChevronLeft size={11} />
-                                </button>
-                                <span style={{ fontWeight: 700, padding: '0 6px' }}>
-                                    Page {safeTxPage} / {txTotalPages}
-                                </span>
-                                <button
-                                    type="button"
-                                    className="rep-page-btn"
-                                    disabled={safeTxPage >= txTotalPages}
-                                    onClick={() => setTxPage((p) => Math.min(txTotalPages, p + 1))}
-                                >
-                                    <BsChevronRight size={11} />
-                                </button>
-                            </div>
-                        </div>
+                        <Pagination
+                            page={safeTxPage}
+                            totalPages={txTotalPages}
+                            totalItems={filteredTransactions.length}
+                            pageSize={txPageSize}
+                            onPageChange={setTxPage}
+                            onPageSizeChange={(newSize) => {
+                                setTxPageSize(newSize);
+                                setTxPage(1);
+                            }}
+                        />
                     )}
                 </div>
             )}
