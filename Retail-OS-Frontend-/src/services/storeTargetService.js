@@ -11,6 +11,16 @@ const resolveUrl = (endpoint) => {
     return endpoint;
 };
 
+const cleanParams = (obj = {}) => {
+    const out = {};
+    Object.entries(obj).forEach(([key, val]) => {
+        if (val !== undefined && val !== null && val !== '' && val !== 'all') {
+            out[key] = val;
+        }
+    });
+    return out;
+};
+
 /**
  * Store Targets API Service for Retail-OS
  * Implements all endpoints defined in backend app/api/v1/store_target.py
@@ -32,27 +42,33 @@ export const storeTargetService = {
      * @param {Object} params - { store_id, status, period, target_type, skip, limit, page, page_size }
      */
     getTargets: async (params = {}) => {
-        const response = await apiClient.get(resolveUrl('/api/v1/store-targets'), { params });
+        const response = await apiClient.get(resolveUrl('/api/v1/store-targets'), {
+            params: cleanParams(params),
+        });
         return response.data;
     },
 
     /**
      * Store Performance Leaderboard
      * GET /api/v1/store-targets/leaderboard
-     * @param {Object} params - { period, target_type }
+     * @param {Object} params - { period, target_type, store_id }
      */
     getLeaderboard: async (params = {}) => {
-        const response = await apiClient.get(resolveUrl('/api/v1/store-targets/leaderboard'), { params });
+        const response = await apiClient.get(resolveUrl('/api/v1/store-targets/leaderboard'), {
+            params: cleanParams(params),
+        });
         return response.data;
     },
 
     /**
      * Company-wide Target Overview / Summary
      * GET /api/v1/store-targets/summary
-     * @param {Object} params - { period }
+     * @param {Object} params - { period, store_id }
      */
     getTargetsSummary: async (params = {}) => {
-        const response = await apiClient.get(resolveUrl('/api/v1/store-targets/summary'), { params });
+        const response = await apiClient.get(resolveUrl('/api/v1/store-targets/summary'), {
+            params: cleanParams(params),
+        });
         return response.data;
     },
 

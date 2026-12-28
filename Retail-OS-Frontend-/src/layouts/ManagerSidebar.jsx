@@ -55,49 +55,49 @@ export const MANAGER_NAV_ITEMS = [
     {
         id: 'approvals',
         label: 'Approvals Queue',
-        path: '/manager/approvals',
+        path: '/manager/approvals/refunds',
         icon: <BsCheck2Square />,
         permissions: ['billing:refund', 'inventory:update'],
     },
     {
         id: 'inventory',
         label: 'Inventory & GRN',
-        path: '/manager/inventory',
+        path: '/manager/inventory/stock',
         icon: <BsBoxes />,
         permissions: ['inventory:read', 'grn:read'],
     },
     {
         id: 'sales',
         label: 'Sales & Invoices',
-        path: '/manager/sales',
+        path: '/manager/sales/invoices',
         icon: <BsReceiptCutoff />,
         permissions: ['sales:read', 'orders:read', 'invoices:read'],
     },
     {
         id: 'staff',
         label: 'Branch Staff',
-        path: '/manager/staff',
+        path: '/manager/staff/directory',
         icon: <BsPeopleFill />,
         permissions: ['users:read'],
     },
     {
         id: 'finance',
         label: 'Expenses & Targets',
-        path: '/manager/finance',
+        path: '/manager/finance/expenses',
         icon: <BsCashStack />,
         permissions: ['store_expenses:read', 'stores:read', 'store_targets:read'],
     },
     {
         id: 'customers',
         label: 'Customers & Reviews',
-        path: '/manager/customers',
+        path: '/manager/customers/list',
         icon: <BsPersonCheckFill />,
         permissions: ['customers:read', 'reviews:read'],
     },
     {
         id: 'reports',
         label: 'Reports & Audit',
-        path: '/manager/reports',
+        path: '/manager/reports/branch',
         icon: <BsBarChartFill />,
         permissions: ['reports:read', 'analytics:read'],
     },
@@ -115,8 +115,6 @@ export const MANAGER_NAV_GROUPS = [
             {
                 id: 'dashboard',
                 label: 'Manager Dashboard',
-                basePath: '/manager/dashboard',
-                tab: '',
                 path: '/manager/dashboard',
                 icon: <BsGrid1X2Fill />,
                 permissions: ['dashboard:read', 'dashboard:view'],
@@ -124,8 +122,6 @@ export const MANAGER_NAV_GROUPS = [
             {
                 id: 'shifts',
                 label: 'Live POS Shifts',
-                basePath: '/manager/shifts',
-                tab: '',
                 path: '/manager/shifts',
                 icon: <BsClockHistory />,
                 permissions: ['pos:shift_manage'],
@@ -139,9 +135,7 @@ export const MANAGER_NAV_GROUPS = [
             {
                 id: 'approvals-refunds',
                 label: 'Pending Refunds',
-                basePath: '/manager/approvals',
-                tab: 'refunds',
-                path: '/manager/approvals?tab=refunds',
+                path: '/manager/approvals/refunds',
                 icon: <BsReceiptCutoff />,
                 permissions: ['billing:refund'],
                 hasBadge: true,
@@ -149,18 +143,14 @@ export const MANAGER_NAV_GROUPS = [
             {
                 id: 'approvals-returns',
                 label: 'Order Returns',
-                basePath: '/manager/approvals',
-                tab: 'returns',
-                path: '/manager/approvals?tab=returns',
+                path: '/manager/approvals/returns',
                 icon: <BsArrowReturnLeft />,
                 permissions: ['billing:refund'],
             },
             {
                 id: 'approvals-transfers',
                 label: 'Pending Transfers',
-                basePath: '/manager/approvals',
-                tab: 'transfers',
-                path: '/manager/approvals?tab=transfers',
+                path: '/manager/approvals/transfers',
                 icon: <BsArrowLeftRight />,
                 permissions: ['inventory:update'],
             },
@@ -173,45 +163,35 @@ export const MANAGER_NAV_GROUPS = [
             {
                 id: 'sales-invoices',
                 label: 'Invoices',
-                basePath: '/manager/sales',
-                tab: 'invoices',
-                path: '/manager/sales?tab=invoices',
+                path: '/manager/sales/invoices',
                 icon: <BsReceiptCutoff />,
                 permissions: ['invoices:read', 'sales:read'],
             },
             {
                 id: 'sales-orders',
                 label: 'Orders',
-                basePath: '/manager/sales',
-                tab: 'orders',
-                path: '/manager/sales?tab=orders',
+                path: '/manager/sales/orders',
                 icon: <BsBagCheck />,
                 permissions: ['orders:read', 'sales:read'],
             },
             {
                 id: 'sales-void',
                 label: 'POS Sales & Void',
-                basePath: '/manager/sales',
-                tab: 'sales',
-                path: '/manager/sales?tab=sales',
+                path: '/manager/sales/void',
                 icon: <BsSlashCircle />,
                 permissions: ['sales:read'],
             },
             {
                 id: 'sales-held',
                 label: 'Held POS Carts',
-                basePath: '/manager/sales',
-                tab: 'held',
-                path: '/manager/sales?tab=held',
+                path: '/manager/sales/held',
                 icon: <BsCartDash />,
                 permissions: ['sales:read', 'billing:read', 'billing:write'],
             },
             {
                 id: 'sales-credit-notes',
                 label: 'Credit Notes',
-                basePath: '/manager/sales',
-                tab: 'credit_notes',
-                path: '/manager/sales?tab=credit_notes',
+                path: '/manager/sales/credit-notes',
                 icon: <BsFileEarmarkPdf />,
                 permissions: ['credit_notes:read', 'billing:refund', 'invoices:read', 'sales:read'],
             },
@@ -224,54 +204,42 @@ export const MANAGER_NAV_GROUPS = [
             {
                 id: 'inv-stock',
                 label: 'Branch Stock',
-                basePath: '/manager/inventory',
-                tab: 'stock',
-                path: '/manager/inventory?tab=stock',
+                path: '/manager/inventory/stock',
                 icon: <BsBoxes />,
                 permissions: ['inventory:read'],
             },
             {
                 id: 'inv-low',
                 label: 'Low Stock Alerts',
-                basePath: '/manager/inventory',
-                tab: 'low',
-                path: '/manager/inventory?tab=low',
+                path: '/manager/inventory/low-stock',
                 icon: <BsExclamationTriangle />,
                 permissions: ['inventory:read'],
             },
             {
                 id: 'inv-expiry',
                 label: 'Expiring Batches',
-                basePath: '/manager/inventory',
-                tab: 'expiry',
-                path: '/manager/inventory?tab=expiry',
+                path: '/manager/inventory/expiring',
                 icon: <BsClockHistory />,
                 permissions: ['inventory:read', 'batches:read'],
             },
             {
                 id: 'inv-movements',
                 label: 'Stock Movements',
-                basePath: '/manager/inventory',
-                tab: 'movements',
-                path: '/manager/inventory?tab=movements',
+                path: '/manager/inventory/movements',
                 icon: <BsArrowRepeat />,
                 permissions: ['inventory:read'],
             },
             {
                 id: 'inv-grn',
                 label: 'GRN Receiving',
-                basePath: '/manager/inventory',
-                tab: 'grn',
-                path: '/manager/inventory?tab=grn',
+                path: '/manager/inventory/grn',
                 icon: <BsClipboardCheck />,
                 permissions: ['grn:read', 'inventory:read'],
             },
             {
                 id: 'inv-transfers',
                 label: 'Store Transfers',
-                basePath: '/manager/inventory',
-                tab: 'transfers',
-                path: '/manager/inventory?tab=transfers',
+                path: '/manager/inventory/transfers',
                 icon: <BsArrowLeftRight />,
                 permissions: ['inventory:read'],
             },
@@ -284,27 +252,21 @@ export const MANAGER_NAV_GROUPS = [
             {
                 id: 'staff-directory',
                 label: 'Staff Directory',
-                basePath: '/manager/staff',
-                tab: 'directory',
-                path: '/manager/staff?tab=directory',
+                path: '/manager/staff/directory',
                 icon: <BsPeopleFill />,
                 permissions: ['users:read'],
             },
             {
                 id: 'staff-attendance',
                 label: 'Staff Attendance',
-                basePath: '/manager/staff',
-                tab: 'attendance',
-                path: '/manager/staff?tab=attendance',
+                path: '/manager/staff/attendance',
                 icon: <BsCalendarCheck />,
                 permissions: ['users:read'],
             },
             {
                 id: 'staff-rosters',
                 label: 'Shift Rosters',
-                basePath: '/manager/staff',
-                tab: 'rosters',
-                path: '/manager/staff?tab=rosters',
+                path: '/manager/staff/rosters',
                 icon: <BsCalendarWeek />,
                 permissions: ['users:read'],
             },
@@ -317,27 +279,21 @@ export const MANAGER_NAV_GROUPS = [
             {
                 id: 'cust-list',
                 label: 'Store Customers',
-                basePath: '/manager/customers',
-                tab: 'customers',
-                path: '/manager/customers?tab=customers',
+                path: '/manager/customers/list',
                 icon: <BsPeopleFill />,
                 permissions: ['customers:read'],
             },
             {
                 id: 'cust-coupons',
                 label: 'Branch Coupons',
-                basePath: '/manager/customers',
-                tab: 'coupons',
-                path: '/manager/customers?tab=coupons',
+                path: '/manager/customers/coupons',
                 icon: <BsTicketPerforated />,
                 permissions: ['customers:read', 'coupons:read'],
             },
             {
                 id: 'cust-reviews',
                 label: 'Customer Reviews',
-                basePath: '/manager/customers',
-                tab: 'reviews',
-                path: '/manager/customers?tab=reviews',
+                path: '/manager/customers/reviews',
                 icon: <BsChatQuote />,
                 permissions: ['reviews:read'],
             },
@@ -350,27 +306,21 @@ export const MANAGER_NAV_GROUPS = [
             {
                 id: 'fin-expenses',
                 label: 'Store Expenses',
-                basePath: '/manager/finance',
-                tab: 'expenses',
-                path: '/manager/finance?tab=expenses',
+                path: '/manager/finance/expenses',
                 icon: <BsCashStack />,
                 permissions: ['store_expenses:read'],
             },
             {
                 id: 'fin-targets',
                 label: 'Targets & Leaderboard',
-                basePath: '/manager/finance',
-                tab: 'targets',
-                path: '/manager/finance?tab=targets',
+                path: '/manager/finance/targets',
                 icon: <BsBullseye />,
                 permissions: ['store_targets:read', 'stores:read'],
             },
             {
                 id: 'fin-eod',
                 label: 'EOD Close History',
-                basePath: '/manager/finance',
-                tab: 'eod',
-                path: '/manager/finance?tab=eod',
+                path: '/manager/finance/eod',
                 icon: <BsCalendarCheck />,
                 permissions: ['store_expenses:read', 'stores:read', 'store_targets:read'],
             },
@@ -383,27 +333,21 @@ export const MANAGER_NAV_GROUPS = [
             {
                 id: 'rep-branch',
                 label: 'Branch Reports',
-                basePath: '/manager/reports',
-                tab: 'reports',
-                path: '/manager/reports?tab=reports',
+                path: '/manager/reports/branch',
                 icon: <BsBarChartFill />,
                 permissions: ['reports:read', 'analytics:read'],
             },
             {
                 id: 'rep-cashier',
                 label: 'Cashier Performance',
-                basePath: '/manager/reports',
-                tab: 'cashier',
-                path: '/manager/reports?tab=cashier',
+                path: '/manager/reports/cashier',
                 icon: <BsPersonBadge />,
                 permissions: ['reports:read', 'analytics:read'],
             },
             {
                 id: 'rep-audit',
                 label: 'Audit Logs',
-                basePath: '/manager/reports',
-                tab: 'audit',
-                path: '/manager/reports?tab=audit',
+                path: '/manager/reports/audit',
                 icon: <BsShieldCheck />,
                 permissions: ['reports:read', 'analytics:read'],
             },
@@ -413,7 +357,8 @@ export const MANAGER_NAV_GROUPS = [
 
 export const getFirstPermittedManagerRoute = (hasAnyPermission) => {
     if (typeof hasAnyPermission !== 'function') return '/manager/dashboard';
-    const match = MANAGER_NAV_ITEMS.find(
+    const allItems = MANAGER_NAV_GROUPS.flatMap((group) => group.items);
+    const match = allItems.find(
         (item) => !item.permissions?.length || hasAnyPermission(item.permissions)
     );
     return match ? match.path : '/manager/profile';
@@ -433,10 +378,6 @@ const ManagerSidebar = ({
     const displayName = user?.full_name || user?.name || 'Store Manager';
 
     const currentPath = (location.pathname || '/').replace(/\/+$/, '') || '/';
-    const currentTab = useMemo(() => {
-        const sp = new URLSearchParams(location.search || '');
-        return sp.get('tab') || '';
-    }, [location.search]);
 
     const [searchQuery, setSearchQuery] = useState('');
     const [collapsedGroups, setCollapsedGroups] = useState({});
@@ -468,17 +409,11 @@ const ManagerSidebar = ({
     // Determine single active item ID matching Admin Sidebar activeItemPath logic
     const activeItemId = useMemo(() => {
         const allItems = permittedGroups.flatMap((g) => g.items);
-        const matchingPathItems = allItems.filter(
-            (item) => currentPath === item.basePath || currentPath.startsWith(`${item.basePath}/`)
+        const match = allItems.find(
+            (item) => currentPath === item.path || currentPath.startsWith(`${item.path}/`)
         );
-        if (matchingPathItems.length === 0) return null;
-
-        if (currentTab) {
-            const tabMatch = matchingPathItems.find((item) => item.tab === currentTab);
-            if (tabMatch) return tabMatch.id;
-        }
-        return matchingPathItems[0].id;
-    }, [permittedGroups, currentPath, currentTab]);
+        return match ? match.id : null;
+    }, [permittedGroups, currentPath]);
 
     // Auto-open group containing active item
     useEffect(() => {

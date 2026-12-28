@@ -156,7 +156,7 @@ const ManagerLayout = () => {
                         tone: 'indigo',
                         title: 'Pending Refund Approvals',
                         message: `${pendingRefunds} refund request${pendingRefunds === 1 ? '' : 's'} waiting for authorization.`,
-                        link: '/manager/approvals?tab=refunds',
+                        link: '/manager/approvals/refunds',
                     });
                 }
                 if (pendingReturns > 0 && hasAnyPermission(['billing:refund'])) {
@@ -166,7 +166,7 @@ const ManagerLayout = () => {
                         tone: 'indigo',
                         title: 'Pending Order Returns',
                         message: `${pendingReturns} customer return${pendingReturns === 1 ? '' : 's'} require branch review.`,
-                        link: '/manager/approvals?tab=returns',
+                        link: '/manager/approvals/returns',
                     });
                 }
                 if (pendingTransfers > 0 && hasAnyPermission(['inventory:update'])) {
@@ -176,7 +176,7 @@ const ManagerLayout = () => {
                         tone: 'info',
                         title: 'Pending Store Transfers',
                         message: `${pendingTransfers} inter-store stock transfer${pendingTransfers === 1 ? '' : 's'} awaiting action.`,
-                        link: '/manager/approvals?tab=transfers',
+                        link: '/manager/approvals/transfers',
                     });
                 }
                 if (lowStock > 0 && hasAnyPermission(['inventory:read'])) {
@@ -186,7 +186,7 @@ const ManagerLayout = () => {
                         tone: 'warning',
                         title: 'Low Stock Alert',
                         message: `${lowStock} branch SKU${lowStock === 1 ? ' is' : 's are'} below reorder threshold.`,
-                        link: '/manager/inventory?tab=low',
+                        link: '/manager/inventory/low-stock',
                     });
                 }
                 if (outOfStock > 0 && hasAnyPermission(['inventory:read'])) {
@@ -196,7 +196,7 @@ const ManagerLayout = () => {
                         tone: 'danger',
                         title: 'Out of Stock Products',
                         message: `${outOfStock} product${outOfStock === 1 ? ' has' : 's have'} zero stock at this branch.`,
-                        link: '/manager/inventory?tab=stock',
+                        link: '/manager/inventory/stock',
                     });
                 }
                 if (expiringSoon > 0 && hasAnyPermission(['inventory:read', 'batches:read'])) {
@@ -206,7 +206,7 @@ const ManagerLayout = () => {
                         tone: 'warning',
                         title: 'Near-Expiry Batches',
                         message: `${expiringSoon} batch${expiringSoon === 1 ? '' : 'es'} approaching expiry date.`,
-                        link: '/manager/inventory?tab=expiry',
+                        link: '/manager/inventory/expiring',
                     });
                 }
                 if (unpaidOrders > 0 && hasAnyPermission(['orders:read', 'sales:read'])) {
@@ -216,7 +216,7 @@ const ManagerLayout = () => {
                         tone: 'warning',
                         title: 'Unpaid Branch Orders',
                         message: `${unpaidOrders} order${unpaidOrders === 1 ? '' : 's'} pending payment settlement.`,
-                        link: '/manager/sales?tab=orders',
+                        link: '/manager/sales/orders',
                     });
                 }
                 if (pendingPOs > 0 && hasAnyPermission(['grn:read', 'inventory:read'])) {
@@ -226,7 +226,7 @@ const ManagerLayout = () => {
                         tone: 'info',
                         title: 'Pending Purchase Orders',
                         message: `${pendingPOs} purchase order${pendingPOs === 1 ? '' : 's'} awaiting inward GRN.`,
-                        link: '/manager/inventory?tab=grn',
+                        link: '/manager/inventory/grn',
                     });
                 }
             }
@@ -246,7 +246,7 @@ const ManagerLayout = () => {
                         tone: 'warning',
                         title: 'Daily EOD Close Pending',
                         message: `End-of-Day cash close for ${todayIso} has not been submitted yet.`,
-                        link: '/manager/finance?tab=eod',
+                        link: '/manager/finance/eod',
                     });
                 }
             }

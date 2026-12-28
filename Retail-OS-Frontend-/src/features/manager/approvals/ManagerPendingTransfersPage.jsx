@@ -1,26 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { toast } from 'react-toastify';
-import {
-    BsArrowLeftRight,
-    BsArrowRepeat,
-    BsCheckCircleFill,
-    BsExclamationTriangle,
-    BsReceiptCutoff,
-    BsTruck,
-    BsX,
-    BsXCircleFill,
-} from 'react-icons/bs';
+import { BsArrowLeftRight, BsArrowRepeat, BsTruck } from 'react-icons/bs';
 import { useAuth } from '../../../context/AuthContext';
-import {
-    approveOrderReturn,
-    approveRefund,
-    completeOrderReturn,
-    getOrderReturns,
-    getPendingRefunds,
-    rejectOrderReturn,
-    rejectRefund,
-} from '../../../services/returnRefundService';
 import {
     approveStoreTransfer,
     dispatchStoreTransfer,
@@ -31,11 +13,9 @@ import {
     receiveStoreTransferWithDiscrepancy,
     rejectStoreTransfer,
 } from '../../../services/storeTransferService';
-import { formatExactCurrency } from '../../../utils/currencyFormat';
 import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
-import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
-import useManagerTabParam from '../../../components/manager/useManagerTabParam';
+import { extractManagerError } from '../../../components/manager/managerErrorUtils';
 import {
     ActionButton,
     ActionButtonGroup,
@@ -45,86 +25,53 @@ import {
     Modal,
     PageContainer,
     PageHeader,
-    TabGroup,
     TextareaInput,
     TextInput,
 } from '../../../components/ui';
+import ManagerRejectModal from './ManagerRejectModal';
 
-const ManagerApprovalsPage = () => {
+const ManagerPendingTransfersPage = () => {
     const outletCtx = useOutletContext() || {};
-    const { storeId, hasAnyPermission } = useAuth();
+    const { storeId } = useAuth();
 
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
-    const [refunds, setRefunds] = useState([]);
-    const [returns, setReturns] = useState([]);
     const [transfers, setTransfers] = useState([]);
     const [busyKey, setBusyKey] = useState('');
 
-    const visibleApprovalTabs = useMemo(() => {
-        const all = [
-            { id: 'refunds', label: 'Pending Refunds', icon: <BsReceiptCutoff size={14} />, badge: refunds.length, perms: ['billing:refund'] },
-            { id: 'returns', label: 'Order Returns', icon: <BsExclamationTriangle size={14} />, badge: returns.length, perms: ['billing:refund'] },
-            { id: 'transfers', label: 'Store Transfers', icon: <BsArrowLeftRight size={14} />, badge: transfers.length, perms: ['inventory:update'] },
-        ];
-        const filtered = all.filter((t) => hasAnyPermission(t.perms));
-        return filtered.length > 0 ? filtered : all;
-    }, [hasAnyPermission, refunds.length, returns.length, transfers.length]);
-
-    const allowedTabIds = useMemo(() => visibleApprovalTabs.map((t) => t.id), [visibleApprovalTabs]);
-    const [activeTab, setActiveTab] = useManagerTabParam(allowedTabIds, 'refunds'); // 'refunds' | 'returns' | 'transfers'
-
-    // Reject modal state
-    const [rejectDialog, setRejectDialog] = useState(null); // { type: 'refund'|'return'|'transfer', item }
+    const [rejectTarget, setRejectTarget] = useState(null);
     const [rejectReason, setRejectReason] = useState('');
     const [rejectError, setRejectError] = useState('');
 
-    // Transfer Discrepancy modal
     const [discrepancyTransfer, setDiscrepancyTransfer] = useState(null);
     const [discrepancyItems, setDiscrepancyItems] = useState([]);
     const [discrepancyNotes, setDiscrepancyNotes] = useState('');
     const [discrepancyError, setDiscrepancyError] = useState('');
 
-    const loadAllQueues = useCallback(async () => {
+    const loadTransfers = useCallback(async () => {
         if (!storeId) return;
         setLoading(true);
         setError('');
         try {
-            const [refRes, retRes, trfRes] = await Promise.all([
-                getPendingRefunds({ store_id: storeId }).catch((e) => {
-                    if (e?.response?.status === 403) return [];
-                    throw e;
-                }),
-                getOrderReturns({ store_id: storeId, status: 'requested' }).catch((e) => {
-                    if (e?.response?.status === 403) return [];
-                    throw e;
-                }),
-                getStoreTransfers({ store_id: storeId }).catch((e) => {
-                    if (e?.response?.status === 403) return [];
-                    throw e;
-                }),
-            ]);
-
-            setRefunds(normalizeListResponse(refRes).items);
-            setReturns(normalizeListResponse(retRes).items);
+            const trfRes = await getStoreTransfers({ store_id: storeId });
             const allTransfers = extractTransfers(trfRes);
-            const actionableTransfers = allTransfers.filter((t) =>
+            const actionable = allTransfers.filter((t) =>
                 ['pending', 'requested', 'approved', 'in_transit', 'dispatched'].includes(
                     String(t.status || '').toLowerCase()
                 )
             );
-            setTransfers(actionableTransfers);
+            setTransfers(actionable);
             if (outletCtx.refreshApprovalBadge) outletCtx.refreshApprovalBadge();
         } catch (err) {
-            setError(extractManagerError(err, 'Failed to load branch approval queues.').message);
+            setError(extractManagerError(err, 'Failed to load pending store transfers.').message);
         } finally {
             setLoading(false);
         }
     }, [storeId, outletCtx.refreshApprovalBadge]);
 
     useEffect(() => {
-        loadAllQueues();
-    }, [loadAllQueues]);
+        loadTransfers();
+    }, [loadTransfers]);
 
     const runAction = async (key, fn, successMessage) => {
         if (busyKey) return;
@@ -132,7 +79,7 @@ const ManagerApprovalsPage = () => {
         try {
             await fn();
             toast.success(successMessage);
-            await loadAllQueues();
+            await loadTransfers();
         } catch (err) {
             const parsed = extractManagerError(err, 'Action failed.');
             toast.error(parsed.isConflict ? `Already processed: ${parsed.message}` : parsed.message);
@@ -143,26 +90,20 @@ const ManagerApprovalsPage = () => {
 
     const handleRejectSubmit = async (e) => {
         e.preventDefault();
-        if (!rejectDialog || busyKey) return;
+        if (!rejectTarget || busyKey) return;
         const clean = rejectReason.trim();
         if (clean.length < 3) {
             setRejectError('Please provide a clear rejection reason (at least 3 characters).');
             return;
         }
         setRejectError('');
-        setBusyKey(`reject:${rejectDialog.type}:${rejectDialog.item.id}`);
+        setBusyKey(`reject:transfer:${rejectTarget.id}`);
         try {
-            if (rejectDialog.type === 'refund') {
-                await rejectRefund(rejectDialog.item.id, clean);
-            } else if (rejectDialog.type === 'return') {
-                await rejectOrderReturn(rejectDialog.item.id, clean);
-            } else {
-                await rejectStoreTransfer(rejectDialog.item.id, clean);
-            }
-            toast.success('Request rejected.');
-            setRejectDialog(null);
+            await rejectStoreTransfer(rejectTarget.id, clean);
+            toast.success('Transfer request rejected.');
+            setRejectTarget(null);
             setRejectReason('');
-            await loadAllQueues();
+            await loadTransfers();
         } catch (err) {
             setRejectError(extractManagerError(err, 'Failed to submit rejection.').message);
         } finally {
@@ -211,7 +152,7 @@ const ManagerApprovalsPage = () => {
             });
             toast.success('Transfer received with discrepancy log.');
             setDiscrepancyTransfer(null);
-            await loadAllQueues();
+            await loadTransfers();
         } catch (err) {
             setDiscrepancyError(extractManagerError(err, 'Failed to submit discrepancy receipt.').message);
         } finally {
@@ -219,93 +160,7 @@ const ManagerApprovalsPage = () => {
         }
     };
 
-    const refundColumns = [
-        { key: 'refund_number', label: 'Refund Reference', render: (r) => <strong>{r.refund_number || r.reference_number || r.id || '—'}</strong> },
-        {
-            key: 'invoice_number',
-            label: 'Invoice / Order',
-            render: (r) => r.invoice_number || r.order_number || '—',
-        },
-        { key: 'customer_name', label: 'Customer', render: (r) => r.customer_name || 'Walk-in Customer' },
-        { key: 'refund_amount', label: 'Amount', align: 'right', render: (r) => <strong>{formatExactCurrency(r.refund_amount ?? r.amount ?? 0)}</strong> },
-        { key: 'reason', label: 'Reason', render: (r) => r.reason || '—' },
-        {
-            key: 'actions',
-            label: 'Decision',
-            align: 'right',
-            render: (r) => (
-                <PermissionGate permission="billing:refund">
-                    <ActionButtonGroup align="end">
-                        <ActionButton
-                            intent="approve"
-                            disabled={!!busyKey}
-                            onClick={() => runAction(`app-ref:${r.id}`, () => approveRefund(r.id), 'Refund approved.')}
-                            icon={<BsCheckCircleFill size={12} />}
-                        >
-                            Approve
-                        </ActionButton>
-                        <ActionButton
-                            intent="delete"
-                            disabled={!!busyKey}
-                            onClick={() => {
-                                setRejectDialog({ type: 'refund', item: r });
-                                setRejectReason('');
-                                setRejectError('');
-                            }}
-                            icon={<BsXCircleFill size={12} />}
-                        >
-                            Reject
-                        </ActionButton>
-                    </ActionButtonGroup>
-                </PermissionGate>
-            ),
-        },
-    ];
-
-    const returnColumns = [
-        { key: 'return_number', label: 'RMA Number', render: (r) => <strong>{r.return_number || r.id || '—'}</strong> },
-        { key: 'customer_name', label: 'Customer', render: (r) => r.customer_name || 'Walk-in Customer' },
-        { key: 'refund_amount', label: 'Return Value', align: 'right', render: (r) => <strong>{formatExactCurrency(r.refund_amount ?? r.total_amount ?? 0)}</strong> },
-        { key: 'reason', label: 'Reason', render: (r) => r.reason || '—' },
-        {
-            key: 'actions',
-            label: 'Decision',
-            align: 'right',
-            render: (r) => (
-                <PermissionGate permission="billing:refund">
-                    <ActionButtonGroup align="end">
-                        <ActionButton
-                            intent="approve"
-                            disabled={!!busyKey}
-                            onClick={() => runAction(`app-ret:${r.id}`, () => approveOrderReturn(r.id), 'Return approved.')}
-                        >
-                            Approve
-                        </ActionButton>
-                        <ActionButton
-                            intent="neutral"
-                            disabled={!!busyKey}
-                            onClick={() => runAction(`comp-ret:${r.id}`, () => completeOrderReturn(r.id), 'Return completed.')}
-                        >
-                            Complete
-                        </ActionButton>
-                        <ActionButton
-                            intent="delete"
-                            disabled={!!busyKey}
-                            onClick={() => {
-                                setRejectDialog({ type: 'return', item: r });
-                                setRejectReason('');
-                                setRejectError('');
-                            }}
-                        >
-                            Reject
-                        </ActionButton>
-                    </ActionButtonGroup>
-                </PermissionGate>
-            ),
-        },
-    ];
-
-    const transferColumns = [
+    const columns = [
         { key: 'transfer_number', label: 'Transfer Reference', render: (r) => <strong>{r.transfer_number || r.reference_number || r.id || '—'}</strong> },
         {
             key: 'route',
@@ -347,7 +202,7 @@ const ManagerApprovalsPage = () => {
                                         intent="delete"
                                         disabled={!!busyKey}
                                         onClick={() => {
-                                            setRejectDialog({ type: 'transfer', item: r });
+                                            setRejectTarget(r);
                                             setRejectReason('');
                                             setRejectError('');
                                         }}
@@ -394,88 +249,37 @@ const ManagerApprovalsPage = () => {
     return (
         <PageContainer>
             <PageHeader
-                icon={<BsCheckCircleFill />}
-                title="Approvals Queue"
-                subtitle="Authorize branch refunds, customer returns, and inter-store inventory transfers"
+                icon={<BsArrowLeftRight />}
+                title="Pending Transfers"
+                subtitle="Approve, reject, dispatch, or receive inter-store inventory transfers for this branch"
                 actions={
-                    <Button variant="secondary" onClick={loadAllQueues} loading={loading} icon={<BsArrowRepeat size={14} />}>
-                        Refresh Queues
+                    <Button variant="secondary" onClick={loadTransfers} loading={loading} icon={<BsArrowRepeat size={14} />}>
+                        Refresh
                     </Button>
                 }
             />
 
-            <TabGroup
-                activeTab={activeTab}
-                onChange={setActiveTab}
-                tabs={visibleApprovalTabs}
+            <ManagerDataTable
+                columns={columns}
+                rows={transfers}
+                loading={loading}
+                error={error}
+                onRetry={loadTransfers}
+                total={transfers.length}
+                emptyText="No pending or in-transit store transfers for this branch."
             />
 
-            {activeTab === 'refunds' && (
-                <ManagerDataTable
-                    columns={refundColumns}
-                    rows={refunds}
-                    loading={loading}
-                    error={error}
-                    onRetry={loadAllQueues}
-                    total={refunds.length}
-                    emptyText="No pending refund approvals for this branch."
-                />
-            )}
-            {activeTab === 'returns' && (
-                <ManagerDataTable
-                    columns={returnColumns}
-                    rows={returns}
-                    loading={loading}
-                    error={error}
-                    onRetry={loadAllQueues}
-                    total={returns.length}
-                    emptyText="No requested customer order returns pending."
-                />
-            )}
-            {activeTab === 'transfers' && (
-                <ManagerDataTable
-                    columns={transferColumns}
-                    rows={transfers}
-                    loading={loading}
-                    error={error}
-                    onRetry={loadAllQueues}
-                    total={transfers.length}
-                    emptyText="No pending or in-transit store transfers for this branch."
-                />
-            )}
+            <ManagerRejectModal
+                open={Boolean(rejectTarget)}
+                title="Reject Store Transfer Request"
+                reason={rejectReason}
+                onReasonChange={setRejectReason}
+                error={rejectError}
+                busy={Boolean(busyKey)}
+                onClose={() => setRejectTarget(null)}
+                onSubmit={handleRejectSubmit}
+            />
 
-            {/* Reject Reason Modal */}
-            <Modal
-                open={Boolean(rejectDialog)}
-                onClose={() => !busyKey && setRejectDialog(null)}
-                title={rejectDialog ? 'Reject Request' : ''}
-                size="sm"
-                disableBackdropClose={Boolean(busyKey)}
-                footer={
-                    <>
-                        <Button variant="secondary" onClick={() => setRejectDialog(null)} disabled={Boolean(busyKey)}>
-                            Cancel
-                        </Button>
-                        <Button type="submit" form="mgr-reject-form" variant="danger" loading={Boolean(busyKey)}>
-                            {busyKey ? 'Submitting…' : 'Confirm Reject'}
-                        </Button>
-                    </>
-                }
-            >
-                <form id="mgr-reject-form" onSubmit={handleRejectSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <FormField label="Mandatory Rejection Reason" required>
-                        <TextareaInput
-                            rows={3}
-                            value={rejectReason}
-                            onChange={(e) => setRejectReason(e.target.value)}
-                            placeholder="Explain why this request is rejected…"
-                        />
-                    </FormField>
-                    <InlineAlert variant="error" message={rejectError} />
-                </form>
-            </Modal>
-
-            {/* Transfer Discrepancy Modal */}
             <Modal
                 open={Boolean(discrepancyTransfer)}
                 onClose={() => !busyKey && setDiscrepancyTransfer(null)}
@@ -553,4 +357,4 @@ const ManagerApprovalsPage = () => {
     );
 };
 
-export default ManagerApprovalsPage;
+export default ManagerPendingTransfersPage;

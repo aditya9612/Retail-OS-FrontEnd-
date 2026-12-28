@@ -303,7 +303,7 @@ const ManagerDashboardPage = () => {
                             valueColor={totalApprovals > 0 ? '#d97706' : '#0f172a'}
                             subtitle={`${pendingRefunds} Refunds · ${pendingReturns} Returns · ${pendingTransfers} Transfers`}
                             icon={<BsBell />}
-                            onClick={() => navigate('/manager/approvals')}
+                            onClick={() => navigate('/manager/approvals/refunds')}
                         />
 
                         <KpiCard
@@ -314,7 +314,7 @@ const ManagerDashboardPage = () => {
                             subtitle={`${expiringCount} Expiring · ${toNum(overview?.out_of_stock_products)} Out of Stock`}
                             subtitleColor="#dc2626"
                             icon={<BsExclamationTriangle />}
-                            onClick={() => navigate('/manager/inventory')}
+                            onClick={() => navigate('/manager/inventory/stock')}
                         />
                     </KpiGrid>
 
@@ -456,7 +456,7 @@ const ManagerDashboardPage = () => {
                                     <Button
                                         variant="secondary"
                                         size="sm"
-                                        onClick={() => navigate('/manager/approvals')}
+                                        onClick={() => navigate('/manager/approvals/refunds')}
                                         icon={<BsCheck2Square size={14} color="#6366f1" />}
                                         style={{ justifyContent: 'flex-start' }}
                                     >
@@ -478,7 +478,7 @@ const ManagerDashboardPage = () => {
                                     <Button
                                         variant="secondary"
                                         size="sm"
-                                        onClick={() => navigate('/manager/inventory')}
+                                        onClick={() => navigate('/manager/inventory/stock')}
                                         icon={<BsBoxSeam size={14} color="#d97706" />}
                                         style={{ justifyContent: 'flex-start' }}
                                     >
@@ -489,7 +489,7 @@ const ManagerDashboardPage = () => {
                                     <Button
                                         variant="secondary"
                                         size="sm"
-                                        onClick={() => navigate('/manager/finance')}
+                                        onClick={() => navigate('/manager/finance/expenses')}
                                         icon={<BsCashStack size={14} color="#0ea5e9" />}
                                         style={{ justifyContent: 'flex-start' }}
                                     >
@@ -511,7 +511,7 @@ const ManagerDashboardPage = () => {
                                     <Button
                                         variant="ghost"
                                         size="sm"
-                                        onClick={() => navigate('/manager/sales')}
+                                        onClick={() => navigate('/manager/sales/invoices')}
                                         style={{ color: '#6366f1' }}
                                     >
                                         View Sales &amp; Invoices →

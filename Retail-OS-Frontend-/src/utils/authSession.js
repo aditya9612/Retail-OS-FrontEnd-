@@ -469,13 +469,18 @@ const CASHIER_ROLE_NAMES = new Set(['cashier', 'pos_operator', 'pos']);
 const MANAGER_LANDING_CANDIDATES = [
     { path: '/manager/dashboard', anyOf: ['dashboard:read', 'dashboard:view'] },
     { path: '/manager/shifts', anyOf: ['pos:shift_manage'] },
-    { path: '/manager/approvals', anyOf: ['billing:refund', 'inventory:update'] },
-    { path: '/manager/inventory', anyOf: ['inventory:read', 'grn:read'] },
-    { path: '/manager/sales', anyOf: ['sales:read', 'orders:read', 'invoices:read'] },
-    { path: '/manager/staff', anyOf: ['users:read'] },
-    { path: '/manager/finance', anyOf: ['store_expenses:read', 'stores:read', 'store_targets:read'] },
-    { path: '/manager/customers', anyOf: ['customers:read', 'reviews:read'] },
-    { path: '/manager/reports', anyOf: ['reports:read', 'analytics:read'] },
+    { path: '/manager/approvals/refunds', anyOf: ['billing:refund'] },
+    { path: '/manager/approvals/transfers', anyOf: ['inventory:update'] },
+    { path: '/manager/sales/invoices', anyOf: ['invoices:read', 'sales:read'] },
+    { path: '/manager/sales/orders', anyOf: ['orders:read', 'sales:read'] },
+    { path: '/manager/inventory/stock', anyOf: ['inventory:read'] },
+    { path: '/manager/inventory/grn', anyOf: ['grn:read', 'inventory:read'] },
+    { path: '/manager/staff/directory', anyOf: ['users:read'] },
+    { path: '/manager/customers/list', anyOf: ['customers:read'] },
+    { path: '/manager/customers/reviews', anyOf: ['reviews:read'] },
+    { path: '/manager/finance/expenses', anyOf: ['store_expenses:read'] },
+    { path: '/manager/finance/targets', anyOf: ['store_targets:read', 'stores:read'] },
+    { path: '/manager/reports/branch', anyOf: ['reports:read', 'analytics:read'] },
 ];
 
 const STAFF_LANDING_CANDIDATES = [
