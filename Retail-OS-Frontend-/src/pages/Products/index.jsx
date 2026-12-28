@@ -4240,7 +4240,6 @@ const Products = () => {
                                 Product Variant
                             </button>
                         )}
-
                         {productPermissions.canCreate && (
                             <button
                                 type="button"

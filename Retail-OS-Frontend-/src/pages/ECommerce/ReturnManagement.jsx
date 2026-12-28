@@ -354,11 +354,11 @@ const CreateReturnModal = ({ onClose, onSuccess }) => {
                     )}
 
                     <div className="ec-field" style={{ marginBottom: 12 }}>
-                        <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Backend Order ID *</label>
+                        <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Backend Order ID <span style={{ color: '#ef4444' }}>*</span></label>
                         <input className="ec-input" type="number" min="1" placeholder="Order ID" value={orderId} onChange={e => setOrderId(e.target.value)} required />
                     </div>
                     <div className="ec-field" style={{ marginBottom: 12 }}>
-                        <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Return reason *</label>
+                        <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Return reason <span style={{ color: '#ef4444' }}>*</span></label>
                         <select className="ec-input" value={reason} onChange={e => setReason(e.target.value)}>
                             <option value="Incorrect size">Incorrect size</option>
                             <option value="Defective Product">Defective Product</option>
@@ -370,7 +370,7 @@ const CreateReturnModal = ({ onClose, onSuccess }) => {
 
                     {reason === 'Other' && (
                         <div className="ec-field" style={{ marginBottom: 12 }}>
-                            <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Specific Reason *</label>
+                            <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Specific Reason <span style={{ color: '#ef4444' }}>*</span></label>
                             <input
                                 className="ec-input"
                                 placeholder="Describe return reason..."
@@ -1078,7 +1078,7 @@ const ReturnManagement = () => {
                         onClick={() => setShowCreateModal(true)}
                         title="Add return request"
                     >
-                        <BsPlusLg size={13} /> Add
+                        <BsPlusLg size={13} /> Create Order
                     </button>
                 </div>
             </div>

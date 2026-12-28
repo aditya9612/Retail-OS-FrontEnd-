@@ -6,6 +6,7 @@ import {
     Routes,
     Route,
     Navigate,
+    useSearchParams,
 } from 'react-router-dom';
 
 import { NotificationProvider } from './context/NotificationContext';
@@ -75,18 +76,49 @@ import ManagerPermissionRoute from './routes/ManagerPermissionRoute';
 import ManagerLayout from './layouts/ManagerLayout';
 import ManagerDashboardPage from './features/manager/dashboard/ManagerDashboardPage';
 import ManagerShiftsPage from './features/manager/shifts/ManagerShiftsPage';
-import ManagerApprovalsPage from './features/manager/approvals/ManagerApprovalsPage';
-import ManagerInventoryPage from './features/manager/inventory/ManagerInventoryPage';
-import ManagerSalesPage from './features/manager/sales/ManagerSalesPage';
-import ManagerStaffPage from './features/manager/staff/ManagerStaffPage';
-import ManagerFinancePage from './features/manager/finance/ManagerFinancePage';
-import ManagerCustomersPage from './features/manager/customers/ManagerCustomersPage';
-import ManagerReportsPage from './features/manager/reports/ManagerReportsPage';
+import ManagerPendingRefundsPage from './features/manager/approvals/ManagerPendingRefundsPage';
+import ManagerOrderReturnsPage from './features/manager/approvals/ManagerOrderReturnsPage';
+import ManagerPendingTransfersPage from './features/manager/approvals/ManagerPendingTransfersPage';
+import ManagerInvoicesPage from './features/manager/sales/ManagerInvoicesPage';
+import ManagerOrdersPage from './features/manager/sales/ManagerOrdersPage';
+import ManagerPosSalesPage from './features/manager/sales/ManagerPosSalesPage';
+import ManagerHeldCartsPage from './features/manager/sales/ManagerHeldCartsPage';
+import ManagerCreditNotesPage from './features/manager/sales/ManagerCreditNotesPage';
+import ManagerBranchStockPage from './features/manager/inventory/ManagerBranchStockPage';
+import ManagerLowStockPage from './features/manager/inventory/ManagerLowStockPage';
+import ManagerExpiringBatchesPage from './features/manager/inventory/ManagerExpiringBatchesPage';
+import ManagerStockMovementsPage from './features/manager/inventory/ManagerStockMovementsPage';
+import ManagerGrnReceivingPage from './features/manager/inventory/ManagerGrnReceivingPage';
+import ManagerStoreTransfersPage from './features/manager/inventory/ManagerStoreTransfersPage';
+import ManagerStaffDirectoryPage from './features/manager/staff/ManagerStaffDirectoryPage';
+import ManagerStaffAttendancePage from './features/manager/staff/ManagerStaffAttendancePage';
+import ManagerShiftRostersPage from './features/manager/staff/ManagerShiftRostersPage';
+import ManagerStoreCustomersPage from './features/manager/customers/ManagerStoreCustomersPage';
+import ManagerBranchCouponsPage from './features/manager/customers/ManagerBranchCouponsPage';
+import ManagerCustomerReviewsPage from './features/manager/customers/ManagerCustomerReviewsPage';
+import ManagerStoreExpensesPage from './features/manager/finance/ManagerStoreExpensesPage';
+import ManagerTargetsPage from './features/manager/finance/ManagerTargetsPage';
+import ManagerEodHistoryPage from './features/manager/finance/ManagerEodHistoryPage';
+import ManagerBranchReportsPage from './features/manager/reports/ManagerBranchReportsPage';
+import ManagerCashierPerformancePage from './features/manager/reports/ManagerCashierPerformancePage';
+import ManagerAuditLogsPage from './features/manager/reports/ManagerAuditLogsPage';
 import SmsPage from './pages/Communication/SmsPage';
 
 const ManagerDefaultRedirect = () => {
     const { hasAnyPermission } = useAuth();
     return <Navigate to={getFirstPermittedManagerRoute(hasAnyPermission)} replace />;
+};
+
+const ManagerLegacyTabRedirect = ({ routes = [] }) => {
+    const [searchParams] = useSearchParams();
+    const { hasAnyPermission } = useAuth();
+    const tab = searchParams.get('tab') || '';
+    const canAccess = (item) => !item.anyOf?.length || hasAnyPermission(item.anyOf);
+
+    const exact = tab ? routes.find((r) => r.tab === tab && canAccess(r)) : null;
+    const firstPermitted = routes.find(canAccess);
+    const target = exact?.to || firstPermitted?.to || '/manager/profile';
+    return <Navigate to={target} replace />;
 };
 
 const AdminOnlyRolesRoute = ({ children }) => {
@@ -146,59 +178,313 @@ function App() {
                                 </ManagerPermissionRoute>
                             }
                         />
+                        {/* APPROVALS QUEUE */}
                         <Route
                             path="approvals"
                             element={
-                                <ManagerPermissionRoute anyOf={['billing:refund', 'inventory:update']}>
-                                    <ManagerApprovalsPage />
+                                <ManagerLegacyTabRedirect
+                                    routes={[
+                                        { tab: 'refunds', to: '/manager/approvals/refunds', anyOf: ['billing:refund'] },
+                                        { tab: 'returns', to: '/manager/approvals/returns', anyOf: ['billing:refund'] },
+                                        { tab: 'transfers', to: '/manager/approvals/transfers', anyOf: ['inventory:update'] },
+                                    ]}
+                                />
+                            }
+                        />
+                        <Route
+                            path="approvals/refunds"
+                            element={
+                                <ManagerPermissionRoute anyOf={['billing:refund']}>
+                                    <ManagerPendingRefundsPage />
                                 </ManagerPermissionRoute>
                             }
                         />
                         <Route
-                            path="inventory"
+                            path="approvals/returns"
                             element={
-                                <ManagerPermissionRoute anyOf={['inventory:read', 'grn:read']}>
-                                    <ManagerInventoryPage />
+                                <ManagerPermissionRoute anyOf={['billing:refund']}>
+                                    <ManagerOrderReturnsPage />
                                 </ManagerPermissionRoute>
                             }
                         />
+                        <Route
+                            path="approvals/transfers"
+                            element={
+                                <ManagerPermissionRoute anyOf={['inventory:update']}>
+                                    <ManagerPendingTransfersPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+
+                        {/* SALES & INVOICES */}
                         <Route
                             path="sales"
                             element={
-                                <ManagerPermissionRoute anyOf={['sales:read', 'orders:read', 'invoices:read']}>
-                                    <ManagerSalesPage />
+                                <ManagerLegacyTabRedirect
+                                    routes={[
+                                        { tab: 'invoices', to: '/manager/sales/invoices', anyOf: ['invoices:read', 'sales:read'] },
+                                        { tab: 'orders', to: '/manager/sales/orders', anyOf: ['orders:read', 'sales:read'] },
+                                        { tab: 'sales', to: '/manager/sales/void', anyOf: ['sales:read'] },
+                                        { tab: 'held', to: '/manager/sales/held', anyOf: ['sales:read', 'billing:read', 'billing:write'] },
+                                        { tab: 'credit_notes', to: '/manager/sales/credit-notes', anyOf: ['credit_notes:read', 'billing:refund', 'invoices:read', 'sales:read'] },
+                                    ]}
+                                />
+                            }
+                        />
+                        <Route
+                            path="sales/invoices"
+                            element={
+                                <ManagerPermissionRoute anyOf={['invoices:read', 'sales:read']}>
+                                    <ManagerInvoicesPage />
                                 </ManagerPermissionRoute>
                             }
                         />
+                        <Route
+                            path="sales/orders"
+                            element={
+                                <ManagerPermissionRoute anyOf={['orders:read', 'sales:read']}>
+                                    <ManagerOrdersPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="sales/void"
+                            element={
+                                <ManagerPermissionRoute anyOf={['sales:read']}>
+                                    <ManagerPosSalesPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="sales/held"
+                            element={
+                                <ManagerPermissionRoute anyOf={['sales:read', 'billing:read', 'billing:write']}>
+                                    <ManagerHeldCartsPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="sales/credit-notes"
+                            element={
+                                <ManagerPermissionRoute anyOf={['credit_notes:read', 'billing:refund', 'invoices:read', 'sales:read']}>
+                                    <ManagerCreditNotesPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+
+                        {/* INVENTORY & GRN */}
+                        <Route
+                            path="inventory"
+                            element={
+                                <ManagerLegacyTabRedirect
+                                    routes={[
+                                        { tab: 'stock', to: '/manager/inventory/stock', anyOf: ['inventory:read'] },
+                                        { tab: 'low', to: '/manager/inventory/low-stock', anyOf: ['inventory:read'] },
+                                        { tab: 'expiry', to: '/manager/inventory/expiring', anyOf: ['inventory:read', 'batches:read'] },
+                                        { tab: 'movements', to: '/manager/inventory/movements', anyOf: ['inventory:read'] },
+                                        { tab: 'grn', to: '/manager/inventory/grn', anyOf: ['grn:read', 'inventory:read'] },
+                                        { tab: 'transfers', to: '/manager/inventory/transfers', anyOf: ['inventory:read'] },
+                                    ]}
+                                />
+                            }
+                        />
+                        <Route
+                            path="inventory/stock"
+                            element={
+                                <ManagerPermissionRoute anyOf={['inventory:read']}>
+                                    <ManagerBranchStockPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="inventory/low-stock"
+                            element={
+                                <ManagerPermissionRoute anyOf={['inventory:read']}>
+                                    <ManagerLowStockPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="inventory/expiring"
+                            element={
+                                <ManagerPermissionRoute anyOf={['inventory:read', 'batches:read']}>
+                                    <ManagerExpiringBatchesPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="inventory/movements"
+                            element={
+                                <ManagerPermissionRoute anyOf={['inventory:read']}>
+                                    <ManagerStockMovementsPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="inventory/grn"
+                            element={
+                                <ManagerPermissionRoute anyOf={['grn:read', 'inventory:read']}>
+                                    <ManagerGrnReceivingPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="inventory/transfers"
+                            element={
+                                <ManagerPermissionRoute anyOf={['inventory:read']}>
+                                    <ManagerStoreTransfersPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+
+                        {/* BRANCH STAFF */}
                         <Route
                             path="staff"
                             element={
+                                <ManagerLegacyTabRedirect
+                                    routes={[
+                                        { tab: 'directory', to: '/manager/staff/directory', anyOf: ['users:read'] },
+                                        { tab: 'attendance', to: '/manager/staff/attendance', anyOf: ['users:read'] },
+                                        { tab: 'rosters', to: '/manager/staff/rosters', anyOf: ['users:read'] },
+                                    ]}
+                                />
+                            }
+                        />
+                        <Route
+                            path="staff/directory"
+                            element={
                                 <ManagerPermissionRoute anyOf={['users:read']}>
-                                    <ManagerStaffPage />
+                                    <ManagerStaffDirectoryPage />
                                 </ManagerPermissionRoute>
                             }
                         />
                         <Route
-                            path="finance"
+                            path="staff/attendance"
                             element={
-                                <ManagerPermissionRoute anyOf={['store_expenses:read', 'stores:read', 'store_targets:read']}>
-                                    <ManagerFinancePage />
+                                <ManagerPermissionRoute anyOf={['users:read']}>
+                                    <ManagerStaffAttendancePage />
                                 </ManagerPermissionRoute>
                             }
                         />
+                        <Route
+                            path="staff/rosters"
+                            element={
+                                <ManagerPermissionRoute anyOf={['users:read']}>
+                                    <ManagerShiftRostersPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+
+                        {/* CUSTOMERS & REVIEWS */}
                         <Route
                             path="customers"
                             element={
-                                <ManagerPermissionRoute anyOf={['customers:read', 'reviews:read']}>
-                                    <ManagerCustomersPage />
+                                <ManagerLegacyTabRedirect
+                                    routes={[
+                                        { tab: 'customers', to: '/manager/customers/list', anyOf: ['customers:read'] },
+                                        { tab: 'coupons', to: '/manager/customers/coupons', anyOf: ['customers:read', 'coupons:read'] },
+                                        { tab: 'reviews', to: '/manager/customers/reviews', anyOf: ['reviews:read'] },
+                                    ]}
+                                />
+                            }
+                        />
+                        <Route
+                            path="customers/list"
+                            element={
+                                <ManagerPermissionRoute anyOf={['customers:read']}>
+                                    <ManagerStoreCustomersPage />
                                 </ManagerPermissionRoute>
                             }
                         />
                         <Route
+                            path="customers/coupons"
+                            element={
+                                <ManagerPermissionRoute anyOf={['customers:read', 'coupons:read']}>
+                                    <ManagerBranchCouponsPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="customers/reviews"
+                            element={
+                                <ManagerPermissionRoute anyOf={['reviews:read']}>
+                                    <ManagerCustomerReviewsPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+
+                        {/* EXPENSES, TARGETS & EOD */}
+                        <Route
+                            path="finance"
+                            element={
+                                <ManagerLegacyTabRedirect
+                                    routes={[
+                                        { tab: 'expenses', to: '/manager/finance/expenses', anyOf: ['store_expenses:read'] },
+                                        { tab: 'targets', to: '/manager/finance/targets', anyOf: ['store_targets:read', 'stores:read'] },
+                                        { tab: 'eod', to: '/manager/finance/eod', anyOf: ['store_expenses:read', 'stores:read', 'store_targets:read'] },
+                                    ]}
+                                />
+                            }
+                        />
+                        <Route
+                            path="finance/expenses"
+                            element={
+                                <ManagerPermissionRoute anyOf={['store_expenses:read']}>
+                                    <ManagerStoreExpensesPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="finance/targets"
+                            element={
+                                <ManagerPermissionRoute anyOf={['store_targets:read', 'stores:read']}>
+                                    <ManagerTargetsPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="finance/eod"
+                            element={
+                                <ManagerPermissionRoute anyOf={['store_expenses:read', 'stores:read', 'store_targets:read']}>
+                                    <ManagerEodHistoryPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+
+                        {/* REPORTS & AUDIT */}
+                        <Route
                             path="reports"
                             element={
+                                <ManagerLegacyTabRedirect
+                                    routes={[
+                                        { tab: 'reports', to: '/manager/reports/branch', anyOf: ['reports:read', 'analytics:read'] },
+                                        { tab: 'cashier', to: '/manager/reports/cashier', anyOf: ['reports:read', 'analytics:read'] },
+                                        { tab: 'audit', to: '/manager/reports/audit', anyOf: ['reports:read', 'analytics:read'] },
+                                    ]}
+                                />
+                            }
+                        />
+                        <Route
+                            path="reports/branch"
+                            element={
                                 <ManagerPermissionRoute anyOf={['reports:read', 'analytics:read']}>
-                                    <ManagerReportsPage />
+                                    <ManagerBranchReportsPage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="reports/cashier"
+                            element={
+                                <ManagerPermissionRoute anyOf={['reports:read', 'analytics:read']}>
+                                    <ManagerCashierPerformancePage />
+                                </ManagerPermissionRoute>
+                            }
+                        />
+                        <Route
+                            path="reports/audit"
+                            element={
+                                <ManagerPermissionRoute anyOf={['reports:read', 'analytics:read']}>
+                                    <ManagerAuditLogsPage />
                                 </ManagerPermissionRoute>
                             }
                         />

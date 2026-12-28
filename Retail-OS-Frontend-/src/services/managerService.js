@@ -104,7 +104,7 @@ export const getCashierPerformanceReport = async ({ store_id, start_date, end_da
 };
 
 /**
- * 7. Store End-of-Day (EOD) Financial Close
+ * 7. Store End-of-Day (EOD) Financial Close (Legacy /stores/{id}/eod-close)
  * POST /api/v1/stores/{store_id}/eod-close
  */
 export const performStoreEodClose = async (storeId, payload = {}) => {
@@ -115,7 +115,7 @@ export const performStoreEodClose = async (storeId, payload = {}) => {
 };
 
 /**
- * 8. Store EOD Reports History
+ * 8. Store EOD Reports History (Legacy /stores/{id}/eod-reports)
  * GET /api/v1/stores/{store_id}/eod-reports
  */
 export const getStoreEodReports = async (storeId, { page = 1, page_size = 20 } = {}) => {
@@ -124,6 +124,148 @@ export const getStoreEodReports = async (storeId, { page = 1, page_size = 20 } =
         params: { page, page_size },
     });
     return res.data;
+};
+
+const extractDownloadFilename = (headers, fallbackFilename) => {
+    const disposition = headers?.['content-disposition'] || '';
+    const match = disposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/i);
+    return match?.[1]?.replace(/['"]/g, '') || fallbackFilename;
+};
+
+/**
+ * 9. Store Operations EOD Closing History
+ * GET /api/v1/store-operations/eod/history
+ */
+export const getStoreOperationsEodHistory = async ({
+    store_id,
+    date_from,
+    date_to,
+    status,
+    page = 1,
+    page_size = 20,
+} = {}) => {
+    const params = cleanParams({ store_id, date_from, date_to, status, page, page_size });
+    const res = await apiClient.get('/store-operations/eod/history', { params });
+    return res.data;
+};
+
+/**
+ * 10. Store Operations EOD Status
+ * GET /api/v1/store-operations/eod/status
+ */
+export const getStoreOperationsEodStatus = async ({ store_id, eod_date } = {}) => {
+    const params = cleanParams({ store_id, eod_date });
+    const res = await apiClient.get('/store-operations/eod/status', { params });
+    return res.data;
+};
+
+/**
+ * 11. Close Store End-of-Day (EOD)
+ * POST /api/v1/store-operations/eod/close
+ */
+export const closeStoreOperationsEod = async (payload = {}, { store_id } = {}) => {
+    const params = cleanParams({ store_id });
+    const body = cleanParams(payload);
+    const res = await apiClient.post('/store-operations/eod/close', body, { params });
+    return res.data;
+};
+
+/**
+ * 12. Reopen Store End-of-Day (EOD)
+ * POST /api/v1/store-operations/eod/reopen
+ */
+export const reopenStoreOperationsEod = async (payload = {}, { store_id } = {}) => {
+    const params = cleanParams({ store_id });
+    const body = cleanParams(payload);
+    const res = await apiClient.post('/store-operations/eod/reopen', body, { params });
+    return res.data;
+};
+
+/**
+ * 13. Full EOD Report (Cash Closing + Pending Monitoring)
+ * GET /api/v1/store-operations/eod-report
+ */
+export const getStoreOperationsEodReport = async ({ store_id, eod_date } = {}) => {
+    const params = cleanParams({ store_id, eod_date });
+    const res = await apiClient.get('/store-operations/eod-report', { params });
+    return res.data;
+};
+
+/**
+ * 14. Export EOD Report CSV
+ * GET /api/v1/store-operations/eod-report/export
+ */
+export const exportStoreOperationsEodReport = async ({ store_id, eod_date } = {}) => {
+    const params = cleanParams({ store_id, eod_date });
+    const res = await apiClient.get('/store-operations/eod-report/export', {
+        params,
+        responseType: 'blob',
+    });
+    return {
+        blob: res.data,
+        filename: extractDownloadFilename(
+            res.headers,
+            `eod_report_${eod_date || new Date().toISOString().slice(0, 10)}.csv`
+        ),
+    };
+};
+
+/**
+ * 15. Manager Daily Sales Report
+ * GET /api/v1/manager/reports/daily-sales
+ */
+export const getManagerDailySalesReport = async ({ start_date, end_date } = {}) => {
+    const params = cleanParams({ start_date, end_date });
+    const res = await apiClient.get('/manager/reports/daily-sales', { params });
+    return res.data;
+};
+
+/**
+ * 16. Export Manager Daily Sales Report CSV
+ * GET /api/v1/manager/reports/daily-sales/export
+ */
+export const exportManagerDailySalesCsv = async ({ start_date, end_date } = {}) => {
+    const params = cleanParams({ start_date, end_date });
+    const res = await apiClient.get('/manager/reports/daily-sales/export', {
+        params,
+        responseType: 'blob',
+    });
+    return {
+        blob: res.data,
+        filename: extractDownloadFilename(
+            res.headers,
+            `daily_sales_${start_date || ''}_to_${end_date || ''}.csv`
+        ),
+    };
+};
+
+/**
+ * 17. Manager Cash Variance Report
+ * GET /api/v1/manager/reports/cash-variance
+ */
+export const getManagerCashVarianceReport = async ({ report_date } = {}) => {
+    const params = cleanParams({ report_date });
+    const res = await apiClient.get('/manager/reports/cash-variance', { params });
+    return res.data;
+};
+
+/**
+ * 18. Export Manager Cash Variance Report CSV
+ * GET /api/v1/manager/reports/cash-variance/export
+ */
+export const exportManagerCashVarianceCsv = async ({ report_date } = {}) => {
+    const params = cleanParams({ report_date });
+    const res = await apiClient.get('/manager/reports/cash-variance/export', {
+        params,
+        responseType: 'blob',
+    });
+    return {
+        blob: res.data,
+        filename: extractDownloadFilename(
+            res.headers,
+            `cash_variance_${report_date || new Date().toISOString().slice(0, 10)}.csv`
+        ),
+    };
 };
 
 export default {
@@ -135,4 +277,14 @@ export default {
     getCashierPerformanceReport,
     performStoreEodClose,
     getStoreEodReports,
+    getStoreOperationsEodHistory,
+    getStoreOperationsEodStatus,
+    closeStoreOperationsEod,
+    reopenStoreOperationsEod,
+    getStoreOperationsEodReport,
+    exportStoreOperationsEodReport,
+    getManagerDailySalesReport,
+    exportManagerDailySalesCsv,
+    getManagerCashVarianceReport,
+    exportManagerCashVarianceCsv,
 };

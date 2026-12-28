@@ -217,12 +217,12 @@ const PrinterSettings = () => {
                         Discover, configure, test thermal/receipt printers and inspect print job history.
                     </p>
                 </div>
-                <div style={{ display: 'flex', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'nowrap' }}>
                     <button
                         type="button"
                         className={activeView === 'printers' ? 'adm-btn-primary' : 'ec-btn-secondary'}
                         onClick={() => setActiveView('printers')}
-                        style={{ minWidth: 140, justifyContent: 'center' }}
+                        style={{ minWidth: 140, height: 38, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
                     >
                         <BsPrinter size={14} /> Printers
                     </button>
@@ -230,7 +230,7 @@ const PrinterSettings = () => {
                         type="button"
                         className={activeView === 'history' ? 'adm-btn-primary' : 'ec-btn-secondary'}
                         onClick={() => setActiveView('history')}
-                        style={{ minWidth: 170, justifyContent: 'center' }}
+                        style={{ minWidth: 170, height: 38, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
                     >
                         <BsClockHistory size={14} /> Print Job History
                     </button>

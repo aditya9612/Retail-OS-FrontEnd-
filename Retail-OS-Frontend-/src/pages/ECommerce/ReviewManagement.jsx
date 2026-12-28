@@ -1353,7 +1353,7 @@ const ReviewManagement = () => {
                         onClick={() => setShowCreateModal(true)}
                         title="Add review"
                     >
-                        <BsPlus size={16} /> Add
+                        <BsPlus size={16} /> Create Review
                     </button>
                 </div>
             </div>
