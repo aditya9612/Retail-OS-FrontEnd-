@@ -354,7 +354,7 @@ const CreateDeliveryModal = ({ onClose, onSuccess, existingDeliveries = [] }) =>
                 <form onSubmit={handleSubmit} style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
                     <div>
                         <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>
-                            Order ID * {availableOrders.length > 0 && <span style={{ fontWeight: 400, color: '#6b7280' }}>(Select or enter ID)</span>}
+                            Order ID <span style={{ color: '#ef4444' }}>*</span> {availableOrders.length > 0 && <span style={{ fontWeight: 400, color: '#6b7280' }}>(Select or enter ID)</span>}
                         </label>
                         {availableOrders.length > 0 ? (
                             <select
@@ -2066,7 +2066,7 @@ const DeliveryManagement = () => {
                                 <BsDownload size={14} /> Export
                             </button>
                             <button className="adm-btn-primary" onClick={() => setShowCreateDeliveryModal(true)} title="Add shipment">
-                                <BsPlus size={16} /> Add
+                                <BsPlus size={16} /> Create Shipment
                             </button>
                         </>
                     )}

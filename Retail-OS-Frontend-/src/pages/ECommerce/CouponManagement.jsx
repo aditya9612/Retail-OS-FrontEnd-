@@ -1724,7 +1724,7 @@ const CouponManagement = () => {
                         <BsDownload size={14} /> Export
                     </button>
                     <button className="adm-btn-primary" onClick={openAdd} title="Add coupon">
-                        <BsPlus size={16} /> Add
+                        <BsPlus size={16} /> Create Coupon
                     </button>
                 </div>
             </div>
@@ -2240,12 +2240,12 @@ const CouponManagement = () => {
                                     )}
                                     <div className="ec-form-row">
                                         <div className="ec-field">
-                                            <label>Coupon Code *</label>
+                                            <label>Coupon Code <span style={{ color: '#ef4444' }}>*</span></label>
                                             <input className="ec-input" placeholder="e.g. SAVE150" value={form.code} disabled={!!editCoupon}
                                                 onChange={e => setForm(f => ({ ...f, code: e.target.value.toUpperCase() }))} style={{ fontFamily: 'monospace', fontWeight: 700, letterSpacing: 1, cursor: editCoupon ? 'not-allowed' : 'text', opacity: editCoupon ? 0.7 : 1 }} />
                                         </div>
                                         <div className="ec-field">
-                                            <label>Discount Type *</label>
+                                            <label>Discount Type <span style={{ color: '#ef4444' }}>*</span></label>
                                             <select className="ec-input" value={form.type} disabled={!!editCoupon} style={{ cursor: editCoupon ? 'not-allowed' : 'pointer', opacity: editCoupon ? 0.7 : 1 }}
                                                 onChange={e => setForm(f => ({ ...f, type: e.target.value }))}>
                                                 <option>Percentage</option>
@@ -2262,7 +2262,7 @@ const CouponManagement = () => {
                                     {form.type !== 'Free Delivery' && (
                                         <div className="ec-form-row">
                                             <div className="ec-field">
-                                                <label>{form.type === 'Percentage' ? 'Discount %' : 'Discount Amount (₹)'} *</label>
+                                                <label>{form.type === 'Percentage' ? 'Discount %' : 'Discount Amount (₹)'} <span style={{ color: '#ef4444' }}>*</span></label>
                                                 <input className="ec-input" type="number" min="0" value={form.value}
                                                     onChange={e => setForm(f => ({ ...f, value: e.target.value }))} />
                                             </div>
@@ -2293,12 +2293,12 @@ const CouponManagement = () => {
                                     </div>
                                     <div className="ec-form-row">
                                         <div className="ec-field">
-                                            <label>Start Date *</label>
+                                            <label>Start Date <span style={{ color: '#ef4444' }}>*</span></label>
                                             <input className="ec-input" type="date" value={form.startDate || ''}
                                                 onChange={e => setForm(f => ({ ...f, startDate: e.target.value }))} />
                                         </div>
                                         <div className="ec-field">
-                                            <label>End (Expiry) Date *</label>
+                                            <label>End (Expiry) Date <span style={{ color: '#ef4444' }}>*</span></label>
                                             <input className="ec-input" type="date" value={form.expiry}
                                                 onChange={e => setForm(f => ({ ...f, expiry: e.target.value }))} />
                                         </div>

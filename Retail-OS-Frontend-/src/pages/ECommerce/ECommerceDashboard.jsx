@@ -2062,13 +2062,10 @@ const ECommerceDashboard = () => {
                         key={k.label}
                         title={k.label}
                         value={k.value}
-                        subtitle={`${k.change} Â· ${k.sub}`}
-                        subtitleIcon={k.up ? <BsArrowUpRight size={10} /> : <BsArrowDownRight size={10} />}
-                        subtitleColor={k.up ? '#059669' : '#dc2626'}
                         icon={k.icon}
                         accentColor={k.color}
                         to={k.path}
-                        tooltip={k.path ? `Open ${k.label} module` : `${k.label}: ${k.value}. ${k.sub}`}
+                        tooltip={k.path ? `Open ${k.label} module` : `${k.label}: ${k.value}`}
                     />
                 ))}
             </KpiGrid>
