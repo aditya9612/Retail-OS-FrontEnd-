@@ -1692,7 +1692,7 @@ const PurchaseOrderReturns = () => {
 
       {/* DASHBOARD STATS SUMMARY CARDS */}
       <div className="grn-kpi-grid-wrap">
-      <KpiGrid columns={6} ariaLabel="Purchase Order Returns Summary Indicators">
+      <KpiGrid columns={5} ariaLabel="Purchase Order Returns Summary Indicators">
         <KpiCard
           title="Total Returns"
           value={statsLoading ? "..." : String(totalCount ?? 0)}
@@ -1702,7 +1702,7 @@ const PurchaseOrderReturns = () => {
           accentColor="#6366f1"
           valueColor="#4338ca"
           loading={statsLoading}
-          active={statusFilter === "all"}
+          active={false}
           tooltip="Show all returns"
           onClick={() => {
             clearActionFeedback();
@@ -1879,7 +1879,7 @@ const PurchaseOrderReturns = () => {
           {/* Primary Dropdowns Grid: PO, Store, Warehouse, Debit Note */}
           <div className="purchase-order-return-details-grid">
             <label>
-              Purchase Order *
+              Purchase Order <span style={{ color: "#ef4444" }}>*</span>
               <select
                 name="purchase_order_id"
                 value={createForm.purchase_order_id}
@@ -1892,7 +1892,7 @@ const PurchaseOrderReturns = () => {
                   const poStatus = po.status ? `(${po.status})` : "";
                   return (
                     <option key={po.id} value={po.id}>
-                      #{po.id} - {poLabel} {poStatus}
+                      {poLabel} {poStatus}
                     </option>
                   );
                 })}
@@ -1900,7 +1900,7 @@ const PurchaseOrderReturns = () => {
             </label>
 
             <label>
-              Store *
+              Store <span style={{ color: "#ef4444" }}>*</span>
               <select
                 name="store_id"
                 value={createForm.store_id}
@@ -1917,7 +1917,7 @@ const PurchaseOrderReturns = () => {
             </label>
 
             <label>
-              Warehouse *
+              Warehouse <span style={{ color: "#ef4444" }}>*</span>
               <select
                 name="warehouse_id"
                 value={createForm.warehouse_id}
@@ -1927,14 +1927,14 @@ const PurchaseOrderReturns = () => {
                 <option value="">Select Warehouse</option>
                 {warehouses.map((wh) => (
                   <option key={wh.id} value={wh.id}>
-                    {wh.name || wh.warehouse_name || `Warehouse #${wh.id}`} (ID: {wh.id})
+                    {wh.name || wh.warehouse_name || `Warehouse #${wh.id}`}
                   </option>
                 ))}
               </select>
             </label>
 
             <label>
-              Debit Note Number *
+              Debit Note Number <span style={{ color: "#ef4444" }}>*</span>
               <input
                 type="text"
                 name="debit_note_number"
@@ -1983,7 +1983,7 @@ const PurchaseOrderReturns = () => {
           {/* Item Selector & Details Grid */}
           <div className="purchase-order-return-details-grid">
             <label style={{ gridColumn: "span 2" }}>
-              Purchase Order Item *
+              Purchase Order Item <span style={{ color: "#ef4444" }}>*</span>
               <select
                 name="purchase_order_item_id"
                 value={createForm.purchase_order_item_id}
@@ -2000,21 +2000,16 @@ const PurchaseOrderReturns = () => {
                     ? "No items found in this Purchase Order"
                     : "Select an Item to Return"}
                 </option>
-                {poItems.map((it) => {
-                  const isEligible = it.returnable_quantity > 0;
-                  return (
-                    <option key={it.id} value={it.id}>
-                      {it.product_name} (Item #{it.id}) — Rec: {it.total_received}, Ret:{" "}
-                      {it.already_returned}, Available: {it.returnable_quantity}{" "}
-                      {!isEligible ? "(Not Returnable)" : ""}
-                    </option>
-                  );
-                })}
+                {poItems.map((it) => (
+                  <option key={it.id} value={it.id}>
+                    {it.product_name}
+                  </option>
+                ))}
               </select>
             </label>
 
             <label>
-              Quantity to Return *
+              Quantity to Return <span style={{ color: "#ef4444" }}>*</span>
               <input
                 type="number"
                 min="1"
@@ -2033,7 +2028,7 @@ const PurchaseOrderReturns = () => {
             </label>
 
             <label>
-              Batch Number *
+              Batch Number <span style={{ color: "#ef4444" }}>*</span>
               <input
                 type="text"
                 name="batch_number"
@@ -2129,7 +2124,7 @@ const PurchaseOrderReturns = () => {
           {/* Return Reason and Item Reason */}
           <div className="purchase-order-return-details-text">
             <label>
-              Overall Return Reason *
+              Overall Return Reason <span style={{ color: "#ef4444" }}>*</span>
               <input
                 type="text"
                 name="reason"
@@ -2141,7 +2136,7 @@ const PurchaseOrderReturns = () => {
             </label>
 
             <label>
-              Item Specific Reason *
+              Item Specific Reason <span style={{ color: "#ef4444" }}>*</span>
               <input
                 type="text"
                 name="item_reason"

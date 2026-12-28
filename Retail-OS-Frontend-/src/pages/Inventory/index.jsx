@@ -937,7 +937,7 @@ const StockUpdateModal = ({
                         >
                             {item?.name === "Add Inventory" && !item?.product_id && !selectedProduct ? (
                                 <span>Add new stock item to inventory</span>
-                            ) : (
+                            ) : !item?.product_id ? null : (
                                 <>
                                     <span style={{ fontWeight: 500, color: '#374151' }}>
                                         {selectedProductData?.name ||
@@ -3069,7 +3069,6 @@ const NearExpiryModal = ({
                             <table className="near-exp-table">
                                 <thead>
                                     <tr>
-                                        <th style={{ minWidth: "82px" }}>Inv ID</th>
                                         <th style={{ minWidth: "210px" }}>Product</th>
                                         <th style={{ minWidth: "120px" }}>SKU / ID</th>
                                         <th style={{ minWidth: "130px" }}>Category</th>
@@ -3084,7 +3083,6 @@ const NearExpiryModal = ({
                                 <tbody>
                                     {items.map((it, idx) => (
                                         <tr key={it.inventory_id ?? `${it.product_id}-${it.store_id}-${idx}`}>
-                                            <td className="near-exp-id">#{it.inventory_id ?? "—"}</td>
                                             <td className="near-exp-product">
                                                 {it.product_name || (it.product_id ? `Product #${it.product_id}` : "—")}
                                             </td>
@@ -6117,7 +6115,7 @@ if (action === "transfer") {
             <KpiGrid columns={5} ariaLabel="Stock Summary Indicators">
                 {kpis.map((item) => {
                     const isClickable = Boolean(item.filterKey);
-                    const isActive = isClickable && filterStatus === item.filterKey;
+                    const isActive = isClickable && item.filterKey !== "All" && filterStatus === item.filterKey;
                     return (
                         <KpiCard
                             key={item.label}

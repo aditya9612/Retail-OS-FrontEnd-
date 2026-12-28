@@ -540,6 +540,9 @@ export const updateGstRate = async (rateId, { gst_rate, status }) => {
 export const getInvoices = async (params = {}) => {
     try {
         const cleanParams = {};
+        if (params.store_id !== undefined && params.store_id !== null && String(params.store_id).trim() !== '') {
+            cleanParams.store_id = Number(params.store_id);
+        }
         if (params.invoice_number && String(params.invoice_number).trim()) {
             cleanParams.invoice_number = String(params.invoice_number).trim();
         }

@@ -402,13 +402,54 @@ main:has(.inv-page) {
     transition: transform 0.2s ease;
 }
 
+.inv-page .common-kpi-card.is-active:not(:hover),
+.inv-page .common-kpi-card.active:not(:hover),
+.inv-page .kpi-card.is-active:not(:hover),
+.inv-page .kpi-card.active:not(:hover),
+.inv-kpi-card.active:not(:hover) {
+    background: #ffffff !important;
+    border-color: #e2e8f0 !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+}
+
 .inv-kpi-card:hover,
 .inv-page .common-kpi-card:hover,
 .inv-page .kpi-card:hover,
 .inv-page .category-card:hover {
+    background: #eef2ff !important;
     border-color: #6366f1 !important;
     box-shadow: 0 4px 14px rgba(99, 102, 241, 0.14) !important;
     transform: translateY(-2px);
+}
+
+.inv-page .common-kpi-card:nth-child(2):hover,
+.inv-page .kpi-card:nth-child(2):hover {
+    background: #ecfdf5 !important;
+    border-color: #10b981 !important;
+    box-shadow: 0 4px 14px rgba(16, 185, 129, 0.14) !important;
+}
+
+.inv-page .common-kpi-card:nth-child(4):hover,
+.inv-page .kpi-card:nth-child(4):hover,
+.inv-page .common-kpi-card:nth-child(7):hover,
+.inv-page .kpi-card:nth-child(7):hover {
+    background: #fffbeb !important;
+    border-color: #f59e0b !important;
+    box-shadow: 0 4px 14px rgba(245, 158, 11, 0.14) !important;
+}
+
+.inv-page .common-kpi-card:nth-child(5):hover,
+.inv-page .kpi-card:nth-child(5):hover {
+    background: #fef2f2 !important;
+    border-color: #ef4444 !important;
+    box-shadow: 0 4px 14px rgba(239, 68, 68, 0.14) !important;
+}
+
+.inv-page .common-kpi-card:nth-child(8):hover,
+.inv-page .kpi-card:nth-child(8):hover {
+    background: #eff6ff !important;
+    border-color: #3b82f6 !important;
+    box-shadow: 0 4px 14px rgba(59, 130, 246, 0.14) !important;
 }
 
 .inv-kpi-card:hover .inv-kpi-icon-wrap {

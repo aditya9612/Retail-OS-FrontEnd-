@@ -66,6 +66,7 @@ const emptyItem = () => ({
   rowId: `row-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
   product_id: "",
   quantity: "",
+  batch_number: "",
 });
 
 export const TransferStockModal = ({
@@ -288,13 +289,6 @@ export const TransferStockModal = ({
   const handleProductSelect = async (index, productId) => {
     const updated = [...items];
     updated[index] = { ...updated[index], product_id: productId };
-    if (
-      index === updated.length - 1 &&
-      Boolean(productId) &&
-      Number(updated[index].quantity) > 0
-    ) {
-      updated.push(emptyItem());
-    }
     setItems(updated);
     setError("");
 
@@ -319,13 +313,6 @@ export const TransferStockModal = ({
     const num = Number(value);
     const nextQty = value === "" || Number.isNaN(num) ? "" : num;
     updated[index] = { ...updated[index], quantity: nextQty };
-    if (
-      index === updated.length - 1 &&
-      Boolean(updated[index].product_id) &&
-      Number(nextQty) > 0
-    ) {
-      updated.push(emptyItem());
-    }
     setItems(updated);
     setError("");
   };
@@ -457,6 +444,9 @@ export const TransferStockModal = ({
       payloadItems.push({
         product_id: pId,
         quantity: qty,
+        ...(it.batch_number && String(it.batch_number).trim()
+          ? { batch_number: String(it.batch_number).trim() }
+          : {}),
       });
     }
 
@@ -832,7 +822,7 @@ export const TransferStockModal = ({
                     key={item.rowId}
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "1fr 140px auto",
+                      gridTemplateColumns: "1fr 140px 140px auto",
                       gap: 10,
                       alignItems: "flex-start",
                       background: "#ffffff",
@@ -898,6 +888,29 @@ export const TransferStockModal = ({
                             stockAvail !== null && Number(item.quantity) > stockAvail
                               ? "1px solid #f87171"
                               : "1px solid #cbd5e1",
+                          fontSize: 12.5,
+                          outline: "none",
+                        }}
+                      />
+                    </div>
+
+                    {/* Batch Number Input */}
+                    <div>
+                      <input
+                        type="text"
+                        placeholder="Batch Number"
+                        value={item.batch_number || ""}
+                        onChange={(e) => {
+                          const updated = [...items];
+                          updated[index] = { ...updated[index], batch_number: e.target.value };
+                          setItems(updated);
+                        }}
+                        disabled={submitting}
+                        style={{
+                          width: "100%",
+                          padding: "8px 10px",
+                          borderRadius: 6,
+                          border: "1px solid #cbd5e1",
                           fontSize: 12.5,
                           outline: "none",
                         }}

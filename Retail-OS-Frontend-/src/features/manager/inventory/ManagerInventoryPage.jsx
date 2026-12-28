@@ -16,7 +16,9 @@ import { useAuth } from '../../../context/AuthContext';
 import {
     adjustInventory,
     bulkAdjustInventory,
+    getInventoryByProductId,
     getInventoryExpiry,
+    inventoryDashboard,
     listInventory,
     listMovements,
     lowStock,
@@ -78,6 +80,8 @@ const ManagerInventoryPage = () => {
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
+    const [dashboardStats, setDashboardStats] = useState(null);
+    const [viewStockModal, setViewStockModal] = useState({ open: false, loading: false, data: null });
     const [rows, setRows] = useState([]);
     const [total, setTotal] = useState(0);
     const [totalPages, setTotalPages] = useState(1);
@@ -91,6 +95,7 @@ const ManagerInventoryPage = () => {
     const [adjustQty, setAdjustQty] = useState('1');
     const [adjustReason, setAdjustReason] = useState('');
     const [adjustBatch, setAdjustBatch] = useState('');
+    const [adjustExpiryDate, setAdjustExpiryDate] = useState('');
     const [adjustModalErr, setAdjustModalErr] = useState('');
 
     // Bulk audit modal
@@ -119,11 +124,17 @@ const ManagerInventoryPage = () => {
         setError('');
         try {
             if (activeTab === 'stock') {
-                const res = await listInventory({ store_id: storeId, search, page, page_size: pageSize });
+                const [res, dashRes] = await Promise.all([
+                    listInventory({ store_id: storeId, search, page, page_size: pageSize }),
+                    inventoryDashboard(storeId).catch(() => null),
+                ]);
                 const norm = normalizeListResponse(res, pageSize);
                 setRows(norm.items);
                 setTotal(norm.total);
                 setTotalPages(norm.totalPages);
+                if (dashRes && typeof dashRes === 'object') {
+                    setDashboardStats(dashRes?.data ?? dashRes);
+                }
             } else if (activeTab === 'low') {
                 const res = await lowStock(storeId);
                 const list = Array.isArray(res) ? res : (res?.items || res?.data || []);
@@ -198,6 +209,7 @@ const ManagerInventoryPage = () => {
                     quantity: qty,
                     batch_number: adjustBatch,
                     notes: adjustReason || 'Manager stock-in',
+                    ...(adjustExpiryDate ? { expiry_date: adjustExpiryDate } : {}),
                 });
                 toast.success('Stock added successfully.');
             } else if (adjustModal.mode === 'out') {
@@ -380,6 +392,22 @@ const ManagerInventoryPage = () => {
                 render: (r) => (
                     <PermissionGate anyOf={['inventory:update', 'inventory:create']}>
                         <ActionButtonGroup align="end">
+                            <ActionButton
+                                size="xs"
+                                intent="neutral"
+                                onClick={async () => {
+                                    const invId = r.id ?? r.inventory_id ?? r.product_id;
+                                    setViewStockModal({ open: true, loading: true, data: null });
+                                    try {
+                                        const res = await getInventoryByProductId(invId);
+                                        setViewStockModal({ open: true, loading: false, data: res?.data ?? res ?? r });
+                                    } catch {
+                                        setViewStockModal({ open: true, loading: false, data: r });
+                                    }
+                                }}
+                            >
+                                View
+                            </ActionButton>
                             <ActionButton size="xs" intent="approve" onClick={() => openStockModal('in', r)}>+In</ActionButton>
                             <ActionButton size="xs" intent="delete" onClick={() => openStockModal('out', r)}>-Out</ActionButton>
                             <ActionButton size="xs" intent="neutral" onClick={() => openStockModal('adjust', r)}>Adjust</ActionButton>
@@ -393,6 +421,38 @@ const ManagerInventoryPage = () => {
             { key: 'sku', label: 'SKU', render: (r) => r.sku || '—' },
             { key: 'qty', label: 'Remaining', align: 'right', render: (r) => <span style={{ color: '#dc2626', fontWeight: 700 }}>{r.quantity ?? r.current_stock ?? 0}</span> },
             { key: 'threshold', label: 'Reorder Level', align: 'right', render: (r) => r.min_stock_level ?? r.reorder_level ?? '—' },
+            {
+                key: 'actions',
+                label: 'Actions',
+                align: 'right',
+                render: (r) => (
+                    <ActionButtonGroup align="end">
+                        <ActionButton
+                            size="xs"
+                            intent="neutral"
+                            onClick={async () => {
+                                const invId = r.inventory_id ?? r.id;
+                                if (!invId) {
+                                    setViewStockModal({ open: true, loading: false, data: r });
+                                    return;
+                                }
+                                setViewStockModal({ open: true, loading: true, data: null });
+                                try {
+                                    const res = await getInventoryByProductId(invId);
+                                    setViewStockModal({ open: true, loading: false, data: res?.data ?? res ?? r });
+                                } catch {
+                                    setViewStockModal({ open: true, loading: false, data: r });
+                                }
+                            }}
+                        >
+                            View
+                        </ActionButton>
+                        <PermissionGate anyOf={['inventory:update', 'inventory:create']}>
+                            <ActionButton size="xs" intent="approve" onClick={() => openStockModal('in', r)}>+In</ActionButton>
+                        </PermissionGate>
+                    </ActionButtonGroup>
+                ),
+            },
         ],
         expiry: [
             { key: 'product', label: 'Product', render: (r) => <strong>{r.product_name || r.name || 'Product'}</strong> },
@@ -463,6 +523,23 @@ const ManagerInventoryPage = () => {
                 tabs={visibleInventoryTabs}
             />
 
+            {activeTab === 'stock' && dashboardStats && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, marginBottom: 16 }}>
+                    {[
+                        { label: 'Total Products', value: Number(dashboardStats.total_products ?? 0).toLocaleString('en-IN') },
+                        { label: 'Available Stock', value: Number(dashboardStats.total_available_quantity ?? dashboardStats.available_stock ?? 0).toLocaleString('en-IN') },
+                        { label: 'Low Stock', value: Number(dashboardStats.low_stock_count ?? 0).toLocaleString('en-IN') },
+                        { label: 'Out Of Stock', value: Number(dashboardStats.out_of_stock_count ?? 0).toLocaleString('en-IN') },
+                        { label: 'Inventory Valuation', value: formatExactCurrency(dashboardStats.total_stock_value ?? 0) },
+                    ].map((k) => (
+                        <div key={k.label} style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                            <div style={{ fontSize: 11.5, fontWeight: 600, color: '#64748b', marginBottom: 4 }}>{k.label}</div>
+                            <div style={{ fontSize: 16, fontWeight: 700, color: '#0f172a' }}>{k.value}</div>
+                        </div>
+                    ))}
+                </div>
+            )}
+
             <ManagerDataTable
                 columns={columnsByTab[activeTab] || []}
                 rows={rows}
@@ -531,9 +608,14 @@ const ManagerInventoryPage = () => {
                         <TextInput type="number" min="1" value={adjustQty} onChange={(e) => setAdjustQty(e.target.value)} />
                     </FormField>
                     {adjustModal?.mode === 'in' && (
-                        <FormField label="Batch Number (Optional)">
-                            <TextInput type="text" value={adjustBatch} onChange={(e) => setAdjustBatch(e.target.value)} />
-                        </FormField>
+                        <>
+                            <FormField label="Batch Number (Optional)">
+                                <TextInput type="text" value={adjustBatch} onChange={(e) => setAdjustBatch(e.target.value)} />
+                            </FormField>
+                            <FormField label="Expiry Date (Optional)">
+                                <TextInput type="date" value={adjustExpiryDate} onChange={(e) => setAdjustExpiryDate(e.target.value)} />
+                            </FormField>
+                        </>
                     )}
                     <FormField label="Reason / Notes" required={adjustModal?.mode === 'adjust'}>
                         <TextInput
@@ -679,6 +761,55 @@ const ManagerInventoryPage = () => {
                     </FormField>
                     <InlineAlert variant="error" message={transferErr} />
                 </form>
+            </Modal>
+
+            <Modal
+                open={viewStockModal.open}
+                onClose={() => setViewStockModal({ open: false, loading: false, data: null })}
+                title="Stock Item Details"
+                size="md"
+                footer={
+                    <Button variant="secondary" onClick={() => setViewStockModal({ open: false, loading: false, data: null })}>
+                        Close
+                    </Button>
+                }
+            >
+                {viewStockModal.loading ? (
+                    <div style={{ padding: '24px 0', textAlign: 'center', color: '#64748b' }}>Loading stock details...</div>
+                ) : viewStockModal.data ? (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+                        {[
+                            ['ID', viewStockModal.data.id],
+                            ['Tenant ID', viewStockModal.data.tenant_id],
+                            ['Store ID', viewStockModal.data.store_id],
+                            ['Product ID', viewStockModal.data.product_id],
+                            ['Supplier ID', viewStockModal.data.supplier_id],
+                            ['Quantity', viewStockModal.data.quantity],
+                            ['Min Stock Level', viewStockModal.data.min_stock_level],
+                            ['Max Stock Level', viewStockModal.data.max_stock_level],
+                            ['Reorder Point', viewStockModal.data.reorder_point],
+                            ['Low Stock Threshold', viewStockModal.data.low_stock_threshold],
+                            ['Stock Status', viewStockModal.data.stock_status],
+                            ['Stock Status Label', viewStockModal.data.stock_status_label],
+                            ['Availability Label', viewStockModal.data.availability_label],
+                            ['Is Low Stock', String(Boolean(viewStockModal.data.is_low_stock))],
+                            ['Batch Number', viewStockModal.data.batch_number || '—'],
+                            ['Expiry Date', viewStockModal.data.expiry_date || '—'],
+                            ['Product Name', viewStockModal.data.product_name || '—'],
+                            ['Product SKU', viewStockModal.data.product_sku || '—'],
+                            ['Store Name', viewStockModal.data.store_name || '—'],
+                            ['Supplier Name', viewStockModal.data.supplier_name || '—'],
+                            ['Cost Price', viewStockModal.data.cost_price != null ? formatExactCurrency(viewStockModal.data.cost_price) : '—'],
+                            ['Selling Price', viewStockModal.data.selling_price != null ? formatExactCurrency(viewStockModal.data.selling_price) : '—'],
+                            ['Created At', viewStockModal.data.created_at ? new Date(viewStockModal.data.created_at).toLocaleString('en-IN') : '—'],
+                        ].map(([label, val]) => (
+                            <div key={label} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
+                                <div style={{ fontSize: 11, fontWeight: 600, color: '#64748b' }}>{label}</div>
+                                <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>{val ?? '—'}</div>
+                            </div>
+                        ))}
+                    </div>
+                ) : null}
             </Modal>
         </PageContainer>
     );

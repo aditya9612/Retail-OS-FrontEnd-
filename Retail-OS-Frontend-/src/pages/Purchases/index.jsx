@@ -357,7 +357,7 @@ const PurchaseFormModal = ({
         supplier: defaultSupplierId,
         storeId: defaultStoreId,
         productId: defaultProductId,
-        purchaseDate: new Date().toISOString().split("T")[0],
+        purchaseDate: "",
         items: "",
         subtotal: "",
         total: "",
@@ -3585,7 +3585,7 @@ const Purchases = () => {
               icon={k.icon}
               accentColor={k.color}
               valueColor={k.color}
-              active={isSelected}
+              active={isSelected && k.filterStatus !== "All"}
               loading={loading && purchases.length === 0}
               tooltip={isClickable ? `Filter by ${k.label}` : k.label}
               onClick={
