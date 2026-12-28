@@ -2805,7 +2805,7 @@ const Dashboard = () => {
             });
 
             if (hadError && errorMsg) {
-                setError(errorMsg);
+                setError(typeof errorMsg === 'string' ? errorMsg : (errorMsg?.message || 'Unable to connect to dashboard API'));
             } else {
                 setLastSyncTime(new Date());
             }
@@ -4257,7 +4257,7 @@ const Dashboard = () => {
                 <div className="dashboard-error-banner">
                     <div className="dashboard-error-text">
                         <BsExclamationCircleFill size={16} />
-                        <span>{error}</span>
+                        <span>{typeof error === 'string' ? error : (error?.message || 'An unexpected error occurred.')}</span>
                     </div>
                     <button
                         type="button"
@@ -5293,7 +5293,7 @@ const Dashboard = () => {
                             <div className="empty-state-card" style={{ padding: '36px 20px', textAlign: 'center' }} role="alert">
                                 <BsExclamationCircleFill style={{ fontSize: 32, color: '#dc2626', marginBottom: 10 }} />
                                 <p className="empty-state-title" style={{ fontWeight: 600, color: '#991b1b' }}>Failed to load recent transactions</p>
-                                <p className="empty-state-sub" style={{ fontSize: 13, color: '#64748b', marginBottom: 12 }}>{txError}</p>
+                                <p className="empty-state-sub" style={{ fontSize: 13, color: '#64748b', marginBottom: 12 }}>{typeof txError === 'string' ? txError : (txError?.message || 'Unable to load recent transactions.')}</p>
                                 <button
                                     type="button"
                                     className="dashboard-retry-btn"
@@ -5726,7 +5726,7 @@ const Dashboard = () => {
                                                         Record Verified Customer Details for {receiptMetaDetails.invoiceNumber}
                                                     </div>
                                                     {receiptCustomerSaveError && (
-                                                        <div className="receipt-customer-edit-error">{receiptCustomerSaveError}</div>
+                                                        <div className="receipt-customer-edit-error">{typeof receiptCustomerSaveError === 'string' ? receiptCustomerSaveError : (receiptCustomerSaveError?.message || 'Failed to save customer details.')}</div>
                                                     )}
                                                     <div className="receipt-customer-edit-grid">
                                                         <input

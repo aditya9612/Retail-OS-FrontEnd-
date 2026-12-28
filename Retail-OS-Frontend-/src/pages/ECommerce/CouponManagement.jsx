@@ -320,14 +320,14 @@ const BulkGenerateModal = ({ onClose, onGenerated }) => {
                         </div>
 
                         <div className="ec-field">
-                            <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Description *</label>
+                            <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Description <span style={{ color: '#ef4444' }}>*</span></label>
                             <input className="ec-input" placeholder="e.g. Festive discount vouchers" required
                                 value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} />
                         </div>
 
                         <div className="ec-form-row">
                             <div className="ec-field">
-                                <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Discount Type *</label>
+                                <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Discount Type <span style={{ color: '#ef4444' }}>*</span></label>
                                 <select className="ec-input" value={form.discount_type} onChange={e => setForm(f => ({ ...f, discount_type: e.target.value }))}>
                                     <option value="percentage">Percentage (%)</option>
                                     <option value="fixed">Fixed Amount (₹)</option>
@@ -335,7 +335,7 @@ const BulkGenerateModal = ({ onClose, onGenerated }) => {
                             </div>
                             <div className="ec-field">
                                 <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>
-                                    {form.discount_type === 'percentage' ? 'Discount % *' : 'Discount Amount (₹) *'}
+                                    {form.discount_type === 'percentage' ? <>Discount % <span style={{ color: '#ef4444' }}>*</span></> : <>Discount Amount (₹) <span style={{ color: '#ef4444' }}>*</span></>}
                                 </label>
                                 <input className="ec-input" type="number" min={1} required
                                     value={form.discount_value} onChange={e => setForm(f => ({ ...f, discount_value: e.target.value }))} />
@@ -357,12 +357,12 @@ const BulkGenerateModal = ({ onClose, onGenerated }) => {
 
                         <div className="ec-form-row">
                             <div className="ec-field">
-                                <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Start Date *</label>
+                                <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Start Date <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input className="ec-input" type="date" required
                                     value={form.start_date} onChange={e => setForm(f => ({ ...f, start_date: e.target.value }))} />
                             </div>
                             <div className="ec-field">
-                                <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Expiry Date *</label>
+                                <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Expiry Date <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input className="ec-input" type="date" required
                                     value={form.end_date} onChange={e => setForm(f => ({ ...f, end_date: e.target.value }))} />
                             </div>
@@ -1827,13 +1827,6 @@ const CouponManagement = () => {
                                                 </div>
                                             </div>
                                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                <button
-                                                    onClick={() => setRedemptionCoupon(c)}
-                                                    title="View Customer Redemptions"
-                                                    style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '4px 7px', borderRadius: 6, cursor: 'pointer', color: '#1d4ed8', display: 'flex', alignItems: 'center' }}
-                                                >
-                                                    <BsTicketPerforated size={12} />
-                                                </button>
                                                 <span style={{ padding: '3px 8px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: '#ecfdf5', color: '#10b981' }}>Active</span>
                                             </div>
                                         </div>
@@ -2100,13 +2093,6 @@ const CouponManagement = () => {
                                             </div>
                                         </div>
                                         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                                            <button
-                                                onClick={() => setRedemptionCoupon(c)}
-                                                title="View Customer Redemptions"
-                                                style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '5px 8px', borderRadius: 6, cursor: 'pointer', color: '#1d4ed8', display: 'flex', alignItems: 'center' }}
-                                            >
-                                                <BsTicketPerforated size={11} />
-                                            </button>
                                             <button onClick={() => openEdit(c)} title="Edit" className="adm-action-btn" style={{ width: 28, height: 28, marginRight: 0 }}>
                                                 <BsPencilFill size={11} />
                                             </button>

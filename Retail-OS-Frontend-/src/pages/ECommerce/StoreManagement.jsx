@@ -1151,7 +1151,7 @@ const StoreManagement = () => {
                         </div>
 
                         {/* Media Assets (Store Logo, Store Banner, Favicon) -> POST /api/v1/ecommerce/storefront/upload-asset */}
-                        <div className="ec-form-card">
+                        <div className="ec-form-card" style={{ minWidth: 0, overflow: 'hidden' }}>
                             <div className="ec-form-card-header">
                                 <BsImage size={16} color="#6366f1" />
                                 <div>
@@ -1205,7 +1205,7 @@ const StoreManagement = () => {
                                                 <BsImage size={22} color="#9ca3af" />
                                             )}
                                         </div>
-                                        <div style={{ flex: 1, minWidth: 150 }}>
+                                        <div style={{ flex: '1 1 120px', minWidth: 0 }}>
                                             <p style={{ fontWeight: 600, fontSize: 13, color: '#374151', margin: 0 }}>{f.label}</p>
                                             <p style={{ fontSize: 11, color: '#9ca3af', marginTop: 2, margin: 0 }}>{f.hint}</p>
                                         </div>
@@ -1928,16 +1928,6 @@ const StoreManagement = () => {
                                         placeholder="maharashtra-super-mart"
                                         value={subdomainQuery}
                                         onChange={(e) => setSubdomainQuery(e.target.value)}
-                                    />
-                                </div>
-                                <div className="ec-field" style={{ flex: '1 1 120px', margin: 0 }}>
-                                    <label>Store ID (query)</label>
-                                    <input
-                                        className="ec-input"
-                                        type="number"
-                                        placeholder="1"
-                                        value={storeIdQuery}
-                                        onChange={(e) => setStoreIdQuery(e.target.value)}
                                     />
                                 </div>
                                 <button
