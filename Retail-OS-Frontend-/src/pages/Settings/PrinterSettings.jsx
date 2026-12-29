@@ -7,6 +7,7 @@ import {
 import printerService from '../../services/printerService';
 import storeService from '../../services/storeService';
 import { getStoredTokenPayload } from '../../utils/tokenStorage';
+import { useStore } from '../../context/StoreContext';
 
 const INITIAL_FORM = {
     name: '',
@@ -38,6 +39,18 @@ const hasPermission = (perm) => {
 };
 
 const PrinterSettings = () => {
+    const { selectedStore, stores: contextStores } = useStore();
+    const selectedStoreId = selectedStore && typeof selectedStore === 'object'
+        ? (selectedStore.id ?? selectedStore.store_id ?? '')
+        : (selectedStore ?? '');
+    const selectedStoreName = (() => {
+        if (selectedStore && typeof selectedStore === 'object') {
+            return selectedStore.name || selectedStore.store_name || selectedStore.business_name || (selectedStoreId ? `Store #${selectedStoreId}` : 'No store selected');
+        }
+        const allStores = (contextStores && contextStores.length > 0) ? contextStores : stores;
+        const matched = allStores.find((s) => String(s.id ?? s.store_id) === String(selectedStoreId));
+        return matched?.name || matched?.store_name || matched?.business_name || (selectedStoreId ? `Store #${selectedStoreId}` : 'No store selected');
+    })();
     const [activeView, setActiveView] = useState('printers'); // 'printers' | 'history'
     const [printers, setPrinters] = useState([]);
     const [discovered, setDiscovered] = useState([]);
@@ -149,7 +162,7 @@ const PrinterSettings = () => {
                 print_density: Number(form.print_density) || 5,
                 print_speed: Number(form.print_speed) || 3,
                 network_port: form.connection_type === 'NETWORK' ? Number(form.network_port) || 9100 : undefined,
-                store_id: form.store_id ? Number(form.store_id) : undefined,
+                store_id: selectedStoreId ? Number(selectedStoreId) : (form.store_id ? Number(form.store_id) : undefined),
             };
             if (editingId) {
                 await printerService.updatePrinter(editingId, payload);
@@ -207,8 +220,8 @@ const PrinterSettings = () => {
     };
 
     return (
-        <div className="dash-page" style={{ padding: 24 }}>
-            <div className="adm-page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
+        <div style={{ width: '100%' }}>
+            <div className="adm-page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 12 }}>
                 <div>
                     <h1 className="adm-page-title" style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
                         <BsPrinter size={20} color="#6366f1" /> Printer Settings &amp; Devices
@@ -379,15 +392,15 @@ const PrinterSettings = () => {
                                         </select>
                                     </div>
                                     <div className="ec-field">
-                                        <label>STORE (OPTIONAL)</label>
-                                        <select className="ec-input" value={form.store_id} onChange={(e) => setForm({ ...form, store_id: e.target.value })}>
-                                            <option value="">All / Default Store</option>
-                                            {stores.map((s) => (
-                                                <option key={s.id ?? s.store_id} value={String(s.id ?? s.store_id)}>
-                                                    {s.name ?? s.store_name}
-                                                </option>
-                                            ))}
-                                        </select>
+                                        <label>STORE NAME</label>
+                                        <input
+                                            className="ec-input"
+                                            type="text"
+                                            value={selectedStoreName}
+                                            readOnly
+                                            disabled
+                                            style={{ background: '#f3f4f6', cursor: 'not-allowed', color: '#374151', fontWeight: 600 }}
+                                        />
                                     </div>
                                 </div>
 

@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import apiClient from '../../services/api';
 import { getInvoices } from '../../services/billingService';
@@ -190,21 +190,26 @@ export const BarcodePage = () => {
         const loadInitialProducts = async () => {
             setIsLoadingProducts(true);
             try {
-                const res = await productService.getAll(1, 100, true);
-                const list = Array.isArray(res?.data)
-                    ? res.data
-                    : Array.isArray(res?.data?.items)
-                        ? res.data.items
-                        : Array.isArray(res?.items)
-                            ? res.items
-                            : [];
+                const allProducts = [];
+                for (let page = 1; page <= 50; page += 1) {
+                    const res = await productService.getAll(page, 100, true);
+                    const batch = Array.isArray(res?.data)
+                        ? res.data
+                        : Array.isArray(res?.data?.items)
+                            ? res.data.items
+                            : Array.isArray(res?.items)
+                                ? res.items
+                                : [];
+                    allProducts.push(...batch);
+                    if (batch.length < 100) break;
+                }
                 if (mounted) {
-                    setProducts(list);
-                    if (list.length > 0) {
-                        setSelectedProduct(list[0]);
-                        setSearchQuery(list[0].name ? `${list[0].name}${list[0].sku ? ` (${list[0].sku})` : ''}` : '');
+                    setProducts(allProducts);
+                    if (allProducts.length > 0) {
+                        setSelectedProduct(allProducts[0]);
+                        setSearchQuery(allProducts[0].name ? `${allProducts[0].name}${allProducts[0].sku ? ` (${allProducts[0].sku})` : ''}` : '');
                         // Fetch latest product details from backend
-                        fetchLatestProductData(list[0].id);
+                        fetchLatestProductData(allProducts[0].id);
                     }
                 }
             } catch (err) {
@@ -220,13 +225,16 @@ export const BarcodePage = () => {
     // Filter products based on search input
     const searchResults = useMemo(() => {
         const q = (searchQuery || '').trim().toLowerCase();
-        if (!q) return products.slice(0, 8);
+        const selectedLabel = selectedProduct?.name
+            ? `${selectedProduct.name}${selectedProduct.sku ? ` (${selectedProduct.sku})` : ''}`.trim().toLowerCase()
+            : '';
+        if (!q || (selectedLabel && q === selectedLabel)) return products;
         return products.filter(p =>
             (p.name || '').toLowerCase().includes(q) ||
             (p.sku || '').toLowerCase().includes(q) ||
             (p.barcode || '').toLowerCase().includes(q)
-        ).slice(0, 10);
-    }, [products, searchQuery]);
+        );
+    }, [products, searchQuery, selectedProduct]);
 
     // Handle product selection
     const handleSelectProduct = async (prod) => {
@@ -247,20 +255,6 @@ export const BarcodePage = () => {
     };
 
     const validateBarcodePrices = () => {
-        const nextErrors = {};
-        if (barcodeSellingPrice === '' || barcodeSellingPrice === null || barcodeSellingPrice === undefined || isNaN(Number(barcodeSellingPrice)) || Number(barcodeSellingPrice) <= 0) {
-            nextErrors.sellingPrice = 'Selling Price is required and must be greater than 0.';
-        }
-        if (barcodeCostPrice === '' || barcodeCostPrice === null || barcodeCostPrice === undefined || isNaN(Number(barcodeCostPrice)) || Number(barcodeCostPrice) <= 0) {
-            nextErrors.costPrice = 'Cost Price is required and must be greater than 0.';
-        }
-        setPriceErrors(nextErrors);
-        if (Object.keys(nextErrors).length > 0) {
-            const msg = 'Selling Price and Cost Price are required.';
-            setStatusMessage({ type: 'error', text: msg });
-            notificationService.error(msg);
-            return false;
-        }
         return true;
     };
 
@@ -887,30 +881,6 @@ export const BarcodePage = () => {
                 </div>
             }
         >
-            {/* Status message */}
-            {statusMessage && (
-                <div style={{
-                    marginBottom: 16,
-                    padding: '10px 14px',
-                    borderRadius: 8,
-                    background: statusMessage.type === 'error' ? '#fef2f2' : '#f0fdf4',
-                    border: `1px solid ${statusMessage.type === 'error' ? '#fca5a5' : '#86efac'}`,
-                    color: statusMessage.type === 'error' ? '#b91c1c' : '#15803d',
-                    fontSize: 13,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between'
-                }}>
-                    <span>{statusMessage.text}</span>
-                    <button
-                        type="button"
-                        onClick={() => setStatusMessage(null)}
-                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 700 }}
-                    >
-                        Ã¢Å“â€¢
-                    </button>
-                </div>
-            )}
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 24 }}>
                 <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', padding: 24 }}>
@@ -967,7 +937,7 @@ export const BarcodePage = () => {
                                             <div>
                                                 <div style={{ fontWeight: 600, color: '#111827' }}>{p.name}</div>
                                                 <div style={{ fontSize: 11, color: '#6b7280' }}>
-                                                    SKU: {p.sku || 'N/A'} {p.barcode ? `Ã¢â‚¬Â¢ Barcode: ${p.barcode}` : 'Ã¢â‚¬Â¢ No barcode'}
+                                                    SKU: {p.sku || 'N/A'} {p.barcode ? `| Barcode: ${p.barcode}` : '| No barcode'}
                                                 </div>
                                             </div>
                                             <div style={{ fontWeight: 700, color: '#4f46e5', fontSize: 12 }}>
@@ -1038,70 +1008,6 @@ export const BarcodePage = () => {
                                 onChange={e => setCopies(e.target.value)}
                                 style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, boxSizing: 'border-box' }}
                             />
-                        </div>
-
-                        {/* Selling Price & Cost Price (Required Fields) */}
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                            <div>
-                                <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 5 }}>
-                                    Selling Price (₹) <span style={{ color: '#ef4444' }}>*</span>
-                                </label>
-                                <input
-                                    type="number"
-                                    step="0.01"
-                                    min="0.01"
-                                    required
-                                    value={barcodeSellingPrice}
-                                    onChange={e => {
-                                        setBarcodeSellingPrice(e.target.value);
-                                        if (priceErrors.sellingPrice) setPriceErrors(prev => ({ ...prev, sellingPrice: null }));
-                                    }}
-                                    placeholder="0.00"
-                                    style={{
-                                        width: '100%',
-                                        padding: '9px 12px',
-                                        border: `1px solid ${priceErrors.sellingPrice ? '#ef4444' : '#d1d5db'}`,
-                                        borderRadius: 8,
-                                        fontSize: 13,
-                                        boxSizing: 'border-box'
-                                    }}
-                                />
-                                {priceErrors.sellingPrice && (
-                                    <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 500, display: 'block', marginTop: 3 }}>
-                                        {priceErrors.sellingPrice}
-                                    </span>
-                                )}
-                            </div>
-                            <div>
-                                <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 5 }}>
-                                    Cost Price (₹) <span style={{ color: '#ef4444' }}>*</span>
-                                </label>
-                                <input
-                                    type="number"
-                                    step="0.01"
-                                    min="0.01"
-                                    required
-                                    value={barcodeCostPrice}
-                                    onChange={e => {
-                                        setBarcodeCostPrice(e.target.value);
-                                        if (priceErrors.costPrice) setPriceErrors(prev => ({ ...prev, costPrice: null }));
-                                    }}
-                                    placeholder="0.00"
-                                    style={{
-                                        width: '100%',
-                                        padding: '9px 12px',
-                                        border: `1px solid ${priceErrors.costPrice ? '#ef4444' : '#d1d5db'}`,
-                                        borderRadius: 8,
-                                        fontSize: 13,
-                                        boxSizing: 'border-box'
-                                    }}
-                                />
-                                {priceErrors.costPrice && (
-                                    <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 500, display: 'block', marginTop: 3 }}>
-                                        {priceErrors.costPrice}
-                                    </span>
-                                )}
-                            </div>
                         </div>
 
                         {/* Separate Generate and Preview Buttons (Issue 14) */}

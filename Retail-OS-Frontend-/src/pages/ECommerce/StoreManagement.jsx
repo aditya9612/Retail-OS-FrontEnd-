@@ -195,6 +195,7 @@ const StoreManagement = () => {
         logo: '/uploads/storefront/logo_sample.png',
         banner: '/uploads/storefront/banner_sample.png',
         favicon: '/uploads/storefront/favicon_sample.ico',
+        signature: '',
     });
 
     const [seo, setSeo] = useState({
@@ -648,6 +649,7 @@ const StoreManagement = () => {
                         logo: data.logo_url ?? prev.logo,
                         banner: data.banner_url ?? prev.banner,
                         favicon: data.favicon_url ?? prev.favicon,
+                        signature: data.signature_url ?? prev.signature,
                     }));
 
                     setSeo(prev => ({
@@ -759,7 +761,7 @@ const StoreManagement = () => {
                 store_id: storeId
             });
 
-            const newUrl = resData?.url || resData?.logo_url || resData?.banner_url || resData?.favicon_url || resData?.og_image_url;
+            const newUrl = resData?.url || resData?.logo_url || resData?.banner_url || resData?.favicon_url || resData?.signature_url || resData?.og_image_url;
             if (newUrl) {
                 if (assetType === 'logo') {
                     setBranding(prev => ({ ...prev, logo: newUrl }));
@@ -767,6 +769,8 @@ const StoreManagement = () => {
                     setBranding(prev => ({ ...prev, banner: newUrl }));
                 } else if (assetType === 'favicon') {
                     setBranding(prev => ({ ...prev, favicon: newUrl }));
+                } else if (assetType === 'signature') {
+                    setBranding(prev => ({ ...prev, signature: newUrl }));
                 } else if (assetType === 'og_image') {
                     setSeo(prev => ({ ...prev, ogImage: newUrl }));
                 }
@@ -849,6 +853,7 @@ const StoreManagement = () => {
                 logo_url: branding.logo || '',
                 banner_url: branding.banner || '',
                 favicon_url: branding.favicon || '',
+                signature_url: branding.signature || '',
                 primary_color: branding.primaryColor || '#1E3A8A',
                 accent_color: branding.accentColor || '#10B981',
                 theme_name: branding.theme ? branding.theme.replace('-', '_') : 'modern_light',
@@ -908,6 +913,7 @@ const StoreManagement = () => {
                 if (resData.logo_url) setBranding(prev => ({ ...prev, logo: resData.logo_url }));
                 if (resData.banner_url) setBranding(prev => ({ ...prev, banner: resData.banner_url }));
                 if (resData.favicon_url) setBranding(prev => ({ ...prev, favicon: resData.favicon_url }));
+                if (resData.signature_url) setBranding(prev => ({ ...prev, signature: resData.signature_url }));
                 if (resData.primary_color) setBranding(prev => ({ ...prev, primaryColor: resData.primary_color }));
                 if (resData.accent_color) setBranding(prev => ({ ...prev, accentColor: resData.accent_color }));
                 if (resData.theme_name) setBranding(prev => ({ ...prev, theme: resData.theme_name.replace('_', '-') }));
@@ -1185,6 +1191,14 @@ const StoreManagement = () => {
                                     assetType: 'favicon',
                                     placeholder: '/uploads/storefront/favicon_sample.ico',
                                     accept: '.ico,image/x-icon,image/png,image/svg+xml'
+                                },
+                                {
+                                    label: 'Signature',
+                                    hint: 'PNG, JPG, JPEG',
+                                    key: 'signature',
+                                    assetType: 'signature',
+                                    placeholder: '/uploads/storefront/signature.png',
+                                    accept: '.png,.jpg,.jpeg,image/png,image/jpeg'
                                 },
                             ].map(f => (
                                 <div key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16, background: '#f9fafb', padding: 12, borderRadius: 10, border: '1px solid #e5e7eb' }}>

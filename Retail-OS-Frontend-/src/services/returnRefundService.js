@@ -54,7 +54,17 @@ export const getOrderReturns = async (params = {}) => {
             if (rows.length < pageSize) break;
             if (page === 1000) throw new Error('Return list exceeded the supported order pagination limit.');
         }
-        return allOrders.filter(order => String(order?.status || '').trim().toLowerCase().replace(/[\s-]+/g, '_') === 'returned');
+        const filtered = allOrders.filter(order => String(order?.status || '').trim().toLowerCase().replace(/[\s-]+/g, '_') === 'returned');
+        if (import.meta.env.DEV) {
+            const statuses = Array.from(new Set(allOrders.map(o => o?.status).filter(Boolean)));
+            console.info('[ReturnManagement][DEV] getOrderReturns:', {
+                totalOrders: allOrders.length,
+                statuses,
+                returnedCount: filtered.length,
+                storeId: params.store_id ?? localStorage.getItem('selected_store_id') ?? sessionStorage.getItem('selectedStoreId') ?? null,
+            });
+        }
+        return filtered;
     } catch (e) {
         return await handleApiError(e);
     }
