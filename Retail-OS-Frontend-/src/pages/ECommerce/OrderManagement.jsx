@@ -1438,7 +1438,12 @@ const OrderDetail = ({ order, onClose, onStatusChange, onOrderUpdated, onDownloa
                     <>
                         {/* Order Tracking — static stepper */}
                         <div style={{ background: '#f9fafb', borderRadius: 10, padding: '14px 16px', margin: '0 0 16px' }}>
-                            <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 12, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Order Timeline</p>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                                <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', textTransform: 'uppercase', letterSpacing: '0.05em', margin: 0 }}>Order Timeline</p>
+                                <span style={{ fontSize: 11, fontWeight: 700, color: '#4f46e5', background: '#eef2ff', padding: '2px 8px', borderRadius: 6 }}>
+                                    Order ID: {order.id || `#${order.rawId}`}
+                                </span>
+                            </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
                                 {trackingSteps.map((step, i) => (
                                     <React.Fragment key={step}>
@@ -1870,9 +1875,11 @@ const CreateOrderModal = ({ onClose, onOrderCreated, coupons = [] }) => {
         }
     }
 
-    const gst = Math.round(subtotal * 0.18);
-    const shipping = isWalkIn ? 0 : (subtotal >= 1000 ? 0 : 50);
-    const finalTotal = Math.max(0, subtotal + gst - couponDiscount + shipping);
+    const productTaxRate = Number(selectedProduct?.tax_rate ?? selectedProduct?.gst_rate ?? selectedProduct?.tax_percentage ?? 0);
+    const taxableAmount = Math.max(0, subtotal - couponDiscount);
+    const gst = Math.round(((taxableAmount * productTaxRate) / 100) * 100) / 100;
+    const shipping = 0;
+    const finalTotal = Math.max(0, Math.round((taxableAmount + gst + shipping) * 100) / 100);
 
     const handleSubmit = async (e) => {
         e.preventDefault();
@@ -2247,7 +2254,7 @@ const CreateOrderModal = ({ onClose, onOrderCreated, coupons = [] }) => {
                             <span>{fmt(subtotal)}</span>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#64748b', marginBottom: 4 }}>
-                            <span>GST (18%):</span>
+                            <span>GST ({productTaxRate}%):</span>
                             <span>{fmt(gst)}</span>
                         </div>
                         {couponDiscount > 0 && (
@@ -2703,6 +2710,10 @@ const OrderManagement = () => {
                                                 <button className="adm-action-btn"
                                                     onClick={() => { ensureCouponsLoaded(); handleViewOrder(order); }} disabled={detailLoading} title="View">
                                                     <BsEye size={13} />
+                                                </button>
+                                                <button className="adm-action-btn"
+                                                    onClick={() => { ensureCouponsLoaded(); setSelectedOrder({ ...order, _openInEditMode: true }); }} disabled={detailLoading} title="Edit">
+                                                    <BsPencil size={13} />
                                                 </button>
                                                 <button className="adm-action-btn"
                                                     onClick={() => downloadInvoiceForOrder(order)} disabled={detailLoading} title="Download invoice PDF">

@@ -40,6 +40,7 @@ import {
 import { getOrders } from '../../services/orderService';
 import { getCustomers } from '../../services/customer';
 import { extractApiError } from '../../services/api';
+import notificationService from '../../utils/notificationService';
 import { Pagination } from '../../components/Common/PageComponents';
 import './ECommerce.css';
 // Standardized status color mapping for backend delivery status enum
@@ -1262,12 +1263,24 @@ const DeliveryMethodModal = ({ method, onClose, onSuccess }) => {
     const [isActive, setIsActive] = useState(method?.is_active ?? true);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    const [fieldErrors, setFieldErrors] = useState({});
+
+    const validateForm = () => {
+        const nextErrors = {};
+        if (!name.trim()) nextErrors.name = 'Method Name is required.';
+        if (!code.trim()) nextErrors.code = 'Method Code is required.';
+        if (!description.trim()) nextErrors.description = 'Description is required.';
+        if (cost !== '' && Number(cost) < 0) nextErrors.cost = 'Cost cannot be negative.';
+        if (estimatedDays !== '' && Number(estimatedDays) < 0) nextErrors.estimatedDays = 'Estimated days cannot be negative.';
+        setFieldErrors(nextErrors);
+        return Object.keys(nextErrors).length === 0;
+    };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
         setError('');
-        if (!name.trim() || !code.trim() || !description.trim()) {
-            setError('Name, Code, and Description are required.');
+        if (!validateForm()) {
+            setError('Please fix the highlighted fields.');
             return;
         }
 
@@ -1314,27 +1327,32 @@ const DeliveryMethodModal = ({ method, onClose, onSuccess }) => {
                     </div>
                 )}
 
-                <form onSubmit={handleSubmit} style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <form onSubmit={handleSubmit} noValidate style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div>
-                        <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Method Name *</label>
-                        <input className="ec-input" placeholder="e.g. Express Delivery" value={name} onChange={e => setName(e.target.value)} required />
+                        <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Method Name <span style={{ color: '#ef4444' }}>*</span></label>
+                        <input className="ec-input" placeholder="e.g. Express Delivery" value={name} onChange={e => { setName(e.target.value); if (fieldErrors.name) setFieldErrors(prev => ({ ...prev, name: '' })); }} required />
+                        {fieldErrors.name && <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 600, marginTop: 3, display: 'block' }}>{fieldErrors.name}</span>}
                     </div>
                     <div>
-                        <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Method Code *</label>
-                        <input className="ec-input" placeholder="e.g. EXP_DELIVERY" value={code} onChange={e => setCode(e.target.value)} required />
+                        <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Method Code <span style={{ color: '#ef4444' }}>*</span></label>
+                        <input className="ec-input" placeholder="e.g. EXP_DELIVERY" value={code} onChange={e => { setCode(e.target.value); if (fieldErrors.code) setFieldErrors(prev => ({ ...prev, code: '' })); }} required />
+                        {fieldErrors.code && <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 600, marginTop: 3, display: 'block' }}>{fieldErrors.code}</span>}
                     </div>
                     <div>
-                        <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Description *</label>
-                        <input className="ec-input" placeholder="e.g. 1-2 day priority nationwide courier" value={description} onChange={e => setDescription(e.target.value)} required />
+                        <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Description <span style={{ color: '#ef4444' }}>*</span></label>
+                        <input className="ec-input" placeholder="e.g. 1-2 day priority nationwide courier" value={description} onChange={e => { setDescription(e.target.value); if (fieldErrors.description) setFieldErrors(prev => ({ ...prev, description: '' })); }} required />
+                        {fieldErrors.description && <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 600, marginTop: 3, display: 'block' }}>{fieldErrors.description}</span>}
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                         <div>
                             <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Cost (₹)</label>
-                            <input type="number" step="0.01" min="0" className="ec-input" value={cost} onChange={e => setCost(e.target.value)} />
+                            <input type="number" step="0.01" min="0" className="ec-input" value={cost} onChange={e => { setCost(e.target.value); if (fieldErrors.cost) setFieldErrors(prev => ({ ...prev, cost: '' })); }} />
+                            {fieldErrors.cost && <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 600, marginTop: 3, display: 'block' }}>{fieldErrors.cost}</span>}
                         </div>
                         <div>
                             <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Estimated Days</label>
-                            <input type="number" min="0" className="ec-input" placeholder="e.g. 2" value={estimatedDays} onChange={e => setEstimatedDays(e.target.value)} />
+                            <input type="number" min="0" className="ec-input" placeholder="e.g. 2" value={estimatedDays} onChange={e => { setEstimatedDays(e.target.value); if (fieldErrors.estimatedDays) setFieldErrors(prev => ({ ...prev, estimatedDays: '' })); }} />
+                            {fieldErrors.estimatedDays && <span style={{ color: '#ef4444', fontSize: 11, fontWeight: 600, marginTop: 3, display: 'block' }}>{fieldErrors.estimatedDays}</span>}
                         </div>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
@@ -1369,12 +1387,24 @@ const DeliveryZoneModal = ({ zone, onClose, onSuccess }) => {
     const [isActive, setIsActive] = useState(zone?.is_active ?? true);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    const [fieldErrors, setFieldErrors] = useState({});
+
+    const validateForm = () => {
+        const nextErrors = {};
+        if (!name.trim()) nextErrors.name = 'Method Name is required.';
+        if (!code.trim()) nextErrors.code = 'Method Code is required.';
+        if (!description.trim()) nextErrors.description = 'Description is required.';
+        if (cost !== '' && Number(cost) < 0) nextErrors.cost = 'Cost cannot be negative.';
+        if (estimatedDays !== '' && Number(estimatedDays) < 0) nextErrors.estimatedDays = 'Estimated days cannot be negative.';
+        setFieldErrors(nextErrors);
+        return Object.keys(nextErrors).length === 0;
+    };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
         setError('');
-        if (!name.trim() || !code.trim() || !description.trim()) {
-            setError('Name, Code, and Description are required.');
+        if (!validateForm()) {
+            setError('Please fix the highlighted fields.');
             return;
         }
 
@@ -1692,6 +1722,8 @@ const DeliveryManagement = () => {
 
     const [methodModalTarget, setMethodModalTarget] = useState(null);
     const [showAddMethodModal, setShowAddMethodModal] = useState(false);
+    const [deletingMethodIds, setDeletingMethodIds] = useState({});
+    const [togglingMethodIds, setTogglingMethodIds] = useState({});
 
     const [zoneModalTarget, setZoneModalTarget] = useState(null);
     const [showAddZoneModal, setShowAddZoneModal] = useState(false);
@@ -1699,10 +1731,13 @@ const DeliveryManagement = () => {
     const [partnerModalTarget, setPartnerModalTarget] = useState(null);
     const [showConnectPartnerModal, setShowConnectPartnerModal] = useState(false);
 
-    // Show temporary banner feedback
+    // Show top-right toast notification
     const showNotification = (msg, isErr = false) => {
-        setFeedback({ msg, isErr });
-        setTimeout(() => setFeedback(null), 4000);
+        if (isErr) {
+            notificationService.error(msg);
+        } else {
+            notificationService.success(msg);
+        }
     };
 
     // Load Deliveries - Unified Single Source of Truth for Search and Refresh
@@ -1873,24 +1908,31 @@ const DeliveryManagement = () => {
 
     // Toggle Delivery Method
     const handleToggleMethod = async (methodId) => {
+        if (togglingMethodIds[methodId]) return;
+        setTogglingMethodIds(prev => ({ ...prev, [methodId]: true }));
         try {
             await toggleDeliveryMethod(methodId);
             showNotification(`Toggled delivery method status`);
-            loadMethods();
+            await loadMethods();
         } catch (err) {
             showNotification(extractApiError(err, 'Failed to toggle method'), true);
+        } finally {
+            setTogglingMethodIds(prev => ({ ...prev, [methodId]: false }));
         }
     };
 
     // Delete Delivery Method
     const handleDeleteMethod = async (methodId) => {
-        if (!window.confirm(`Are you sure you want to delete delivery method #${methodId}?`)) return;
+        if (deletingMethodIds[methodId]) return;
+        setDeletingMethodIds(prev => ({ ...prev, [methodId]: true }));
         try {
             await deleteDeliveryMethod(methodId);
             showNotification(`Deleted delivery method #${methodId}`);
-            loadMethods();
+            await loadMethods();
         } catch (err) {
             showNotification(extractApiError(err, 'Failed to delete method'), true);
+        } finally {
+            setDeletingMethodIds(prev => ({ ...prev, [methodId]: false }));
         }
     };
 
