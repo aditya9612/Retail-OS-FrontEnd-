@@ -75,6 +75,7 @@ const GSTManagement = () => {
 
     // ── Data States ──
     const [rates, setRates] = useState([]);
+    const [allRates, setAllRates] = useState([]);
     const [totalCount, setTotalCount] = useState(0);
     const [isServerPaginated, setIsServerPaginated] = useState(false);
     const [loading, setLoading] = useState(false);
@@ -156,20 +157,31 @@ const GSTManagement = () => {
                     setRates(res);
                     setTotalCount(res.length);
                     setIsServerPaginated(false);
+                    setAllRates(res);
                 } else if (Array.isArray(res.items)) {
                     setRates(res.items);
                     const total = res.total ?? res.items.length;
                     setTotalCount(total);
                     setIsServerPaginated(total > res.items.length || page > 1);
+                    // Fetch full dataset for accurate summary counts
+                    try {
+                        const allRes = await getGstRates({ page: 1, page_size: 100 });
+                        const allItems = Array.isArray(allRes) ? allRes : (Array.isArray(allRes?.items) ? allRes.items : res.items);
+                        setAllRates(allItems);
+                    } catch (_) {
+                        setAllRates(res.items);
+                    }
                 } else {
                     setRates([]);
                     setTotalCount(0);
                     setIsServerPaginated(false);
+                    setAllRates([]);
                 }
             } else {
                 setRates([]);
                 setTotalCount(0);
                 setIsServerPaginated(false);
+                setAllRates([]);
             }
         } catch (err) {
             setErrorMsg(err.message || 'Failed to load GST Rates.');
@@ -210,12 +222,13 @@ const GSTManagement = () => {
 
     // ── KPI Summary Cards Computations ──
     const kpiSummary = useMemo(() => {
-        const total = totalCount || rates.length;
-        const activeCount = rates.filter(r => r.status !== false).length;
-        const hsnCount = rates.filter(r => (r.code_type || 'HSN').toUpperCase() === 'HSN').length;
-        const sacCount = rates.filter(r => (r.code_type || '').toUpperCase() === 'SAC').length;
+        const source = allRates.length ? allRates : rates;
+        const total = totalCount || source.length;
+        const activeCount = source.filter(r => r.status !== false).length;
+        const hsnCount = source.filter(r => (r.code_type || 'HSN').toUpperCase() === 'HSN').length;
+        const sacCount = source.filter(r => (r.code_type || '').toUpperCase() === 'SAC').length;
         return { total, activeCount, hsnCount, sacCount };
-    }, [rates, totalCount]);
+    }, [allRates, rates, totalCount]);
 
     // ── Client-side Filter by Specific Slab Pill & Safe Pagination ──
     const filteredRates = useMemo(() => {
@@ -1722,24 +1735,8 @@ const GSTManagement = () => {
                             </button>
                         </div>
 
-                        {/* Content */}
-                        <div style={{ padding: '20px 24px', maxHeight: '72dvh', overflowY: 'auto' }}>
-                            {/* Supply Type Query Parameter Selector */}
-                            <div style={{ marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                                <span style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>
-                                    Supply Type Mode:
-                                </span>
-                                <select
-                                    value={detailSupplyType}
-                                    onChange={(e) => handleDetailSupplyTypeChange(e.target.value)}
-                                    style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12 }}
-                                >
-                                    <option value="">Default (All Heads)</option>
-                                    <option value="intra_state">intra_state (CGST + SGST only)</option>
-                                    <option value="inter_state">inter_state (IGST only)</option>
-                                </select>
-                            </div>
-
+                            {/* Content */}
+                            <div style={{ padding: '20px 24px', maxHeight: '72dvh', overflowY: 'auto' }}>
                             {/* Key Fields Grid */}
                             <div className="bgst-grid-2" style={{ marginBottom: 16 }}>
                                 <div style={{ background: '#f8fafc', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
@@ -1781,8 +1778,6 @@ const GSTManagement = () => {
 
                             {/* System Metadata */}
                             <div className="bgst-grid-2" style={{ gap: 10, fontSize: 11, color: '#64748b' }}>
-                                <div>Rate ID: <strong>{detailRate.id}</strong></div>
-                                <div>Tenant ID: <strong>{detailRate.tenant_id ?? '1'}</strong></div>
                                 <div>Created: <strong>{detailRate.created_at ? new Date(detailRate.created_at).toLocaleDateString() : '—'}</strong></div>
                                 <div>Updated: <strong>{detailRate.updated_at ? new Date(detailRate.updated_at).toLocaleDateString() : '—'}</strong></div>
                             </div>
@@ -1790,25 +1785,6 @@ const GSTManagement = () => {
 
                         {/* Footer */}
                         <div style={{ padding: '14px 24px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setShowDetailModal(false);
-                                    handleOpenEdit(detailRate);
-                                }}
-                                style={{
-                                    padding: '8px 16px',
-                                    borderRadius: 8,
-                                    border: 'none',
-                                    background: '#4f46e5',
-                                    color: '#ffffff',
-                                    fontSize: 12.5,
-                                    fontWeight: 700,
-                                    cursor: 'pointer',
-                                }}
-                            >
-                                Edit Rate
-                            </button>
                             <button
                                 type="button"
                                 onClick={() => setShowDetailModal(false)}

@@ -88,7 +88,7 @@ export const CreditNotesPage = () => {
     const [searchTerm, setSearchTerm] = useState('');
     const [invoiceFilter, setInvoiceFilter] = useState('');
     const [appliedInvoiceFilter, setAppliedInvoiceFilter] = useState('');
-    const [sortBy, setSortBy] = useState('newest'); // newest, oldest, amount_high, amount_low
+    const [sortBy, setSortBy] = useState('amount_high'); // amount_high, amount_low
     const [lookupLoading, setLookupLoading] = useState(false);
 
     // ── State: Row Action & Invoice Filter Dropdown Menus ────────────────────
@@ -1642,10 +1642,8 @@ export const CreditNotesPage = () => {
                                     onChange={(e) => { setSortBy(e.target.value); setPage(1); }}
                                     style={{ minWidth: 140 }}
                                 >
-                                    <option value="newest">Newest First</option>
-                                    <option value="oldest">Oldest First</option>
-                                    <option value="amount_high">Highest Amount</option>
-                                    <option value="amount_low">Lowest Amount</option>
+                                     <option value="amount_high">Highest Amount</option>
+                                     <option value="amount_low">Lowest Amount</option>
                                 </select>
                             </div>
                         </div>
