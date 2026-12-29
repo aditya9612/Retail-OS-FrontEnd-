@@ -18,6 +18,7 @@ import './Warehouse.css';
 import './StoreTransfers.css';
 import { getStoreTransfers, getStoreTransfersSummary, getStoreTransferById, approveStoreTransfer, rejectStoreTransfer, dispatchStoreTransfer, receiveStoreTransfer, receiveStoreTransferWithDiscrepancy, checkStoreActiveStatus } from '../../services/storeTransferService';
 import notificationService from '../../utils/notificationService';
+import { extractApiValidation } from '../../utils/formValidation';
 import { getSelectedStoreId, useStore } from '../../context/StoreContext';
 import '../../components/Common/PageComponents.css';
 import '../../components/Categories/CategoryCards.css';
@@ -15289,7 +15290,7 @@ export const RolesPermissionsPage = () => {
     const [newRoleName, setNewRoleName] = useState('');
     const [newRoleDesc, setNewRoleDesc] = useState('');
     const [createRoleBusy, setCreateRoleBusy] = useState(false);
-    const [createRoleErr, setCreateRoleErr] = useState('');
+    const [createRoleFieldErrors, setCreateRoleFieldErrors] = useState({});
 
     // Reassign Users state
     const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
@@ -15566,12 +15567,16 @@ export const RolesPermissionsPage = () => {
         e.preventDefault();
         if (createRoleBusy) return;
         const cleanName = newRoleName.trim().toLowerCase().replace(/\s+/g, '_');
+        if (!cleanName) {
+            setCreateRoleFieldErrors({ name: 'Role name is required.' });
+            return;
+        }
         if (cleanName.length < 2) {
-            setCreateRoleErr('Role name must be at least 2 characters.');
+            setCreateRoleFieldErrors({ name: 'Role name must be at least 2 characters.' });
             return;
         }
         setCreateRoleBusy(true);
-        setCreateRoleErr('');
+        setCreateRoleFieldErrors({});
         try {
             const res = await userService.createRole({
                 name: cleanName,
@@ -15591,13 +15596,12 @@ export const RolesPermissionsPage = () => {
                 message: `Role "${cleanName}" created. Select permissions below and click Save Role Permissions.`,
             });
         } catch (err) {
-            const msg =
-                err?.response?.data?.detail?.message ||
-                err?.response?.data?.detail ||
-                err?.response?.data?.message ||
-                err?.message ||
-                'Failed to create role.';
-            setCreateRoleErr(typeof msg === 'string' ? msg : JSON.stringify(msg));
+            const { message, fieldErrors } = extractApiValidation(err, 'Failed to create role.');
+            if (fieldErrors && Object.keys(fieldErrors).length > 0) {
+                setCreateRoleFieldErrors(fieldErrors);
+            } else {
+                notificationService.error(message);
+            }
         } finally {
             setCreateRoleBusy(false);
         }
@@ -15783,7 +15787,7 @@ export const RolesPermissionsPage = () => {
                         onClick={() => {
                             setNewRoleName('');
                             setNewRoleDesc('');
-                            setCreateRoleErr('');
+                            setCreateRoleFieldErrors({});
                             setIsCreateRoleOpen(true);
                         }}
                         style={{
@@ -16696,32 +16700,61 @@ export const RolesPermissionsPage = () => {
                             <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>Create New Role</h3>
                             <button type="button" onClick={() => !createRoleBusy && setIsCreateRoleOpen(false)} style={{ background: 'transparent', border: 'none', fontSize: 18, color: '#9ca3af', cursor: 'pointer' }}>✕</button>
                         </div>
-                        <form onSubmit={handleCreateRoleSubmit} style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-                            {createRoleErr && (
-                                <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', color: '#991b1b', fontSize: 12.5 }}>
-                                    {createRoleErr}
-                                </div>
-                            )}
+                        <form onSubmit={handleCreateRoleSubmit} noValidate style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
                             <div>
-                                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 5 }}>Role Name *</label>
+                                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 5 }}>
+                                    Role Name <span style={{ color: '#ef4444' }}>*</span>
+                                </label>
                                 <input
                                     type="text"
                                     required
                                     value={newRoleName}
-                                    onChange={(e) => setNewRoleName(e.target.value)}
+                                    onChange={(e) => {
+                                        setNewRoleName(e.target.value);
+                                        if (createRoleFieldErrors.name) {
+                                            setCreateRoleFieldErrors((prev) => ({ ...prev, name: '' }));
+                                        }
+                                    }}
                                     placeholder="e.g. assistant_manager"
-                                    style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
+                                    style={{
+                                        width: '100%',
+                                        padding: '9px 12px',
+                                        border: `1px solid ${createRoleFieldErrors.name ? '#ef4444' : '#d1d5db'}`,
+                                        borderRadius: 8,
+                                        fontSize: 13
+                                    }}
                                 />
+                                {createRoleFieldErrors.name && (
+                                    <div style={{ color: '#dc2626', fontSize: 12, marginTop: 4 }}>
+                                        {createRoleFieldErrors.name}
+                                    </div>
+                                )}
                             </div>
                             <div>
                                 <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 5 }}>Description</label>
                                 <input
                                     type="text"
                                     value={newRoleDesc}
-                                    onChange={(e) => setNewRoleDesc(e.target.value)}
+                                    onChange={(e) => {
+                                        setNewRoleDesc(e.target.value);
+                                        if (createRoleFieldErrors.description) {
+                                            setCreateRoleFieldErrors((prev) => ({ ...prev, description: '' }));
+                                        }
+                                    }}
                                     placeholder="Role responsibilities…"
-                                    style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
+                                    style={{
+                                        width: '100%',
+                                        padding: '9px 12px',
+                                        border: `1px solid ${createRoleFieldErrors.description ? '#ef4444' : '#d1d5db'}`,
+                                        borderRadius: 8,
+                                        fontSize: 13
+                                    }}
                                 />
+                                {createRoleFieldErrors.description && (
+                                    <div style={{ color: '#dc2626', fontSize: 12, marginTop: 4 }}>
+                                        {createRoleFieldErrors.description}
+                                    </div>
+                                )}
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 6 }}>
                                 <button type="button" onClick={() => setIsCreateRoleOpen(false)} disabled={createRoleBusy} style={{ padding: '8px 16px', background: '#fff', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>

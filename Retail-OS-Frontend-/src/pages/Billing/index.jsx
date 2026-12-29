@@ -1812,8 +1812,10 @@ const Billing = () => {
                 }
                 setServerCart(data);
                 setOfflineMode(false);
-                if (data?.items && data.items.length > 0) {
+                if (Array.isArray(data?.items) && data.items.length > 0) {
                     syncCartWithServer(data.items);
+                } else {
+                    setCart([]);
                 }
                 // Restore existing pending UPI order from backend cart response (strictly matching active store)
                 const resolvedCartStoreId = Number(selectedStoreId) || getActiveStoreId();
@@ -4367,6 +4369,16 @@ const Billing = () => {
 
         setSaleLoading(false);
         saleInFlightRef.current = false;
+        // Backend has confirmed invoice/sale creation: now wipe server cart & linked customer
+        // so returning to POS Billing always starts with a fresh empty cart.
+        try {
+            await clearCart(activeBillingStoreId, { force: true });
+        } catch (cartClrErr) {
+            await forceClearServerCartForStore(activeBillingStoreId, cartClrErr);
+        }
+        try {
+            await removeCartCustomer(activeBillingStoreId, { force: true });
+        } catch (_) { /* ignore */ }
         // Clear cart and order state for a new transaction, then open backend thermal print directly
         const createdInvId = numericInvoiceId || invoiceBody?.id || serverRes?.id || null;
         resetCurrentOrderFormState();

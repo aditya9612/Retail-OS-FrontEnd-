@@ -44,6 +44,7 @@ import {
     formatExactCurrency,
     COMPACT_AMOUNT_CELL_STYLE,
 } from '../../utils/currencyFormat';
+import { extractApiValidation, FieldError, getFieldInputStyle } from '../../utils/formValidation';
 import {
     getCreditNotes,
     createCreditNote,
@@ -178,6 +179,10 @@ export const CreditNotesPage = () => {
     const fetchedInvoiceTaxIdRef = useRef(null);
     const [submittingCreate, setSubmittingCreate] = useState(false);
     const [createFormError, setCreateFormError] = useState('');
+    const [createFieldErrors, setCreateFieldErrors] = useState({});
+    const [validateFieldErrors, setValidateFieldErrors] = useState({});
+    const [redeemFieldErrors, setRedeemFieldErrors] = useState({});
+    const [payoutFieldErrors, setPayoutFieldErrors] = useState({});
 
     // ── State: Lazy On-Click Refund & Invoice Inspector Modals ───────────────
     const [showRefundModal, setShowRefundModal] = useState(false);
@@ -954,64 +959,47 @@ export const CreditNotesPage = () => {
     const handleCreateSubmit = async (e) => {
         e.preventDefault();
         setCreateFormError('');
+        const errs = {};
 
         const rawInvId = String(createForm.invoice_id || '').trim();
         const amt = parseFloat(createForm.refund_amount);
 
+        const matchedInv = rawInvId
+            ? (selectedInvoiceObj || invoicesMap[rawInvId] || availableInvoices.find(
+                  (i) => String(i.id) === rawInvId || String(i.invoice_number) === rawInvId
+              ) || null)
+            : null;
+
         if (!rawInvId) {
-            setCreateFormError('Please select or specify a valid Invoice Number.');
-            return;
+            errs.invoice_id = 'Please select or enter an Invoice.';
+        } else if (!matchedInv) {
+            errs.invoice_id = 'Selected invoice was not found for the current store.';
+        } else {
+            const invStoreId = matchedInv.store_id ?? matchedInv.storeId;
+            if (invStoreId != null && Number(invStoreId) !== Number(globalStoreId)) {
+                errs.invoice_id = 'Cross-store credit notes are not allowed.';
+            }
         }
 
         if (isNaN(amt) || amt <= 0) {
-            setCreateFormError('Refund amount must be a positive number greater than 0.');
-            return;
-        }
-
-        const matchedInv = selectedInvoiceObj || invoicesMap[rawInvId] || availableInvoices.find(
-            (i) => String(i.id) === rawInvId || String(i.invoice_number) === rawInvId
-        ) || null;
-
-        if (!matchedInv) {
-            setCreateFormError('Selected invoice was not found for the current store. Choose an invoice from this store only.');
-            return;
-        }
-        const invStoreId = matchedInv.store_id ?? matchedInv.storeId;
-        if (invStoreId != null && Number(invStoreId) !== Number(globalStoreId)) {
-            setCreateFormError('Cross-store credit notes are not allowed. Select an invoice belonging to the current store.');
-            return;
-        }
-
-        const creditSummary = getInvoiceCreditSummary(matchedInv);
-        if (creditSummary) {
-            if (creditSummary.remaining <= 0) {
-                setCreateFormError(
-                    `This invoice (${matchedInv?.invoice_number || rawInvId}) has already been fully credited (${formatCurrency(creditSummary.invoiceTotal)} total, ₹0.00 remaining).`
-                );
-                return;
+            errs.refund_amount = 'Credit amount must be greater than 0.';
+        } else if (amt > 999999.99) {
+            errs.refund_amount = 'Credit amount cannot exceed ₹9,99,999.99.';
+        } else if (matchedInv) {
+            const creditSummary = getInvoiceCreditSummary(matchedInv);
+            if (creditSummary) {
+                if (creditSummary.remaining <= 0) {
+                    errs.refund_amount = `Invoice ${matchedInv?.invoice_number || rawInvId} is already 100% credited (₹0.00 remaining).`;
+                } else if (amt > creditSummary.invoiceTotal + 0.009) {
+                    errs.refund_amount = `Cannot exceed Invoice Total (${formatCurrency(creditSummary.invoiceTotal)}).`;
+                } else if (creditSummary.alreadyCredited > 0 && amt > creditSummary.remaining + 0.009) {
+                    errs.refund_amount = `Exceeds remaining balance of ${formatCurrency(creditSummary.remaining)}.`;
+                }
             }
-            if (amt > creditSummary.invoiceTotal + 0.009) {
-                setCreateFormError(
-                    `Credit amount (${formatCurrency(amt)}) cannot exceed the Invoice Total (${formatCurrency(creditSummary.invoiceTotal)}).`
-                );
-                return;
-            }
-            if (creditSummary.alreadyCredited > 0 && amt > creditSummary.remaining + 0.009) {
-                setCreateFormError(
-                    `Credit amount (${formatCurrency(amt)}) exceeds the remaining balance of ${formatCurrency(creditSummary.remaining)} (Invoice Total: ${formatCurrency(creditSummary.invoiceTotal)}, Already Credited: ${formatCurrency(creditSummary.alreadyCredited)}).`
-                );
-                return;
-            }
-        }
-
-        if (amt > 999999.99) {
-            setCreateFormError('Refund amount cannot exceed ₹9,99,999.99.');
-            return;
         }
 
         if (createForm.reason && createForm.reason.trim().length > 0 && createForm.reason.trim().length < 3) {
-            setCreateFormError('If provided, reason must be at least 3 characters.');
-            return;
+            errs.reason = 'Reason must be at least 3 characters when provided.';
         }
 
         const rawValidDays = String(createForm.valid_days ?? '').trim();
@@ -1019,16 +1007,20 @@ export const CreditNotesPage = () => {
         if (rawValidDays !== '') {
             parsedValidDays = Number(rawValidDays);
             if (!Number.isInteger(parsedValidDays) || parsedValidDays < 1 || parsedValidDays > 365) {
-                setCreateFormError('Validity period must be a whole number between 1 and 365 days.');
-                return;
+                errs.valid_days = 'Validity period must be between 1 and 365 days.';
             }
         }
 
         if (createForm.notes && createForm.notes.trim().length > 0 && createForm.notes.trim().length < 3) {
-            setCreateFormError('If provided, notes must be at least 3 characters.');
+            errs.notes = 'Notes must be at least 3 characters when provided.';
+        }
+
+        if (Object.keys(errs).length > 0) {
+            setCreateFieldErrors(errs);
             return;
         }
 
+        setCreateFieldErrors({});
         setSubmittingCreate(true);
         try {
             const payload = {
@@ -1067,12 +1059,16 @@ export const CreditNotesPage = () => {
             fetchCreditNotesData(appliedInvoiceFilter, { silent: true });
             loadInvoicesMetadata();
         } catch (err) {
-            const msg = err?.message || 'Failed to generate credit note.';
-            if (/exceed|invoice total|balance/i.test(msg)) {
+            const parsed = extractApiValidation(err, 'Failed to generate credit note.');
+            if (/exceed|invoice total|balance/i.test(parsed.message)) {
                 fetchCreditNotesData(appliedInvoiceFilter, { silent: true });
                 loadInvoicesMetadata();
             }
-            setCreateFormError(msg);
+            if (parsed.hasFieldErrors) {
+                setCreateFieldErrors(parsed.fieldErrors);
+            } else {
+                showAlert(parsed.message, 'error');
+            }
         } finally {
             setSubmittingCreate(false);
         }
@@ -1114,32 +1110,39 @@ export const CreditNotesPage = () => {
         });
         setValidateResult(null);
         setValidateError('');
+        setValidateFieldErrors({});
         setShowValidateModal(true);
     };
 
     const handleValidateSubmit = async (e) => {
         e.preventDefault();
+        const errs = {};
         const cleanNo = validateForm.credit_note_no.trim();
         const billAmt = Number(validateForm.bill_amount);
 
-        if (!cleanNo) {
-            setValidateError('Credit Note number is required.');
-            return;
-        }
-        if (isNaN(billAmt) || billAmt <= 0) {
-            setValidateError('Please enter a valid bill amount greater than 0.');
+        if (!cleanNo) errs.credit_note_no = 'Credit Note number is required.';
+        if (isNaN(billAmt) || billAmt <= 0) errs.bill_amount = 'Enter a valid bill amount greater than 0.';
+
+        if (Object.keys(errs).length > 0) {
+            setValidateFieldErrors(errs);
             return;
         }
 
         setValidating(true);
         setValidateError('');
+        setValidateFieldErrors({});
         setValidateResult(null);
         try {
             const res = await validateCreditNote(cleanNo, billAmt);
             setValidateResult(res);
             showAlert(`Validation response received for ${cleanNo}`, 'success');
         } catch (err) {
-            setValidateError(err.message || 'Validation failed.');
+            const parsed = extractApiValidation(err, 'Validation failed.');
+            if (parsed.hasFieldErrors) {
+                setValidateFieldErrors(parsed.fieldErrors);
+            } else {
+                showAlert(parsed.message, 'error');
+            }
         } finally {
             setValidating(false);
         }
@@ -1160,20 +1163,21 @@ export const CreditNotesPage = () => {
             notes: `Redeemed towards counter checkout`,
         });
         setRedeemError('');
+        setRedeemFieldErrors({});
         setShowRedeemModal(true);
     };
 
     const handleRedeemSubmit = async (e) => {
         e.preventDefault();
+        const errs = {};
         const cleanNo = redeemForm.credit_note_no.trim();
         const amt = Number(redeemForm.amount_to_redeem);
 
-        if (!cleanNo) {
-            setRedeemError('Credit Note number is required.');
-            return;
-        }
-        if (isNaN(amt) || amt <= 0) {
-            setRedeemError('Please enter a positive amount to redeem.');
+        if (!cleanNo) errs.credit_note_no = 'Credit Note number is required.';
+        if (isNaN(amt) || amt <= 0) errs.amount_to_redeem = 'Enter a positive amount to redeem.';
+
+        if (Object.keys(errs).length > 0) {
+            setRedeemFieldErrors(errs);
             return;
         }
 
@@ -1184,6 +1188,7 @@ export const CreditNotesPage = () => {
 
         setSubmittingRedeem(true);
         setRedeemError('');
+        setRedeemFieldErrors({});
         try {
             const redeemRes = await redeemCreditNote({
                 credit_note_no: cleanNo,
@@ -1210,7 +1215,12 @@ export const CreditNotesPage = () => {
             setShowRedeemModal(false);
             fetchCreditNotesData(appliedInvoiceFilter, { silent: true });
         } catch (err) {
-            setRedeemError(err.message || 'Failed to redeem credit note.');
+            const parsed = extractApiValidation(err, 'Failed to redeem credit note.');
+            if (parsed.hasFieldErrors) {
+                setRedeemFieldErrors(parsed.fieldErrors);
+            } else {
+                showAlert(parsed.message, 'error');
+            }
         } finally {
             setSubmittingRedeem(false);
         }
@@ -1227,6 +1237,7 @@ export const CreditNotesPage = () => {
             notes: `Cash/bank refund payout for Credit Note ${cn?.credit_note_no}`,
         });
         setPayoutError('');
+        setPayoutFieldErrors({});
         setShowPayoutModal(true);
     };
 
@@ -1235,18 +1246,18 @@ export const CreditNotesPage = () => {
         if (!payoutTargetNote) return;
         const amt = Number(payoutForm.amount);
         if (isNaN(amt) || amt <= 0) {
-            setPayoutError('Please enter a positive payout amount.');
+            setPayoutFieldErrors({ amount: 'Enter a positive payout amount.' });
             return;
         }
         setSubmittingPayout(true);
         setPayoutError('');
+        setPayoutFieldErrors({});
         try {
             let linkedInv = invoicesMap[payoutTargetNote.invoice_id];
             if (!linkedInv?.order_id && payoutTargetNote.invoice_id) {
                 linkedInv = await getInvoiceById(payoutTargetNote.invoice_id).catch(() => linkedInv);
             }
             const orderId = Number(payoutTargetNote.order_id || linkedInv?.order_id || payoutTargetNote.invoice_id || payoutTargetNote.id || 1);
-            // 1. Record refund payout in backend payments ledger
             await createPayment({
                 order_id: orderId,
                 payment_method: payoutForm.payout_method.toLowerCase(),
@@ -1254,7 +1265,6 @@ export const CreditNotesPage = () => {
                 transaction_id: payoutForm.reference.trim() || undefined,
             });
 
-            // 2. Mark credit note as redeemed/adjusted on backend
             const cleanNo = payoutTargetNote.credit_note_no;
             const redeemRes = await redeemCreditNote({
                 credit_note_no: cleanNo,
@@ -1275,7 +1285,12 @@ export const CreditNotesPage = () => {
             setShowPayoutModal(false);
             fetchCreditNotesData(appliedInvoiceFilter, { silent: true });
         } catch (err) {
-            setPayoutError(err?.message || 'Failed to record refund payout on server.');
+            const parsed = extractApiValidation(err, 'Failed to record refund payout on server.');
+            if (parsed.hasFieldErrors) {
+                setPayoutFieldErrors(parsed.fieldErrors);
+            } else {
+                showAlert(parsed.message, 'error');
+            }
         } finally {
             setSubmittingPayout(false);
         }
@@ -2248,27 +2263,7 @@ export const CreditNotesPage = () => {
                         </div>
 
                         {/* Modal Body */}
-                        <form onSubmit={handleCreateSubmit} style={{ padding: '20px 24px', overflowY: 'auto', flex: 1 }}>
-                            {createFormError && (
-                                <div
-                                    style={{
-                                        background: '#fef2f2',
-                                        border: '1px solid #fecaca',
-                                        borderRadius: 8,
-                                        padding: '10px 14px',
-                                        marginBottom: 16,
-                                        fontSize: 13,
-                                        color: '#991b1b',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 8,
-                                    }}
-                                >
-                                    <BsExclamationCircleFill size={15} />
-                                    <span>{createFormError}</span>
-                                </div>
-                            )}
-
+                        <form onSubmit={handleCreateSubmit} noValidate style={{ padding: '20px 24px', overflowY: 'auto', flex: 1 }}>
                             {/* Select Invoice */}
                             <div style={{ marginBottom: 16 }}>
                                 <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
@@ -2277,9 +2272,11 @@ export const CreditNotesPage = () => {
                                 {availableInvoices.length > 0 ? (
                                     <select
                                         value={createForm.invoice_id}
-                                        onChange={(e) => handleSelectInvoice(e.target.value)}
-                                        required
-                                        style={{
+                                        onChange={(e) => {
+                                            handleSelectInvoice(e.target.value);
+                                            setCreateFieldErrors((prev) => ({ ...prev, invoice_id: '', refund_amount: '' }));
+                                        }}
+                                        style={getFieldInputStyle(Boolean(createFieldErrors.invoice_id), {
                                             width: '100%',
                                             padding: '9px 12px',
                                             borderRadius: 8,
@@ -2288,7 +2285,7 @@ export const CreditNotesPage = () => {
                                             background: '#fff',
                                             color: '#111827',
                                             outline: 'none',
-                                        }}
+                                        })}
                                     >
                                         <option value="">-- Select an Invoice from Store --</option>
                                         {availableInvoices.map((inv) => (
@@ -2303,16 +2300,18 @@ export const CreditNotesPage = () => {
                                             type="text"
                                             placeholder="Enter Invoice Number (e.g. INV-001)"
                                             value={createForm.invoice_id}
-                                            onChange={(e) => setCreateForm({ ...createForm, invoice_id: e.target.value })}
-                                            required
-                                            style={{
+                                            onChange={(e) => {
+                                                setCreateForm({ ...createForm, invoice_id: e.target.value });
+                                                setCreateFieldErrors((prev) => ({ ...prev, invoice_id: '' }));
+                                            }}
+                                            style={getFieldInputStyle(Boolean(createFieldErrors.invoice_id), {
                                                 width: '100%',
                                                 padding: '9px 12px',
                                                 borderRadius: 8,
                                                 border: '1px solid #d1d5db',
                                                 fontSize: 13,
                                                 outline: 'none',
-                                            }}
+                                            })}
                                         />
                                         <div style={{ marginTop: 6, fontSize: 11.5, color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '6px 10px' }}>
                                             {loadingInvoices
@@ -2321,6 +2320,7 @@ export const CreditNotesPage = () => {
                                         </div>
                                     </div>
                                 )}
+                                <FieldError error={createFieldErrors.invoice_id} />
                                 {selectedInvoiceObj && invoiceCreditSummary && (
                                     <div
                                         style={{
@@ -2427,20 +2427,20 @@ export const CreditNotesPage = () => {
                                                 value={createForm.refund_amount}
                                                 onChange={(e) => {
                                                     if (createFormError) setCreateFormError('');
+                                                    setCreateFieldErrors((prev) => ({ ...prev, refund_amount: '' }));
                                                     setCreateForm({ ...createForm, refund_amount: e.target.value });
                                                 }}
-                                                required
                                                 min="0.01"
                                                 disabled={isExhausted}
-                                                style={{
+                                                style={getFieldInputStyle(Boolean(exceedsRemaining || createFieldErrors.refund_amount), {
                                                     width: '100%',
                                                     padding: '9px 12px 9px 30px',
                                                     borderRadius: 8,
-                                                    border: `1px solid ${exceedsRemaining ? '#ef4444' : '#d1d5db'}`,
+                                                    border: '1px solid #d1d5db',
                                                     fontSize: 13,
                                                     outline: 'none',
                                                     background: isExhausted ? '#f3f4f6' : '#fff',
-                                                }}
+                                                })}
                                             />
                                         </div>
                                         {exceedsRemaining ? (
@@ -2449,6 +2449,8 @@ export const CreditNotesPage = () => {
                                                     ? `Credit amount exceeds Invoice Total (${formatCurrency(invoiceCreditSummary.invoiceTotal)}).`
                                                     : `Credit amount exceeds remaining balance (${formatCurrency(invoiceCreditSummary.remaining)} left of ${formatCurrency(invoiceCreditSummary.invoiceTotal)}).`}
                                             </span>
+                                        ) : createFieldErrors.refund_amount ? (
+                                            <FieldError error={createFieldErrors.refund_amount} />
                                         ) : (
                                             <>
                                                 <span style={{ fontSize: 11.5, color: '#6b7280', marginTop: 4, display: 'block' }}>
@@ -2766,27 +2768,7 @@ export const CreditNotesPage = () => {
                         </div>
 
                         {/* Form */}
-                        <form onSubmit={handleValidateSubmit} style={{ padding: '20px 24px', overflowY: 'auto', flex: 1 }}>
-                            {validateError && (
-                                <div
-                                    style={{
-                                        background: '#fef2f2',
-                                        border: '1px solid #fecaca',
-                                        borderRadius: 8,
-                                        padding: '10px 14px',
-                                        marginBottom: 16,
-                                        color: '#dc2626',
-                                        fontSize: 12.5,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 8,
-                                    }}
-                                >
-                                    <BsExclamationCircleFill size={15} style={{ flexShrink: 0 }} />
-                                    <span>{validateError}</span>
-                                </div>
-                            )}
-
+                        <form onSubmit={handleValidateSubmit} noValidate style={{ padding: '20px 24px', overflowY: 'auto', flex: 1 }}>
                             <div style={{ marginBottom: 16 }}>
                                 <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
                                     Credit Note Number <span style={{ color: '#ef4444' }}>*</span>
@@ -2810,6 +2792,7 @@ export const CreditNotesPage = () => {
                                             });
                                             setValidateResult(null);
                                             setValidateError('');
+                                            setValidateFieldErrors({});
                                         }}
                                         style={{
                                             width: '100%',
@@ -2844,17 +2827,18 @@ export const CreditNotesPage = () => {
                                     onChange={(e) => {
                                         setValidateForm({ ...validateForm, credit_note_no: e.target.value });
                                         setValidateResult(null);
+                                        setValidateFieldErrors((prev) => ({ ...prev, credit_note_no: '' }));
                                     }}
-                                    required
-                                    style={{
+                                    style={getFieldInputStyle(Boolean(validateFieldErrors.credit_note_no), {
                                         width: '100%',
                                         padding: '9px 12px',
                                         borderRadius: 8,
                                         border: '1px solid #d1d5db',
                                         fontSize: 13,
                                         outline: 'none',
-                                    }}
+                                    })}
                                 />
+                                <FieldError error={validateFieldErrors.credit_note_no} />
                             </div>
 
                             <div style={{ marginBottom: 20 }}>
@@ -2868,19 +2852,22 @@ export const CreditNotesPage = () => {
                                         step="0.01"
                                         placeholder="0.00"
                                         value={validateForm.bill_amount}
-                                        onChange={(e) => setValidateForm({ ...validateForm, bill_amount: e.target.value })}
-                                        required
+                                        onChange={(e) => {
+                                            setValidateForm({ ...validateForm, bill_amount: e.target.value });
+                                            setValidateFieldErrors((prev) => ({ ...prev, bill_amount: '' }));
+                                        }}
                                         min="0.01"
-                                        style={{
+                                        style={getFieldInputStyle(Boolean(validateFieldErrors.bill_amount), {
                                             width: '100%',
                                             padding: '9px 12px 9px 30px',
                                             borderRadius: 8,
                                             border: '1px solid #d1d5db',
                                             fontSize: 13,
                                             outline: 'none',
-                                        }}
+                                        })}
                                     />
                                 </div>
+                                <FieldError error={validateFieldErrors.bill_amount} />
                                 <span style={{ fontSize: 11.5, color: '#6b7280', marginTop: 4, display: 'block' }}>
                                     Validates if this credit note can cover part or all of the POS cart total.
                                 </span>
@@ -3133,27 +3120,7 @@ export const CreditNotesPage = () => {
                         </div>
 
                         {/* Form */}
-                        <form onSubmit={handleRedeemSubmit} style={{ padding: '20px 24px', overflowY: 'auto', flex: 1 }}>
-                            {redeemError && (
-                                <div
-                                    style={{
-                                        background: '#fef2f2',
-                                        border: '1px solid #fecaca',
-                                        borderRadius: 8,
-                                        padding: '10px 14px',
-                                        marginBottom: 16,
-                                        color: '#dc2626',
-                                        fontSize: 12.5,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 8,
-                                    }}
-                                >
-                                    <BsExclamationCircleFill size={15} style={{ flexShrink: 0 }} />
-                                    <span>{redeemError}</span>
-                                </div>
-                            )}
-
+                        <form onSubmit={handleRedeemSubmit} noValidate style={{ padding: '20px 24px', overflowY: 'auto', flex: 1 }}>
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
                                     Credit Note Number <span style={{ color: '#ef4444' }}>*</span>
@@ -3175,6 +3142,7 @@ export const CreditNotesPage = () => {
                                                 credit_note_no: pickedNo,
                                                 amount_to_redeem: pickedNote ? String(pickedNote.refund_amount || pickedNote.amount || '') : '',
                                             });
+                                            setRedeemFieldErrors({});
                                         }}
                                         style={{
                                             width: '100%',
@@ -3205,18 +3173,21 @@ export const CreditNotesPage = () => {
                                 <input
                                     type="text"
                                     value={redeemForm.credit_note_no}
-                                    onChange={(e) => setRedeemForm({ ...redeemForm, credit_note_no: e.target.value })}
-                                    required
+                                    onChange={(e) => {
+                                        setRedeemForm({ ...redeemForm, credit_note_no: e.target.value });
+                                        setRedeemFieldErrors((prev) => ({ ...prev, credit_note_no: '' }));
+                                    }}
                                     placeholder="e.g. CN-2026-00041"
-                                    style={{
+                                    style={getFieldInputStyle(Boolean(redeemFieldErrors.credit_note_no), {
                                         width: '100%',
                                         padding: '9px 12px',
                                         borderRadius: 8,
                                         border: '1px solid #d1d5db',
                                         fontSize: 13,
                                         outline: 'none',
-                                    }}
+                                    })}
                                 />
+                                <FieldError error={redeemFieldErrors.credit_note_no} />
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
@@ -3230,19 +3201,22 @@ export const CreditNotesPage = () => {
                                         step="0.01"
                                         placeholder="0.00"
                                         value={redeemForm.amount_to_redeem}
-                                        onChange={(e) => setRedeemForm({ ...redeemForm, amount_to_redeem: e.target.value })}
-                                        required
+                                        onChange={(e) => {
+                                            setRedeemForm({ ...redeemForm, amount_to_redeem: e.target.value });
+                                            setRedeemFieldErrors((prev) => ({ ...prev, amount_to_redeem: '' }));
+                                        }}
                                         min="0.01"
-                                        style={{
+                                        style={getFieldInputStyle(Boolean(redeemFieldErrors.amount_to_redeem), {
                                             width: '100%',
                                             padding: '9px 12px 9px 30px',
                                             borderRadius: 8,
                                             border: '1px solid #d1d5db',
                                             fontSize: 13,
                                             outline: 'none',
-                                        }}
+                                        })}
                                     />
                                 </div>
+                                <FieldError error={redeemFieldErrors.amount_to_redeem} />
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
@@ -4013,12 +3987,7 @@ export const CreditNotesPage = () => {
                             </button>
                         </div>
 
-                        <form onSubmit={handlePayoutSubmit} style={{ padding: '20px 22px' }}>
-                            {payoutError && (
-                                <div style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: 12, marginBottom: 14 }}>
-                                    {payoutError}
-                                </div>
-                            )}
+                        <form onSubmit={handlePayoutSubmit} noValidate style={{ padding: '20px 22px' }}>
 
                             <div className="bgst-grid-2" style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: 10, border: '1px solid #e2e8f0', marginBottom: 16, gap: 10, fontSize: 12 }}>
                                 <div>
@@ -4059,12 +4028,15 @@ export const CreditNotesPage = () => {
                                     type="number"
                                     step="0.01"
                                     min="1"
-                                    required
                                     value={payoutForm.amount}
-                                    onChange={e => setPayoutForm({ ...payoutForm, amount: e.target.value })}
+                                    onChange={e => {
+                                        setPayoutForm({ ...payoutForm, amount: e.target.value });
+                                        setPayoutFieldErrors((prev) => ({ ...prev, amount: '' }));
+                                    }}
                                     placeholder="Enter amount..."
-                                    style={{ width: '100%', height: 38, padding: '0 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, fontWeight: 700, outline: 'none' }}
+                                    style={getFieldInputStyle(Boolean(payoutFieldErrors.amount), { width: '100%', height: 38, padding: '0 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, fontWeight: 700, outline: 'none' })}
                                 />
+                                <FieldError error={payoutFieldErrors.amount} />
                             </div>
 
                             <div style={{ marginBottom: 14 }}>

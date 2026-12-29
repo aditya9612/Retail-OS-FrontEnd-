@@ -24,6 +24,7 @@ import userService from '../../services/userService';
 import { useStore } from '../../context/StoreContext';
 import notificationService from '../../utils/notificationService';
 import { PageContainer, PageHeader, KpiGrid, KpiCard, Pagination } from '../../components/Common/PageComponents';
+import { extractApiValidation, FieldError, getFieldInputStyle, validateEmail, validateIndianPhone, validateRequiredText, validateStrongPassword } from '../../utils/formValidation';
 import '../../components/Common/PageComponents.css';
 import './StaffManagement.css';
 
@@ -244,7 +245,8 @@ const StaffManagement = () => {
     const [editingStaff, setEditingStaff] = useState(null);
     const [staffForm, setStaffForm] = useState(createInitialFormState);
     const [formSaving, setFormSaving] = useState(false);
-    const [formError, setFormError] = useState('');
+    const [staffFieldErrors, setStaffFieldErrors] = useState({});
+    const [createAutofillUnlocked, setCreateAutofillUnlocked] = useState(false);
 
     const [togglingStaffId, setTogglingStaffId] = useState(null);
     const [staffToDelete, setStaffToDelete] = useState(null);
@@ -452,7 +454,8 @@ const StaffManagement = () => {
             return;
         }
         setEditingStaff(null);
-        setFormError('');
+        setStaffFieldErrors({});
+        setCreateAutofillUnlocked(false);
         setFormSaving(false);
         setStaffForm(createInitialFormState());
         setFormSessionKey((k) => k + 1);
@@ -469,7 +472,6 @@ const StaffManagement = () => {
         }
         if (!member) return;
         setEditingStaff(member);
-        setFormError('');
         setFormSaving(false);
 
         let availableRoles = roles;
@@ -506,6 +508,8 @@ const StaffManagement = () => {
             role_id: resolvedRoleId ? String(resolvedRoleId) : '',
             is_active: resolvedDetail.is_active !== undefined ? Boolean(resolvedDetail.is_active) : Boolean(member.is_active),
         });
+        setStaffFieldErrors({});
+        setCreateAutofillUnlocked(true);
         setFormSessionKey((k) => k + 1);
         setFormModalOpen(true);
     };
@@ -513,10 +517,20 @@ const StaffManagement = () => {
     const handleCloseFormModal = () => {
         setFormModalOpen(false);
         setEditingStaff(null);
-        setFormError('');
+        setStaffFieldErrors({});
+        setCreateAutofillUnlocked(false);
         setFormSaving(false);
         setStaffForm(createInitialFormState());
         setFormSessionKey((k) => k + 1);
+    };
+
+    const clearStaffFieldError = (key) => {
+        setStaffFieldErrors((prev) => {
+            if (!prev[key]) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+        });
     };
 
     const handleFormSubmit = async (e) => {
@@ -524,14 +538,30 @@ const StaffManagement = () => {
         if (formSaving || !selectedStoreId) return;
 
         const isEdit = Boolean(editingStaff?.id);
-        const validationErr = validateStaffForm(staffForm, isEdit);
-        if (validationErr) {
-            setFormError(validationErr);
+        const errs = {};
+        const nameErr = validateRequiredText(staffForm.full_name, 'Staff name', { min: 2, max: 100 });
+        if (nameErr) errs.full_name = nameErr;
+        else if (!FULL_NAME_REGEX.test(staffForm.full_name.trim())) errs.full_name = 'Letters, spaces, dots, hyphens, or apostrophes only.';
+
+        const phoneErr = validateIndianPhone(staffForm.phone, { required: true, label: 'Mobile number' });
+        if (phoneErr) errs.phone = phoneErr;
+
+        if (!isEdit) {
+            const emailErr = validateEmail(staffForm.email, { required: true, label: 'Email ID' });
+            if (emailErr) errs.email = emailErr;
+        }
+        if (!staffForm.role_id) errs.role_id = 'Role / Designation is required.';
+
+        const pwdErr = validateStrongPassword(staffForm.password, { required: !isEdit });
+        if (pwdErr) errs.password = pwdErr;
+
+        if (Object.keys(errs).length > 0) {
+            setStaffFieldErrors(errs);
             return;
         }
+        setStaffFieldErrors({});
 
         setFormSaving(true);
-        setFormError('');
         try {
             if (isEdit) {
                 const payload = buildUpdateStaffPayload(staffForm, selectedStoreId);
@@ -554,7 +584,12 @@ const StaffManagement = () => {
             handleCloseFormModal();
             await fetchStoreStaff(selectedStoreId);
         } catch (err) {
-            setFormError(extractErrorMessage(err, `Failed to ${isEdit ? 'update' : 'create'} staff member.`));
+            const parsed = extractApiValidation(err, `Failed to ${isEdit ? 'update' : 'create'} staff member.`);
+            if (parsed.hasFieldErrors) {
+                setStaffFieldErrors(parsed.fieldErrors);
+            } else {
+                showError(parsed.message);
+            }
         } finally {
             setFormSaving(false);
         }
@@ -1042,16 +1077,11 @@ const StaffManagement = () => {
                         </div>
 
                         <div className="staff-modal-body">
-                            {formError && (
-                                <div className="staff-alert staff-alert--error" style={{ marginBottom: 14 }}>
-                                    <span>{formError}</span>
-                                </div>
-                            )}
-
                             <form
                                 key={`staff-modal-form-${editingStaff?.id || 'new'}-${formSessionKey}`}
                                 onSubmit={handleFormSubmit}
                                 autoComplete="off"
+                                noValidate
                                 style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
                             >
                                 <div>
@@ -1062,12 +1092,16 @@ const StaffManagement = () => {
                                         type="text"
                                         name={`staff_full_name_${formSessionKey}`}
                                         autoComplete="off"
-                                        required
                                         className="staff-field-input"
                                         value={staffForm.full_name}
-                                        onChange={(e) => setStaffForm((prev) => ({ ...prev, full_name: e.target.value }))}
+                                        onChange={(e) => {
+                                            setStaffForm((prev) => ({ ...prev, full_name: e.target.value }));
+                                            clearStaffFieldError('full_name');
+                                        }}
                                         placeholder="Enter full name"
+                                        style={getFieldInputStyle(Boolean(staffFieldErrors.full_name))}
                                     />
+                                    <FieldError error={staffFieldErrors.full_name} />
                                 </div>
 
                                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
@@ -1079,12 +1113,16 @@ const StaffManagement = () => {
                                             type="tel"
                                             name={`staff_phone_${formSessionKey}`}
                                             autoComplete="off"
-                                            required
                                             className="staff-field-input"
                                             value={staffForm.phone}
-                                            onChange={(e) => setStaffForm((prev) => ({ ...prev, phone: e.target.value }))}
+                                            onChange={(e) => {
+                                                setStaffForm((prev) => ({ ...prev, phone: e.target.value }));
+                                                clearStaffFieldError('phone');
+                                            }}
                                             placeholder="10-digit mobile"
+                                            style={getFieldInputStyle(Boolean(staffFieldErrors.phone))}
                                         />
+                                        <FieldError error={staffFieldErrors.phone} />
                                     </div>
                                     <div>
                                         <label className="staff-field-label">
@@ -1096,13 +1134,25 @@ const StaffManagement = () => {
                                             autoComplete="off"
                                             data-lpignore="true"
                                             data-1p-ignore="true"
-                                            required={!editingStaff}
+                                            data-form-type="other"
+                                            readOnly={!editingStaff && !createAutofillUnlocked}
+                                            onFocus={() => {
+                                                if (!editingStaff) setCreateAutofillUnlocked(true);
+                                            }}
+                                            onMouseDown={() => {
+                                                if (!editingStaff) setCreateAutofillUnlocked(true);
+                                            }}
                                             disabled={Boolean(editingStaff)}
                                             className="staff-field-input"
                                             value={staffForm.email}
-                                            onChange={(e) => setStaffForm((prev) => ({ ...prev, email: e.target.value }))}
+                                            onChange={(e) => {
+                                                setStaffForm((prev) => ({ ...prev, email: e.target.value }));
+                                                clearStaffFieldError('email');
+                                            }}
                                             placeholder="staff@example.com"
+                                            style={getFieldInputStyle(Boolean(staffFieldErrors.email))}
                                         />
+                                        <FieldError error={staffFieldErrors.email} />
                                     </div>
                                 </div>
 
@@ -1112,11 +1162,14 @@ const StaffManagement = () => {
                                             Role / Designation <span style={{ color: '#ef4444' }}>*</span>
                                         </label>
                                         <select
-                                            required
                                             className="staff-field-input"
                                             disabled={rolesLoading || Boolean(rolesError)}
                                             value={staffForm.role_id}
-                                            onChange={(e) => setStaffForm((prev) => ({ ...prev, role_id: e.target.value }))}
+                                            onChange={(e) => {
+                                                setStaffForm((prev) => ({ ...prev, role_id: e.target.value }));
+                                                clearStaffFieldError('role_id');
+                                            }}
+                                            style={getFieldInputStyle(Boolean(staffFieldErrors.role_id))}
                                         >
                                             <option value="">
                                                 {rolesLoading
@@ -1129,6 +1182,7 @@ const StaffManagement = () => {
                                                 <option key={r.id} value={r.id}>{formatRoleLabel(r.name)}</option>
                                             ))}
                                         </select>
+                                        <FieldError error={staffFieldErrors.role_id} />
                                         {rolesError && (
                                             <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11, color: '#dc2626' }}>
                                                 <span>{rolesError}</span>
@@ -1166,12 +1220,24 @@ const StaffManagement = () => {
                                         autoComplete="new-password"
                                         data-lpignore="true"
                                         data-1p-ignore="true"
-                                        required={!editingStaff}
+                                        data-form-type="other"
+                                        readOnly={!editingStaff && !createAutofillUnlocked}
+                                        onFocus={() => {
+                                            if (!editingStaff) setCreateAutofillUnlocked(true);
+                                        }}
+                                        onMouseDown={() => {
+                                            if (!editingStaff) setCreateAutofillUnlocked(true);
+                                        }}
                                         className="staff-field-input"
                                         value={staffForm.password}
-                                        onChange={(e) => setStaffForm((prev) => ({ ...prev, password: e.target.value }))}
+                                        onChange={(e) => {
+                                            setStaffForm((prev) => ({ ...prev, password: e.target.value }));
+                                            clearStaffFieldError('password');
+                                        }}
                                         placeholder={editingStaff ? 'Leave blank to keep existing password' : 'Min 8 chars, upper, lower, number & symbol'}
+                                        style={getFieldInputStyle(Boolean(staffFieldErrors.password))}
                                     />
+                                    <FieldError error={staffFieldErrors.password} />
                                 </div>
 
                                 <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end', gap: 10 }}>

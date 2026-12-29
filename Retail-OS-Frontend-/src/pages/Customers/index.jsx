@@ -1,5 +1,6 @@
 // Customer Directory Page - Updated for testing
 import React, { useEffect, useState, useMemo, useRef } from 'react';
+import { toast } from 'react-toastify';
 import { State, City } from 'country-state-city';
 import {
     BsSearch, BsDownload, BsPeopleFill, BsPhone, BsGeoAlt,
@@ -58,6 +59,12 @@ import {
     filterCustomersByStore,
     rememberStoreCustomerId,
 } from '../../components/customers/customerHelpers';
+import {
+    extractApiValidation,
+    FieldError,
+    getFieldInputStyle,
+    validateIndianPhone,
+} from '../../utils/formValidation';
 
 const PAGE_SIZE = 10;
 const NAME_PATTERN = /^[A-Za-z]+(?: [A-Za-z]+)*$/;
@@ -186,6 +193,29 @@ const AddCustomerModal = ({ onClose, onCreated, storeId }) => {
     const indianStates = State.getStatesOfCountry('IN');
     const availableCities = form.stateCode ? City.getCitiesOfState('IN', form.stateCode) : [];
 
+    const validateAddCustomerAll = ({ name, email, phone, stateCode, city, birthday }) => {
+        const errs = {};
+        const trimmedName = String(name || '').trim();
+        const trimmedEmail = String(email || '').trim();
+        if (!trimmedName) errs.name = 'Customer name is required.';
+        else if (trimmedName.length < 2) errs.name = 'Name must be at least 2 characters.';
+        else if (!NAME_PATTERN.test(trimmedName)) errs.name = 'Letters and spaces only.';
+
+        if (!trimmedEmail) errs.email = 'Email address is required.';
+        else if (!EMAIL_PATTERN.test(trimmedEmail)) errs.email = 'Enter a valid email address.';
+
+        const phoneErr = validateIndianPhone(phone, { required: true, label: 'Phone number' });
+        if (phoneErr) errs.phone = phoneErr;
+
+        if (!String(stateCode || '').trim()) errs.stateCode = 'State is required.';
+        if (!String(city || '').trim()) errs.city = 'City is required.';
+
+        if (birthday && birthday > getTodayDateString()) {
+            errs.birthday = 'Birthday cannot be in the future.';
+        }
+        return errs;
+    };
+
     const handleChange = (e) => {
         const { name, value } = e.target;
         let nextForm;
@@ -198,44 +228,35 @@ const AddCustomerModal = ({ onClose, onCreated, storeId }) => {
             nextForm = { ...form, [name]: value };
         }
         setForm(nextForm);
-        if (errors[name]) {
-            setErrors(prev => { const copy = { ...prev }; delete copy[name]; return copy; });
-        }
-        // Auto-clear highlight/banner once required fields are filled
-        setMissingFields(prev => {
-            const next = { ...prev };
-            if (nextForm.name.trim()) next.name = false;
-            if (nextForm.email.trim()) next.email = false;
-            if (nextForm.phone.trim()) next.phone = false;
-            if (nextForm.state.trim()) next.state = false;
-            if (nextForm.city.trim()) next.city = false;
-            return next;
+        setErrors(prev => {
+            const copy = { ...prev };
+            delete copy[name];
+            if (name === 'stateCode') delete copy.city;
+            return copy;
         });
-        if (nextForm.name.trim() && nextForm.email.trim() && nextForm.phone.trim() && nextForm.state.trim() && nextForm.city.trim()) {
-            setErrors(prev => ({ ...prev, form: '' }));
-        }
+        setMissingFields(prev => ({
+            ...prev,
+            [name]: false,
+            ...(name === 'stateCode' ? { state: false, city: false } : {}),
+        }));
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        if (!form.name.trim() || !form.email.trim() || !form.phone.trim() || !form.state.trim() || !form.city.trim()) {
+        const errs = validateAddCustomerAll(form);
+        if (Object.keys(errs).length > 0) {
+            setErrors(errs);
             setMissingFields({
-                name: !form.name.trim(),
-                email: !form.email.trim(),
-                phone: !form.phone.trim(),
-                state: !form.state.trim(),
-                city: !form.city.trim(),
+                name: Boolean(errs.name),
+                email: Boolean(errs.email),
+                phone: Boolean(errs.phone),
+                state: Boolean(errs.stateCode),
+                city: Boolean(errs.city),
             });
-            setErrors(prev => ({ ...prev, form: 'Please fill the required fields' }));
             return;
         }
         setMissingFields({});
-
-        const validation = validateCustomerForm({ name: form.name, email: form.email, birthday: form.birthday });
-        if (!validation.isValid) {
-            setErrors(validation.errors);
-            return;
-        }
+        setErrors({});
 
         setSubmitting(true);
         try {
@@ -259,8 +280,12 @@ const AddCustomerModal = ({ onClose, onCreated, storeId }) => {
             if (onCreated) await onCreated();
             onClose();
         } catch (err) {
-            console.error('Create customer error:', err);
-            setErrors(prev => ({ ...prev, form: getApiErrorMessage(err, 'Failed to create customer.') }));
+            const parsed = extractApiValidation(err, 'Failed to create customer.');
+            if (parsed.hasFieldErrors) {
+                setErrors(parsed.fieldErrors);
+            } else {
+                toast.error(parsed.message);
+            }
         } finally {
             setSubmitting(false);
         }
@@ -279,45 +304,43 @@ const AddCustomerModal = ({ onClose, onCreated, storeId }) => {
 
                 <form onSubmit={handleSubmit} noValidate style={{ marginTop: 14 }}>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                        {errors.form && (
-                            <div style={{ gridColumn: '1 / -1', background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', fontSize: 12 }}>
-                                {errors.form}
-                            </div>
-                        )}
                         <div style={{ gridColumn: '1 / -1' }}>
                             <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Customer Name <span style={{ color: '#ef4444' }}>*</span></label>
-                            <input className="ec-input" type="text" name="name" placeholder="Full Name" value={form.name} onChange={handleChange} style={missingFields.name ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined} />
-                            {errors.name && <p style={{ fontSize: 11, color: '#ef4444', marginTop: 3 }}>{errors.name}</p>}
+                            <input className="ec-input" type="text" name="name" placeholder="Full Name" value={form.name} onChange={handleChange} style={getFieldInputStyle(Boolean(errors.name || missingFields.name))} />
+                            <FieldError error={errors.name} />
                         </div>
 
                         <div>
                             <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Email Address <span style={{ color: '#ef4444' }}>*</span></label>
-                            <input className="ec-input" type="email" name="email" placeholder="email@example.com" value={form.email} onChange={handleChange} style={missingFields.email ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined} />
-                            {errors.email && <p style={{ fontSize: 11, color: '#ef4444', marginTop: 3 }}>{errors.email}</p>}
+                            <input className="ec-input" type="email" name="email" placeholder="email@example.com" value={form.email} onChange={handleChange} style={getFieldInputStyle(Boolean(errors.email || missingFields.email))} />
+                            <FieldError error={errors.email} />
                         </div>
 
                         <div>
                             <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Phone Number <span style={{ color: '#ef4444' }}>*</span></label>
                             <div style={{ display: 'flex', gap: 6 }}>
                                 <input className="ec-input" type="text" value="+91" disabled style={{ width: 56, textAlign: 'center', background: '#f3f4f6' }} />
-                                <input className="ec-input" type="tel" name="phone" placeholder="10-digit mobile" value={form.phone} onChange={handleChange} maxLength={10} style={missingFields.phone ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined} />
+                                <input className="ec-input" type="tel" name="phone" placeholder="10-digit mobile" value={form.phone} onChange={handleChange} maxLength={10} style={getFieldInputStyle(Boolean(errors.phone || missingFields.phone))} />
                             </div>
+                            <FieldError error={errors.phone} />
                         </div>
 
                         <div>
                             <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>State <span style={{ color: '#ef4444' }}>*</span></label>
-                            <select className="ec-input" name="stateCode" value={form.stateCode} onChange={handleChange} style={missingFields.state ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined}>
+                            <select className="ec-input" name="stateCode" value={form.stateCode} onChange={handleChange} style={getFieldInputStyle(Boolean(errors.stateCode || missingFields.state))}>
                                 <option value="">Select State</option>
                                 {indianStates.map(st => <option key={st.isoCode} value={st.isoCode}>{st.name}</option>)}
                             </select>
+                            <FieldError error={errors.stateCode} />
                         </div>
 
                         <div>
                             <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>City <span style={{ color: '#ef4444' }}>*</span></label>
-                            <select className="ec-input" name="city" value={form.city} onChange={handleChange} disabled={!form.stateCode} style={missingFields.city ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined}>
+                            <select className="ec-input" name="city" value={form.city} onChange={handleChange} disabled={!form.stateCode} style={getFieldInputStyle(Boolean(errors.city || missingFields.city))}>
                                 <option value="">{form.stateCode ? 'Select City' : 'Select State First'}</option>
                                 {availableCities.map(c => <option key={c.name} value={c.name}>{c.name}</option>)}
                             </select>
+                            <FieldError error={errors.city} />
                         </div>
 
                         <div>
@@ -331,7 +354,8 @@ const AddCustomerModal = ({ onClose, onCreated, storeId }) => {
 
                         <div>
                             <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Birthday</label>
-                            <input className="ec-input" type="date" name="birthday" value={form.birthday} onChange={handleChange} max={getTodayDateString()} />
+                            <input className="ec-input" type="date" name="birthday" value={form.birthday} onChange={handleChange} max={getTodayDateString()} style={getFieldInputStyle(Boolean(errors.birthday))} />
+                            <FieldError error={errors.birthday} />
                         </div>
                     </div>
 
@@ -359,48 +383,51 @@ export const EditCustomerModal = ({ customer, onClose, onSaved }) => {
         birthday: customer.birthday || '',
     });
     const [submitting, setSubmitting] = useState(false);
-    const [modalError, setModalError] = useState('');
-    const [missingFields, setMissingFields] = useState({});
+    const [editFieldErrors, setEditFieldErrors] = useState({});
 
     const handleChange = e => {
         const { name, value } = e.target;
-        const nextForm = { ...form, [name]: value };
+        const nextVal = name === 'phone' ? value.replace(/\D/g, '').slice(0, 10) : value;
+        const nextForm = { ...form, [name]: nextVal };
         setForm(nextForm);
-        if (value && String(value).trim()) {
-            setMissingFields(prev => ({ ...prev, [name]: false }));
-        }
-        const requiredFilled = nextForm.name.trim() && nextForm.email.trim() && nextForm.phone.trim();
-        if (modalError === 'Please fill the required fields') {
-            if (requiredFilled) setModalError('');
-        } else if (modalError) {
-            setModalError('');
-        }
+        setEditFieldErrors(prev => {
+            if (!prev[name]) return prev;
+            const next = { ...prev };
+            delete next[name];
+            return next;
+        });
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        const missing = {
-            name: !form.name.trim(),
-            email: !form.email.trim(),
-            phone: !String(form.phone || '').trim(),
-        };
-        if (missing.name || missing.email || missing.phone) {
-            setMissingFields(missing);
-            setModalError('Please fill the required fields');
+        const errs = {};
+        const trimmedName = form.name.trim();
+        const trimmedEmail = form.email.trim();
+        if (!trimmedName) errs.name = 'Customer name is required.';
+        else if (trimmedName.length < 2) errs.name = 'Name must be at least 2 characters.';
+        else if (!NAME_PATTERN.test(trimmedName)) errs.name = 'Letters and spaces only.';
+
+        if (!trimmedEmail) errs.email = 'Email address is required.';
+        else if (!EMAIL_PATTERN.test(trimmedEmail)) errs.email = 'Enter a valid email address.';
+
+        const phoneErr = validateIndianPhone(form.phone, { required: true, label: 'Phone number' });
+        if (phoneErr) errs.phone = phoneErr;
+
+        if (Object.keys(errs).length > 0) {
+            setEditFieldErrors(errs);
             return;
         }
-        setMissingFields({});
+        setEditFieldErrors({});
         setSubmitting(true);
-        setModalError('');
         try {
             const targetId = customer.backendId ?? customer.id ?? (typeof customer.id === 'string' ? parseInt(customer.id.replace(/\D/g, ''), 10) : null);
             const normalizedStatus = form.status ? (form.status.charAt(0).toUpperCase() + form.status.slice(1).toLowerCase()) : 'Active';
 
             // 1. Update customer profile details
             await updateCustomer(targetId, {
-                name: form.name,
-                email: form.email,
-                phone: form.phone,
+                name: trimmedName,
+                email: trimmedEmail.toLowerCase(),
+                phone: form.phone.trim(),
                 address: form.city,
                 status: normalizedStatus.toLowerCase(),
                 segment: form.type.toLowerCase(),
@@ -426,9 +453,9 @@ export const EditCustomerModal = ({ customer, onClose, onSaved }) => {
 
             const updatedCustomerData = {
                 ...customer,
-                name: form.name,
-                email: form.email,
-                phone: form.phone,
+                name: trimmedName,
+                email: trimmedEmail.toLowerCase(),
+                phone: form.phone.trim(),
                 city: form.city,
                 location: form.city,
                 status: normalizedStatus,
@@ -439,8 +466,12 @@ export const EditCustomerModal = ({ customer, onClose, onSaved }) => {
             if (onSaved) await onSaved(updatedCustomerData);
             onClose();
         } catch (err) {
-            console.error('Update failed:', err);
-            setModalError(getApiErrorMessage(err, 'Failed to update customer.'));
+            const parsed = extractApiValidation(err, 'Failed to update customer.');
+            if (parsed.hasFieldErrors) {
+                setEditFieldErrors(parsed.fieldErrors);
+            } else {
+                toast.error(parsed.message);
+            }
         } finally {
             setSubmitting(false);
         }
@@ -459,22 +490,20 @@ export const EditCustomerModal = ({ customer, onClose, onSaved }) => {
 
                 <form onSubmit={handleSubmit} noValidate style={{ marginTop: 14 }}>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                        {modalError && (
-                            <div style={{ gridColumn: '1 / -1', background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', fontSize: 12 }}>
-                                {modalError}
-                            </div>
-                        )}
                         <div style={{ gridColumn: '1 / -1' }}>
                             <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Name <span style={{ color: '#ef4444' }}>*</span></label>
-                            <input className="ec-input" name="name" value={form.name} onChange={handleChange} style={missingFields.name ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined} />
+                            <input className="ec-input" name="name" value={form.name} onChange={handleChange} style={getFieldInputStyle(Boolean(editFieldErrors.name))} />
+                            <FieldError error={editFieldErrors.name} />
                         </div>
                         <div>
                             <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Email <span style={{ color: '#ef4444' }}>*</span></label>
-                            <input className="ec-input" type="email" name="email" value={form.email} onChange={handleChange} style={missingFields.email ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined} />
+                            <input className="ec-input" type="email" name="email" value={form.email} onChange={handleChange} style={getFieldInputStyle(Boolean(editFieldErrors.email))} />
+                            <FieldError error={editFieldErrors.email} />
                         </div>
                         <div>
                             <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>Phone <span style={{ color: '#ef4444' }}>*</span></label>
-                            <input className="ec-input" name="phone" value={form.phone} onChange={handleChange} style={missingFields.phone ? { borderColor: '#ef4444', boxShadow: '0 0 0 1px #ef4444' } : undefined} />
+                            <input className="ec-input" type="tel" maxLength={10} name="phone" value={form.phone} onChange={handleChange} style={getFieldInputStyle(Boolean(editFieldErrors.phone))} />
+                            <FieldError error={editFieldErrors.phone} />
                         </div>
                         <div>
                             <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>City</label>
@@ -620,7 +649,7 @@ const SendCampaignModal = ({ customers = [], preSelectedIds = [], onClose, onCam
         }
 
         if (Object.keys(newErrors).length > 0) {
-            setErrors({ ...newErrors, form: 'Please fill the required fields' });
+            setErrors(newErrors);
             return;
         }
 
@@ -640,8 +669,12 @@ const SendCampaignModal = ({ customers = [], preSelectedIds = [], onClose, onCam
             }
             onClose();
         } catch (err) {
-            console.error('Send campaign error:', err);
-            setErrors(prev => ({ ...prev, submit: getApiErrorMessage(err, 'Failed to send marketing campaign.') }));
+            const parsed = extractApiValidation(err, 'Failed to send marketing campaign.');
+            if (parsed.hasFieldErrors) {
+                setErrors(parsed.fieldErrors);
+            } else {
+                toast.error(parsed.message);
+            }
         } finally {
             setSubmitting(false);
         }
@@ -660,16 +693,6 @@ const SendCampaignModal = ({ customers = [], preSelectedIds = [], onClose, onCam
 
                 <form onSubmit={handleSubmit} noValidate style={{ marginTop: 14 }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                        {errors.form && (
-                            <div style={{ background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', fontSize: 12 }}>
-                                {errors.form}
-                            </div>
-                        )}
-                        {errors.submit && (
-                            <div style={{ background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', fontSize: 12 }}>
-                                {errors.submit}
-                            </div>
-                        )}
                         {/* Select Customers */}
                         <div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>

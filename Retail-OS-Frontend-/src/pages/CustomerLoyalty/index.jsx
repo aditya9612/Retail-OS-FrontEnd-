@@ -57,6 +57,7 @@ import {
     fetchStoreOrdersAndInvoices,
     filterCustomersByStore,
 } from '../../components/customers/customerHelpers';
+import { extractApiValidation, FieldError, getFieldInputStyle } from '../../utils/formValidation';
 
 const PAGE_SIZE = 10;
 const POINTS_TO_INR_RATE = 0.10; // 10 Points = ₹1.00 Store Credit
@@ -257,6 +258,7 @@ export const CustomerLoyaltyPage = () => {
     const [formReason, setFormReason] = useState('Purchase bonus reward');
     const [formInvoiceId, setFormInvoiceId] = useState('');
     const [formSendWhatsapp, setFormSendWhatsapp] = useState(true);
+    const [formFieldErrors, setFormFieldErrors] = useState({});
     const [birthdayGifting, setBirthdayGifting] = useState(false);
 
     // Loyalty History Drawer
@@ -267,6 +269,9 @@ export const CustomerLoyaltyPage = () => {
 
     // Notification Banner
     const [notification, setNotification] = useState(null);
+    const showNotification = useCallback((message, type = 'info') => {
+        setNotification({ type, message });
+    }, []);
     useEffect(() => {
         if (notification) {
             const timer = setTimeout(() => setNotification(null), 4500);
@@ -480,6 +485,7 @@ export const CustomerLoyaltyPage = () => {
         setFormPoints('');
         setFormReason(mode === 'redeem' ? 'Store checkout redemption' : 'Purchase bonus reward');
         setFormInvoiceId('');
+        setFormFieldErrors({});
     };
 
     const handleCloseModal = () => {
@@ -488,31 +494,42 @@ export const CustomerLoyaltyPage = () => {
         setFormPoints('');
         setFormInvoiceId('');
         setFormSendWhatsapp(true);
+        setFormFieldErrors({});
     };
 
     // ── Submit Earn / Redeem / Adjust ──
     const handleFormSubmit = async (e) => {
         e.preventDefault();
+        const errs = {};
         if (!modalTargetCustomer) {
-            showNotification('Please select a customer.', 'error');
-            return;
+            errs.customer_id = 'Please select a customer.';
         }
 
         const pts = parseInt(formPoints, 10);
-        if (isNaN(pts) || pts <= 0) {
-            showNotification('Please enter a valid positive points amount.', 'error');
-            return;
-        }
-
-        const targetBackendId = modalTargetCustomer.backendId || modalTargetCustomer.id;
-
-        if (modalMode === 'redeem') {
-            const currentBal = Number(modalTargetCustomer.loyaltyPoints) || 0;
+        if (!String(formPoints || '').trim() || isNaN(pts) || pts <= 0) {
+            errs.points = 'Enter a valid positive points amount.';
+        } else if (modalMode === 'redeem') {
+            const currentBal = Number(modalTargetCustomer?.loyaltyPoints) || 0;
             if (pts > currentBal) {
-                showNotification(`Cannot redeem ${pts} points. Customer only has ${currentBal} points available.`, 'error');
-                return;
+                errs.points = `Cannot redeem ${pts} pts. Only ${currentBal} pts available.`;
             }
         }
+
+        if (modalMode === 'earn' && !formReason.trim()) {
+            errs.reason = 'Reason / remark is required.';
+        }
+
+        if (formInvoiceId && (isNaN(Number(formInvoiceId)) || Number(formInvoiceId) <= 0)) {
+            errs.invoice_id = 'Invoice ID must be a positive number.';
+        }
+
+        if (Object.keys(errs).length > 0) {
+            setFormFieldErrors(errs);
+            return;
+        }
+        setFormFieldErrors({});
+
+        const targetBackendId = modalTargetCustomer.backendId || modalTargetCustomer.id;
 
         try {
             setActionLoading(true);
@@ -576,7 +593,15 @@ export const CustomerLoyaltyPage = () => {
             await loadLoyaltyDashboard(false);
         } catch (err) {
             console.error('Loyalty action error:', err);
-            showNotification(getApiErrorMessage(err, `Failed to ${modalMode} points. Please verify details and try again.`), 'error');
+            const parsed = extractApiValidation(err, `Failed to ${modalMode} points. Please verify details and try again.`);
+            if (parsed.hasFieldErrors) {
+                setFormFieldErrors(parsed.fieldErrors);
+            } else {
+                setNotification({
+                    type: 'error',
+                    message: parsed.message,
+                });
+            }
         } finally {
             setActionLoading(false);
         }
@@ -1869,11 +1894,11 @@ export const CustomerLoyaltyPage = () => {
                             <button type="button" className="ec-modal-close" onClick={handleCloseModal}>✕</button>
                         </div>
 
-                        <form onSubmit={handleFormSubmit} style={{ marginTop: 14 }}>
+                        <form onSubmit={handleFormSubmit} noValidate style={{ marginTop: 14 }}>
                             {/* Customer Select */}
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>
-                                    Customer *
+                                    Customer <span style={{ color: '#ef4444' }}>*</span>
                                 </label>
                                 <select
                                     className="ec-input"
@@ -1881,9 +1906,11 @@ export const CustomerLoyaltyPage = () => {
                                     onChange={(e) => {
                                         const cust = customers.find(c => (c.backendId || c.id) === Number(e.target.value));
                                         setModalTargetCustomer(cust);
+                                        setFormFieldErrors(prev => ({ ...prev, customer_id: '' }));
                                     }}
-                                    required
+                                    style={getFieldInputStyle(Boolean(formFieldErrors.customer_id))}
                                 >
+                                    <option value="">Select Customer…</option>
                                     {customers.map((c) => {
                                         const t = resolveCustomerTier(c);
                                         return (
@@ -1893,6 +1920,7 @@ export const CustomerLoyaltyPage = () => {
                                         );
                                     })}
                                 </select>
+                                <FieldError error={formFieldErrors.customer_id} />
                             </div>
 
                             {/* Customer Balance & Tier Preview Box */}
@@ -1924,7 +1952,7 @@ export const CustomerLoyaltyPage = () => {
                             {/* Points Input */}
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>
-                                    {modalMode === 'earn' ? 'Points to Earn *' : modalMode === 'redeem' ? 'Points to Redeem *' : 'Points to Add *'}
+                                    {modalMode === 'earn' ? 'Points to Earn' : modalMode === 'redeem' ? 'Points to Redeem' : 'Points to Add'} <span style={{ color: '#ef4444' }}>*</span>
                                 </label>
                                 <input
                                     className="ec-input"
@@ -1933,9 +1961,13 @@ export const CustomerLoyaltyPage = () => {
                                     max={modalMode === 'redeem' ? (modalTargetCustomer?.loyaltyPoints || 1) : 10000}
                                     placeholder="Enter points (e.g. 50)"
                                     value={formPoints}
-                                    onChange={(e) => setFormPoints(e.target.value)}
-                                    required
+                                    onChange={(e) => {
+                                        setFormPoints(e.target.value);
+                                        setFormFieldErrors(prev => ({ ...prev, points: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(formFieldErrors.points))}
                                 />
+                                <FieldError error={formFieldErrors.points} />
                                 {formPoints && !isNaN(parseInt(formPoints, 10)) && (
                                     <p style={{ fontSize: 11, color: modalMode === 'redeem' ? '#10b981' : '#6366f1', fontWeight: 600, marginTop: 4 }}>
                                         {modalMode === 'redeem'
@@ -1955,24 +1987,33 @@ export const CustomerLoyaltyPage = () => {
                                     type="number"
                                     placeholder="e.g. 1024"
                                     value={formInvoiceId}
-                                    onChange={(e) => setFormInvoiceId(e.target.value)}
+                                    onChange={(e) => {
+                                        setFormInvoiceId(e.target.value);
+                                        setFormFieldErrors(prev => ({ ...prev, invoice_id: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(formFieldErrors.invoice_id))}
                                 />
+                                <FieldError error={formFieldErrors.invoice_id} />
                             </div>
 
                             {/* Reason for Earn */}
                             {modalMode === 'earn' && (
                                 <div style={{ marginBottom: 18 }}>
                                     <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>
-                                        Reason / Remark *
+                                        Reason / Remark <span style={{ color: '#ef4444' }}>*</span>
                                     </label>
                                     <input
                                         className="ec-input"
                                         type="text"
                                         placeholder="e.g. Purchase bonus reward"
                                         value={formReason}
-                                        onChange={(e) => setFormReason(e.target.value)}
-                                        required
+                                        onChange={(e) => {
+                                            setFormReason(e.target.value);
+                                            setFormFieldErrors(prev => ({ ...prev, reason: '' }));
+                                        }}
+                                        style={getFieldInputStyle(Boolean(formFieldErrors.reason))}
                                     />
+                                    <FieldError error={formFieldErrors.reason} />
                                 </div>
                             )}
 

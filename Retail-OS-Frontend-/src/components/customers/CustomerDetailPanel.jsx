@@ -30,6 +30,7 @@ import {
 import { createPayment, getQrPayload } from '../../services/paymentService';
 import { useStore } from '../../context/StoreContext';
 import { fmt, fmtExact, normalizeApiList, getApiErrorMessage, setStoredCustomerStatus } from './customerHelpers';
+import { FieldError, getFieldInputStyle, validateEmail, validatePositiveNumber } from '../../utils/formValidation';
 import {
     BsGift, BsWallet2, BsChatText, BsJournalText, BsEnvelope,
     BsCheckCircleFill, BsXCircleFill, BsPerson, BsPlus,
@@ -170,6 +171,16 @@ const CustomerDetailPanel = ({
     const [referralEmail, setReferralEmail] = useState('');
     const [loyaltyBalanceUpdate, setLoyaltyBalanceUpdate] = useState('');
     const [loyaltyBalanceReason, setLoyaltyBalanceReason] = useState('Balance adjustment');
+    const [panelFieldErrors, setPanelFieldErrors] = useState({});
+
+    const clearPanelFieldError = (key) => {
+        setPanelFieldErrors(prev => {
+            if (!prev[key]) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+        });
+    };
 
     // Reset tab cache when customer changes
     useEffect(() => {
@@ -330,10 +341,12 @@ const CustomerDetailPanel = ({
     };
 
     const handleRecordLedgerPayment = () => {
-        if (!paymentAmount || isNaN(Number(paymentAmount)) || Number(paymentAmount) <= 0) {
-            showPanelNotice('Please enter a valid payment amount.', 'error');
+        const amtErr = validatePositiveNumber(paymentAmount, 'Payment amount', { min: 0.01 });
+        if (amtErr) {
+            setPanelFieldErrors(prev => ({ ...prev, paymentAmount: amtErr }));
             return;
         }
+        clearPanelFieldError('paymentAmount');
         runAction(
             async () => {
                 const res = await recordCustomerLedgerPayment(customer.backendId, {
@@ -386,10 +399,12 @@ const CustomerDetailPanel = ({
     };
 
     const handleUpdateCreditLimit = () => {
-        if (!newCreditLimit || isNaN(Number(newCreditLimit))) {
-            showPanelNotice('Please enter a valid credit limit.', 'error');
+        const limitErr = validatePositiveNumber(newCreditLimit, 'Credit limit', { min: 0 });
+        if (limitErr) {
+            setPanelFieldErrors(prev => ({ ...prev, newCreditLimit: limitErr }));
             return;
         }
+        clearPanelFieldError('newCreditLimit');
         runAction(
             () => updateCreditLimit(customer.backendId, Number(newCreditLimit)),
             'Customer credit limit updated successfully!',
@@ -401,10 +416,11 @@ const CustomerDetailPanel = ({
     };
 
     const handleUpdateLoyaltyBalance = () => {
-        if (!loyaltyBalanceUpdate || isNaN(Number(loyaltyBalanceUpdate))) {
-            showPanelNotice('Please enter a valid loyalty balance.', 'error');
+        if (!String(loyaltyBalanceUpdate).trim() || isNaN(Number(loyaltyBalanceUpdate)) || Number(loyaltyBalanceUpdate) < 0) {
+            setPanelFieldErrors(prev => ({ ...prev, loyaltyBalanceUpdate: 'Enter a valid non-negative balance.' }));
             return;
         }
+        clearPanelFieldError('loyaltyBalanceUpdate');
         runAction(
             () => updateCustomerLoyaltyBalance(customer.backendId, {
                 points: Number(loyaltyBalanceUpdate),
@@ -658,25 +674,31 @@ const CustomerDetailPanel = ({
                                                         {fmt(tabData.ledger?.credit_limit ?? customer.credit_limit ?? 0)}
                                                     </strong>
                                                 </div>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                    <input
-                                                        type="number"
-                                                        min="0"
-                                                        className="ec-input"
-                                                        placeholder="New limit"
-                                                        value={newCreditLimit}
-                                                        onChange={e => setNewCreditLimit(e.target.value)}
-                                                        style={{ width: 110, height: 32, fontSize: 12 }}
-                                                    />
-                                                    <button
-                                                        type="button"
-                                                        className="adm-btn-primary"
-                                                        disabled={actionLoading || !newCreditLimit}
-                                                        onClick={handleUpdateCreditLimit}
-                                                        style={{ height: 32, padding: '0 10px', fontSize: 11 }}
-                                                    >
-                                                        Update
-                                                    </button>
+                                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            className="ec-input"
+                                                            placeholder="New limit"
+                                                            value={newCreditLimit}
+                                                            onChange={e => {
+                                                                setNewCreditLimit(e.target.value);
+                                                                clearPanelFieldError('newCreditLimit');
+                                                            }}
+                                                            style={getFieldInputStyle(Boolean(panelFieldErrors.newCreditLimit), { width: 110, height: 32, fontSize: 12 })}
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            className="adm-btn-primary"
+                                                            disabled={actionLoading}
+                                                            onClick={handleUpdateCreditLimit}
+                                                            style={{ height: 32, padding: '0 10px', fontSize: 11 }}
+                                                        >
+                                                            Update
+                                                        </button>
+                                                    </div>
+                                                    <FieldError error={panelFieldErrors.newCreditLimit} />
                                                 </div>
                                             </div>
                                         </div>
@@ -721,14 +743,21 @@ const CustomerDetailPanel = ({
                                         <div style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 12, padding: 14, marginTop: 10 }}>
                                             <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 8 }}>Record Payment to Ledger</p>
                                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
-                                                <input
-                                                    className="ec-input"
-                                                    type="number"
-                                                    min="1"
-                                                    placeholder="Payment Amount (₹)"
-                                                    value={paymentAmount}
-                                                    onChange={e => setPaymentAmount(e.target.value)}
-                                                />
+                                                <div>
+                                                    <input
+                                                        className="ec-input"
+                                                        type="number"
+                                                        min="1"
+                                                        placeholder="Payment Amount (₹) *"
+                                                        value={paymentAmount}
+                                                        onChange={e => {
+                                                            setPaymentAmount(e.target.value);
+                                                            clearPanelFieldError('paymentAmount');
+                                                        }}
+                                                        style={getFieldInputStyle(Boolean(panelFieldErrors.paymentAmount))}
+                                                    />
+                                                    <FieldError error={panelFieldErrors.paymentAmount} />
+                                                </div>
                                                 <select
                                                     className="ec-input"
                                                     value={paymentMode}
@@ -752,7 +781,7 @@ const CustomerDetailPanel = ({
                                                 <button
                                                     type="button"
                                                     className="adm-btn-primary"
-                                                    disabled={actionLoading || !paymentAmount}
+                                                    disabled={actionLoading}
                                                     onClick={handleRecordLedgerPayment}
                                                     style={{ flex: 1 }}
                                                 >
@@ -1127,41 +1156,51 @@ const CustomerDetailPanel = ({
                                         />
 
                                         <div style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 12, padding: 14 }}>
-                                            <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6 }}>Create New Note</p>
+                                            <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6 }}>Create New Note <span style={{ color: '#ef4444' }}>*</span></p>
                                             <textarea
                                                 className="ec-input"
                                                 rows={3}
                                                 placeholder="Enter customer interaction note..."
                                                 value={noteText}
-                                                onChange={e => setNoteText(e.target.value)}
-                                                style={{ width: '100%', resize: 'vertical' }}
+                                                onChange={e => {
+                                                    setNoteText(e.target.value);
+                                                    clearPanelFieldError('noteText');
+                                                }}
+                                                style={getFieldInputStyle(Boolean(panelFieldErrors.noteText), { width: '100%', resize: 'vertical' })}
                                             />
+                                            <FieldError error={panelFieldErrors.noteText} />
                                             <button
                                                 type="button"
                                                 className="adm-btn-primary"
                                                 style={{ marginTop: 8 }}
-                                                disabled={actionLoading || !noteText.trim()}
-                                                onClick={() => runAction(
-                                                    () => createNote({
-                                                        customer_id: Number(customer.backendId || customer.id),
-                                                        note: noteText.trim(),
-                                                    }),
-                                                    'Customer note saved successfully.',
-                                                    async (res) => {
-                                                        const newObj = {
-                                                            id: res?.id || Date.now(),
-                                                            note: noteText.trim(),
-                                                            content: noteText.trim(),
-                                                            created_at: new Date().toISOString(),
-                                                        };
-                                                        setTabData(prev => ({
-                                                            ...prev,
-                                                            notes: Array.isArray(prev.notes) ? [newObj, ...prev.notes] : [newObj],
-                                                        }));
-                                                        setNoteText('');
-                                                        await fetchTabData('Notes', true);
+                                                disabled={actionLoading}
+                                                onClick={() => {
+                                                    if (!noteText.trim()) {
+                                                        setPanelFieldErrors(prev => ({ ...prev, noteText: 'Note content is required.' }));
+                                                        return;
                                                     }
-                                                )}
+                                                    runAction(
+                                                        () => createNote({
+                                                            customer_id: Number(customer.backendId || customer.id),
+                                                            note: noteText.trim(),
+                                                        }),
+                                                        'Customer note saved successfully.',
+                                                        async (res) => {
+                                                            const newObj = {
+                                                                id: res?.id || Date.now(),
+                                                                note: noteText.trim(),
+                                                                content: noteText.trim(),
+                                                                created_at: new Date().toISOString(),
+                                                            };
+                                                            setTabData(prev => ({
+                                                                ...prev,
+                                                                notes: Array.isArray(prev.notes) ? [newObj, ...prev.notes] : [newObj],
+                                                            }));
+                                                            setNoteText('');
+                                                            await fetchTabData('Notes', true);
+                                                        }
+                                                    );
+                                                }}
                                             >
                                                 Save Note
                                             </button>
@@ -1194,74 +1233,108 @@ const CustomerDetailPanel = ({
 
                                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                                             <div style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 12, padding: 14 }}>
-                                                <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6 }}>Send SMS Notification</p>
-                                                <textarea className="ec-input" rows={2} placeholder="SMS body..." value={smsMessage} onChange={e => setSmsMessage(e.target.value)} style={{ width: '100%' }} />
+                                                <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6 }}>Send SMS Notification <span style={{ color: '#ef4444' }}>*</span></p>
+                                                <textarea
+                                                    className="ec-input"
+                                                    rows={2}
+                                                    placeholder="SMS body..."
+                                                    value={smsMessage}
+                                                    onChange={e => {
+                                                        setSmsMessage(e.target.value);
+                                                        clearPanelFieldError('smsMessage');
+                                                    }}
+                                                    style={getFieldInputStyle(Boolean(panelFieldErrors.smsMessage), { width: '100%' })}
+                                                />
+                                                <FieldError error={panelFieldErrors.smsMessage} />
                                                 <button
                                                     type="button"
                                                     className="adm-btn-secondary"
                                                     style={{ marginTop: 8, width: '100%' }}
-                                                    disabled={actionLoading || !smsMessage.trim()}
-                                                    onClick={() => runAction(
-                                                        () => sendCustomerSms({
-                                                            customer_id: Number(customer.backendId || customer.id),
-                                                            communication_type: 'SMS',
-                                                            message: smsMessage.trim(),
-                                                        }),
-                                                        'SMS notification sent successfully.',
-                                                        async (res) => {
-                                                            const newObj = {
-                                                                id: res?.id || Date.now(),
-                                                                communication_type: 'SMS',
-                                                                channel: 'SMS',
-                                                                type: 'SMS',
-                                                                message: smsMessage.trim(),
-                                                                created_at: new Date().toISOString(),
-                                                            };
-                                                            setTabData(prev => ({
-                                                                ...prev,
-                                                                communications: Array.isArray(prev.communications) ? [newObj, ...prev.communications] : [newObj],
-                                                            }));
-                                                            setSmsMessage('');
-                                                            await fetchTabData('Messages', true);
+                                                    disabled={actionLoading}
+                                                    onClick={() => {
+                                                        if (!smsMessage.trim()) {
+                                                            setPanelFieldErrors(prev => ({ ...prev, smsMessage: 'SMS message is required.' }));
+                                                            return;
                                                         }
-                                                    )}
+                                                        runAction(
+                                                            () => sendCustomerSms({
+                                                                customer_id: Number(customer.backendId || customer.id),
+                                                                communication_type: 'SMS',
+                                                                message: smsMessage.trim(),
+                                                            }),
+                                                            'SMS notification sent successfully.',
+                                                            async (res) => {
+                                                                const newObj = {
+                                                                    id: res?.id || Date.now(),
+                                                                    communication_type: 'SMS',
+                                                                    channel: 'SMS',
+                                                                    type: 'SMS',
+                                                                    message: smsMessage.trim(),
+                                                                    created_at: new Date().toISOString(),
+                                                                };
+                                                                setTabData(prev => ({
+                                                                    ...prev,
+                                                                    communications: Array.isArray(prev.communications) ? [newObj, ...prev.communications] : [newObj],
+                                                                }));
+                                                                setSmsMessage('');
+                                                                await fetchTabData('Messages', true);
+                                                            }
+                                                        );
+                                                    }}
                                                 >
                                                     Send SMS
                                                 </button>
                                             </div>
 
                                             <div style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 12, padding: 14 }}>
-                                                <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6 }}>Send WhatsApp</p>
-                                                <textarea className="ec-input" rows={2} placeholder="WhatsApp message..." value={whatsappMessage} onChange={e => setWhatsappMessage(e.target.value)} style={{ width: '100%' }} />
+                                                <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6 }}>Send WhatsApp <span style={{ color: '#ef4444' }}>*</span></p>
+                                                <textarea
+                                                    className="ec-input"
+                                                    rows={2}
+                                                    placeholder="WhatsApp message..."
+                                                    value={whatsappMessage}
+                                                    onChange={e => {
+                                                        setWhatsappMessage(e.target.value);
+                                                        clearPanelFieldError('whatsappMessage');
+                                                    }}
+                                                    style={getFieldInputStyle(Boolean(panelFieldErrors.whatsappMessage), { width: '100%' })}
+                                                />
+                                                <FieldError error={panelFieldErrors.whatsappMessage} />
                                                 <button
                                                     type="button"
                                                     className="adm-btn-secondary"
                                                     style={{ marginTop: 8, width: '100%' }}
-                                                    disabled={actionLoading || !whatsappMessage.trim()}
-                                                    onClick={() => runAction(
-                                                        () => sendCustomerWhatsapp({
-                                                            customer_id: Number(customer.backendId || customer.id),
-                                                            communication_type: 'WHATSAPP',
-                                                            message: whatsappMessage.trim(),
-                                                        }),
-                                                        'WhatsApp message sent successfully.',
-                                                        async (res) => {
-                                                            const newObj = {
-                                                                id: res?.id || Date.now(),
-                                                                communication_type: 'WHATSAPP',
-                                                                channel: 'WhatsApp',
-                                                                type: 'WhatsApp',
-                                                                message: whatsappMessage.trim(),
-                                                                created_at: new Date().toISOString(),
-                                                            };
-                                                            setTabData(prev => ({
-                                                                ...prev,
-                                                                communications: Array.isArray(prev.communications) ? [newObj, ...prev.communications] : [newObj],
-                                                            }));
-                                                            setWhatsappMessage('');
-                                                            await fetchTabData('Messages', true);
+                                                    disabled={actionLoading}
+                                                    onClick={() => {
+                                                        if (!whatsappMessage.trim()) {
+                                                            setPanelFieldErrors(prev => ({ ...prev, whatsappMessage: 'WhatsApp message is required.' }));
+                                                            return;
                                                         }
-                                                    )}
+                                                        runAction(
+                                                            () => sendCustomerWhatsapp({
+                                                                customer_id: Number(customer.backendId || customer.id),
+                                                                communication_type: 'WHATSAPP',
+                                                                message: whatsappMessage.trim(),
+                                                            }),
+                                                            'WhatsApp message sent successfully.',
+                                                            async (res) => {
+                                                                const newObj = {
+                                                                    id: res?.id || Date.now(),
+                                                                    communication_type: 'WHATSAPP',
+                                                                    channel: 'WhatsApp',
+                                                                    type: 'WhatsApp',
+                                                                    message: whatsappMessage.trim(),
+                                                                    created_at: new Date().toISOString(),
+                                                                };
+                                                                setTabData(prev => ({
+                                                                    ...prev,
+                                                                    communications: Array.isArray(prev.communications) ? [newObj, ...prev.communications] : [newObj],
+                                                                }));
+                                                                setWhatsappMessage('');
+                                                                await fetchTabData('Messages', true);
+                                                            }
+                                                        );
+                                                    }}
                                                 >
                                                     Send WhatsApp
                                                 </button>
@@ -1281,30 +1354,47 @@ const CustomerDetailPanel = ({
                                         <select className="ec-input" value={feedbackRating} onChange={e => setFeedbackRating(e.target.value)} style={{ marginBottom: 8, width: '100%' }}>
                                             {[5, 4, 3, 2, 1].map(r => <option key={r} value={r}>{r} Stars</option>)}
                                         </select>
-                                        <textarea className="ec-input" rows={2} placeholder="Enter feedback details..." value={feedbackText} onChange={e => setFeedbackText(e.target.value)} style={{ width: '100%' }} />
+                                        <textarea
+                                            className="ec-input"
+                                            rows={2}
+                                            placeholder="Enter feedback details..."
+                                            value={feedbackText}
+                                            onChange={e => {
+                                                setFeedbackText(e.target.value);
+                                                clearPanelFieldError('feedbackText');
+                                            }}
+                                            style={getFieldInputStyle(Boolean(panelFieldErrors.feedbackText), { width: '100%' })}
+                                        />
+                                        <FieldError error={panelFieldErrors.feedbackText} />
                                         <button
                                             type="button"
                                             className="adm-btn-primary"
                                             style={{ marginTop: 8 }}
-                                            disabled={actionLoading || !feedbackText.trim()}
-                                            onClick={() => runAction(
-                                                () => createFeedback({
-                                                    customer_id: Number(customer.backendId),
-                                                    id: Number(customer.backendId),
-                                                    rating: Number(feedbackRating),
-                                                    comment: feedbackText.trim(),
-                                                    feedback: feedbackText.trim(),
-                                                    notes: feedbackText.trim(),
-                                                }),
-                                                'Feedback recorded.',
-                                                async () => {
-                                                    setFeedbackText('');
-                                                    try {
-                                                        const fb = await getFeedbackByCustomerId(customer.backendId);
-                                                        setTabData(prev => ({ ...prev, feedbacks: fb }));
-                                                    } catch (_) {}
+                                            disabled={actionLoading}
+                                            onClick={() => {
+                                                if (!feedbackText.trim()) {
+                                                    setPanelFieldErrors(prev => ({ ...prev, feedbackText: 'Feedback comments are required.' }));
+                                                    return;
                                                 }
-                                            )}
+                                                runAction(
+                                                    () => createFeedback({
+                                                        customer_id: Number(customer.backendId),
+                                                        id: Number(customer.backendId),
+                                                        rating: Number(feedbackRating),
+                                                        comment: feedbackText.trim(),
+                                                        feedback: feedbackText.trim(),
+                                                        notes: feedbackText.trim(),
+                                                    }),
+                                                    'Feedback recorded.',
+                                                    async () => {
+                                                        setFeedbackText('');
+                                                        try {
+                                                            const fb = await getFeedbackByCustomerId(customer.backendId);
+                                                            setTabData(prev => ({ ...prev, feedbacks: fb }));
+                                                        } catch (_) {}
+                                                    }
+                                                );
+                                            }}
                                         >
                                             Submit Feedback
                                         </button>
@@ -1331,24 +1421,43 @@ const CustomerDetailPanel = ({
                                 <div style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 12, padding: 14 }}>
                                     <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 8 }}>Create Referral</p>
                                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
-                                        <input className="ec-input" placeholder="Referral Email" value={referralEmail} onChange={e => setReferralEmail(e.target.value)} />
+                                        <div>
+                                            <input
+                                                className="ec-input"
+                                                placeholder="Referral Email *"
+                                                value={referralEmail}
+                                                onChange={e => {
+                                                    setReferralEmail(e.target.value);
+                                                    clearPanelFieldError('referralEmail');
+                                                }}
+                                                style={getFieldInputStyle(Boolean(panelFieldErrors.referralEmail))}
+                                            />
+                                            <FieldError error={panelFieldErrors.referralEmail} />
+                                        </div>
                                         <input className="ec-input" placeholder="Referral Code (Optional)" value={referralCode} onChange={e => setReferralCode(e.target.value)} />
                                     </div>
                                     <button
                                         type="button"
                                         className="adm-btn-primary"
-                                        disabled={actionLoading || !referralEmail.trim()}
-                                        onClick={() => runAction(
-                                            () => createReferral({
-                                                customer_id: Number(customer.backendId),
-                                                id: Number(customer.backendId),
-                                                email: referralEmail.trim(),
-                                                code: referralCode.trim() || undefined,
-                                                referral_code: referralCode.trim() || undefined,
-                                            }),
-                                            'Referral code created successfully.',
-                                            () => { setReferralEmail(''); setReferralCode(''); }
-                                        )}
+                                        disabled={actionLoading}
+                                        onClick={() => {
+                                            const emailErr = validateEmail(referralEmail, { required: true, label: 'Referral email' });
+                                            if (emailErr) {
+                                                setPanelFieldErrors(prev => ({ ...prev, referralEmail: emailErr }));
+                                                return;
+                                            }
+                                            runAction(
+                                                () => createReferral({
+                                                    customer_id: Number(customer.backendId),
+                                                    id: Number(customer.backendId),
+                                                    email: referralEmail.trim(),
+                                                    code: referralCode.trim() || undefined,
+                                                    referral_code: referralCode.trim() || undefined,
+                                                }),
+                                                'Referral code created successfully.',
+                                                () => { setReferralEmail(''); setReferralCode(''); }
+                                            );
+                                        }}
                                     >
                                         Create Referral
                                     </button>

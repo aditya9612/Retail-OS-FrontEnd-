@@ -15,6 +15,7 @@ import {
 
 import { createPayment, getQrPayload, getPayments } from '../../services/paymentService';
 import { quickCreateCustomer, previewBilling } from '../../services/billingService';
+import { extractApiValidation, FieldError, getFieldInputStyle } from '../../utils/formValidation';
 import { getOrders, getOrderById } from '../../services/orderService';
 import productService from '../../services/product';
 
@@ -1678,8 +1679,12 @@ const BillingManagement = () => {
             || (newInvoiceData.payments.length > 1 && newInvoiceData.payments.some(p => !(Number(p.amount) > 0)));
         const missingStore = !(Number(newInvoiceData.store_id) > 0) && !(Number(globalStoreId) > 0);
         if (missingItems || missingPayments || missingStore) {
-            setCreateMissing({ items: missingItems, payments: missingPayments, store: missingStore });
-            setCreateError('Please fill the required fields');
+            setCreateMissing({
+                items: missingItems ? 'Select a valid product and quantity (1+) for every line item.' : false,
+                payments: missingPayments ? 'Enter a positive payment amount for every payment row.' : false,
+                store: missingStore ? 'Select an active store before creating an invoice.' : false,
+            });
+            setCreateError('');
             return;
         }
         setCreateMissing({});
@@ -1805,12 +1810,11 @@ const BillingManagement = () => {
         if (!payInvoice) return;
         const amt = parseFloat(payAmount);
         if (!String(payAmount || '').trim()) {
-            setPayMissing({ amount: true });
-            setPayError('Please fill the required fields');
+            setPayMissing({ amount: 'Payment amount is required.' });
             return;
         }
         if (!amt || amt <= 0) {
-            setPayError('Please enter a valid payment amount greater than 0.');
+            setPayMissing({ amount: 'Enter a valid payment amount greater than 0.' });
             return;
         }
         setPayMissing({});
@@ -1828,7 +1832,12 @@ const BillingManagement = () => {
             setShowPayModal(false);
             fetchInvoicesList();
         } catch (err) {
-            setPayError(err?.message || 'Failed to record payment on server.');
+            const parsed = extractApiValidation(err, 'Failed to record payment on server.');
+            if (parsed.hasFieldErrors) {
+                setPayMissing(parsed.fieldErrors);
+            } else {
+                showAlert(parsed.message, 'error');
+            }
         } finally {
             setPayLoading(false);
         }
@@ -2961,12 +2970,7 @@ const BillingManagement = () => {
 
                         {/* Modal Scrollable Form */}
                         <form onSubmit={handleCreateInvoiceSubmit} noValidate style={{ padding: '18px 24px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 16 }}>
-                            {createError && (
-                                <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '10px 14px', borderRadius: 8, color: '#b91c1c', fontSize: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <BsExclamationTriangleFill size={14} />
-                                    <span>{createError}</span>
-                                </div>
-                            )}
+                            <FieldError error={typeof createMissing.store === 'string' ? createMissing.store : ''} />
 
                             {/* Section 1: Customer Details */}
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 14 }}>
@@ -3735,6 +3739,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                 </div>
                                 </div>
                                 </div>
+                                <FieldError error={typeof createMissing.items === 'string' ? createMissing.items : ''} />
                             </div>
 
                             {/* Section 3: Split Payments Management */}
@@ -3951,6 +3956,7 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                 </div>
                                 </div>
                                 </div>
+                                <FieldError error={typeof createMissing.payments === 'string' ? createMissing.payments : ''} />
                             </div>
 
                             {/* Section 4: Live Calculated Summary */}
@@ -5427,11 +5433,6 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                         </div>
 
                         <form onSubmit={handleRecordPaymentSubmit} noValidate style={{ padding: '20px 22px' }}>
-                            {payError && (
-                                <div style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: 12, marginBottom: 14 }}>
-                                    {payError}
-                                </div>
-                            )}
 
                             <div className="bgst-grid-2" style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: 10, border: '1px solid #e2e8f0', marginBottom: 16, gap: 10, fontSize: 12 }}>
                                 <div>
@@ -5476,14 +5477,13 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                     value={payAmount}
                                     onChange={e => {
                                         setPayAmount(e.target.value);
-                                        if (e.target.value.trim()) {
-                                            setPayMissing({ amount: false });
-                                            setPayError(prev => (prev === 'Please fill the required fields' ? '' : prev));
-                                        }
+                                        if (payMissing.amount) setPayMissing(prev => ({ ...prev, amount: '' }));
+                                        setPayError('');
                                     }}
                                     placeholder="Enter amount..."
-                                    style={{ width: '100%', height: 38, padding: '0 12px', borderRadius: 8, border: payMissing.amount && !String(payAmount || '').trim() ? '1px solid #ef4444' : '1px solid #cbd5e1', boxShadow: payMissing.amount && !String(payAmount || '').trim() ? '0 0 0 1px #ef4444' : 'none', fontSize: 13, fontWeight: 700, outline: 'none' }}
+                                    style={getFieldInputStyle(Boolean(payMissing.amount), { width: '100%', height: 38, padding: '0 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, fontWeight: 700, outline: 'none' })}
                                 />
+                                <FieldError error={typeof payMissing.amount === 'string' ? payMissing.amount : ''} />
                             </div>
 
                             <div style={{ marginBottom: 16 }}>
@@ -5491,10 +5491,14 @@ const nm = c.name || `${c.first_name || ''} ${c.last_name || ''}`.trim() || 'Unk
                                 <input
                                     type="text"
                                     value={payTxnId}
-                                    onChange={e => setPayTxnId(e.target.value)}
+                                    onChange={e => {
+                                        setPayTxnId(e.target.value);
+                                        if (payMissing.transaction_id) setPayMissing(prev => ({ ...prev, transaction_id: '' }));
+                                    }}
                                     placeholder="e.g. UTR-982341, Card Auth Code, or Cheque No."
-                                    style={{ width: '100%', height: 38, padding: '0 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12.5, outline: 'none' }}
+                                    style={getFieldInputStyle(Boolean(payMissing.transaction_id), { width: '100%', height: 38, padding: '0 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12.5, outline: 'none' })}
                                 />
+                                <FieldError error={typeof payMissing.transaction_id === 'string' ? payMissing.transaction_id : ''} />
                             </div>
 
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
