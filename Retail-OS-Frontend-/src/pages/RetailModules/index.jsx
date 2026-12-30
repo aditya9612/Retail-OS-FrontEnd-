@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import apiClient from '../../services/api';
 import { getInvoices } from '../../services/billingService';
@@ -16625,84 +16625,7 @@ export { default as WhatsAppCampaignsPage } from '../WhatsApp/WhatsAppCampaignsP
 /* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
    12. WHATSAPP: Support Chat
 ───────────────────────────────────────────────────────────── */
-export const WhatsAppChatPage = () => {
-    return (
-        <ModuleContainer
-            title="WhatsApp Live Support & Chat Console"
-            subtitle="Chat directly with store customers, resolve order queries and share digital invoices instantly"
-            icon={<BsChatDots />}
-        >
-            <div style={{
-                background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb',
-                height: 540, display: 'grid', gridTemplateColumns: '320px 1fr', overflow: 'hidden'
-            }}>
-                {/* Chat conversation list */}
-                <div style={{ borderRight: '1px solid #e5e7eb', display: 'flex', flexDirection: 'column' }}>
-                    <div style={{ padding: '14px 16px', borderBottom: '1px solid #e5e7eb' }}>
-                        <input
-                            type="text"
-                            placeholder="Search chats by name or phone..."
-                            style={{ width: '100%', padding: '8px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 12.5 }}
-                        />
-                    </div>
-                    <div style={{ flex: 1, overflowY: 'auto' }}>
-                        {[
-                            { name: 'Kavita Joshi', phone: '+91 98210 99412', last: 'Can you please resend my invoice for yesterday?', time: '11:40 AM', unread: 1, active: true },
-                            { name: 'Sameer Sheikh', phone: '+91 99102 33410', last: 'Is the Polo t-shirt in size XL available?', time: '10:15 AM', unread: 0 },
-                            { name: 'Ananya Roy', phone: '+91 98114 55901', last: 'Thank you for the quick replacement!', time: 'Yesterday', unread: 0 },
-                        ].map((chat, i) => (
-                            <div key={i} style={{
-                                padding: '12px 16px', borderBottom: '1px solid #f3f4f6', cursor: 'pointer',
-                                background: chat.active ? '#eff6ff' : 'transparent'
-                            }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                    <span style={{ fontWeight: 700, fontSize: 13, color: '#111827' }}>{chat.name}</span>
-                                    <span style={{ fontSize: 11, color: '#9ca3af' }}>{chat.time}</span>
-                                </div>
-                                <p style={{ fontSize: 12, color: '#6b7280', margin: '4px 0 0 0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                    {chat.last}
-                                </p>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-
-                {/* Chat window */}
-                <div style={{ display: 'flex', flexDirection: 'column', background: '#f8fafc' }}>
-                    <div style={{ padding: '14px 20px', background: '#fff', borderBottom: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <div>
-                            <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Kavita Joshi</h4>
-                            <span style={{ fontSize: 11, color: '#10b981', fontWeight: 600 }}>● Online on WhatsApp</span>
-                        </div>
-                        <button style={{ background: '#eef2ff', color: '#6366f1', border: 'none', padding: '6px 12px', borderRadius: 6, fontSize: 12, fontWeight: 600 }}>
-                            Send Digital Invoice PDF
-                        </button>
-                    </div>
-
-                    <div style={{ flex: 1, padding: 20, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
-                        <div style={{ alignSelf: 'flex-start', background: '#fff', padding: '10px 14px', borderRadius: '12px 12px 12px 2px', maxWidth: '70%', fontSize: 13, boxShadow: '0 1px 2px rgba(0,0,0,0.05)' }}>
-                            Hello! I visited your Connaught Place store yesterday and purchased 2 items. Can you please resend my invoice copy?
-                        </div>
-                        <div style={{ alignSelf: 'flex-end', background: '#6366f1', color: '#fff', padding: '10px 14px', borderRadius: '12px 12px 2px 12px', maxWidth: '70%', fontSize: 13 }}>
-                            Hi Kavita! Sure, here is your GST Invoice #INV-2026-089 for ₹2,450.00. Thank you for shopping with us!
-                        </div>
-                    </div>
-
-                    <div style={{ padding: '12px 16px', background: '#fff', borderTop: '1px solid #e5e7eb', display: 'flex', gap: 10 }}>
-                        <input
-                            type="text"
-                            placeholder="Type a message or select quick reply..."
-                            style={{ flex: 1, padding: '10px 14px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
-                        />
-                        <button style={{ background: '#10b981', color: '#fff', border: 'none', padding: '0 18px', borderRadius: 8, fontWeight: 700, cursor: 'pointer' }}>
-                            Send
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </ModuleContainer>
-    );
-};
+export { default as WhatsAppChatPage } from '../WhatsApp/WhatsAppChatPage';
 
 /* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
    13. ANALYTICS: AI Insights

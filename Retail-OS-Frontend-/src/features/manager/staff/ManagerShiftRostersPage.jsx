@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-toastify';
-import { BsCalendarWeek, BsDownload, BsPencilFill, BsPlus, BsPrinter, BsTrashFill } from 'react-icons/bs';
+import { BsCalendarWeek } from 'react-icons/bs';
 import {
     ROSTER_STATUS_OPTIONS,
     createStaffRoster,
@@ -11,9 +11,18 @@ import {
 import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
 import {
-    ActionButton,
-    ActionButtonGroup,
-    Button,
+    ActionGroup,
+    CancelButton,
+    CreateButton,
+    DeleteButton,
+    EditButton,
+    ExportCsvButton,
+    ExportPdfButton,
+    NextButton,
+    PreviousButton,
+    SaveButton,
+} from '@/components/ui/actions';
+import {
     ConfirmDialog,
     DateInput,
     FormField,
@@ -261,26 +270,14 @@ const ManagerShiftRostersPage = () => {
             label: 'Actions',
             align: 'right',
             render: (r) => (
-                <ActionButtonGroup align="end">
+                <ActionGroup align="end" gap="xs" wrap={false}>
                     {checkDiscoveredPerm(/roster|schedule|update|write|manage/) && (
-                        <ActionButton
-                            intent="edit"
-                            onClick={() => openRosterModal(r)}
-                            icon={<BsPencilFill size={11} />}
-                        >
-                            Edit
-                        </ActionButton>
+                        <EditButton size="sm" iconOnly onClick={() => openRosterModal(r)} />
                     )}
                     {checkDiscoveredPerm(/roster|schedule|delete|manage/) && (
-                        <ActionButton
-                            intent="delete"
-                            onClick={() => setDeleteRosterTarget(r)}
-                            icon={<BsTrashFill size={11} />}
-                        >
-                            Delete
-                        </ActionButton>
+                        <DeleteButton size="sm" iconOnly onClick={() => setDeleteRosterTarget(r)} />
                     )}
-                </ActionButtonGroup>
+                </ActionGroup>
             ),
         },
     ];
@@ -292,15 +289,13 @@ const ManagerShiftRostersPage = () => {
                 title="Shift Rosters"
                 subtitle="Plan, update, and publish weekly staff shift schedules for this branch"
                 actions={
-                    <>
-                        <Button variant="secondary" onClick={exportRostersCsv} icon={<BsDownload size={14} />}>Export CSV</Button>
-                        <Button variant="secondary" onClick={printRostersPdf} icon={<BsPrinter size={14} />}>Export PDF</Button>
+                    <ActionGroup align="end">
+                        <ExportCsvButton size="lg" onClick={exportRostersCsv} />
+                        <ExportPdfButton size="lg" onClick={printRostersPdf} />
                         {checkDiscoveredPerm(/roster|schedule|create|write|manage/) && (
-                            <Button variant="primary" onClick={() => openRosterModal()} icon={<BsPlus size={16} />}>
-                                Create Shift Roster
-                            </Button>
+                            <CreateButton size="lg" label="Create Shift Roster" onClick={() => openRosterModal()} />
                         )}
-                    </>
+                    </ActionGroup>
                 }
             />
 
@@ -376,8 +371,10 @@ const ManagerShiftRostersPage = () => {
                 <div className="staff-week-calendar__header">
                     <div><h2>Weekly calendar</h2><p>View scheduled shifts by day</p></div>
                     <div className="staff-week-calendar__controls">
-                        <Button variant="secondary" onClick={() => setCalendarWeekStart((date) => { const next = new Date(date); next.setDate(next.getDate() - 7); return next; })}>Previous week</Button>
-                        <Button variant="secondary" onClick={() => setCalendarWeekStart((date) => { const next = new Date(date); next.setDate(next.getDate() + 7); return next; })}>Next week</Button>
+                        <ActionGroup gap="xs">
+                            <PreviousButton size="sm" label="Previous week" onClick={() => setCalendarWeekStart((date) => { const next = new Date(date); next.setDate(next.getDate() - 7); return next; })} />
+                            <NextButton size="sm" label="Next week" onClick={() => setCalendarWeekStart((date) => { const next = new Date(date); next.setDate(next.getDate() + 7); return next; })} />
+                        </ActionGroup>
                     </div>
                 </div>
                 <div className="staff-week-calendar__grid">
@@ -402,12 +399,8 @@ const ManagerShiftRostersPage = () => {
                 disableBackdropClose={rosterBusy}
                 footer={
                     <>
-                        <Button variant="secondary" onClick={() => setRosterModalOpen(false)} disabled={rosterBusy}>
-                            Cancel
-                        </Button>
-                        <Button type="submit" form="mgr-roster-form" variant="primary" loading={rosterBusy}>
-                            {rosterBusy ? 'Saving…' : 'Save Roster'}
-                        </Button>
+                        <CancelButton size="md" onClick={() => setRosterModalOpen(false)} disabled={rosterBusy} />
+                        <SaveButton type="submit" form="mgr-roster-form" size="md" label="Save Roster" loading={rosterBusy} loadingLabel="Saving…" />
                     </>
                 }
             >

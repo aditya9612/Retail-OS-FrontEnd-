@@ -1,15 +1,22 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
-import { BsChatQuote, BsCheckCircleFill, BsDownload, BsStarFill } from 'react-icons/bs';
+import { BsChatQuote, BsCheckCircleFill, BsStarFill } from 'react-icons/bs';
 import { useAuth } from '../../../context/AuthContext';
 import { deleteReview, getReviewById, getStoreReviewSummary, getStoreReviews, replyToReview, updateReviewStatus } from '../../../services/reviewService';
 import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
 import {
-    ActionButton,
-    ActionButtonGroup,
-    Button,
+    ActionDropdown,
+    ActionGroup,
+    ApproveButton,
+    CancelButton,
+    ExportCsvButton,
+    RejectButton,
+    SubmitButton,
+    ViewButton,
+} from '@/components/ui/actions';
+import {
     FormField,
     Modal,
     PageContainer,
@@ -142,13 +149,19 @@ const ManagerCustomerReviewsPage = () => {
             align: 'right',
             render: (r) => (
                 <PermissionGate permission="reviews:update">
-                    <ActionButtonGroup align="end">
-                        <ActionButton size="xs" intent="approve" onClick={() => handleModeration(r.id, 'approved')}>Approve</ActionButton>
-                        <ActionButton size="xs" intent="delete" onClick={() => handleModeration(r.id, 'hidden')}>Hide</ActionButton>
-                        <ActionButton size="xs" intent="neutral" onClick={() => { setReplyReview(r); setReplyText(r.merchant_reply || ''); }}>Reply</ActionButton>
-                        <ActionButton size="xs" intent="neutral" onClick={() => openReviewDetail(r)}>Details</ActionButton>
-                        <ActionButton size="xs" intent="delete" onClick={() => handleDeleteReview(r)}>Delete</ActionButton>
-                    </ActionButtonGroup>
+                    <ActionGroup align="end" gap="xs" wrap={false}>
+                        <ApproveButton size="sm" iconOnly tooltip="Approve" onClick={() => handleModeration(r.id, 'approved')} />
+                        <RejectButton size="sm" iconOnly tooltip="Hide" onClick={() => handleModeration(r.id, 'hidden')} />
+                        <ViewButton size="sm" iconOnly tooltip="Details" onClick={() => openReviewDetail(r)} />
+                        <ActionDropdown
+                            size="sm"
+                            items={[
+                                { id: 'reply', label: 'Reply', onClick: () => { setReplyReview(r); setReplyText(r.merchant_reply || ''); } },
+                                { type: 'divider' },
+                                { id: 'delete', label: 'Delete', tone: 'danger', onClick: () => handleDeleteReview(r) },
+                            ]}
+                        />
+                    </ActionGroup>
                 </PermissionGate>
             ),
         },
@@ -160,7 +173,11 @@ const ManagerCustomerReviewsPage = () => {
                 icon={<BsChatQuote />}
                 title="Customer Reviews"
                 subtitle="Moderate branch customer ratings, respond to feedback, and manage public visibility"
-                actions={<Button variant="secondary" onClick={exportReviews} icon={<BsDownload size={14} />}>Export CSV</Button>}
+                actions={
+                    <ActionGroup align="end">
+                        <ExportCsvButton size="lg" onClick={exportReviews} />
+                    </ActionGroup>
+                }
             />
 
             <KpiGrid columns={4}>
@@ -208,12 +225,8 @@ const ManagerCustomerReviewsPage = () => {
                 disableBackdropClose={replyBusy}
                 footer={
                     <>
-                        <Button variant="secondary" onClick={() => setReplyReview(null)} disabled={replyBusy}>
-                            Cancel
-                        </Button>
-                        <Button type="submit" form="mgr-review-reply-form" variant="primary" loading={replyBusy}>
-                            {replyBusy ? 'Posting…' : 'Post Reply'}
-                        </Button>
+                        <CancelButton size="md" onClick={() => setReplyReview(null)} disabled={replyBusy} />
+                        <SubmitButton type="submit" form="mgr-review-reply-form" size="md" label="Post Reply" loading={replyBusy} loadingLabel="Posting…" />
                     </>
                 }
             >

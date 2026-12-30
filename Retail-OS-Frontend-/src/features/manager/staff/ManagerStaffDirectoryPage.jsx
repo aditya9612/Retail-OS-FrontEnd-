@@ -1,22 +1,23 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-toastify';
 import {
-    BsPencilFill,
     BsPeopleFill,
-    BsPlus,
     BsShieldCheck,
-    BsTrashFill,
-    BsToggleOff,
-    BsToggleOn,
 } from 'react-icons/bs';
 import userService from '../../../services/userService';
 import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
+import StatusToggle from '../../../components/manager/StatusToggle';
 import { extractManagerError } from '../../../components/manager/managerErrorUtils';
 import {
-    ActionButton,
-    ActionButtonGroup,
-    Button,
+    ActionGroup,
+    AddUserButton,
+    CancelButton,
+    DeleteUserButton,
+    EditUserButton,
+    SaveButton,
+} from '@/components/ui/actions';
+import {
     FormField,
     InlineAlert,
     Modal,
@@ -197,34 +198,28 @@ const ManagerStaffDirectoryPage = () => {
                 const roleName = String(typeof r.role === 'object' ? r.role?.name : r.role || '').toLowerCase();
                 const isProtected = EXCLUDED_STAFF_ROLES.has(roleName) && roleName !== 'customer';
                 return (
-                    <ActionButtonGroup align="end">
+                    <ActionGroup align="end" gap="xs" wrap={false}>
                         <PermissionGate permission="users:update">
-                            <ActionButton
-                                intent="edit"
+                            <StatusToggle
+                                checked={Boolean(r.is_active)}
+                                disabled={busyId === r.id || isProtected}
+                                onChange={() => handleToggleStatus(r)}
+                                title={r.is_active ? 'Deactivate staff' : 'Activate staff'}
+                            />
+                            <EditUserButton
+                                size="sm"
+                                iconOnly
                                 disabled={isProtected}
                                 onClick={() => openEdit(r)}
-                                icon={<BsPencilFill size={11} />}
-                            >
-                                Edit
-                            </ActionButton>
-                            <ActionButton
-                                intent={r.is_active ? 'approve' : 'neutral'}
-                                disabled={busyId === r.id || isProtected}
-                                onClick={() => handleToggleStatus(r)}
-                                icon={r.is_active ? <BsToggleOn size={15} /> : <BsToggleOff size={15} />}
-                            >
-                                {r.is_active ? 'Deactivate' : 'Activate'}
-                            </ActionButton>
-                            <ActionButton
-                                intent="delete"
+                            />
+                            <DeleteUserButton
+                                size="sm"
+                                iconOnly
                                 disabled={deleteBusy || isProtected}
                                 onClick={() => setDeleteTarget(r)}
-                                icon={<BsTrashFill size={11} />}
-                            >
-                                Delete
-                            </ActionButton>
+                            />
                         </PermissionGate>
-                    </ActionButtonGroup>
+                    </ActionGroup>
                 );
             },
         },
@@ -237,13 +232,11 @@ const ManagerStaffDirectoryPage = () => {
                 title="Staff Directory"
                 subtitle="Manage branch cashiers and store staff accounts, role assignments, and active statuses"
                 actions={
-                    <>
+                    <ActionGroup align="end">
                         <PermissionGate permission="users:create">
-                            <Button variant="primary" onClick={openCreate} icon={<BsPlus size={16} />}>
-                                Add Branch Staff
-                            </Button>
+                            <AddUserButton size="lg" label="Add Branch Staff" onClick={openCreate} />
                         </PermissionGate>
-                    </>
+                    </ActionGroup>
                 }
             />
 
@@ -273,12 +266,8 @@ const ManagerStaffDirectoryPage = () => {
                 disableBackdropClose={saving}
                 footer={
                     <>
-                        <Button variant="secondary" onClick={() => setModalOpen(false)} disabled={saving}>
-                            Cancel
-                        </Button>
-                        <Button type="submit" form="mgr-staff-form" variant="primary" loading={saving}>
-                            {saving ? 'Saving…' : 'Save Staff'}
-                        </Button>
+                        <CancelButton size="md" onClick={() => setModalOpen(false)} disabled={saving} />
+                        <SaveButton type="submit" form="mgr-staff-form" size="md" label="Save Staff" loading={saving} loadingLabel="Saving…" />
                     </>
                 }
             >

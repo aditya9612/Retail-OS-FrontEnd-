@@ -4,8 +4,6 @@ import {
     BsBoxArrowInRight,
     BsBoxArrowRight,
     BsCalendarCheck,
-    BsPencilFill,
-    BsPlus,
     BsShieldCheck,
 } from 'react-icons/bs';
 import {
@@ -19,7 +17,13 @@ import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
 import {
     ActionButton,
-    Button,
+    ActionGroup,
+    AddButton,
+    CancelButton,
+    EditButton,
+    SaveButton,
+} from '@/components/ui/actions';
+import {
     DateInput,
     FormField,
     InlineAlert,
@@ -227,13 +231,14 @@ const ManagerStaffAttendancePage = () => {
             align: 'right',
             render: (r) =>
                 checkDiscoveredPerm(/mark|override|update|write|manage|attendance/) ? (
-                    <ActionButton
-                        intent="edit"
-                        onClick={() => openMarkModal(r)}
-                        icon={<BsPencilFill size={11} />}
-                    >
-                        Override
-                    </ActionButton>
+                    <ActionGroup align="end" gap="xs" wrap={false}>
+                        <EditButton
+                            size="sm"
+                            iconOnly
+                            tooltip="Override"
+                            onClick={() => openMarkModal(r)}
+                        />
+                    </ActionGroup>
                 ) : null,
         },
     ];
@@ -245,13 +250,11 @@ const ManagerStaffAttendancePage = () => {
                 title="Staff Attendance"
                 subtitle="Record daily check-ins, monitor branch attendance logs, and submit manager overrides"
                 actions={
-                    <>
+                    <ActionGroup align="end">
                         {checkDiscoveredPerm(/mark|override|create|write|manage|attendance/) && (
-                            <Button variant="primary" onClick={() => openMarkModal()} icon={<BsPlus size={16} />}>
-                                Mark Attendance
-                            </Button>
+                            <AddButton size="lg" label="Mark Attendance" onClick={() => openMarkModal()} />
                         )}
-                    </>
+                    </ActionGroup>
                 }
             />
 
@@ -269,12 +272,10 @@ const ManagerStaffAttendancePage = () => {
                                 placeholder="Optional check-in / check-out note…"
                                 style={{ minWidth: 200, width: 'auto', height: 34 }}
                             />
-                            <Button variant="success" size="sm" loading={selfCheckBusy} onClick={handleSelfCheckIn} icon={<BsBoxArrowInRight size={13} />}>
-                                Check In
-                            </Button>
-                            <Button variant="secondary" size="sm" loading={selfCheckBusy} onClick={handleSelfCheckOut} icon={<BsBoxArrowRight size={13} />}>
-                                Check Out
-                            </Button>
+                            <ActionGroup gap="xs">
+                                <ActionButton variant="success" size="sm" loading={selfCheckBusy} onClick={handleSelfCheckIn} icon={<BsBoxArrowInRight size={13} />} label="Check In" />
+                                <ActionButton variant="secondary" size="sm" loading={selfCheckBusy} onClick={handleSelfCheckOut} icon={<BsBoxArrowRight size={13} />} label="Check Out" />
+                            </ActionGroup>
                         </div>
                     </div>
                 </SectionCard>
@@ -356,12 +357,8 @@ const ManagerStaffAttendancePage = () => {
                 disableBackdropClose={markBusy}
                 footer={
                     <>
-                        <Button variant="secondary" onClick={() => setMarkModalOpen(false)} disabled={markBusy}>
-                            Cancel
-                        </Button>
-                        <Button type="submit" form="mgr-mark-attendance-form" variant="primary" loading={markBusy}>
-                            {markBusy ? 'Saving…' : 'Save Attendance'}
-                        </Button>
+                        <CancelButton size="md" onClick={() => setMarkModalOpen(false)} disabled={markBusy} />
+                        <SaveButton type="submit" form="mgr-mark-attendance-form" size="md" label="Save Attendance" loading={markBusy} loadingLabel="Saving…" />
                     </>
                 }
             >

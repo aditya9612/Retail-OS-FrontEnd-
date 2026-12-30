@@ -1,16 +1,24 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
-import { BsCheckCircleFill, BsDownload, BsPlus, BsTicketPerforated } from 'react-icons/bs';
+import { BsCheckCircleFill, BsTicketPerforated } from 'react-icons/bs';
 import { useAuth } from '../../../context/AuthContext';
 import { createCoupon, deleteCoupon, getCouponRedemptions, getCouponStats, getCoupons, updateCoupon } from '../../../services/couponService';
 import { formatExactCurrency } from '../../../utils/currencyFormat';
 import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
+import StatusToggle from '../../../components/manager/StatusToggle';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
 import {
-    ActionButton,
-    ActionButtonGroup,
-    Button,
+    ActionGroup,
+    CancelButton,
+    CreateButton,
+    DeleteButton,
+    EditButton,
+    ExportCsvButton,
+    UpdateButton,
+    ViewButton,
+} from '@/components/ui/actions';
+import {
     DateInput,
     FormField,
     InlineAlert,
@@ -174,12 +182,16 @@ const ManagerBranchCouponsPage = () => {
             align: 'right',
             render: (r) => (
                 <PermissionGate permission="coupons:update">
-                    <ActionButtonGroup align="end">
-                        <ActionButton intent="neutral" onClick={() => { setEditingCoupon(r); setCouponForm({ code: r.code || '', description: r.description || '', discount_type: r.discount_type || 'percentage', discount_value: String(r.discount_value ?? ''), minimum_order_amount: String(r.minimum_order_amount ?? 0), usage_limit: String(r.usage_limit ?? 100), start_date: r.start_date || new Date().toISOString().slice(0, 10), end_date: r.end_date || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10) }); setCouponModal(true); }}>Edit</ActionButton>
-                        <ActionButton intent="neutral" onClick={() => openRedemptions(r)}>Usage</ActionButton>
-                        <ActionButton intent={r.is_active ? 'reject' : 'approve'} onClick={() => handleToggleCoupon(r)}>{r.is_active ? 'Deactivate' : 'Activate'}</ActionButton>
-                        <ActionButton intent="delete" onClick={() => handleDeleteCoupon(r)}>Delete</ActionButton>
-                    </ActionButtonGroup>
+                    <ActionGroup align="end" gap="xs" wrap={false}>
+                        <StatusToggle
+                            checked={Boolean(r.is_active)}
+                            onChange={() => handleToggleCoupon(r)}
+                            title={r.is_active ? 'Deactivate coupon' : 'Activate coupon'}
+                        />
+                        <EditButton size="sm" iconOnly onClick={() => { setEditingCoupon(r); setCouponForm({ code: r.code || '', description: r.description || '', discount_type: r.discount_type || 'percentage', discount_value: String(r.discount_value ?? ''), minimum_order_amount: String(r.minimum_order_amount ?? 0), usage_limit: String(r.usage_limit ?? 100), start_date: r.start_date || new Date().toISOString().slice(0, 10), end_date: r.end_date || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10) }); setCouponModal(true); }} />
+                        <ViewButton size="sm" iconOnly tooltip="Usage" onClick={() => openRedemptions(r)} />
+                        <DeleteButton size="sm" iconOnly onClick={() => handleDeleteCoupon(r)} />
+                    </ActionGroup>
                 </PermissionGate>
             ),
         },
@@ -192,14 +204,12 @@ const ManagerBranchCouponsPage = () => {
                 title="Branch Coupons"
                 subtitle="Create, activate, or pause promotional discount codes scoped to this branch"
                 actions={
-                    <>
-                        <Button variant="secondary" onClick={exportCoupons} icon={<BsDownload size={14} />}>Export CSV</Button>
+                    <ActionGroup align="end">
+                        <ExportCsvButton size="lg" onClick={exportCoupons} />
                         <PermissionGate permission="coupons:create">
-                            <Button variant="primary" onClick={() => setCouponModal(true)} icon={<BsPlus size={16} />}>
-                                Create Coupon
-                            </Button>
+                            <CreateButton size="lg" label="Create Coupon" onClick={() => setCouponModal(true)} />
                         </PermissionGate>
-                    </>
+                    </ActionGroup>
                 }
             />
 
@@ -247,12 +257,12 @@ const ManagerBranchCouponsPage = () => {
                 disableBackdropClose={couponBusy}
                 footer={
                     <>
-                        <Button variant="secondary" onClick={() => setCouponModal(false)} disabled={couponBusy}>
-                            Cancel
-                        </Button>
-                        <Button type="submit" form="mgr-coupon-form" variant="primary" loading={couponBusy}>
-                            {couponBusy ? 'Saving…' : editingCoupon ? 'Update' : 'Create'}
-                        </Button>
+                        <CancelButton size="md" onClick={() => setCouponModal(false)} disabled={couponBusy} />
+                        {editingCoupon ? (
+                            <UpdateButton type="submit" form="mgr-coupon-form" size="md" loading={couponBusy} loadingLabel="Saving…" />
+                        ) : (
+                            <CreateButton type="submit" form="mgr-coupon-form" size="md" label="Create" loading={couponBusy} loadingLabel="Saving…" />
+                        )}
                     </>
                 }
             >

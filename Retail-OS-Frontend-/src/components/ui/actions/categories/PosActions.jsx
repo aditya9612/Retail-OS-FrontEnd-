@@ -1,0 +1,23 @@
+import { createActionButton } from './createActionButton';
+
+export const AddToCartButton = createActionButton('addToCart');
+export const RemoveFromCartButton = createActionButton('removeFromCart');
+export const IncreaseQuantityButton = createActionButton('increaseQuantity');
+export const DecreaseQuantityButton = createActionButton('decreaseQuantity');
+export const HoldCartButton = createActionButton('holdCart');
+export const ResumeCartButton = createActionButton('resumeCart');
+export const ClearCartButton = createActionButton('clearCart');
+export const CheckoutButton = createActionButton('checkout');
+export const CompleteSaleButton = createActionButton('completeSale');
+export const ProcessPaymentButton = createActionButton('processPayment');
+export const CashButton = createActionButton('cash');
+export const CashPaymentButton = CashButton;
+export const UpiButton = createActionButton('upi');
+export const UpiPaymentButton = UpiButton;
+export const CardButton = createActionButton('card');
+export const CardPaymentButton = CardButton;
+export const GenerateQrButton = createActionButton('generateQr');
+export const VerifyPaymentButton = createActionButton('verifyPayment');
+export const RetryPaymentButton = createActionButton('retryPayment');
+export const VoidSaleButton = createActionButton('voidSale');
+export const PrintReceiptButton = createActionButton('printReceipt');

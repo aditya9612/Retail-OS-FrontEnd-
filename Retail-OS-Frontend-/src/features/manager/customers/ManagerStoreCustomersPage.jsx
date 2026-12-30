@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
-import { BsCheckCircleFill, BsDownload, BsEye, BsPeopleFill, BsPlus, BsStarFill, BsWallet2 } from 'react-icons/bs';
+import { BsCheckCircleFill, BsPeopleFill, BsStarFill, BsWallet2 } from 'react-icons/bs';
 import { useAuth } from '../../../context/AuthContext';
 import {
     createCustomer,
@@ -18,11 +18,21 @@ import {
 import { formatExactCurrency } from '../../../utils/currencyFormat';
 import ManagerDataTable from '../../../components/manager/ManagerDataTable';
 import PermissionGate from '../../../components/manager/PermissionGate';
+import StatusToggle from '../../../components/manager/StatusToggle';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
 import {
-    ActionButton,
-    ActionButtonGroup,
-    Button,
+    ActionGroup,
+    AddCustomerButton,
+    CancelButton,
+    DeleteCustomerButton,
+    EditCustomerButton,
+    ExportCsvButton,
+    RecordPaymentButton,
+    SaveButton,
+    UpdateButton,
+    ViewButton,
+} from '@/components/ui/actions';
+import {
     FormField,
     InlineAlert,
     Modal,
@@ -37,6 +47,18 @@ import {
     TextInput,
 } from '../../../components/ui';
 import './managerCustomers.css';
+
+const DEFAULT_CUST_FORM = {
+    name: '',
+    phone: '',
+    email: '',
+    address: '',
+    gstin: '',
+    birthday: '',
+    credit_limit: '0',
+    whatsapp_opt_in: true,
+    sms_opt_in: true,
+};
 
 const ManagerStoreCustomersPage = () => {
     const { storeId } = useAuth();
@@ -61,8 +83,9 @@ const ManagerStoreCustomersPage = () => {
     const [paymentBusy, setPaymentBusy] = useState(false);
     const [custModal, setCustModal] = useState(false);
     const [editingCustomer, setEditingCustomer] = useState(null);
-    const [custForm, setCustForm] = useState({ name: '', phone: '', address: '', credit_limit: '0' });
+    const [custForm, setCustForm] = useState(DEFAULT_CUST_FORM);
     const [custBusy, setCustBusy] = useState(false);
+    const [statusBusyId, setStatusBusyId] = useState(null);
     const [custErr, setCustErr] = useState('');
 
     const exportCustomers = () => {
@@ -84,10 +107,10 @@ const ManagerStoreCustomersPage = () => {
         try {
             const [res, statsRes, loyaltyRes] = await Promise.all([
                 getCustomers({
-                store_id: storeId,
-                ...(search.trim() ? { search: search.trim() } : {}),
-                page,
-                page_size: pageSize,
+                    store_id: storeId,
+                    ...(search.trim() ? { search: search.trim() } : {}),
+                    page,
+                    page_size: pageSize,
                 }),
                 getCustomerStats({ store_id: storeId }).catch(() => null),
                 getLoyaltyStats({ store_id: storeId }).catch(() => null),
@@ -148,6 +171,30 @@ const ManagerStoreCustomersPage = () => {
         finally { setPaymentBusy(false); }
     };
 
+    const openCreateCustomer = () => {
+        setEditingCustomer(null);
+        setCustForm(DEFAULT_CUST_FORM);
+        setCustErr('');
+        setCustModal(true);
+    };
+
+    const openEditCustomer = (customer) => {
+        setEditingCustomer(customer);
+        setCustForm({
+            name: customer.name || '',
+            phone: customer.phone || '',
+            email: customer.email || '',
+            address: customer.address || '',
+            gstin: customer.gstin || '',
+            birthday: customer.birthday ? String(customer.birthday).slice(0, 10) : '',
+            credit_limit: String(customer.credit_limit ?? 0),
+            whatsapp_opt_in: customer.whatsapp_opt_in ?? true,
+            sms_opt_in: customer.sms_opt_in ?? true,
+        });
+        setCustErr('');
+        setCustModal(true);
+    };
+
     const handleSaveCustomer = async (e) => {
         e.preventDefault();
         if (custBusy) return;
@@ -157,8 +204,13 @@ const ManagerStoreCustomersPage = () => {
             const payload = {
                 name: custForm.name.trim(),
                 phone: custForm.phone.trim(),
+                email: custForm.email.trim() || null,
                 address: custForm.address.trim() || 'Local Branch Customer',
+                gstin: custForm.gstin.trim().toUpperCase() || null,
+                birthday: custForm.birthday || null,
                 credit_limit: Number(custForm.credit_limit || 0),
+                whatsapp_opt_in: Boolean(custForm.whatsapp_opt_in),
+                sms_opt_in: Boolean(custForm.sms_opt_in),
                 store_id: Number(storeId),
             };
             if (editingCustomer) {
@@ -170,23 +222,28 @@ const ManagerStoreCustomersPage = () => {
             }
             setCustModal(false);
             setEditingCustomer(null);
-            setCustForm({ name: '', phone: '', address: '', credit_limit: '0' });
+            setCustForm(DEFAULT_CUST_FORM);
             loadCustomers();
         } catch (err) {
-            setCustErr(extractManagerError(err, 'Could not create customer.').message);
+            setCustErr(extractManagerError(err, 'Could not save customer.').message);
         } finally {
             setCustBusy(false);
         }
     };
 
     const handleCustomerStatus = async (customer) => {
+        if (statusBusyId === customer.id) return;
         const nextStatus = String(customer.status || 'active').toLowerCase() === 'active' ? 'inactive' : 'active';
-        if (!window.confirm(`${nextStatus === 'active' ? 'Activate' : 'Deactivate'} ${customer.name}?`)) return;
+        setStatusBusyId(customer.id);
         try {
             await updateCustomerStatus(customer.id, nextStatus);
             toast.success(`Customer ${nextStatus}.`);
             loadCustomers();
-        } catch (err) { toast.error(extractManagerError(err, 'Could not update customer status.').message); }
+        } catch (err) {
+            toast.error(extractManagerError(err, 'Could not update customer status.').message);
+        } finally {
+            setStatusBusyId(null);
+        }
     };
 
     const handleDeleteCustomer = async (customer) => {
@@ -214,12 +271,17 @@ const ManagerStoreCustomersPage = () => {
             label: 'Profile',
             align: 'right',
             render: (r) => (
-                <ActionButtonGroup align="end">
-                    <ActionButton intent="view" onClick={() => openCustomerDrawer(r)} icon={<BsEye size={12} />}>View Ledger</ActionButton>
-                    <ActionButton intent="neutral" onClick={() => { setEditingCustomer(r); setCustForm({ name: r.name || '', phone: r.phone || '', address: r.address || '', credit_limit: String(r.credit_limit ?? 0) }); setCustModal(true); }}>Edit</ActionButton>
-                    <ActionButton intent="neutral" onClick={() => handleCustomerStatus(r)}>{String(r.status || 'active').toLowerCase() === 'active' ? 'Deactivate' : 'Activate'}</ActionButton>
-                    <ActionButton intent="delete" onClick={() => handleDeleteCustomer(r)}>Delete</ActionButton>
-                </ActionButtonGroup>
+                <ActionGroup align="end" gap="xs" wrap={false}>
+                    <StatusToggle
+                        checked={String(r.status || 'active').toLowerCase() === 'active'}
+                        disabled={statusBusyId === r.id}
+                        onChange={() => handleCustomerStatus(r)}
+                        title={String(r.status || 'active').toLowerCase() === 'active' ? 'Deactivate customer' : 'Activate customer'}
+                    />
+                    <ViewButton size="sm" iconOnly tooltip="View Ledger" onClick={() => openCustomerDrawer(r)} />
+                    <EditCustomerButton size="sm" iconOnly onClick={() => openEditCustomer(r)} />
+                    <DeleteCustomerButton size="sm" iconOnly onClick={() => handleDeleteCustomer(r)} />
+                </ActionGroup>
             ),
         },
     ];
@@ -231,14 +293,12 @@ const ManagerStoreCustomersPage = () => {
                 title="Store Customers"
                 subtitle="View branch customer profiles, credit limits, khata balances, and order history"
                 actions={
-                    <>
-                        <Button variant="secondary" onClick={exportCustomers} icon={<BsDownload size={14} />}>Export CSV</Button>
+                    <ActionGroup align="end">
+                        <ExportCsvButton size="lg" onClick={exportCustomers} />
                         <PermissionGate permission="customers:create">
-                            <Button variant="primary" onClick={() => setCustModal(true)} icon={<BsPlus size={16} />}>
-                                Add Customer
-                            </Button>
+                            <AddCustomerButton size="lg" label="Add Customer" onClick={openCreateCustomer} />
                         </PermissionGate>
-                    </>
+                    </ActionGroup>
                 }
             />
 
@@ -297,7 +357,7 @@ const ManagerStoreCustomersPage = () => {
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                             <h4 style={{ margin: 0, fontSize: 13.5, fontWeight: 700 }}>Ledger History ({custLedger.length})</h4>
-                            <Button size="sm" variant="primary" onClick={() => setPaymentModal(true)}>Record Payment</Button>
+                            <RecordPaymentButton size="sm" onClick={() => setPaymentModal(true)} />
                         </div>
                         {custLedger.length === 0 ? <div style={{ color: '#64748b', fontSize: 12.5, marginBottom: 14 }}>No ledger entries found.</div> : custLedger.slice(0, 5).map((entry, index) => (
                             <div key={entry.id || index} style={{ padding: 8, borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
@@ -324,7 +384,7 @@ const ManagerStoreCustomersPage = () => {
                     <FormField label="Amount (₹)" required><TextInput type="number" min="1" required value={paymentForm.amount} onChange={(e) => setPaymentForm((p) => ({ ...p, amount: e.target.value }))} /></FormField>
                     <FormField label="Payment Method"><SelectInput value={paymentForm.payment_method} onChange={(e) => setPaymentForm((p) => ({ ...p, payment_method: e.target.value }))}><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option></SelectInput></FormField>
                     <FormField label="Note"><TextInput value={paymentForm.note} onChange={(e) => setPaymentForm((p) => ({ ...p, note: e.target.value }))} placeholder="Optional note" /></FormField>
-                    <Button type="submit" variant="primary" loading={paymentBusy}>{paymentBusy ? 'Saving…' : 'Save Payment'}</Button>
+                    <SaveButton type="submit" size="md" label="Save Payment" loading={paymentBusy} loadingLabel="Saving…" />
                 </form>
             </Modal>
 
@@ -332,32 +392,65 @@ const ManagerStoreCustomersPage = () => {
                 open={custModal}
                 onClose={() => !custBusy && setCustModal(false)}
                 title={editingCustomer ? 'Edit Branch Customer' : 'Add Branch Customer'}
-                size="sm"
+                size="md"
                 disableBackdropClose={custBusy}
                 footer={
                     <>
-                        <Button variant="secondary" onClick={() => setCustModal(false)} disabled={custBusy}>
-                            Cancel
-                        </Button>
-                        <Button type="submit" form="mgr-customer-form" variant="primary" loading={custBusy}>
-                            {custBusy ? 'Saving…' : editingCustomer ? 'Update' : 'Create'}
-                        </Button>
+                        <CancelButton size="md" onClick={() => setCustModal(false)} disabled={custBusy} />
+                        {editingCustomer ? (
+                            <UpdateButton type="submit" form="mgr-customer-form" size="md" loading={custBusy} loadingLabel="Saving…" />
+                        ) : (
+                            <SaveButton type="submit" form="mgr-customer-form" size="md" label="Create" loading={custBusy} loadingLabel="Saving…" />
+                        )}
                     </>
                 }
             >
                 <form id="mgr-customer-form" onSubmit={handleSaveCustomer} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <FormField label="Customer Name" required>
-                        <TextInput type="text" required value={custForm.name} onChange={(e) => setCustForm((p) => ({ ...p, name: e.target.value }))} placeholder="Customer Name *" />
-                    </FormField>
-                    <FormField label="Phone" required>
-                        <TextInput type="text" required value={custForm.phone} onChange={(e) => setCustForm((p) => ({ ...p, phone: e.target.value }))} placeholder="Phone *" />
-                    </FormField>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                        <FormField label="Customer Name" required>
+                            <TextInput type="text" required value={custForm.name} onChange={(e) => setCustForm((p) => ({ ...p, name: e.target.value }))} placeholder="Customer Name *" />
+                        </FormField>
+                        <FormField label="Phone" required>
+                            <TextInput type="text" required value={custForm.phone} onChange={(e) => setCustForm((p) => ({ ...p, phone: e.target.value }))} placeholder="Phone *" />
+                        </FormField>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                        <FormField label="Email">
+                            <TextInput type="email" value={custForm.email} onChange={(e) => setCustForm((p) => ({ ...p, email: e.target.value }))} placeholder="customer@example.com" />
+                        </FormField>
+                        <FormField label="GSTIN">
+                            <TextInput type="text" maxLength={15} value={custForm.gstin} onChange={(e) => setCustForm((p) => ({ ...p, gstin: e.target.value.toUpperCase() }))} placeholder="27AABCU9603R1ZM" />
+                        </FormField>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                        <FormField label="Birthday">
+                            <TextInput type="date" max={new Date().toISOString().slice(0, 10)} value={custForm.birthday} onChange={(e) => setCustForm((p) => ({ ...p, birthday: e.target.value }))} />
+                        </FormField>
+                        <FormField label="Credit Limit (₹)">
+                            <TextInput type="number" min="0" value={custForm.credit_limit} onChange={(e) => setCustForm((p) => ({ ...p, credit_limit: e.target.value }))} placeholder="Credit Limit (₹)" />
+                        </FormField>
+                    </div>
                     <FormField label="Address">
                         <TextInput type="text" value={custForm.address} onChange={(e) => setCustForm((p) => ({ ...p, address: e.target.value }))} placeholder="Address" />
                     </FormField>
-                    <FormField label="Credit Limit (₹)">
-                        <TextInput type="number" min="0" value={custForm.credit_limit} onChange={(e) => setCustForm((p) => ({ ...p, credit_limit: e.target.value }))} placeholder="Credit Limit (₹)" />
-                    </FormField>
+                    <div style={{ display: 'flex', gap: 18, paddingTop: 4 }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(custForm.whatsapp_opt_in)}
+                                onChange={(e) => setCustForm((p) => ({ ...p, whatsapp_opt_in: e.target.checked }))}
+                            />
+                            WhatsApp Opt-In
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(custForm.sms_opt_in)}
+                                onChange={(e) => setCustForm((p) => ({ ...p, sms_opt_in: e.target.checked }))}
+                            />
+                            SMS Opt-In
+                        </label>
+                    </div>
                     <InlineAlert variant="error" message={custErr} />
                 </form>
             </Modal>
