@@ -61,6 +61,7 @@ export const getCoupons = (params = {}) => {
     if (params.page_size) cleanParams.page_size = params.page_size;
     if (params.is_active !== undefined && params.is_active !== null) cleanParams.is_active = params.is_active;
     if (params.search) cleanParams.search = params.search;
+    if (params.store_id) cleanParams.store_id = Number(params.store_id);
     return dedupGet('/coupons', Object.keys(cleanParams).length ? cleanParams : undefined);
 };
 
@@ -114,24 +115,30 @@ export const deleteCoupon = (couponId) =>
  * GET /api/v1/coupons/active
  * @returns {Promise<Array>} list of active coupons
  */
-export const getActiveCoupons = () =>
-    dedupGet('/coupons/active');
+export const getActiveCoupons = (params = {}) => {
+    const cleanParams = params?.store_id ? { store_id: Number(params.store_id) } : undefined;
+    return dedupGet('/coupons/active', cleanParams);
+};
 
 /**
  * Fetch only expired coupons.
  * GET /api/v1/coupons/expired
  * @returns {Promise<Array>} list of expired coupons
  */
-export const getExpiredCoupons = () =>
-    dedupGet('/coupons/expired');
+export const getExpiredCoupons = (params = {}) => {
+    const cleanParams = params?.store_id ? { store_id: Number(params.store_id) } : undefined;
+    return dedupGet('/coupons/expired', cleanParams);
+};
 
 /**
  * Fetch coupon statistics summary.
  * GET /api/v1/coupons/stats
  * @returns {Promise<Object>} { total_coupons, active_coupons, expired_coupons, inactive_coupons, total_used }
  */
-export const getCouponStats = () =>
-    dedupGet('/coupons/stats');
+export const getCouponStats = (params = {}) => {
+    const cleanParams = params?.store_id ? { store_id: Number(params.store_id) } : undefined;
+    return dedupGet('/coupons/stats', cleanParams);
+};
 
 /**
  * Toggle coupon active status.
@@ -192,10 +199,13 @@ export const getApplicableCoupons = (params = {}) => {
  * @param {'active'|'expired'|'inactive'|'scheduled'} [options.status]
  * @returns {Promise<{ blob: Blob, url: string, filename: string }>}
  */
-export const exportCoupons = async ({ format = 'excel', status } = {}) => {
+export const exportCoupons = async ({ format = 'excel', status, store_id } = {}) => {
     const params = { format };
     if (status && status !== 'all' && status !== 'All') {
         params.status = status.toLowerCase();
+    }
+    if (store_id) {
+        params.store_id = Number(store_id);
     }
 
     try {
@@ -249,6 +259,7 @@ export const bulkGenerateCoupons = (payload) =>
             maximum_discount: payload.maximum_discount ? Number(payload.maximum_discount) : null,
             usage_limit: Number(payload.usage_limit) || 1,
             usage_limit_per_customer: payload.usage_limit_per_customer !== undefined ? Number(payload.usage_limit_per_customer) : 1,
+            ...(payload.store_id ? { store_id: Number(payload.store_id) } : {}),
             start_date: payload.start_date || new Date().toISOString().split('T')[0],
             end_date: payload.end_date,
         },
@@ -307,6 +318,7 @@ export const getCouponRedemptions = (couponId, params = { page: 1, page_size: 20
     const cleanParams = {};
     if (params?.page) cleanParams.page = params.page;
     if (params?.page_size) cleanParams.page_size = params.page_size;
+    if (params?.store_id) cleanParams.store_id = Number(params.store_id);
 
     return dedupGet(`/coupons/${encodeURIComponent(couponId)}/redemptions`, cleanParams);
 };

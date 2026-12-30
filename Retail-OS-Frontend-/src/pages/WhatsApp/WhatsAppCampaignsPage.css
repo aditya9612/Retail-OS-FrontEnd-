@@ -1,0 +1,35 @@
+/* Campaign cards use the shared dashboard layout and typography. */
+.wa-campaign-page .kpi-category-card {
+    background: #fff;
+    border-color: #e2e8f0;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+.wa-campaign-page .kpi-category-card h2 {
+    color: #0f172a;
+}
+
+.wa-campaign-page .dashboard-card {
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+.wa-campaign-page .card-header-icon {
+    background: #eff6ff;
+    color: #2563eb;
+}
+
+.wa-campaign-page table tbody tr {
+    transition: background-color 0.15s ease;
+}
+
+.wa-campaign-page table tbody tr:hover {
+    background-color: #f8fafc;
+}
+
+.wa-campaign-page button:focus-visible {
+    outline: 2px solid #6366f1;
+    outline-offset: 2px;
+}

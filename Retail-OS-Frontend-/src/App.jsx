@@ -1,4 +1,6 @@
 import React from 'react';
+import WhatsAppWorkspace from './pages/WhatsApp/WhatsAppWorkspace';
+import SmsWorkspace from './pages/SMS/SmsWorkspace';
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import {
@@ -102,7 +104,6 @@ import ManagerEodHistoryPage from './features/manager/finance/ManagerEodHistoryP
 import ManagerBranchReportsPage from './features/manager/reports/ManagerBranchReportsPage';
 import ManagerCashierPerformancePage from './features/manager/reports/ManagerCashierPerformancePage';
 import ManagerAuditLogsPage from './features/manager/reports/ManagerAuditLogsPage';
-import SmsPage from './pages/Communication/SmsPage';
 
 const ManagerDefaultRedirect = () => {
     const { hasAnyPermission } = useAuth();
@@ -561,9 +562,12 @@ function App() {
                         />
 
                         {/* 9. COMMUNICATION CHANNELS */}
+                        {/* 9. WHATSAPP */}
+                        <Route path="/sms" element={<SmsWorkspace />} />
+                        <Route path="/whatsapp/tools" element={<WhatsAppWorkspace />} />
                         <Route path="/whatsapp/campaigns" element={<WhatsAppCampaignsPage />} />
                         <Route path="/whatsapp/chat" element={<WhatsAppChatPage />} />
-                        <Route path="/communication/sms" element={<SmsPage />} />
+                        <Route path="/communication/sms" element={<SmsWorkspace />} />
 
                         {/* 10. ANALYTICS */}
                         <Route path="/reports" element={<Reports />} />

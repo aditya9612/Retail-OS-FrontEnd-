@@ -101,7 +101,10 @@ const Header = ({ sidebarCollapsed, onToggleSidebar }) => {
         location.pathname.startsWith('/ecommerce/catalog') ||
         location.pathname.startsWith('/ecommerce/product-catalog') ||
         location.pathname.startsWith('/ecommerce/orders') ||
-        location.pathname.startsWith('/ecommerce/reviews')
+        location.pathname.startsWith('/ecommerce/reviews') ||
+        normalizedPath === '/sms' ||
+        normalizedPath.startsWith('/sms/') ||
+        normalizedPath === '/whatsapp/campaigns'
     );
     const isSearchHidden = shouldHideSearchBar;
     const hideSearch = shouldHideSearchBar;

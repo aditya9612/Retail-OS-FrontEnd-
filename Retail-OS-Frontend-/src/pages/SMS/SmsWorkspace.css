@@ -1,0 +1,135 @@
+.sms-page{--ink:#17243b;--muted:#64748b;--line:#dfe7f0;--accent:#4f46e5;color:var(--ink);padding:24px 28px 32px;max-width:1800px;margin:auto}
+.sms-page *{box-sizing:border-box}
+.sms-page button,.sms-page input,.sms-page select,.sms-page textarea{font:inherit}
+.sms-page button{cursor:pointer}
+.sms-page button:disabled{opacity:.55;cursor:not-allowed}
+.sms-page button:focus-visible,.sms-page input:focus-visible,.sms-page select:focus-visible,.sms-page textarea:focus-visible{outline:2px solid #6366f1;outline-offset:2px}
+.sms-header,.sms-heading,.sms-card-head,.sms-actions,.sms-pagination{display:flex;align-items:center;gap:12px}
+.sms-header,.sms-pagination{justify-content:space-between}
+.sms-header{flex-wrap:wrap;margin-bottom:22px}
+.sms-heading{align-items:flex-start}
+.sms-brand,.sms-icon,.sms-metric-icon{display:grid;place-items:center;flex-shrink:0;border-radius:12px}
+.sms-brand{width:46px;height:46px;background:#eef2ff;color:#4f46e5;font-size:25px}
+.sms-header h1{font-size:clamp(24px,2.2vw,32px);line-height:1.2;letter-spacing:-1px;margin:0;color:#0f172a;font-weight:800}
+.sms-header p,.sms-card-head p{margin:5px 0 0;color:var(--muted);font-size:14px;line-height:1.5}
+.sms-page .sms-secondary,.sms-page .sms-primary{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:9px 14px;border-radius:9px;font-weight:650;font-size:13px;border:1px solid #cfd9e6;background:#fff;color:#334155}
+.sms-page .sms-primary{background:var(--accent);border-color:var(--accent);color:white}
+.sms-secondary:hover{background:#f1f5f9}
+.sms-primary:hover{background:#4338ca}
+.sms-nav{display:flex;align-items:center;gap:6px;overflow-x:auto;padding:6px;background:#e9eef5;border:1px solid var(--line);border-radius:12px;margin-bottom:20px}
+.sms-nav button{display:inline-flex;align-items:center;gap:8px;border:1px solid transparent;background:transparent;border-radius:8px;padding:10px 14px;color:#52637a;font-weight:650;font-size:13px;white-space:nowrap}
+.sms-nav button.active{background:white;color:var(--accent);border-color:var(--line);box-shadow:0 1px 3px #1e293b12}
+.sms-nav button.ros-tab-btn--active{background:white;color:var(--accent);border-color:var(--line);box-shadow:0 1px 3px #1e293b12}
+.sms-nav svg{font-size:17px}
+.sms-body{display:flex;flex-direction:column;gap:18px}
+.sms-metrics,.sms-quick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px}
+.sms-metric,.sms-card{background:white;border:1px solid var(--line);box-shadow:0 2px 8px #0f172a0a;border-radius:15px}
+.sms-metric{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:18px 20px;min-height:99px}
+.sms-metric span{display:block;color:var(--muted);font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.045em}
+.sms-metric strong{display:block;margin-top:6px;font-size:clamp(19px,1.8vw,27px);letter-spacing:-.6px;color:#0f172a}
+.sms-metric-icon{width:46px;height:46px;font-size:21px;background:#eaf2ff;color:#2563eb}
+.sms-metric-icon.tone-1{background:#e6f7ef;color:#059669}.sms-metric-icon.tone-2{background:#f0eaff;color:#7c3aed}.sms-metric-icon.tone-3{background:#fff5df;color:#d97706}
+.sms-card{padding:20px 22px;min-width:0}
+.sms-card-head{align-items:flex-start;margin-bottom:18px}
+.sms-icon{width:38px;height:38px;background:#eef2ff;color:var(--accent);font-size:19px}
+.sms-card h2{font-size:18px;margin:0;letter-spacing:-.35px;font-weight:750}
+.sms-card-head p{font-size:13px;margin-top:3px}
+.sms-quick{grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.sms-quick button{display:flex;align-items:center;gap:8px;text-align:left;background:#f8faff;border:1px solid #e0e7f5;border-radius:11px;padding:14px 12px;color:var(--ink);font-size:13px;font-weight:650}
+.sms-quick button:hover{background:#eef2ff;border-color:#b7bdf8}
+.sms-quick svg,.sms-quick span{color:var(--accent)}.sms-quick span{margin-left:auto}
+.sms-form{display:flex;flex-direction:column;gap:15px}
+.sms-grid,.sms-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px 18px}
+.sms-field{display:flex;flex-direction:column;gap:6px;min-width:0;color:#334155;font-weight:650;font-size:13px}
+.sms-field input,.sms-field select,.sms-field textarea{border:1px solid #cfd9e6;border-radius:9px;background:white;color:var(--ink);padding:10px 12px;width:100%;min-width:0;font-weight:400}
+.sms-field textarea{resize:vertical}.sms-field small{color:var(--muted);font-size:12px;font-weight:400}
+.sms-field .ros-field{width:100%}
+.sms-field .ros-input,.sms-field .ros-select,.sms-field .ros-textarea{width:100%;min-width:0}
+.sms-checks{margin-top:18px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.sms-checks label,.sms-check{display:flex;align-items:center;gap:8px;font-size:13px;color:#334155}
+.sms-checks input,.sms-check input{accent-color:var(--accent);width:16px;height:16px}
+.sms-actions{justify-content:flex-end;margin-top:10px}
+.sms-empty,.sms-error,.sms-result,.sms-detail{border-radius:10px;padding:14px 16px;font-size:13px;line-height:1.5}
+.sms-empty{background:#f8fafc;border:1px dashed #d8e2ed;color:var(--muted);text-align:center}
+.sms-error{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;margin-bottom:12px}
+.sms-result{background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;margin-bottom:12px}
+.sms-detail{background:#f8faff;border:1px solid var(--line);margin-top:12px;overflow-wrap:anywhere}
+.sms-recent>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #edf2f7;font-size:13px}
+.sms-recent small,.sms-pagination{color:var(--muted)}
+.sms-filter{max-width:210px;margin-bottom:15px}
+.sms-table-wrap{overflow:auto;border:1px solid #e2e8f0;border-radius:10px}
+.sms-table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}
+.sms-table th,.sms-table td{padding:12px 14px;border-bottom:1px solid #edf2f7;vertical-align:top}
+.sms-table th{background:#f6f8fb;color:#52647a;white-space:nowrap}
+.sms-table td:nth-child(2){min-width:170px;max-width:400px;overflow-wrap:anywhere}
+.sms-badge{display:inline-block;border-radius:20px;background:#fff5df;color:#a16207;padding:3px 8px;font-size:11px;font-weight:700}
+.sms-badge.sent,.sms-badge.delivered{background:#e6f7ef;color:#047857}.sms-badge.failed{background:#fef2f2;color:#b91c1c}
+.sms-pagination{margin-top:15px;flex-wrap:wrap;font-size:12px}
+@media(max-width:1100px){.sms-metrics,.sms-quick{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){.sms-page{padding:16px 12px}.sms-card{padding:15px}.sms-metric{padding:12px;min-height:80px}.sms-grid,.sms-quick,.sms-checks{grid-template-columns:1fr}.sms-metric-icon{width:32px;height:32px;font-size:16px}}
+.sms-analytics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.sms-stat{display:flex;flex-direction:column;gap:6px;text-align:left;padding:14px;border:1px solid var(--line);border-radius:10px;background:#f8faff;color:var(--ink)}
+.sms-stat span{font-size:12px;color:var(--muted);font-weight:650}.sms-stat strong{font-size:22px}
+.sms-stat i{height:6px;border-radius:5px;background:#e2e8f0;overflow:hidden}
+.sms-stat em{display:block;height:100%;background:#6366f1;border-radius:5px}
+.sms-stat em.delivered{background:#10b981}.sms-stat em.failed{background:#ef4444}.sms-stat em.pending{background:#f59e0b}
+.sms-history-filters{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.sms-history-filters .sms-field{flex:1;min-width:120px;max-width:220px}
+.sms-preview{grid-column:1/-1;display:flex;flex-direction:column;gap:6px;background:#f8faff;border:1px solid var(--line);border-radius:10px;padding:14px;font-size:13px}
+.sms-preview small{color:var(--muted)}.sms-bubble{align-self:flex-start;max-width:100%;padding:10px 14px;background:#e0e7ff;color:#312e81;border-radius:14px 14px 14px 3px;white-space:pre-wrap;overflow-wrap:anywhere}
+.sms-detail dl{display:grid;grid-template-columns:minmax(100px,160px) 1fr;gap:5px 12px}
+.sms-detail dt{font-weight:650;color:var(--muted)}.sms-detail dd{margin:0;overflow-wrap:anywhere}
+@media(max-width:850px){.sms-analytics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.sms-picker{display:flex;flex-direction:column;gap:7px;min-width:0}
+.sms-picker-results,.sms-picked{border:1px solid var(--line);border-radius:9px;background:#f8faff;padding:8px}
+.sms-picker-results{max-height:200px;overflow:auto;display:flex;flex-direction:column;gap:3px}
+.sms-picker-results button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;border:0;background:transparent;color:var(--ink);padding:8px;border-radius:6px}
+.sms-picker-results button:hover,.sms-picker-results button:focus-visible{background:#eef2ff}
+.sms-picker-results small,.sms-picked span{color:var(--muted);font-size:12px}
+.sms-picked{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.sms-invoice-log{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}
+.sms-invoice-log small{color:#b91c1c}
+.sms-compose{display:grid;grid-template-columns:minmax(0,2fr) minmax(220px,1fr);gap:20px;align-items:start}
+.sms-compose-main,.sms-compose-section{display:flex;flex-direction:column;gap:14px;min-width:0}
+.sms-compose-section{padding:16px;border:1px solid var(--line);border-radius:11px;background:#fff}
+.sms-compose-section h3{margin:0;color:var(--ink);font-size:15px;font-weight:700}
+.sms-mode{display:flex;gap:8px;flex-wrap:wrap}
+.sms-compose .ros-search-wrap{flex:0 0 auto;width:100%;max-width:100%;min-width:0}
+.sms-compose-aside{min-width:0}
+.sms-compose-aside .sms-preview{gap:12px;padding:16px}
+.sms-compose-aside .sms-bubble{min-height:70px;width:100%}
+.sms-compose-actions{grid-column:1/-1;margin-top:0}
+@media(max-width:900px){.sms-compose{grid-template-columns:minmax(0,1fr)}}
+
+.sms-picker .ros-search-wrap{flex:0 0 auto;width:100%;max-width:100%;min-width:0}
+.sms-khata-form .sms-grid{align-items:start}
+.sms-khata-form .sms-field .ros-textarea{min-height:96px}
+.sms-khata-form .sms-actions{border-top:1px solid var(--line);padding-top:14px;margin-top:0}
+
+.sms-history-filters .sms-field:has(select[name="message_type"]){flex:1 1 240px;min-width:min(240px,100%);max-width:320px}
+.sms-history-table{min-width:0}
+.sms-history-table table{table-layout:auto}
+.sms-history-table td{white-space:normal;vertical-align:top}
+.sms-history-message,.sms-history-type,.sms-history-recipient{display:block;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;overflow:visible;text-overflow:clip}
+.sms-history-message{min-width:180px;max-width:600px;line-height:1.5}
+.sms-history-type{min-width:120px}
+.sms-history-recipient{min-width:125px}
+.sms-history-recipient strong,.sms-history-recipient span{display:block}
+.sms-history-recipient span{color:var(--muted)}
+
+/* Keep complete button labels visible at every workspace width. */
+.sms-page .sms-nav{width:fit-content;max-width:100%;flex-wrap:wrap;overflow:visible}
+.sms-page .sms-nav .ros-tab-btn{flex:0 0 auto;min-width:max-content;white-space:nowrap}
+.sms-page .ros-btn,.sms-page .sms-secondary,.sms-page .sms-primary{
+    flex:0 0 auto;width:auto;max-width:100%;min-height:36px;height:auto;
+    white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35;text-align:center;
+}
+.sms-page .ros-btn--sm{min-height:30px}
+.sms-page .sms-actions,.sms-row-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sms-row-actions{min-width:90px}
+.sms-page button svg{flex-shrink:0}
+.sms-page .sms-mode{flex-wrap:wrap}
+@media(max-width:650px){
+    .sms-page .sms-nav{width:100%;gap:4px}
+    .sms-page .sms-nav .ros-tab-btn{padding:8px 10px}
+}

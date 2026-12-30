@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-toastify';
-import { BsArrowRepeat, BsCalendarWeek, BsPencilFill, BsPlus, BsTrashFill } from 'react-icons/bs';
+import { BsCalendarWeek, BsDownload, BsPencilFill, BsPlus, BsPrinter, BsTrashFill } from 'react-icons/bs';
 import {
     ROSTER_STATUS_OPTIONS,
     createStaffRoster,
@@ -31,6 +31,7 @@ import {
     toApiTime,
     useBranchStaffDirectory,
 } from './staffHelpers';
+import './managerStaff.css';
 
 const ManagerShiftRostersPage = () => {
     const { storeId, staff, checkDiscoveredPerm, resolveStaffLabel } = useBranchStaffDirectory();
@@ -60,6 +61,13 @@ const ManagerShiftRostersPage = () => {
     const [rosterFieldErrs, setRosterFieldErrs] = useState({});
     const [deleteRosterTarget, setDeleteRosterTarget] = useState(null);
     const [deleteRosterBusy, setDeleteRosterBusy] = useState(false);
+    const [calendarWeekStart, setCalendarWeekStart] = useState(() => {
+        const date = new Date();
+        const day = date.getDay();
+        date.setDate(date.getDate() - (day === 0 ? 6 : day - 1));
+        date.setHours(0, 0, 0, 0);
+        return date;
+    });
 
     const loadRosters = useCallback(async () => {
         if (!storeId) return;
@@ -89,6 +97,48 @@ const ManagerShiftRostersPage = () => {
     useEffect(() => {
         loadRosters();
     }, [loadRosters]);
+
+    useEffect(() => {
+        const timer = window.setInterval(loadRosters, 30000);
+        return () => window.clearInterval(timer);
+    }, [loadRosters]);
+
+    const calendarDays = useMemo(() => Array.from({ length: 7 }, (_, index) => {
+        const date = new Date(calendarWeekStart);
+        date.setDate(date.getDate() + index);
+        return date;
+    }), [calendarWeekStart]);
+
+    const toDateKey = (date) => {
+        const year = date.getFullYear();
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const day = String(date.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+    };
+
+    const calendarRosters = useMemo(() => calendarDays.map((day) => ({
+        day,
+        rows: rosterRows.filter((row) => String(row.shift_date || '').slice(0, 10) === toDateKey(day)),
+    })), [calendarDays, rosterRows]);
+
+    const exportRostersCsv = () => {
+        const headers = ['Staff Member', 'Shift Date', 'Shift Name', 'Start Time', 'End Time', 'Status', 'Notes'];
+        const rows = rosterRows.map((row) => [
+            resolveStaffLabel(row.user_id), row.shift_date || '', row.shift_name || 'Regular',
+            extractTimeHHMM(row.start_time) || row.start_time || '', extractTimeHHMM(row.end_time) || row.end_time || '',
+            row.status || '', row.notes || '',
+        ]);
+        const csv = [headers, ...rows].map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\n');
+        const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `shift-rosters-${new Date().toISOString().slice(0, 10)}.csv`;
+        link.click();
+        URL.revokeObjectURL(url);
+    };
+
+    const printRostersPdf = () => window.print();
 
     const openRosterModal = (row = null) => {
         setEditingRoster(row);
@@ -236,16 +286,15 @@ const ManagerShiftRostersPage = () => {
     ];
 
     return (
-        <PageContainer>
+        <PageContainer className="manager-staff-page">
             <PageHeader
                 icon={<BsCalendarWeek />}
                 title="Shift Rosters"
                 subtitle="Plan, update, and publish weekly staff shift schedules for this branch"
                 actions={
                     <>
-                        <Button variant="secondary" onClick={loadRosters} loading={rosterLoading} icon={<BsArrowRepeat size={14} />}>
-                            Refresh
-                        </Button>
+                        <Button variant="secondary" onClick={exportRostersCsv} icon={<BsDownload size={14} />}>Export CSV</Button>
+                        <Button variant="secondary" onClick={printRostersPdf} icon={<BsPrinter size={14} />}>Export PDF</Button>
                         {checkDiscoveredPerm(/roster|schedule|create|write|manage/) && (
                             <Button variant="primary" onClick={() => openRosterModal()} icon={<BsPlus size={16} />}>
                                 Create Shift Roster
@@ -322,6 +371,28 @@ const ManagerShiftRostersPage = () => {
                     </div>
                 }
             />
+
+            <section className="staff-week-calendar" aria-label="Weekly shift calendar">
+                <div className="staff-week-calendar__header">
+                    <div><h2>Weekly calendar</h2><p>View scheduled shifts by day</p></div>
+                    <div className="staff-week-calendar__controls">
+                        <Button variant="secondary" onClick={() => setCalendarWeekStart((date) => { const next = new Date(date); next.setDate(next.getDate() - 7); return next; })}>Previous week</Button>
+                        <Button variant="secondary" onClick={() => setCalendarWeekStart((date) => { const next = new Date(date); next.setDate(next.getDate() + 7); return next; })}>Next week</Button>
+                    </div>
+                </div>
+                <div className="staff-week-calendar__grid">
+                    {calendarRosters.map(({ day, rows }) => (
+                        <div className="staff-week-calendar__day" key={toDateKey(day)}>
+                            <div className="staff-week-calendar__day-title"><strong>{day.toLocaleDateString(undefined, { weekday: 'short' })}</strong><span>{day.toLocaleDateString(undefined, { day: '2-digit', month: 'short' })}</span></div>
+                            {rows.length === 0 ? <div className="staff-week-calendar__empty">No shifts</div> : rows.map((row) => (
+                                <button type="button" className="staff-week-calendar__shift" key={row.id} onClick={() => openRosterModal(row)}>
+                                    <strong>{row.shift_name || 'Regular'}</strong><span>{resolveStaffLabel(row.user_id)}</span><small>{extractTimeHHMM(row.start_time) || row.start_time} – {extractTimeHHMM(row.end_time) || row.end_time}</small>
+                                </button>
+                            ))}
+                        </div>
+                    ))}
+                </div>
+            </section>
 
             <Modal
                 open={rosterModalOpen}

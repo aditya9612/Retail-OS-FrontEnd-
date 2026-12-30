@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
 import {
-    BsArrowRepeat,
     BsBoxArrowInRight,
     BsBoxArrowRight,
     BsCalendarCheck,
@@ -39,6 +38,7 @@ import {
     toIsoDateTime,
     useBranchStaffDirectory,
 } from './staffHelpers';
+import './managerStaff.css';
 
 const ManagerStaffAttendancePage = () => {
     const {
@@ -102,6 +102,11 @@ const ManagerStaffAttendancePage = () => {
 
     useEffect(() => {
         loadAttendance();
+    }, [loadAttendance]);
+
+    useEffect(() => {
+        const timer = window.setInterval(loadAttendance, 30000);
+        return () => window.clearInterval(timer);
     }, [loadAttendance]);
 
     const handleSelfCheckIn = async () => {
@@ -234,16 +239,13 @@ const ManagerStaffAttendancePage = () => {
     ];
 
     return (
-        <PageContainer>
+        <PageContainer className="manager-staff-page">
             <PageHeader
                 icon={<BsCalendarCheck />}
                 title="Staff Attendance"
                 subtitle="Record daily check-ins, monitor branch attendance logs, and submit manager overrides"
                 actions={
                     <>
-                        <Button variant="secondary" onClick={loadAttendance} loading={attLoading} icon={<BsArrowRepeat size={14} />}>
-                            Refresh
-                        </Button>
                         {checkDiscoveredPerm(/mark|override|create|write|manage|attendance/) && (
                             <Button variant="primary" onClick={() => openMarkModal()} icon={<BsPlus size={16} />}>
                                 Mark Attendance

@@ -1,11 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-toastify';
 import {
-    BsArrowRepeat,
     BsPencilFill,
     BsPeopleFill,
     BsPlus,
     BsShieldCheck,
+    BsTrashFill,
     BsToggleOff,
     BsToggleOn,
 } from 'react-icons/bs';
@@ -20,6 +20,7 @@ import {
     FormField,
     InlineAlert,
     Modal,
+    ConfirmDialog,
     PageContainer,
     PageHeader,
     SearchInput,
@@ -27,6 +28,7 @@ import {
     TextInput,
 } from '../../../components/ui';
 import { EXCLUDED_STAFF_ROLES, useBranchStaffDirectory } from './staffHelpers';
+import './managerStaff.css';
 
 const ManagerStaffDirectoryPage = () => {
     const { storeId, staff, roles, loading, error, loadStaffAndRoles } = useBranchStaffDirectory({ includeRoles: true });
@@ -40,6 +42,13 @@ const ManagerStaffDirectoryPage = () => {
     const [saving, setSaving] = useState(false);
     const [formError, setFormError] = useState('');
     const [fieldErrors, setFieldErrors] = useState({});
+    const [deleteTarget, setDeleteTarget] = useState(null);
+    const [deleteBusy, setDeleteBusy] = useState(false);
+
+    useEffect(() => {
+        const timer = window.setInterval(loadStaffAndRoles, 30000);
+        return () => window.clearInterval(timer);
+    }, [loadStaffAndRoles]);
 
     const filteredStaff = useMemo(() => {
         const q = search.trim().toLowerCase();
@@ -132,6 +141,21 @@ const ManagerStaffDirectoryPage = () => {
         }
     };
 
+    const handleDelete = async () => {
+        if (!deleteTarget || deleteBusy) return;
+        setDeleteBusy(true);
+        try {
+            await userService.delete(deleteTarget.id);
+            toast.success(`${deleteTarget.full_name || 'Staff member'} deleted.`);
+            setDeleteTarget(null);
+            loadStaffAndRoles();
+        } catch (err) {
+            toast.error(extractManagerError(err, 'Could not delete staff member.').message);
+        } finally {
+            setDeleteBusy(false);
+        }
+    };
+
     const staffColumns = [
         {
             key: 'full_name',
@@ -139,10 +163,10 @@ const ManagerStaffDirectoryPage = () => {
             render: (r) => (
                 <div>
                     <strong>{r.full_name || '—'}</strong>
-                    <div style={{ fontSize: 11.5, color: '#64748b' }}>{r.email}</div>
                 </div>
             ),
         },
+        { key: 'email', label: 'Email', render: (r) => r.email || '—' },
         { key: 'phone', label: 'Phone', render: (r) => r.phone || '—' },
         {
             key: 'role',
@@ -191,6 +215,14 @@ const ManagerStaffDirectoryPage = () => {
                             >
                                 {r.is_active ? 'Deactivate' : 'Activate'}
                             </ActionButton>
+                            <ActionButton
+                                intent="delete"
+                                disabled={deleteBusy || isProtected}
+                                onClick={() => setDeleteTarget(r)}
+                                icon={<BsTrashFill size={11} />}
+                            >
+                                Delete
+                            </ActionButton>
                         </PermissionGate>
                     </ActionButtonGroup>
                 );
@@ -199,16 +231,13 @@ const ManagerStaffDirectoryPage = () => {
     ];
 
     return (
-        <PageContainer>
+        <PageContainer className="manager-staff-page">
             <PageHeader
                 icon={<BsPeopleFill />}
                 title="Staff Directory"
                 subtitle="Manage branch cashiers and store staff accounts, role assignments, and active statuses"
                 actions={
                     <>
-                        <Button variant="secondary" onClick={loadStaffAndRoles} loading={loading} icon={<BsArrowRepeat size={14} />}>
-                            Refresh
-                        </Button>
                         <PermissionGate permission="users:create">
                             <Button variant="primary" onClick={openCreate} icon={<BsPlus size={16} />}>
                                 Add Branch Staff
@@ -291,6 +320,17 @@ const ManagerStaffDirectoryPage = () => {
                     <InlineAlert variant="error" message={formError} />
                 </form>
             </Modal>
+
+            <ConfirmDialog
+                open={Boolean(deleteTarget)}
+                onClose={() => !deleteBusy && setDeleteTarget(null)}
+                onConfirm={handleDelete}
+                title={deleteTarget ? 'Delete Branch Staff?' : ''}
+                message={deleteTarget ? `Delete ${deleteTarget.full_name || 'this staff member'} permanently?` : ''}
+                confirmText={deleteBusy ? 'Deleting…' : 'Delete Staff'}
+                variant="danger"
+                loading={deleteBusy}
+            />
         </PageContainer>
     );
 };

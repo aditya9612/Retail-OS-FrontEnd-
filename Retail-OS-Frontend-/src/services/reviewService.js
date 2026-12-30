@@ -29,6 +29,22 @@ export const getStoreReviews = async (storeId, params = {}) => {
 };
 
 /**
+ * GET /api/v1/reviews/store/{store_id}/summary
+ */
+export const getStoreReviewSummary = async (storeId) => {
+    const res = await apiClient.get(`/reviews/store/${encodeURIComponent(storeId)}/summary`);
+    return res.data;
+};
+
+/**
+ * GET /api/v1/reviews/{review_id}
+ */
+export const getReviewById = async (reviewId) => {
+    const res = await apiClient.get(`/reviews/${encodeURIComponent(reviewId)}`);
+    return res.data;
+};
+
+/**
  * PATCH /api/v1/reviews/{review_id}/status
  */
 export const updateReviewStatus = async (reviewId, status) => {
@@ -46,9 +62,20 @@ export const replyToReview = async (reviewId, merchant_reply) => {
     return res.data;
 };
 
+/**
+ * DELETE /api/v1/reviews/{review_id}
+ */
+export const deleteReview = async (reviewId) => {
+    const res = await apiClient.delete(`/reviews/${encodeURIComponent(reviewId)}`);
+    return res.data;
+};
+
 export default {
     getReviews,
     getStoreReviews,
+    getStoreReviewSummary,
+    getReviewById,
     updateReviewStatus,
     replyToReview,
+    deleteReview,
 };

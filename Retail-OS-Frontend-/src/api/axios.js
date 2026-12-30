@@ -7,12 +7,15 @@ import {
   isSessionExpiredError,
   performSharedTokenRefresh,
   resolveStoreIdForRequest,
+  isAdminOrOwnerRole,
 } from "../utils/authSession";
 
 const rawBaseURL = import.meta.env.VITE_API_URL || "https://api-testing.myretailos.com/api/v1";
 const normalizedBaseURL = rawBaseURL.endsWith("/api/v1")
   ? rawBaseURL
   : `${rawBaseURL.replace(/\/+$/, "")}/api/v1`;
+
+const isSensitiveSettingsUrl = (url) => ["/whatsapp/settings", "/sms/settings"].some(path => String(url || "").includes(path));
 
 const axiosInstance = axios.create({
   baseURL: normalizedBaseURL,
@@ -36,7 +39,7 @@ axiosInstance.interceptors.request.use(
     console.log("API Request:", {
       method: config.method?.toUpperCase(),
       url: `${config.baseURL || ""}${config.url || ""}`,
-      data: config.data,
+      data: isSensitiveSettingsUrl(config.url) ? "[redacted]" : config.data,
       tokenExists: !!token,
     });
 
@@ -58,7 +61,10 @@ axiosInstance.interceptors.request.use(
       }
     }
 
-    const activeStoreId = resolveStoreIdForRequest(getSelectedStoreId());
+    const requestedStore = config.storeContext;
+    const activeStoreId = requestedStore != null && isAdminOrOwnerRole()
+      ? (requestedStore === "all" ? "" : Number(requestedStore) > 0 ? String(Number(requestedStore)) : resolveStoreIdForRequest(getSelectedStoreId()))
+      : resolveStoreIdForRequest(getSelectedStoreId());
     if (activeStoreId) {
       if (config.headers?.set) {
         config.headers.set("X-Store-Id", activeStoreId);
@@ -89,7 +95,7 @@ axiosInstance.interceptors.response.use(
       status: response.status,
       method: response.config?.method?.toUpperCase(),
       url: `${response.config?.baseURL || ""}${response.config?.url || ""}`,
-      data: response.data,
+      data: isSensitiveSettingsUrl(response.config?.url) ? "[redacted]" : response.data,
     });
 
     return response;
@@ -97,7 +103,9 @@ axiosInstance.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
-    console.error("API Error:", {
+    if (isSensitiveSettingsUrl(error.config?.url)) {
+      console.error("Messaging settings request failed", { status: error.response?.status });
+    } else console.error("API Error:", {
       status: error.response?.status,
       url: error.config
         ? `${error.config.baseURL || ""}${error.config.url || ""}`
