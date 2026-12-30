@@ -27,6 +27,7 @@ import storeService from '../../services/storeService';
 import notificationService from '../../utils/notificationService';
 import { extractApiValidation } from '../../utils/formValidation';
 import { PageContainer, PageHeader, KpiGrid, KpiCard } from '../../components/Common/PageComponents';
+import StaffPerformanceTabs, { StaffSubmoduleNav } from './StaffPerformanceTabs';
 
 import '../../components/Categories/CategoryCards.css';
 import '../../components/Common/PageComponents.css';
