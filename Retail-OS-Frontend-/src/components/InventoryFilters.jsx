@@ -177,7 +177,7 @@ const InventoryFilters = ({
       {/* =================================================
           SEARCH & FILTERS GRID
       ================================================= */}
-      <div className="filters-row filters-row-middle">
+      <div className="filters-row filters-row-middle" style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}>
         {/* =====================
             Search Product / SKU
         ===================== */}

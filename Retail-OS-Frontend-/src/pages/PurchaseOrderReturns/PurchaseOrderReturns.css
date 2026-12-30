@@ -1272,7 +1272,12 @@ main:has(.purchase-order-returns-page)::-webkit-scrollbar-thumb:hover {
   visibility: visible;
 }
 
+.por-action-btn[aria-label]:hover {
+  z-index: 9999;
+}
+
 .por-action-btn[aria-label]:hover:not(:disabled)::after {
+  z-index: 9999;
   transform: translateX(-50%) translateY(0);
 }
 
@@ -1283,7 +1288,12 @@ main:has(.purchase-order-returns-page)::-webkit-scrollbar-thumb:hover {
   transform: translateX(-50%) translateY(-4px);
 }
 
-.purchase-order-returns-table tbody tr:first-child:not(:last-child) .por-action-btn[aria-label]:hover:not(:disabled)::after {
+.purchase-order-returns-table tbody tr:first-child:not(:last-child) .por-action-btn[aria-label]:hover {
+  z-index: 9999;
+}
+
+.por-action-btn[aria-label]:hover:not(:disabled)::after {
+  z-index: 9999;
   transform: translateX(-50%) translateY(0);
 }
 

@@ -465,10 +465,18 @@ const PurchaseFormModal = ({
 
           <button
             type="button"
-            className="ec-modal-close"
             onClick={onClose}
+            style={{
+              background: "none",
+              border: "none",
+              fontSize: 18,
+              color: "#64748b",
+              cursor: "pointer",
+              lineHeight: 1,
+            }}
+            aria-label="Close"
           >
-            <BsXCircleFill size={16} />
+            ×
           </button>
         </div>
 
@@ -769,10 +777,7 @@ const PurchaseFormModal = ({
             onClick={handleSubmit}
           >
             {isNew ? (
-              <>
-                <BsPlus size={16} />
-                Save Purchase
-              </>
+              "Save Purchase"
             ) : (
               <>
                 <BsCheckCircleFill
@@ -864,10 +869,18 @@ const PurchaseDetailsModal = ({
 
           <button
             type="button"
-            className="ec-modal-close"
             onClick={onClose}
+            style={{
+              background: "none",
+              border: "none",
+              fontSize: 18,
+              color: "#64748b",
+              cursor: "pointer",
+              lineHeight: 1,
+            }}
+            aria-label="Close"
           >
-            <BsXCircleFill size={16} />
+            ×
           </button>
         </div>
 
@@ -3539,6 +3552,38 @@ const Purchases = () => {
           <>
             <button
               type="button"
+              className="adm-btn-secondary"
+              onClick={() => {
+                const rows = (filteredPurchases || purchases || []).map((p) => [
+                  p.po_number || p.order_number || `PO-${p.id}`,
+                  p.supplier_name || p.supplier?.name || "",
+                  p.invoice_number || "",
+                  p.order_date || p.created_at || "",
+                  p.total_amount ?? 0,
+                  p.payment_status || "",
+                  p.status || "",
+                ]);
+                const csv = [
+                  ["PO Number", "Supplier", "Invoice", "Date", "Total", "Payment", "Status"],
+                  ...rows,
+                ]
+                  .map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(","))
+                  .join("\n");
+                const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `purchases_export_${new Date().toISOString().slice(0, 10)}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              title="Export purchases"
+              aria-label="Export purchases"
+            >
+              <span>Export</span>
+            </button>
+            <button
+              type="button"
               className="adm-btn-primary"
               onClick={() => setModal("new")}
               title="Add new purchase order"
@@ -3553,7 +3598,17 @@ const Purchases = () => {
 
       {/* ERROR */}
       {error && (
-        <div className="dashboard-error-banner">
+        <div
+          className="dashboard-error-banner"
+          style={{
+            position: "fixed",
+            top: 20,
+            right: 20,
+            zIndex: 1200,
+            maxWidth: 420,
+            boxShadow: "0 10px 25px rgba(15, 23, 42, 0.14)",
+          }}
+        >
           <div className="dashboard-error-text">
             <BsXCircleFill size={16} />
             <span>{error}</span>

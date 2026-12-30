@@ -1654,40 +1654,7 @@ const PurchaseOrderReturns = () => {
         title="Purchase Order Returns"
         subtitle="Create, track, and manage purchase order returns and debit notes."
         icon={<BsArrowReturnLeft />}
-        actions={
-          <button
-            type="button"
-            className={showCreateForm ? "adm-btn-secondary" : "adm-btn-primary"}
-            onClick={() => {
-              setShowCreateForm((current) => {
-                const nextState = !current;
-                if (nextState) {
-                  fetchMetadata();
-                  setCreateForm((prev) => ({
-                    ...prev,
-                    debit_note_number: generateDebitNoteNumber(),
-                  }));
-                }
-                return nextState;
-              });
-              setActionError("");
-              setActionSuccess("");
-            }}
-            title={showCreateForm ? "Cancel creating return" : "Create a new purchase order return"}
-          >
-            {showCreateForm ? (
-              <>
-                <BsX size={18} />
-                <span>Cancel</span>
-              </>
-            ) : (
-              <>
-                <BsPlus size={18} />
-                <span>Create Return</span>
-              </>
-            )}
-          </button>
-        }
+        actions={null}
       />
 
       {/* DASHBOARD STATS SUMMARY CARDS */}
@@ -1810,47 +1777,6 @@ const PurchaseOrderReturns = () => {
         </div>
       )}
 
-      {/* TOP RETURN REASONS SECTION */}
-      {Array.isArray(stats?.top_reasons) && stats.top_reasons.length > 0 && (
-        <SectionCard
-          title="Top Return Reasons"
-          subtitle={`${stats.top_reasons.length} ${stats.top_reasons.length === 1 ? "Reason Reported" : "Reasons Reported"}`}
-          icon={<BsReceipt />}
-          iconVariant="yellow"
-        >
-          <div className="dashboard-table-wrap" style={{ overflowX: "auto" }}>
-            <table className="dashboard-table" style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead>
-                <tr>
-                  <th style={{ width: 70, textAlign: "left" }}>Rank</th>
-                  <th style={{ textAlign: "left" }}>Return Reason</th>
-                  <th style={{ width: 140, textAlign: "center" }}>Return Count</th>
-                  <th style={{ width: 160, textAlign: "right" }}>Total Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                {stats.top_reasons.map((item, idx) => (
-                  <tr key={idx}>
-                    <td>
-                      <span className="top-reason-rank">#{idx + 1}</span>
-                    </td>
-                    <td style={{ fontWeight: 600, color: "#0f172a" }}>
-                      {item.reason || "Unspecified"}
-                    </td>
-                    <td style={{ textAlign: "center", color: "#334155" }}>
-                      <strong>{item.count ?? 0}</strong>
-                    </td>
-                    <td style={{ textAlign: "right", fontWeight: 700, color: "#4f46e5" }}>
-                      {formatCurrency(item.total_amount ?? item.amount ?? 0)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </SectionCard>
-      )}
-
       {/* CREATE RETURN MODAL / FORM */}
       {showCreateForm && (
         <form className="purchase-order-return-details" onSubmit={handleCreateReturn}>
@@ -1862,16 +1788,6 @@ const PurchaseOrderReturns = () => {
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setShowCreateForm(false);
-                setActionError("");
-              }}
-              disabled={creating}
-            >
-              Cancel
-            </button>
           </div>
 
           {metadataError && <div className="purchase-order-returns-error">{metadataError}</div>}
@@ -2148,17 +2064,19 @@ const PurchaseOrderReturns = () => {
             </label>
           </div>
 
-          <button
-            type="submit"
-            disabled={creating || !isFormValid}
-            title={
-              !isFormValid
-                ? "Please select a valid PO, store, warehouse, and an item with returnable stock > 0"
-                : "Submit return to backend"
-            }
-          >
-            {creating ? "Submitting Return..." : "Create Return"}
-          </button>
+          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+            <button
+              type="submit"
+              disabled={creating || !isFormValid}
+              title={
+                !isFormValid
+                  ? "Please select a valid PO, store, warehouse, and an item with returnable stock > 0"
+                  : "Submit return to backend"
+              }
+            >
+              {creating ? "Submitting Return..." : "Create Return"}
+            </button>
+          </div>
         </form>
       )}
 
@@ -2422,8 +2340,60 @@ const PurchaseOrderReturns = () => {
       )}
 
       {error && <div className="purchase-order-returns-error">{String(error)}</div>}
-      {actionError && <div className="purchase-order-returns-error">{String(actionError)}</div>}
-      {actionSuccess && <div className="purchase-order-returns-success">{actionSuccess}</div>}
+      {actionError && (
+        <div
+          className="purchase-order-returns-error"
+          style={{
+            position: "fixed",
+            top: 20,
+            right: 20,
+            zIndex: 1200,
+            maxWidth: 420,
+            boxShadow: "0 10px 25px rgba(15, 23, 42, 0.14)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+          }}
+        >
+          <span>{String(actionError)}</span>
+          <button
+            type="button"
+            onClick={() => setActionError("")}
+            style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 700, color: "inherit" }}
+            aria-label="Close"
+          >
+            ×
+          </button>
+        </div>
+      )}
+      {actionSuccess && (
+        <div
+          className="purchase-order-returns-success"
+          style={{
+            position: "fixed",
+            top: 20,
+            right: 20,
+            zIndex: 1200,
+            maxWidth: 420,
+            boxShadow: "0 10px 25px rgba(15, 23, 42, 0.14)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+          }}
+        >
+          <span>{actionSuccess}</span>
+          <button
+            type="button"
+            onClick={() => setActionSuccess("")}
+            style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 700, color: "inherit" }}
+            aria-label="Close"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {/* UPDATE RETURN FORM */}
       {editingReturn && (
@@ -2764,9 +2734,16 @@ const PurchaseOrderReturns = () => {
                           {/* 7. Delete */}
                           <button
                             type="button"
-                            className="por-action-btn por-btn-delete"
+                            className="por-action-btn por-btn-delete adm-btn-action"
                             onClick={() => handleDelete(item.id)}
                             disabled={isRowProcessing || itemStatus === "completed"}
+                            data-tooltip={
+                              itemStatus === "completed"
+                                ? "Completed returns cannot be deleted"
+                                : deletingId === item.id
+                                  ? "Deleting..."
+                                  : "Delete"
+                            }
                             title={
                               itemStatus === "completed"
                                 ? "Completed returns cannot be deleted"

@@ -179,12 +179,25 @@ export const exportReport = async ({ report_type = 'gst_sales', format = 'xlsx',
     }
 };
 
+export const getProductAnalytics = async (params = {}) => {
+    const query = {
+        limit: params.limit ?? 10,
+        sort_by: params.sort_by ?? 'revenue',
+        order: params.order ?? 'desc',
+    };
+    if (params.store_id != null && params.store_id !== '') {
+        query.store_id = Number(params.store_id);
+    }
+    const response = await apiClient.get(resolveUrl('/api/v1/analytics/products'), { params: query });
+    return response.data;
+};
+
 export const getCustomerAnalytics = async (params = {}) => {
     const query = {};
     if (params.store_id != null && params.store_id !== '') {
         query.store_id = Number(params.store_id);
     }
-    const response = await api.get('/analytics/customers', { params: query });
+    const response = await apiClient.get(resolveUrl('/api/v1/analytics/customers'), { params: query });
     return response.data;
 };
 
@@ -196,7 +209,7 @@ export const getDeadStockAnalytics = async (params = {}) => {
     if (params.store_id != null && params.store_id !== '') {
         query.store_id = Number(params.store_id);
     }
-    const response = await api.get('/analytics/dead-stock', { params: query });
+    const response = await apiClient.get(resolveUrl('/api/v1/analytics/dead-stock'), { params: query });
     return response.data;
 };
 
@@ -208,7 +221,7 @@ export const getSalesTrendsAnalytics = async (params = {}) => {
     if (params.store_id != null && params.store_id !== '') {
         query.store_id = Number(params.store_id);
     }
-    const response = await api.get('/analytics/sales-trends', { params: query });
+    const response = await apiClient.get(resolveUrl('/api/v1/analytics/sales-trends'), { params: query });
     return response.data;
 };
 
@@ -217,7 +230,7 @@ export const getCustomerSegmentsAnalytics = async (params = {}) => {
     if (params.store_id != null && params.store_id !== '') {
         query.store_id = Number(params.store_id);
     }
-    const response = await api.get('/analytics/customer-segments', { params: query });
+    const response = await apiClient.get(resolveUrl('/api/v1/analytics/customer-segments'), { params: query });
     return response.data;
 };
 
@@ -228,7 +241,7 @@ export const getForecastAnalytics = async (params = {}) => {
     if (params.store_id != null && params.store_id !== '') {
         query.store_id = Number(params.store_id);
     }
-    const response = await api.get('/analytics/forecast', { params: query });
+    const response = await apiClient.get(resolveUrl('/api/v1/analytics/forecast'), { params: query });
     return response.data;
 };
 
@@ -237,7 +250,7 @@ export const getAiReorderPrediction = async (params = {}) => {
     if (params.store_id != null && params.store_id !== '') {
         query.store_id = Number(params.store_id);
     }
-    const response = await api.get('/ai/reorder-prediction', { params: query });
+    const response = await apiClient.get(resolveUrl('/api/v1/ai/reorder-prediction'), { params: query });
     return response.data;
 };
 
@@ -245,7 +258,7 @@ export const getAiDemandForecast = async (productId = 1, params = {}) => {
     const query = {
         days: params.days ?? 30,
     };
-    const response = await api.get(`/ai/demand-forecast/${Number(productId) || 1}`, { params: query });
+    const response = await apiClient.get(resolveUrl(`/api/v1/ai/demand-forecast/${Number(productId) || 1}`), { params: query });
     return response.data;
 };
 
@@ -258,7 +271,7 @@ export const getAiBestSellers = async (params = {}) => {
     if (params.store_id != null && params.store_id !== '') {
         query.store_id = Number(params.store_id);
     }
-    const response = await api.get('/ai/best-sellers', { params: query });
+    const response = await apiClient.get(resolveUrl('/api/v1/ai/best-sellers'), { params: query });
     return response.data;
 };
 
@@ -267,7 +280,7 @@ export const getAiCustomerPatterns = async (customerId = 1, params = {}) => {
     if (params.store_id != null && params.store_id !== '') {
         query.store_id = Number(params.store_id);
     }
-    const response = await api.get(`/ai/customer-patterns/${Number(customerId) || 1}`, { params: query });
+    const response = await apiClient.get(resolveUrl(`/api/v1/ai/customer-patterns/${Number(customerId) || 1}`), { params: query });
     return response.data;
 };
 
@@ -276,7 +289,7 @@ export const getAiOfferRecommendations = async (customerId = 1, params = {}) => 
     if (params.store_id != null && params.store_id !== '') {
         query.store_id = Number(params.store_id);
     }
-    const response = await api.get(`/ai/offer-recommendations/${Number(customerId) || 1}`, { params: query });
+    const response = await apiClient.get(resolveUrl(`/api/v1/ai/offer-recommendations/${Number(customerId) || 1}`), { params: query });
     return response.data;
 };
 
@@ -287,7 +300,7 @@ export const getAiFrequentlyBoughtTogether = async (productId = 1, params = {}) 
     if (params.store_id != null && params.store_id !== '') {
         query.store_id = Number(params.store_id);
     }
-    const response = await api.get(`/ai/frequently-bought-together/${Number(productId) || 1}`, { params: query });
+    const response = await apiClient.get(resolveUrl(`/api/v1/ai/frequently-bought-together/${Number(productId) || 1}`), { params: query });
     return response.data;
 };
 
@@ -299,7 +312,7 @@ export const getAiCustomerChurnRisk = async (params = {}) => {
     if (params.store_id != null && params.store_id !== '') {
         query.store_id = Number(params.store_id);
     }
-    const response = await api.get('/ai/customer-churn-risk', { params: query });
+    const response = await apiClient.get(resolveUrl('/api/v1/ai/customer-churn-risk'), { params: query });
     return response.data;
 };
 
@@ -312,16 +325,16 @@ export const getAiSlowMovingStock = async (params = {}) => {
     if (params.store_id != null && params.store_id !== '') {
         query.store_id = Number(params.store_id);
     }
-    const response = await api.get('/ai/slow-moving-stock', { params: query });
+    const response = await apiClient.get(resolveUrl('/api/v1/ai/slow-moving-stock'), { params: query });
     return response.data;
 };
 
 export const postAiChat = async (payload = {}) => {
-    const response = await api.post('/ai/chat', payload);
+    const response = await apiClient.post(resolveUrl('/api/v1/ai/chat'), payload);
     return response.data;
 };
 
 export const postAiVoice = async (payload = {}) => {
-    const response = await api.post('/ai/voice', payload);
+    const response = await apiClient.post(resolveUrl('/api/v1/ai/voice'), payload);
     return response.data;
 };

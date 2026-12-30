@@ -412,10 +412,7 @@ const SupplierFormModal = ({ supplier, onClose, onSave }) => {
                 <span>{isNew ? "Adding..." : "Saving..."}</span>
               </>
             ) : isNew ? (
-              <>
-                <BsPlus size={16} />
-                <span>Add Supplier</span>
-              </>
+              <span>Add Supplier</span>
             ) : (
               <>
                 <BsCheckCircleFill size={13} />
@@ -2283,60 +2280,6 @@ const Supplier = () => {
           tooltip="Top suppliers count"
         />
       </KpiGrid>
-
-      {/* Top Suppliers (displayed if returned by API) */}
-      {Array.isArray(stats?.top_suppliers) && stats.top_suppliers.length > 0 && (
-        <SectionCard
-          title="Top Suppliers"
-          subtitle="Highest volume vendors by order volume and total procurement spend"
-          icon={<BsBuilding />}
-          iconVariant="yellow"
-        >
-          <div className="dashboard-table-wrap" style={{ overflowX: "auto" }}>
-            <table className="dashboard-table" style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead>
-                <tr>
-                  <th style={{ width: 70, textAlign: "left" }}>Rank</th>
-                  <th style={{ textAlign: "left" }}>Supplier</th>
-                  <th style={{ width: 140, textAlign: "center" }}>Total Orders</th>
-                  <th style={{ width: 160, textAlign: "right" }}>Total Spend</th>
-                </tr>
-              </thead>
-              <tbody>
-                {stats.top_suppliers.map((ts, idx) => (
-                  <tr
-                    key={ts.supplier_id ?? idx}
-                    title="Click to view purchase history"
-                    onClick={() =>
-                      setHistorySupplier({
-                        id: ts.supplier_id,
-                        name: ts.supplier_name,
-                      })
-                    }
-                    style={{ cursor: "pointer" }}
-                  >
-                    <td>
-                      <span className="sup-rank-pill">#{idx + 1}</span>
-                    </td>
-                    <td style={{ fontWeight: 600, color: "#0f172a" }}>
-                      {ts.supplier_name || `Supplier ${ts.supplier_id ?? idx + 1}`}
-                    </td>
-                    <td style={{ textAlign: "center", color: "#334155" }}>
-                      <strong>{ts.total_orders ?? 0}</strong> orders
-                    </td>
-                    <td style={{ textAlign: "right", fontWeight: 700, color: "#4f46e5" }}>
-                      ₹{Number(ts.total_spend || 0).toLocaleString("en-IN", {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </SectionCard>
-      )}
 
       {/* ================= SEARCH & TOOLBAR ================= */}
       <SectionCard

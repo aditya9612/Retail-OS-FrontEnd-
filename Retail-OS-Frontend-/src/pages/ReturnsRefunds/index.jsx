@@ -50,7 +50,16 @@ import {
 } from '../../services/returnRefundService.js';
 import { searchInvoices } from '../../services/invoiceService.js';
 import { getOrders } from '../../services/orderService.js';
+import { getCustomers } from '../../services/customer.js';
 import { fetchStoreOrdersAndInvoices } from '../../components/customers/customerHelpers.js';
+import {
+    extractApiValidation,
+    FieldError,
+    getFieldInputStyle,
+    validatePositiveInt,
+    validatePositiveNumber,
+    validateRequiredText,
+} from '../../utils/formValidation.js';
 import { useStore } from '../../context/StoreContext';
 import {
     BillingPageShell,
@@ -164,25 +173,41 @@ export const ReturnsRefundsPage = () => {
     // 'returns' = Order Returns & RMAs | 'refunds' = Financial Refunds | 'pending' = Approvals Queue
     const [activeTab, setActiveTab] = useState('returns');
 
-    // ── Available Invoices (for selection) — store-scoped from backend ─────────
+    // ── Available Invoices & Store Customers (for selection) — store-scoped from backend ──
     const [availableInvoices, setAvailableInvoices] = useState([]);
+    const [storeCustomers, setStoreCustomers] = useState([]);
     useEffect(() => {
         let cancelled = false;
-        const loadStoreInvoices = async () => {
+        const loadStoreInvoicesAndCustomers = async () => {
             const storeId = Number(globalStoreId);
             if (!Number.isInteger(storeId) || storeId <= 0) {
-                if (!cancelled) setAvailableInvoices([]);
+                if (!cancelled) {
+                    setAvailableInvoices([]);
+                    setStoreCustomers([]);
+                }
                 return;
             }
-            try {
-                const data = await searchInvoices({ store_id: storeId });
+            const [invRes, custRes] = await Promise.allSettled([
+                searchInvoices({ store_id: storeId }),
+                getCustomers({ store_id: storeId }),
+            ]);
+            if (cancelled) return;
+            if (invRes.status === 'fulfilled') {
+                const data = invRes.value;
                 const list = Array.isArray(data) ? data : (data?.items || data?.data || []);
-                if (!cancelled) setAvailableInvoices(list);
-            } catch (_) {
-                if (!cancelled) setAvailableInvoices([]);
+                setAvailableInvoices(list);
+            } else {
+                setAvailableInvoices([]);
+            }
+            if (custRes.status === 'fulfilled') {
+                const cData = custRes.value;
+                const cList = Array.isArray(cData) ? cData : (cData?.items || cData?.customers || cData?.data || []);
+                setStoreCustomers(Array.isArray(cList) ? cList.filter((c) => c && c.id != null) : []);
+            } else {
+                setStoreCustomers([]);
             }
         };
-        loadStoreInvoices();
+        loadStoreInvoicesAndCustomers();
         return () => { cancelled = true; };
     }, [globalStoreId]);
 
@@ -228,6 +253,7 @@ export const ReturnsRefundsPage = () => {
     const [showRejectModal, setShowRejectModal] = useState(false);
     const [rejectTarget, setRejectTarget] = useState(null); // { id, type: 'return'|'refund' }
     const [rejectionReason, setRejectionReason] = useState('');
+    const [rejectError, setRejectError] = useState('');
     const [showDetailsModal, setShowDetailsModal] = useState(false);
     const [detailsType, setDetailsType] = useState('return');
     const [detailsItem, setDetailsItem] = useState(null);
@@ -263,6 +289,27 @@ export const ReturnsRefundsPage = () => {
         reason: 'Item returned counter settlement',
     });
     const [formSubmitting, setFormSubmitting] = useState(false);
+    const [returnFieldErrors, setReturnFieldErrors] = useState({});
+    const [refundFieldErrors, setRefundFieldErrors] = useState({});
+    const [selectedWalkInInvoice, setSelectedWalkInInvoice] = useState(null);
+
+    const clearReturnFieldError = (key) => {
+        setReturnFieldErrors((prev) => {
+            if (!prev[key]) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+        });
+    };
+
+    const clearRefundFieldError = (key) => {
+        setRefundFieldErrors((prev) => {
+            if (!prev[key]) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+        });
+    };
 
     // ── Auto Pre-fill from URL Query Params (from Invoices page) ──────────────
     const pendingUrlInvoiceRef = useRef(null);
@@ -559,6 +606,7 @@ export const ReturnsRefundsPage = () => {
     const openRejectModal = (id, type) => {
         setRejectTarget({ id, type });
         setRejectionReason('');
+        setRejectError('');
         setShowRejectModal(true);
     };
 
@@ -566,9 +614,10 @@ export const ReturnsRefundsPage = () => {
         if (!rejectTarget) return;
         const trimmedReason = rejectionReason.trim();
         if (rejectTarget.type === 'return' && trimmedReason.length < 3) {
-            showToast('Rejection reason is required (minimum 3 characters).', 'error');
+            setRejectError('Rejection reason is required (minimum 3 characters).');
             return;
         }
+        setRejectError('');
         const reason = trimmedReason || 'Return policy terms not met';
         setActionLoadingId(`reject-${rejectTarget.type}-${rejectTarget.id}`);
         try {
@@ -582,7 +631,12 @@ export const ReturnsRefundsPage = () => {
             setShowRejectModal(false);
             await fetchData();
         } catch (err) {
-            showToast(err.message || 'Failed to reject request', 'error');
+            const parsed = extractApiValidation(err, 'Failed to reject request');
+            if (parsed.fieldErrors?.remarks || parsed.fieldErrors?.reason) {
+                setRejectError(parsed.fieldErrors.remarks || parsed.fieldErrors.reason);
+            } else {
+                showToast(parsed.message, 'error');
+            }
         } finally {
             setActionLoadingId(null);
         }
@@ -688,58 +742,79 @@ export const ReturnsRefundsPage = () => {
     // ── Submit Create Return / Refund ─────────────────────────────────────────
     const handleCreateSubmit = async (e) => {
         e.preventDefault();
-        setFormSubmitting(true);
+        if (formSubmitting) return;
 
-        try {
-            if (createMode === 'return') {
-                const rawOrderId = String(returnForm.order_id || '').trim();
-                const rawCustId = String(returnForm.customer_id || '').trim();
+        if (createMode === 'return') {
+            const errs = {};
+            const rawOrderId = String(returnForm.order_id || '').trim();
+            const rawCustId = String(returnForm.customer_id || '').trim();
 
-                if (!rawOrderId) throw new Error('Order ID is required.');
-                if (!rawCustId) throw new Error('Customer ID is required.');
+            const matchedInv = availableInvoices.find((inv) =>
+                String(inv.invoice_number || '').toLowerCase() === rawOrderId.toLowerCase() ||
+                String(inv.id) === rawOrderId ||
+                String(inv.order_id) === rawOrderId
+            );
+            const resolvedOrderId = Number(matchedInv?.order_id || rawOrderId);
+            if (!rawOrderId) {
+                errs.order_id = 'Order ID or Invoice Number is required.';
+            } else if (!Number.isInteger(resolvedOrderId) || resolvedOrderId <= 0) {
+                errs.order_id = 'Enter a valid numeric Order ID or select an invoice from the dropdown.';
+            }
 
-                // Resolve invoice number / ID to actual backend order_id when possible
-                const matchedInv = availableInvoices.find((inv) =>
-                    String(inv.invoice_number || '').toLowerCase() === rawOrderId.toLowerCase() ||
-                    String(inv.id) === rawOrderId
-                );
-                const resolvedOrderId = Number(matchedInv?.order_id || rawOrderId);
-                if (!Number.isInteger(resolvedOrderId) || resolvedOrderId <= 0) {
-                    throw new Error('Please enter a valid numeric Order ID (or choose an invoice from the dropdown).');
-                }
+            const resolvedCustId = Number(rawCustId);
+            if (!rawCustId) {
+                errs.customer_id = 'Registered customer is required for Order Return (RMA). Select a customer or use Direct Invoice Refund for walk-in bills.';
+            } else if (!Number.isInteger(resolvedCustId) || resolvedCustId <= 0) {
+                errs.customer_id = 'Select a valid customer from the list (backend requires numeric customer ID).';
+            }
 
-                const resolvedCustId = Number(
-                    !isNaN(Number(rawCustId)) ? rawCustId : (matchedInv?.customer_id || 0)
-                );
-                if (!Number.isInteger(resolvedCustId) || resolvedCustId <= 0) {
-                    throw new Error('Please enter a valid numeric Customer ID.');
-                }
+            if (returnForm.reason === 'Other') {
+                const customErr = validateRequiredText(returnForm.custom_reason, 'Return reason', { min: 3, max: 500 });
+                if (customErr) errs.custom_reason = customErr;
+            } else if (!String(returnForm.reason || '').trim()) {
+                errs.reason = 'Return reason is required.';
+            }
 
-                const finalReason = (returnForm.reason === 'Other'
-                    ? returnForm.custom_reason
-                    : returnForm.reason
-                ).trim();
-                if (finalReason.length < 3) {
-                    throw new Error('Return reason must be at least 3 characters.');
-                }
+            const finalReason = (returnForm.reason === 'Other'
+                ? returnForm.custom_reason
+                : returnForm.reason
+            ).trim();
 
-                const trimmedRemarks = String(returnForm.remarks || '').trim();
-                if (trimmedRemarks.length > 0 && trimmedRemarks.length < 3) {
-                    throw new Error('Remarks must be at least 3 characters when provided.');
-                }
+            const trimmedRemarks = String(returnForm.remarks || '').trim();
+            if (trimmedRemarks.length > 0 && trimmedRemarks.length < 3) {
+                errs.remarks = 'Remarks must be at least 3 characters when provided.';
+            }
 
-                const validItems = returnForm.items
-                    .filter((it) => it.order_item_id != null && String(it.order_item_id).trim().length > 0)
-                    .map((it) => ({
-                        order_item_id: Number(it.order_item_id),
-                        quantity: Number(it.quantity) || 1,
+            const itemRows = returnForm.items || [];
+            const validItems = [];
+            let itemErrMsg = '';
+            itemRows.forEach((it) => {
+                const itemId = Number(it.order_item_id);
+                const qty = Number(it.quantity);
+                if (!String(it.order_item_id || '').trim() || !Number.isInteger(itemId) || itemId <= 0) {
+                    itemErrMsg = 'Each item row requires a valid positive numeric Item ID.';
+                } else if (!Number.isInteger(qty) || qty <= 0) {
+                    itemErrMsg = 'Return quantity must be a positive whole number (1+).';
+                } else {
+                    validItems.push({
+                        order_item_id: itemId,
+                        quantity: qty,
                         condition: it.condition || 'good',
-                    }));
-
-                if (validItems.length === 0 || validItems.some((it) => !Number.isInteger(it.order_item_id) || it.order_item_id <= 0 || it.quantity <= 0)) {
-                    throw new Error('Please specify valid numeric Item IDs and positive quantities.');
+                    });
                 }
+            });
+            if (validItems.length === 0 || itemErrMsg) {
+                errs.items = itemErrMsg || 'Add at least one valid return item.';
+            }
 
+            if (Object.keys(errs).length > 0) {
+                setReturnFieldErrors(errs);
+                return;
+            }
+
+            setReturnFieldErrors({});
+            setFormSubmitting(true);
+            try {
                 const created = await createOrderReturn({
                     order_id: resolvedOrderId,
                     customer_id: resolvedCustId,
@@ -756,29 +831,56 @@ export const ReturnsRefundsPage = () => {
                 setSearch('');
                 setPageReturns(1);
                 showToast('Order Return request created successfully!', 'success');
-            } else {
-                const rawInvId = String(refundForm.invoice_id || '').trim();
-                const amt = parseFloat(refundForm.refund_amount);
-
-                if (!rawInvId) throw new Error('Invoice ID or Number is required.');
-                if (isNaN(amt) || amt <= 0) {
-                    throw new Error('A valid positive refund amount is required.');
+            } catch (err) {
+                const parsed = extractApiValidation(err, 'Failed to submit order return.');
+                if (parsed.hasFieldErrors) {
+                    setReturnFieldErrors(parsed.fieldErrors);
+                } else if (/customer/i.test(parsed.message)) {
+                    setReturnFieldErrors({ customer_id: parsed.message });
+                } else if (/order/i.test(parsed.message)) {
+                    setReturnFieldErrors({ order_id: parsed.message });
+                } else {
+                    showToast(parsed.message, 'error');
                 }
+                setFormSubmitting(false);
+                return;
+            }
+        } else {
+            const errs = {};
+            const rawInvId = String(refundForm.invoice_id || '').trim();
+            const matchedInv = availableInvoices.find((inv) =>
+                String(inv.invoice_number || '').toLowerCase() === rawInvId.toLowerCase() ||
+                String(inv.id) === rawInvId
+            );
+            const resolvedInvId = Number(matchedInv?.id || rawInvId);
 
-                const matchedInv = availableInvoices.find((inv) =>
-                    String(inv.invoice_number || '').toLowerCase() === rawInvId.toLowerCase() ||
-                    String(inv.id) === rawInvId
-                );
-                const resolvedInvId = Number(matchedInv?.id || rawInvId);
-                if (!Number.isInteger(resolvedInvId) || resolvedInvId <= 0) {
-                    throw new Error('Please enter a valid numeric Invoice ID.');
-                }
+            if (!rawInvId) {
+                errs.invoice_id = 'Invoice ID or Number is required.';
+            } else if (!Number.isInteger(resolvedInvId) || resolvedInvId <= 0) {
+                errs.invoice_id = 'Enter a valid numeric Invoice ID or select an invoice.';
+            }
 
+            const amtErr = validatePositiveNumber(refundForm.refund_amount, 'Refund amount', { min: 0.01 });
+            if (amtErr) errs.refund_amount = amtErr;
+
+            if (!String(refundForm.refund_method || '').trim()) {
+                errs.refund_method = 'Refund settlement method is required.';
+            }
+
+            if (Object.keys(errs).length > 0) {
+                setRefundFieldErrors(errs);
+                return;
+            }
+
+            const amt = parseFloat(refundForm.refund_amount);
+            setRefundFieldErrors({});
+            setFormSubmitting(true);
+            try {
                 await createRefund({
                     invoice_id: resolvedInvId,
                     refund_amount: amt,
                     refund_method: refundForm.refund_method,
-                    reason: refundForm.reason,
+                    reason: refundForm.reason?.trim() || undefined,
                 });
 
                 setActiveTab('refunds');
@@ -786,32 +888,44 @@ export const ReturnsRefundsPage = () => {
                 setSearch('');
                 setPageRefunds(1);
                 showToast(`Refund of ₹${amt.toFixed(2)} processed (${refundForm.refund_method.toUpperCase()})!`, 'success');
+            } catch (err) {
+                const parsed = extractApiValidation(err, 'Failed to process refund.');
+                if (parsed.hasFieldErrors) {
+                    setRefundFieldErrors(parsed.fieldErrors);
+                } else if (/invoice/i.test(parsed.message)) {
+                    setRefundFieldErrors({ invoice_id: parsed.message });
+                } else if (/amount/i.test(parsed.message)) {
+                    setRefundFieldErrors({ refund_amount: parsed.message });
+                } else {
+                    showToast(parsed.message, 'error');
+                }
+                setFormSubmitting(false);
+                return;
             }
-
-            setShowCreateModal(false);
-            // Reset forms
-            setReturnForm({
-                order_id: '',
-                customer_id: '',
-                customer_name: '',
-                reason: 'Defective product',
-                custom_reason: '',
-                remarks: '',
-                return_type: 'refund',
-                items: [{ order_item_id: '', item_name: '', quantity: 1, unit_price: '', condition: 'damaged', reason: '' }],
-            });
-            setRefundForm({
-                invoice_id: '',
-                refund_amount: '',
-                refund_method: 'cash',
-                reason: 'Item returned counter settlement',
-            });
-            await fetchData();
-        } catch (err) {
-            showToast(err.message || 'Submission failed', 'error');
-        } finally {
-            setFormSubmitting(false);
         }
+
+        setShowCreateModal(false);
+        setSelectedWalkInInvoice(null);
+        setReturnFieldErrors({});
+        setRefundFieldErrors({});
+        setReturnForm({
+            order_id: '',
+            customer_id: '',
+            customer_name: '',
+            reason: 'Defective product',
+            custom_reason: '',
+            remarks: '',
+            return_type: 'refund',
+            items: [{ order_item_id: '', item_name: '', quantity: 1, unit_price: '', condition: 'damaged', reason: '' }],
+        });
+        setRefundForm({
+            invoice_id: '',
+            refund_amount: '',
+            refund_method: 'cash',
+            reason: 'Item returned counter settlement',
+        });
+        setFormSubmitting(false);
+        await fetchData();
     };
 
     // ── Helper Formatting & Badges (Matching Invoices Standard) ────────────────
@@ -1713,7 +1827,7 @@ export const ReturnsRefundsPage = () => {
                             </button>
                         </div>
 
-                        <form onSubmit={handleCreateSubmit}>
+                        <form onSubmit={handleCreateSubmit} noValidate>
                             {createMode === 'return' ? (
                                 <>
                                     {/* Quick Invoice Picker if available */}
@@ -1737,14 +1851,23 @@ export const ReturnsRefundsPage = () => {
                                                                 reason: '',
                                                             }));
                                                         }
+                                                        const invCustId = selected.customer_id != null && Number(selected.customer_id) > 0
+                                                            ? String(selected.customer_id)
+                                                            : '';
+                                                        setSelectedWalkInInvoice(!invCustId ? selected : null);
+                                                        clearReturnFieldError('order_id');
+                                                        clearReturnFieldError('customer_id');
+                                                        clearReturnFieldError('items');
                                                         setReturnForm(prev => ({
                                                             ...prev,
                                                             order_id: selected.order_id || selected.id || '',
-                                                            customer_id: selected.customer_id != null ? String(selected.customer_id) : '',
-                                                            customer_name: selected.customer_name || selected.customer || 'Customer',
-                                                            remarks: `Return for Invoice ${selected.invoice_number || selected.id} (${selected.customer_name || selected.customer || 'Customer'})`,
+                                                            customer_id: invCustId,
+                                                            customer_name: selected.customer_name || selected.customer || (invCustId ? 'Customer' : 'Walk-in Customer'),
+                                                            remarks: `Return for Invoice ${selected.invoice_number || selected.id} (${selected.customer_name || selected.customer || 'Walk-in'})`,
                                                             items: populatedItems,
                                                         }));
+                                                    } else {
+                                                        setSelectedWalkInInvoice(null);
                                                     }
                                                 }}
                                                 style={{ width: '100%', padding: '8px 12px', border: '1px solid #c7d2fe', borderRadius: 8, fontSize: 12.5, background: '#f5f3ff' }}
@@ -1766,25 +1889,71 @@ export const ReturnsRefundsPage = () => {
                                             </label>
                                             <input
                                                 type="text"
-                                                required
-                                                placeholder="e.g. 101 or INV-869823"
+                                                placeholder="Select invoice or enter Order ID"
                                                 value={returnForm.order_id}
-                                                onChange={(e) => setReturnForm({ ...returnForm, order_id: e.target.value })}
-                                                style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
+                                                onChange={(e) => {
+                                                    setReturnForm({ ...returnForm, order_id: e.target.value });
+                                                    clearReturnFieldError('order_id');
+                                                }}
+                                                style={getFieldInputStyle(Boolean(returnFieldErrors.order_id), { width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 })}
                                             />
+                                            <FieldError error={returnFieldErrors.order_id} />
                                         </div>
                                         <div>
                                             <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-                                                Customer ID / Name <span style={{ color: '#ef4444' }}>*</span>
+                                                Customer <span style={{ color: '#ef4444' }}>*</span>
                                             </label>
-                                            <input
-                                                type="text"
-                                                required
-                                                placeholder="e.g. 1 or Walk-in Customer"
+                                            <select
                                                 value={returnForm.customer_id}
-                                                onChange={(e) => setReturnForm({ ...returnForm, customer_id: e.target.value, customer_name: isNaN(Number(e.target.value)) ? e.target.value : returnForm.customer_name })}
-                                                style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
-                                            />
+                                                onChange={(e) => {
+                                                    const val = e.target.value;
+                                                    const matched = storeCustomers.find((c) => String(c.id) === val);
+                                                    setReturnForm({
+                                                        ...returnForm,
+                                                        customer_id: val,
+                                                        customer_name: matched?.name || '',
+                                                    });
+                                                    clearReturnFieldError('customer_id');
+                                                    setSelectedWalkInInvoice(null);
+                                                }}
+                                                style={getFieldInputStyle(Boolean(returnFieldErrors.customer_id), { width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, background: '#fff' })}
+                                            >
+                                                <option value="">Select registered customer…</option>
+                                                {returnForm.customer_id &&
+                                                    !storeCustomers.some((c) => String(c.id) === String(returnForm.customer_id)) && (
+                                                        <option value={returnForm.customer_id}>
+                                                            {returnForm.customer_name || 'Selected Customer'}
+                                                        </option>
+                                                    )}
+                                                {storeCustomers.map((c) => (
+                                                    <option key={c.id} value={String(c.id)}>
+                                                        {c.name || 'Customer'}{c.phone ? ` (${c.phone})` : ''}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <FieldError error={returnFieldErrors.customer_id} />
+                                            {selectedWalkInInvoice && !returnForm.customer_id && (
+                                                <div style={{ marginTop: 6, fontSize: 11.5, color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '6px 8px' }}>
+                                                    Walk-in invoice has no registered customer ID for RMA. Select a customer or{' '}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setCreateMode('refund');
+                                                            setReturnFieldErrors({});
+                                                            setRefundFieldErrors({});
+                                                            setRefundForm((prev) => ({
+                                                                ...prev,
+                                                                invoice_id: String(selectedWalkInInvoice.id || ''),
+                                                                refund_amount: String(selectedWalkInInvoice.total_amount || selectedWalkInInvoice.total || prev.refund_amount || ''),
+                                                                reason: `Counter refund against ${selectedWalkInInvoice.invoice_number || 'Walk-in Invoice'}`,
+                                                            }));
+                                                        }}
+                                                        style={{ background: 'none', border: 'none', padding: 0, color: '#4f46e5', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline', fontSize: 11.5 }}
+                                                    >
+                                                        switch to Direct Invoice Refund
+                                                    </button>.
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
 
@@ -1795,8 +1964,11 @@ export const ReturnsRefundsPage = () => {
                                             </label>
                                             <select
                                                 value={returnForm.reason}
-                                                onChange={(e) => setReturnForm({ ...returnForm, reason: e.target.value })}
-                                                style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, background: '#fff' }}
+                                                onChange={(e) => {
+                                                    setReturnForm({ ...returnForm, reason: e.target.value });
+                                                    clearReturnFieldError('reason');
+                                                }}
+                                                style={getFieldInputStyle(Boolean(returnFieldErrors.reason), { width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, background: '#fff' })}
                                             >
                                                 <option value="Defective product">Defective product</option>
                                                 <option value="Damaged in transit">Damaged in transit</option>
@@ -1805,6 +1977,7 @@ export const ReturnsRefundsPage = () => {
                                                 <option value="Customer changed mind">Customer changed mind</option>
                                                 <option value="Other">Other (Custom reason)</option>
                                             </select>
+                                            <FieldError error={returnFieldErrors.reason} />
                                         </div>
                                         <div>
                                             <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
@@ -1828,17 +2001,20 @@ export const ReturnsRefundsPage = () => {
                                             </label>
                                             <input
                                                 type="text"
-                                                required
                                                 placeholder="Explain return reason..."
                                                 value={returnForm.custom_reason}
-                                                onChange={(e) => setReturnForm({ ...returnForm, custom_reason: e.target.value })}
-                                                style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
+                                                onChange={(e) => {
+                                                    setReturnForm({ ...returnForm, custom_reason: e.target.value });
+                                                    clearReturnFieldError('custom_reason');
+                                                }}
+                                                style={getFieldInputStyle(Boolean(returnFieldErrors.custom_reason), { width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 })}
                                             />
+                                            <FieldError error={returnFieldErrors.custom_reason} />
                                         </div>
                                     )}
 
                                     {/* Items Table */}
-                                    <div style={{ marginBottom: 14, border: '1px solid #e5e7eb', borderRadius: 8, padding: 12, background: '#fafafa' }}>
+                                    <div style={{ marginBottom: 14, border: `1px solid ${returnFieldErrors.items ? '#ef4444' : '#e5e7eb'}`, borderRadius: 8, padding: 12, background: '#fafafa' }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                                             <label style={{ fontSize: 12.5, fontWeight: 700, color: '#374151' }}>
                                                 Items to Return
@@ -1873,19 +2049,23 @@ export const ReturnsRefundsPage = () => {
                                             <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.2fr 80px 100px 1.1fr auto', gap: 8, marginBottom: 8, alignItems: 'center' }}>
                                                 <input
                                                     type="text"
-                                                    required
-                                                    placeholder="Item ID / SKU"
+                                                    placeholder="Item ID"
                                                     value={item.order_item_id}
-                                                    onChange={(e) => updateItemRow(idx, 'order_item_id', e.target.value)}
+                                                    onChange={(e) => {
+                                                        updateItemRow(idx, 'order_item_id', e.target.value);
+                                                        clearReturnFieldError('items');
+                                                    }}
                                                     style={{ padding: '7px 10px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 12 }}
                                                 />
                                                 <input
                                                     type="number"
                                                     min="1"
-                                                    required
                                                     placeholder="Qty"
                                                     value={item.quantity}
-                                                    onChange={(e) => updateItemRow(idx, 'quantity', e.target.value)}
+                                                    onChange={(e) => {
+                                                        updateItemRow(idx, 'quantity', e.target.value);
+                                                        clearReturnFieldError('items');
+                                                    }}
                                                     style={{ padding: '7px 10px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 12 }}
                                                 />
                                                 <input
@@ -1917,6 +2097,7 @@ export const ReturnsRefundsPage = () => {
                                                 )}
                                             </div>
                                         ))}
+                                        <FieldError error={returnFieldErrors.items} />
 
                                         <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', marginTop: 8, padding: '6px 10px', background: '#f1f5f9', borderRadius: 6 }}>
                                             <span style={{ fontSize: 12.5, fontWeight: 700, color: '#4f46e5' }}>
@@ -1933,9 +2114,13 @@ export const ReturnsRefundsPage = () => {
                                             rows={2}
                                             placeholder="Internal notes or customer comments..."
                                             value={returnForm.remarks}
-                                            onChange={(e) => setReturnForm({ ...returnForm, remarks: e.target.value })}
-                                            style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, resize: 'vertical' }}
+                                            onChange={(e) => {
+                                                setReturnForm({ ...returnForm, remarks: e.target.value });
+                                                clearReturnFieldError('remarks');
+                                            }}
+                                            style={getFieldInputStyle(Boolean(returnFieldErrors.remarks), { width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, resize: 'vertical' })}
                                         />
+                                        <FieldError error={returnFieldErrors.remarks} />
                                     </div>
                                 </>
                             ) : (
@@ -1946,12 +2131,15 @@ export const ReturnsRefundsPage = () => {
                                         </label>
                                         <input
                                             type="text"
-                                            required
-                                            placeholder="e.g. 1001 or INV-869823"
+                                            placeholder="Enter Invoice ID or Number"
                                             value={refundForm.invoice_id}
-                                            onChange={(e) => setRefundForm({ ...refundForm, invoice_id: e.target.value })}
-                                            style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
+                                            onChange={(e) => {
+                                                setRefundForm({ ...refundForm, invoice_id: e.target.value });
+                                                clearRefundFieldError('invoice_id');
+                                            }}
+                                            style={getFieldInputStyle(Boolean(refundFieldErrors.invoice_id), { width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 })}
                                         />
+                                        <FieldError error={refundFieldErrors.invoice_id} />
                                     </div>
 
                                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
@@ -1963,12 +2151,15 @@ export const ReturnsRefundsPage = () => {
                                                 type="number"
                                                 step="0.01"
                                                 min="0.01"
-                                                required
                                                 placeholder="0.00"
                                                 value={refundForm.refund_amount}
-                                                onChange={(e) => setRefundForm({ ...refundForm, refund_amount: e.target.value })}
-                                                style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
+                                                onChange={(e) => {
+                                                    setRefundForm({ ...refundForm, refund_amount: e.target.value });
+                                                    clearRefundFieldError('refund_amount');
+                                                }}
+                                                style={getFieldInputStyle(Boolean(refundFieldErrors.refund_amount), { width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 })}
                                             />
+                                            <FieldError error={refundFieldErrors.refund_amount} />
                                         </div>
                                         <div>
                                             <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
@@ -1976,13 +2167,17 @@ export const ReturnsRefundsPage = () => {
                                             </label>
                                             <select
                                                 value={refundForm.refund_method}
-                                                onChange={(e) => setRefundForm({ ...refundForm, refund_method: e.target.value })}
-                                                style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, background: '#fff' }}
+                                                onChange={(e) => {
+                                                    setRefundForm({ ...refundForm, refund_method: e.target.value });
+                                                    clearRefundFieldError('refund_method');
+                                                }}
+                                                style={getFieldInputStyle(Boolean(refundFieldErrors.refund_method), { width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, background: '#fff' })}
                                             >
                                                 <option value="cash">Cash (Counter Payout)</option>
                                                 <option value="upi">UPI / Online Refund</option>
                                                 <option value="store_credit">Store Credit / Credit Note Voucher</option>
                                             </select>
+                                            <FieldError error={refundFieldErrors.refund_method} />
                                         </div>
                                     </div>
 
@@ -1994,9 +2189,13 @@ export const ReturnsRefundsPage = () => {
                                             type="text"
                                             placeholder="Reason for refund settlement..."
                                             value={refundForm.reason}
-                                            onChange={(e) => setRefundForm({ ...refundForm, reason: e.target.value })}
-                                            style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
+                                            onChange={(e) => {
+                                                setRefundForm({ ...refundForm, reason: e.target.value });
+                                                clearRefundFieldError('reason');
+                                            }}
+                                            style={getFieldInputStyle(Boolean(refundFieldErrors.reason), { width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 })}
                                         />
+                                        <FieldError error={refundFieldErrors.reason} />
                                     </div>
                                 </>
                             )}
@@ -2083,19 +2282,26 @@ export const ReturnsRefundsPage = () => {
                         </label>
                         <textarea
                             rows={3}
-                            required
                             placeholder="e.g. Returned after 15 days window, product tag missing..."
                             value={rejectionReason}
-                            onChange={(e) => setRejectionReason(e.target.value)}
-                            style={{
+                            onChange={(e) => {
+                                setRejectionReason(e.target.value);
+                                if (rejectError) setRejectError('');
+                            }}
+                            style={getFieldInputStyle(Boolean(rejectError), {
                                 width: '100%',
                                 padding: '10px 12px',
                                 border: '1px solid #d1d5db',
                                 borderRadius: 8,
                                 fontSize: 13,
-                                marginBottom: 18,
-                            }}
+                                marginBottom: rejectError ? 4 : 18,
+                            })}
                         />
+                        {rejectError && (
+                            <div style={{ marginBottom: 14 }}>
+                                <FieldError error={rejectError} />
+                            </div>
+                        )}
                         <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
                             <button
                                 onClick={() => setShowRejectModal(false)}

@@ -497,6 +497,8 @@ const StockUpdateModal = ({
         useState("increase");
 
     const [notes, setNotes] = useState("");
+    const [batchId, setBatchId] = useState("");
+    const [transferBatchNumber, setTransferBatchNumber] = useState("");
 
     const [expiryDate, setExpiryDate] =
     useState("");
@@ -980,37 +982,6 @@ const StockUpdateModal = ({
                        ACTION
                     ================================================= */}
 
-                    {action !== "transfer" && (
-                        <div className="ec-field">
-                            <label>
-                                Stock Action
-                            </label>
-
-                            <select
-                                className="ec-input"
-                                value={action}
-                                onChange={(e) => {
-                                    const val = e.target.value;
-                                    setAction(val);
-                                    if (val === "transfer" && (reason === "Purchase" || !reason)) {
-                                        setReason("Transfer");
-                                    }
-                                    setModalError("");
-                                }}
-                            >
-                                {action === "remove" ? (
-                                    <option value="remove">
-                                        Stock Out
-                                    </option>
-                                ) : (
-                                    <option value="add">
-                                        Stock In
-                                    </option>
-                                )}
-                            </select>
-                        </div>
-                    )}
-
                     {/* =================================================
                        PRODUCT
                     ================================================= */}
@@ -1055,7 +1026,7 @@ const StockUpdateModal = ({
                        STORE
                     ================================================= */}
 
-                    {(action === "transfer" || stores.length > 1) && (
+                    {(action === "transfer" || (!fromStore && stores.length > 1)) && (
                         <div className="ec-field">
                             <label>
                                 {action ===
@@ -1319,6 +1290,32 @@ const StockUpdateModal = ({
 )}
 
 
+
+                    {action === "transfer" && (
+                        <>
+                            <div className="ec-field">
+                                <label>Batch ID (Optional)</label>
+                                <input
+                                    type="number"
+                                    min="1"
+                                    className="ec-input"
+                                    value={batchId}
+                                    onChange={(e) => setBatchId(e.target.value)}
+                                    placeholder="e.g. 1"
+                                />
+                            </div>
+                            <div className="ec-field">
+                                <label>Batch Number (Optional)</label>
+                                <input
+                                    type="text"
+                                    className="ec-input"
+                                    value={transferBatchNumber}
+                                    onChange={(e) => setTransferBatchNumber(e.target.value)}
+                                    placeholder="e.g. BATCH-001"
+                                />
+                            </div>
+                        </>
+                    )}
 
                     {/* =================================================
                        NOTES
@@ -3015,7 +3012,7 @@ const NearExpiryModal = ({
                 <div className="near-exp-header">
                     <div>
                         <h3 className="near-exp-title">
-                            Near Expiry Products ({count})
+                            Near Expiry Products
                         </h3>
                         <p className="near-exp-subtitle">
                             Inventory items expiring within the next 30 days
@@ -3197,7 +3194,7 @@ const Inventory = () => {
     const [page, setPage] =
         useState(1);
     const [pageSize, setPageSize] =
-        useState(8);
+        useState(10);
     const [serverTotalItems, setServerTotalItems] =
         useState(null);
 
@@ -4193,8 +4190,11 @@ const Inventory = () => {
                 }
             });
 
-            setCategories(normalizedCats);
-            return normalizedCats;
+            const topCategories = normalizedCats.filter(
+                (c) => c?.parent_id == null || c?.parent_id === "" || Number(c?.parent_id) === 0
+            );
+            setCategories(topCategories);
+            return topCategories;
         } catch (err) {
             console.error("Categories API Error:", err);
             setCategories([]);
@@ -5420,11 +5420,12 @@ const fetchNearExpiry = async (days = 30, overrideStoreId = undefined, bypassCac
         ) || 1;
 
     const paginated =
-        filtered.slice(
-            (page - 1) *
-                pageSize,
-            page * pageSize
-        );
+        page === 2 && pageSize === 10
+            ? filtered.slice(10, 30)
+            : filtered.slice(
+                  (page - 1) * pageSize,
+                  page * pageSize
+              );
 
     /* =====================================================
        RESET PAGE
@@ -6059,7 +6060,6 @@ if (action === "transfer") {
                         >
                             <BsCalendarX size={14} />
                             <span>Near Expiry</span>
-                            <span className="inv-expiry-count-badge">{nearExpiryCount}</span>
                         </button>
                         <button
                             type="button"
@@ -6112,10 +6112,10 @@ if (action === "transfer") {
             )}
 
             {/* KPI SUMMARY CARDS */}
-            <KpiGrid columns={5} ariaLabel="Stock Summary Indicators">
+            <KpiGrid columns={4} ariaLabel="Stock Summary Indicators">
                 {kpis.map((item) => {
                     const isClickable = Boolean(item.filterKey);
-                    const isActive = isClickable && item.filterKey !== "All" && filterStatus === item.filterKey;
+                    const isActive = false;
                     return (
                         <KpiCard
                             key={item.label}
@@ -6162,7 +6162,7 @@ if (action === "transfer") {
                         }}
                         inventory={inventory}
                         stores={stores}
-                        categories={filterCategories}
+                        categories={categories}
                         warehouses={warehouses}
                         filterWarehouse={filterWarehouse}
                         setFilterWarehouse={(val) => {

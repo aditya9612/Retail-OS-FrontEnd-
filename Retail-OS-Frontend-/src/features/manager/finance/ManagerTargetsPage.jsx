@@ -1,40 +1,71 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
 import {
-    BsArrowRepeat,
     BsBullseye,
     BsCheckCircleFill,
+    BsExclamationTriangleFill,
+    BsGraphUpArrow,
     BsPencilFill,
     BsPlus,
     BsTrashFill,
     BsTrophy,
+    BsX,
 } from 'react-icons/bs';
 import { useAuth } from '../../../context/AuthContext';
 import { storeTargetService } from '../../../services/storeTargetService';
-import { formatExactCurrency } from '../../../utils/currencyFormat';
+import { formatCompactCurrency, formatExactCurrency } from '../../../utils/currencyFormat';
 import PermissionGate from '../../../components/manager/PermissionGate';
 import { extractManagerError, normalizeListResponse } from '../../../components/manager/managerErrorUtils';
+import {
+    BillingKpiCard,
+    BillingKpiGrid,
+    BillingPageHeader,
+    BillingPageShell,
+} from '../../../components/BillingGst/BillingGstCommon';
 import {
     ActionButton,
     ActionButtonGroup,
     Button,
     ConfirmDialog,
     DateInput,
-    FilterBar,
-    FilterSelect,
     FormField,
     FormGrid,
     InlineAlert,
-    KpiCard,
-    KpiGrid,
     Modal,
-    PageContainer,
-    PageHeader,
     SectionCard,
     SelectInput,
     StatusBadge,
     TextInput,
 } from '../../../components/ui';
+
+const TARGET_TYPES = [
+    { value: 'Sales', label: 'Sales' },
+    { value: 'Revenue', label: 'Revenue' },
+    { value: 'Profit', label: 'Profit' },
+    { value: 'Orders', label: 'Orders' },
+    { value: 'Units Sold', label: 'Units Sold' },
+    { value: 'New Customers', label: 'New Customers' },
+    { value: 'Customer Acquisition', label: 'Customer Acquisition' },
+    { value: 'Customer Retention', label: 'Customer Retention' },
+];
+
+const COUNT_TARGET_TYPES = new Set([
+    'orders',
+    'units sold',
+    'new customers',
+    'customer acquisition',
+    'customer retention',
+]);
+
+const isCountTargetType = (targetType) =>
+    COUNT_TARGET_TYPES.has(String(targetType || '').trim().toLowerCase());
+
+const formatTargetMetric = (value, targetType, compact = false) => {
+    if (isCountTargetType(targetType)) {
+        return Number(value || 0).toLocaleString('en-IN');
+    }
+    return compact ? formatCompactCurrency(value) : formatExactCurrency(value);
+};
 
 const TARGET_PERIOD_OPTIONS = [
     { value: 'daily', label: 'Daily' },
@@ -78,7 +109,7 @@ const ManagerTargetsPage = () => {
     const [targetModalOpen, setTargetModalOpen] = useState(false);
     const [editingTarget, setEditingTarget] = useState(null);
     const [targetForm, setTargetForm] = useState({
-        target_type: 'Sales Target',
+        target_type: 'Sales',
         target_value: '',
         period: 'monthly',
         start_date: todayIso,
@@ -104,13 +135,12 @@ const ManagerTargetsPage = () => {
         setLoading(true);
         setError('');
         try {
-            const trimmedType = typeFilter.trim() || undefined;
             const [tgtRes, sumRes, lbRes] = await Promise.all([
                 storeTargetService.getTargets({
                     store_id: storeId,
                     period: periodFilter || undefined,
                     status: statusFilter || undefined,
-                    target_type: trimmedType,
+                    target_type: typeFilter || undefined,
                     page: 1,
                     page_size: 50,
                 }),
@@ -123,7 +153,7 @@ const ManagerTargetsPage = () => {
                 storeTargetService
                     .getLeaderboard({
                         period: periodFilter || undefined,
-                        target_type: trimmedType,
+                        target_type: typeFilter || undefined,
                     })
                     .catch(() => null),
             ]);
@@ -163,7 +193,7 @@ const ManagerTargetsPage = () => {
     const openTargetModal = (tgt = null) => {
         setEditingTarget(tgt);
         setTargetForm({
-            target_type: tgt?.target_type || 'Sales Target',
+            target_type: tgt?.target_type || 'Sales',
             target_value: tgt?.target_value != null ? String(tgt.target_value) : '',
             period: tgt?.period || 'monthly',
             start_date: toIsoDateInput(tgt?.start_date, todayIso),
@@ -195,7 +225,7 @@ const ManagerTargetsPage = () => {
             const endISO = `${targetForm.end_date}T23:59:59`;
             if (editingTarget) {
                 await storeTargetService.patchTarget(editingTarget.id, {
-                    target_type: targetForm.target_type.trim(),
+                    target_type: targetForm.target_type,
                     target_value: valNum,
                     period: targetForm.period,
                     start_date: startISO,
@@ -206,7 +236,7 @@ const ManagerTargetsPage = () => {
             } else {
                 await storeTargetService.createTarget({
                     store_id: Number(storeId),
-                    target_type: targetForm.target_type.trim(),
+                    target_type: targetForm.target_type,
                     target_value: valNum,
                     period: targetForm.period,
                     start_date: startISO,
@@ -241,7 +271,7 @@ const ManagerTargetsPage = () => {
         }
     };
 
-    const hasActiveFilters = Boolean(periodFilter || statusFilter !== 'active' || typeFilter.trim());
+    const hasActiveFilters = Boolean(periodFilter || statusFilter !== 'active' || typeFilter);
     const resetFilters = () => {
         setPeriodFilter('');
         setStatusFilter('active');
@@ -249,22 +279,23 @@ const ManagerTargetsPage = () => {
     };
 
     return (
-        <PageContainer>
-            <PageHeader
+        <BillingPageShell>
+            <BillingPageHeader
                 icon={<BsBullseye />}
                 title="Targets & Leaderboard"
                 subtitle="Track branch revenue goals, real-time achievement progress, and cross-store rankings"
                 actions={
-                    <>
-                        <Button variant="secondary" onClick={loadTargets} loading={loading} icon={<BsArrowRepeat size={14} />}>
-                            Refresh
-                        </Button>
-                        <PermissionGate anyOf={['store_targets:create', 'stores:create']}>
-                            <Button variant="primary" onClick={() => openTargetModal()} disabled={!storeId} icon={<BsPlus size={16} />}>
-                                New Target
-                            </Button>
-                        </PermissionGate>
-                    </>
+                    <PermissionGate anyOf={['store_targets:create', 'stores:create']}>
+                        <button
+                            type="button"
+                            className="bgst-btn-primary"
+                            onClick={() => openTargetModal()}
+                            disabled={!storeId}
+                        >
+                            <BsPlus size={18} />
+                            <span>New Target</span>
+                        </button>
+                    </PermissionGate>
                 }
             />
 
@@ -276,69 +307,132 @@ const ManagerTargetsPage = () => {
                 />
             )}
 
-            {summary && (
-                <KpiGrid columns={4}>
-                    <KpiCard
-                        variant="indigo"
-                        icon={<BsBullseye />}
-                        title="TARGET GOAL TOTAL"
-                        value={formatExactCurrency(summary.total_target_value ?? 0)}
-                        subtitle={`${summary.total_targets ?? targets.length} targets tracked`}
-                    />
-                    <KpiCard
-                        variant="profit"
-                        icon={<BsCheckCircleFill />}
-                        title="CURRENT ACHIEVED"
-                        value={formatExactCurrency(summary.total_current_value ?? 0)}
-                        subtitle={`${summary.achieved_targets_count ?? 0} targets achieved`}
-                    />
-                    <KpiCard
-                        variant="info"
-                        icon={<BsTrophy />}
-                        title="OVERALL ACHIEVEMENT"
-                        value={`${Number(summary.overall_achievement_percentage ?? 0).toFixed(1)}%`}
-                        subtitle={`${summary.on_track_targets_count ?? 0} on track · ${summary.lagging_targets_count ?? 0} lagging`}
-                    />
-                    <KpiCard
-                        variant="warning"
-                        icon={<BsTrophy />}
-                        title="LEADERBOARD RANKED"
-                        value={leaderboardTotalRanked}
-                        subtitle={periodFilter ? `Period: ${periodFilter}` : 'All active periods'}
-                    />
-                </KpiGrid>
-            )}
+            <BillingKpiGrid columns={4}>
+                <BillingKpiCard
+                    title="TARGET GOAL TOTAL"
+                    value={loading ? '—' : formatCompactCurrency(summary?.total_target_value ?? 0)}
+                    tooltip={formatExactCurrency(summary?.total_target_value ?? 0)}
+                    icon={<BsBullseye />}
+                    iconBg="#eef2ff"
+                    iconColor="#4f46e5"
+                />
+                <BillingKpiCard
+                    title="CURRENT ACHIEVED"
+                    value={loading ? '—' : formatCompactCurrency(summary?.total_current_value ?? 0)}
+                    tooltip={formatExactCurrency(summary?.total_current_value ?? 0)}
+                    icon={<BsCheckCircleFill />}
+                    iconBg="#ecfdf5"
+                    iconColor="#059669"
+                    valueColor="#059669"
+                />
+                <BillingKpiCard
+                    title="OVERALL ACHIEVEMENT"
+                    value={loading ? '—' : `${Number(summary?.overall_achievement_percentage ?? 0).toFixed(1)}%`}
+                    icon={<BsGraphUpArrow />}
+                    iconBg="#f0f9ff"
+                    iconColor="#0284c7"
+                />
+                <BillingKpiCard
+                    title="RANKED STORES"
+                    value={loading ? '—' : leaderboardTotalRanked}
+                    icon={<BsTrophy />}
+                    iconBg="#fffbeb"
+                    iconColor="#d97706"
+                />
+            </BillingKpiGrid>
 
-            <FilterBar hasActiveFilters={hasActiveFilters} onReset={resetFilters} style={{ marginBottom: 18 }}>
-                <FilterSelect
-                    label="Period"
-                    value={periodFilter}
-                    allLabel="All Periods"
-                    options={TARGET_PERIOD_OPTIONS}
-                    onChange={(e) => setPeriodFilter(e.target.value)}
-                />
-                <FilterSelect
-                    label="Status"
-                    value={statusFilter}
-                    allLabel="All Statuses"
-                    options={TARGET_STATUS_OPTIONS}
-                    onChange={(e) => setStatusFilter(e.target.value)}
-                />
-                <TextInput
-                    value={typeFilter}
-                    onChange={(e) => setTypeFilter(e.target.value)}
-                    placeholder="Filter by target type (e.g. Sales)"
-                    style={{ width: 210 }}
-                />
-            </FilterBar>
+            {/* Invoice-Style Filter Bar */}
+            <div
+                style={{
+                    background: '#ffffff',
+                    borderRadius: 12,
+                    border: '1px solid #e5e7eb',
+                    boxShadow: '0 1px 3px rgba(0, 0, 0, 0.05)',
+                    padding: '12px 16px',
+                    marginBottom: 18,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                }}
+            >
+                <div className="bgst-filter-group">
+                    <select
+                        aria-label="Filter by period"
+                        className="bgst-filter-select"
+                        value={periodFilter}
+                        onChange={(e) => setPeriodFilter(e.target.value)}
+                        style={{ minWidth: 150 }}
+                    >
+                        <option value="">All Periods</option>
+                        {TARGET_PERIOD_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
+                    </select>
+
+                    <select
+                        aria-label="Filter by status"
+                        className="bgst-filter-select"
+                        value={statusFilter}
+                        onChange={(e) => setStatusFilter(e.target.value)}
+                        style={{ minWidth: 150 }}
+                    >
+                        <option value="">All Statuses</option>
+                        {TARGET_STATUS_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
+                    </select>
+
+                    <select
+                        aria-label="Filter by target type"
+                        className="bgst-filter-select"
+                        value={typeFilter}
+                        onChange={(e) => setTypeFilter(e.target.value)}
+                        style={{ minWidth: 175 }}
+                    >
+                        <option value="">All Target Types</option>
+                        {TARGET_TYPES.map((t) => (
+                            <option key={t.value} value={t.value}>{t.label}</option>
+                        ))}
+                    </select>
+                </div>
+
+                {hasActiveFilters && (
+                    <button
+                        type="button"
+                        onClick={resetFilters}
+                        className="bgst-btn-secondary"
+                        style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
+                    >
+                        <BsX size={14} /> Clear Filters
+                    </button>
+                )}
+            </div>
 
             {error && (
-                <InlineAlert
-                    variant="error"
-                    message={error}
-                    action={<Button variant="secondary" size="sm" onClick={loadTargets}>Retry</Button>}
-                    style={{ marginBottom: 16 }}
-                />
+                <div
+                    style={{
+                        marginBottom: 16,
+                        background: '#fef2f2',
+                        border: '1px solid #fecaca',
+                        borderRadius: 8,
+                        padding: '10px 14px',
+                        color: '#b91c1c',
+                        fontSize: 12.5,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                    }}
+                >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <BsExclamationTriangleFill size={14} />
+                        <span>{error}</span>
+                    </div>
+                    <button type="button" onClick={loadTargets} className="bgst-btn-secondary" style={{ height: 30, padding: '0 10px', fontSize: 11.5 }}>
+                        Retry
+                    </button>
+                </div>
             )}
 
             <div className="mgr-two-col">
@@ -371,8 +465,8 @@ const ManagerTargetsPage = () => {
                                                 </div>
                                                 <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>
                                                     {prog
-                                                        ? `${formatExactCurrency(achievedVal)} / ${formatExactCurrency(t.target_value)} · Remaining: ${formatExactCurrency(prog.remaining_value ?? 0)}`
-                                                        : `Goal: ${formatExactCurrency(t.target_value)}`}
+                                                        ? `${formatTargetMetric(achievedVal, t.target_type)} / ${formatTargetMetric(t.target_value, t.target_type)} · Remaining: ${formatTargetMetric(prog.remaining_value ?? 0, t.target_type)}`
+                                                        : `Goal: ${formatTargetMetric(t.target_value, t.target_type)}`}
                                                 </div>
                                             </div>
                                             <ActionButtonGroup align="end">
@@ -397,7 +491,7 @@ const ManagerTargetsPage = () => {
                                             </ActionButtonGroup>
                                         </div>
                                         <div style={{ height: 8, borderRadius: 999, background: '#e2e8f0', overflow: 'hidden' }}>
-                                            <div style={{ width: `${pctBar}%`, height: '100%', background: pctRaw >= 100 ? '#059669' : '#6366f1' }} />
+                                            <div style={{ width: `${pctBar}%`, height: '100%', background: pctRaw >= 100 ? '#059669' : '#4f46e5' }} />
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: '#64748b', marginTop: 5 }}>
                                             <span>
@@ -439,13 +533,13 @@ const ManagerTargetsPage = () => {
                                     >
                                         <div style={{ minWidth: 0 }}>
                                             <div style={{ fontWeight: 700, color: '#0f172a' }}>
-                                                #{row.rank ?? idx + 1} {row.store_name || `Store #${row.store_id}`}
+                                                {row.rank ?? idx + 1}. {row.store_name || 'Branch'}
                                                 {isCurrentStore && (
                                                     <span style={{ marginLeft: 6, fontSize: 11, color: '#4f46e5', fontWeight: 700 }}>(Your Branch)</span>
                                                 )}
                                             </div>
                                             <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>
-                                                {row.target_type} ({row.period}) · {formatExactCurrency(row.current_value ?? 0)} / {formatExactCurrency(row.target_value ?? 0)}
+                                                {row.target_type} ({row.period}) · {formatTargetMetric(row.current_value ?? 0, row.target_type)} / {formatTargetMetric(row.target_value ?? 0, row.target_type)}
                                             </div>
                                         </div>
                                         <div style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -482,10 +576,26 @@ const ManagerTargetsPage = () => {
                 <form id="mgr-target-form" onSubmit={handleSaveTarget} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <FormGrid columns={2}>
                         <FormField label="Target Type" required error={targetFieldErrors.target_type}>
-                            <TextInput type="text" required value={targetForm.target_type} onChange={(e) => setTargetForm((p) => ({ ...p, target_type: e.target.value }))} placeholder="e.g. Sales Target" />
+                            <SelectInput value={targetForm.target_type} onChange={(e) => setTargetForm((p) => ({ ...p, target_type: e.target.value }))}>
+                                {TARGET_TYPES.map((t) => (
+                                    <option key={t.value} value={t.value}>{t.label}</option>
+                                ))}
+                            </SelectInput>
                         </FormField>
-                        <FormField label="Target Value (₹)" required error={targetFieldErrors.target_value}>
-                            <TextInput type="number" step="0.01" min="0.01" required value={targetForm.target_value} onChange={(e) => setTargetForm((p) => ({ ...p, target_value: e.target.value }))} placeholder="50000.00" />
+                        <FormField
+                            label={isCountTargetType(targetForm.target_type) ? 'Target Count' : 'Target Value (₹)'}
+                            required
+                            error={targetFieldErrors.target_value}
+                        >
+                            <TextInput
+                                type="number"
+                                step={isCountTargetType(targetForm.target_type) ? '1' : '0.01'}
+                                min={isCountTargetType(targetForm.target_type) ? '1' : '0.01'}
+                                required
+                                value={targetForm.target_value}
+                                onChange={(e) => setTargetForm((p) => ({ ...p, target_value: e.target.value }))}
+                                placeholder={isCountTargetType(targetForm.target_type) ? 'e.g. 500' : '50000.00'}
+                            />
                         </FormField>
                         <FormField label="Period" required error={targetFieldErrors.period}>
                             <SelectInput value={targetForm.period} onChange={(e) => setTargetForm((p) => ({ ...p, period: e.target.value }))}>
@@ -517,12 +627,12 @@ const ManagerTargetsPage = () => {
                 onClose={() => !deleteBusy && setDeleteTarget(null)}
                 onConfirm={handleConfirmDelete}
                 title="Delete Store Target"
-                message={deleteTarget ? `Permanently delete ${deleteTarget.target_type} (${deleteTarget.period}) goal of ${formatExactCurrency(deleteTarget.target_value)}?` : ''}
+                message={deleteTarget ? `Permanently delete ${deleteTarget.target_type} (${deleteTarget.period}) goal of ${formatTargetMetric(deleteTarget.target_value, deleteTarget.target_type)}?` : ''}
                 confirmText="Delete Target"
                 variant="danger"
                 loading={deleteBusy}
             />
-        </PageContainer>
+        </BillingPageShell>
     );
 };
 

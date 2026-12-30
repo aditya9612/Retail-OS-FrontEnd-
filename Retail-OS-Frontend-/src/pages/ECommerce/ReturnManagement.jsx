@@ -5,9 +5,10 @@ import {
     BsChevronLeft, BsChevronRight, BsArrowRepeat,
     BsPlusLg, BsCheckLg, BsBoxSeam, BsPrinter, BsPencilSquare,
     BsXCircle, BsArrowLeftRight, BsCheck2Circle, BsExclamationTriangleFill,
-    BsThreeDotsVertical
+    BsThreeDotsVertical, BsTrash
 } from 'react-icons/bs';
 import { extractApiError } from '../../services/api';
+import notificationService from '../../utils/notificationService';
 import './ECommerce.css';
 import { Pagination } from '../../components/Common/PageComponents';
 import {
@@ -23,6 +24,13 @@ import {
     createExchangeOrder,
     getOrderReturnSlip,
 } from '../../services/returnRefundService';
+import {
+    getPurchaseOrderReturnsStats,
+    getPurchaseOrderReturnByNumber,
+    deletePurchaseOrderReturn,
+    downloadPurchaseOrderReturnPdf,
+    updatePurchaseOrderReturnStatus,
+} from '../../services/purchaseOrderReturnsService';
 
 const resolveActiveStoreId = () => {
     try {
@@ -168,15 +176,6 @@ const ReturnModal = ({
                             <BsArrowLeftRight size={13} /> Exchange Order
                         </button>
                     )}
-                    <button
-                        type="button"
-                        className="adm-btn-secondary"
-                        style={{ padding: '6px 12px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6, color: '#2563eb', borderColor: '#bfdbfe' }}
-                        onClick={() => { onEdit && onEdit(request); onClose(); }}
-                        title="Edit Return Details (PATCH)"
-                    >
-                        <BsPencilSquare size={13} /> Edit Details
-                    </button>
                 </div>
 
                 {/* Details */}
@@ -640,6 +639,9 @@ const ExchangeModal = ({ request, onClose, onSuccess }) => {
 const ReturnManagement = () => {
     const [requests, setRequests] = useState([]);
     const [stats, setStats] = useState(null);
+    const [deletingIds, setDeletingIds] = useState({});
+    const [downloadingPdfIds, setDownloadingPdfIds] = useState({});
+    const [lookupLoading, setLookupLoading] = useState(false);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState('');
     const [filterStatus, setFilterStatus] = useState('All');
@@ -667,8 +669,11 @@ const ReturnManagement = () => {
     }, [openActionMenuId]);
 
     const showToast = (text, type = 'success') => {
-        setToast({ text, type });
-        setTimeout(() => setToast(null), 5000);
+        if (type === 'error') {
+            notificationService.error(text);
+        } else {
+            notificationService.success(text);
+        }
     };
 
     const allStatuses = ['All', 'Pending', 'Approved', 'Pickup Scheduled', 'Refunded', 'Rejected'];
@@ -959,13 +964,94 @@ const ReturnManagement = () => {
         return key || 'requested';
     };
 
+    const handleLookupByNumber = async (term) => {
+        const cleanTerm = String(term || '').trim();
+        if (!cleanTerm) return;
+        setLookupLoading(true);
+        try {
+            const res = await getPurchaseOrderReturnByNumber(cleanTerm);
+            const found = res?.data || res;
+            if (found && (found.id || found.return_number)) {
+                showToast(`Found return ${found.return_number || found.id}`);
+                setSelected({
+                    id: found.return_number || `RET-${found.id}`,
+                    rawId: found.id,
+                    orderId: found.order_id ? `ORD-${found.order_id}` : (found.purchase_order_id ? `PO-${found.purchase_order_id}` : '—'),
+                    rawOrderId: found.order_id || found.purchase_order_id,
+                    customer: found.customer_name || found.vendor_name || 'Customer',
+                    email: found.customer_email || '',
+                    product: found.product_name || 'Return Item',
+                    sku: found.sku || '—',
+                    qty: found.quantity || 1,
+                    amount: Number(found.total_debit_amount || found.refund_amount || found.amount || 0),
+                    reason: found.reason || '—',
+                    condition: found.condition || '—',
+                    refundMethod: found.refund_method || 'Original Payment',
+                    refundStatus: found.refund_status || 'Pending',
+                    status: normalizeStatus(found.status),
+                    date: found.created_at ? String(found.created_at).slice(0, 10) : '—',
+                    notes: found.remarks || found.notes || '',
+                });
+            } else {
+                showToast(`No return found for "${cleanTerm}"`, 'error');
+            }
+        } catch (err) {
+            showToast(extractApiError(err, `No return found for "${cleanTerm}"`), 'error');
+        } finally {
+            setLookupLoading(false);
+        }
+    };
+
+    const handleDeleteReturn = async (r) => {
+        const targetId = r?.rawId || r?.id;
+        if (!targetId || deletingIds[targetId]) return;
+        setDeletingIds(prev => ({ ...prev, [targetId]: true }));
+        try {
+            await deletePurchaseOrderReturn(targetId);
+            setRequests(prev => prev.filter(item => (item.rawId || item.id) !== targetId));
+            showToast(`Deleted return ${r.id || targetId}`);
+            await fetchReturns();
+        } catch (err) {
+            showToast(extractApiError(err, 'Failed to delete return.'), 'error');
+        } finally {
+            setDeletingIds(prev => ({ ...prev, [targetId]: false }));
+        }
+    };
+
+    const handleDownloadPdf = async (r) => {
+        const targetId = r?.rawId || r?.id;
+        if (!targetId || downloadingPdfIds[targetId]) return;
+        setDownloadingPdfIds(prev => ({ ...prev, [targetId]: true }));
+        try {
+            const res = await downloadPurchaseOrderReturnPdf(targetId);
+            const blob = res instanceof Blob ? res : new Blob([res?.data || res], { type: 'application/pdf' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `return-${r.id || targetId}.pdf`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            window.URL.revokeObjectURL(url);
+            showToast(`Downloaded PDF for ${r.id || targetId}`);
+        } catch (err) {
+            showToast(extractApiError(err, 'Failed to download PDF.'), 'error');
+        } finally {
+            setDownloadingPdfIds(prev => ({ ...prev, [targetId]: false }));
+        }
+    };
+
     const handleStatusUpdate = async (id, newStatus, remarks = '') => {
         const target = requests.find(r => r.id === id);
         if (target && target.rawId) {
             try {
                 const apiStatus = mapReturnUiStatusToApi(newStatus);
                 const cleanRemarks = String(remarks || '').trim() || `Status updated to ${newStatus}`;
-                await updateOrderReturnStatus(target.rawId, apiStatus, cleanRemarks);
+                try {
+                    await updatePurchaseOrderReturnStatus(target.rawId, apiStatus, cleanRemarks);
+                } catch {
+                    await updateOrderReturnStatus(target.rawId, apiStatus, cleanRemarks);
+                }
                 showToast(`Return ${id} status updated to ${newStatus}!`);
                 await fetchReturns();
             } catch (err) {
@@ -1161,9 +1247,16 @@ const ReturnManagement = () => {
                     <input
                         className="ec-input"
                         style={{ paddingLeft: 34, width: '100%', height: 36 }}
-                        placeholder="Search by return ID, customer or product..."
+                        placeholder="Search by return ID, debit note, customer or product (Enter for lookup)..."
                         value={search}
                         onChange={e => { setSearch(e.target.value); setPage(1); }}
+                        onKeyDown={e => {
+                            if (e.key === 'Enter' && search.trim()) {
+                                e.preventDefault();
+                                handleLookupByNumber(search);
+                            }
+                        }}
+                        disabled={lookupLoading}
                     />
                 </div>
                 <select
@@ -1314,13 +1407,26 @@ const ReturnManagement = () => {
                                                 type="button"
                                                 className="adm-action-btn"
                                                 style={{ marginRight: 0, color: '#0284c7', borderColor: '#bae6fd', background: '#f0f9ff' }}
-                                                onClick={() => handlePrintSlip(r)}
-                                                title="Download Slip"
+                                                onClick={() => handleDownloadPdf(r)}
+                                                disabled={!!downloadingPdfIds[r.rawId || r.id]}
+                                                title="Download PDF / Debit Note"
                                             >
                                                 <BsPrinter size={12} />
                                             </button>
 
-                                            {/* 3. Edit */}
+                                            {/* Delete Return */}
+                                            <button
+                                                type="button"
+                                                className="adm-action-btn"
+                                                style={{ marginRight: 0, color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }}
+                                                onClick={() => handleDeleteReturn(r)}
+                                                disabled={!!deletingIds[r.rawId || r.id]}
+                                                title="Delete Return"
+                                            >
+                                                <BsTrash size={12} />
+                                            </button>
+
+                                            {/* Edit */}
                                             <button
                                                 type="button"
                                                 className="adm-action-btn"

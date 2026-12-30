@@ -31,6 +31,7 @@ import CategoryManagement from './pages/Categories/CategoryManagement';
 import Purchases from './pages/Purchases';
 import Customers from './pages/Customers';
 import Stores from './pages/Stores';
+import UserManagement from './pages/Stores/UserManagement';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
 import PrinterSettings from './pages/Settings/PrinterSettings';
@@ -551,6 +552,8 @@ function App() {
                         {/* 8. MULTI-STORE */}
                         <Route path="/stores" element={<Stores />} />
                         <Route path="/staff" element={<Stores />} />
+                        <Route path="/stores/users" element={<UserManagement />} />
+                        <Route path="/user-management" element={<UserManagement />} />
                         <Route path="/stores/targets" element={<Stores />} />
                         <Route
                             path="/roles-permissions"

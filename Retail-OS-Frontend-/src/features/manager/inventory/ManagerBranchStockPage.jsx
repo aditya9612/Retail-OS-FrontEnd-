@@ -3,6 +3,9 @@ import { toast } from 'react-toastify';
 import {
     BsArrowRepeat,
     BsBoxes,
+    BsEye,
+    BsPlusCircle,
+    BsDashCircle,
     BsCheckCircle,
     BsCurrencyRupee,
     BsExclamationTriangle,
@@ -157,17 +160,17 @@ const ManagerBranchStockPage = () => {
             render: (r) => (
                 <PermissionGate anyOf={['inventory:update', 'inventory:create']}>
                     <ActionButtonGroup align="end">
-                        <ActionButton size="xs" intent="neutral" onClick={() => handleViewStock(r)}>
-                            View
+                        <ActionButton size="xs" intent="neutral" title="View Stock" data-tooltip="View Stock" aria-label="View Stock" onClick={() => handleViewStock(r)}>
+                            <BsEye size={14} />
                         </ActionButton>
-                        <ActionButton size="xs" intent="approve" onClick={() => setAdjustModal({ mode: 'in', item: r })}>
-                            +In
+                        <ActionButton size="xs" intent="approve" title="Stock In" data-tooltip="Stock In" aria-label="Stock In" onClick={() => setAdjustModal({ mode: 'in', item: r })}>
+                            <BsPlusCircle size={14} />
                         </ActionButton>
-                        <ActionButton size="xs" intent="delete" onClick={() => setAdjustModal({ mode: 'out', item: r })}>
-                            -Out
+                        <ActionButton size="xs" intent="delete" title="Stock Out" data-tooltip="Stock Out" aria-label="Stock Out" onClick={() => setAdjustModal({ mode: 'out', item: r })}>
+                            <BsDashCircle size={14} />
                         </ActionButton>
-                        <ActionButton size="xs" intent="neutral" onClick={() => setAdjustModal({ mode: 'adjust', item: r })}>
-                            Adjust
+                        <ActionButton size="xs" intent="neutral" title="Adjust Stock" data-tooltip="Adjust Stock" aria-label="Adjust Stock" onClick={() => setAdjustModal({ mode: 'adjust', item: r })}>
+                            <BsSliders size={14} />
                         </ActionButton>
                     </ActionButtonGroup>
                 </PermissionGate>
