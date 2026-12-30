@@ -92,6 +92,32 @@ import {
     BsExclamationTriangle,
 } from 'react-icons/bs';
 import '../../components/BillingGst/billingGst.css';
+import {
+    ActionButton,
+    ActionGroup,
+    AddButton,
+    AddToCartButton,
+    BackButton,
+    CancelButton,
+    CancelOrderButton,
+    ClearCartButton,
+    CloseButton,
+    CompleteSaleButton,
+    DownloadButton,
+    GenerateInvoiceButton,
+    GenerateQrButton,
+    HoldCartButton,
+    OpenButton,
+    PrintReceiptButton,
+    RedeemPointsButton,
+    RefreshButton,
+    ResumeCartButton,
+    RetryButton,
+    RetryPaymentButton,
+    VerifyButton,
+    VerifyPaymentButton,
+    ViewButton,
+} from '@/components/ui/actions';
 
 const MAX_QTY = 50; // Maximum quantity allowed per item in cart
 
@@ -5062,35 +5088,18 @@ const Billing = () => {
                         />
 
                         {/* 3. Hold Bill / Held Bills */}
-                        <button
-                            type="button"
+                        <HoldCartButton
+                            size="lg"
+                            variant={heldCarts.length > 0 ? 'warning' : 'secondary'}
                             className="pos-toolbar-action-btn"
+                            title="View and recall parked bills"
                             onClick={() => {
                                 setHeldModalError('');
                                 setSelectedHeldCart(null);
                                 setShowHeldModal(true);
                                 loadHeldCarts();
                             }}
-                            style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 6,
-                                height: 40,
-                                padding: '0 14px',
-                                background: heldCarts.length > 0 ? '#fffbeb' : '#fff',
-                                border: `1px solid ${heldCarts.length > 0 ? '#f59e0b' : '#cbd5e1'}`,
-                                color: heldCarts.length > 0 ? '#b45309' : '#334155',
-                                borderRadius: 10,
-                                fontSize: 13,
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                                boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-                                whiteSpace: 'nowrap',
-                                boxSizing: 'border-box',
-                            }}
-                            title="View and recall parked bills"
                         >
-                            <BsClockHistory size={14} color={heldCarts.length > 0 ? '#f59e0b' : '#64748b'} />
                             <span>Held Bills</span>
                             {heldCarts.length > 0 && (
                                 <span style={{
@@ -5104,61 +5113,38 @@ const Billing = () => {
                                     {heldCarts.length}
                                 </span>
                             )}
-                        </button>
+                        </HoldCartButton>
 
                         {/* 4. Create Order / Current Order */}
                         {!isOrderPanelOpen && (
-                            <button
-                                type="button"
+                            <OpenButton
+                                size="lg"
+                                variant="primary"
                                 className="pos-open-order-btn"
-                                onClick={() => setIsOrderPanelOpen(true)}
-                                style={{
-                                    height: 40,
-                                    padding: '0 16px',
-                                    borderRadius: 10,
-                                    fontSize: 13,
-                                    fontWeight: 700,
-                                    boxSizing: 'border-box',
-                                }}
+                                icon={<BsReceiptCutoff size={15} />}
                                 title="Open Current Order Panel"
+                                onClick={() => setIsOrderPanelOpen(true)}
                             >
-                                <BsReceiptCutoff size={15} />
                                 <span>Current Order</span>
                                 {cart.length > 0 && (
                                     <span className="pos-open-order-badge">
                                         {totalUnits}
                                     </span>
                                 )}
-                            </button>
+                            </OpenButton>
                         )}
 
                         {/* 5. Scan Barcode */}
-                        <button
-                            type="button"
+                        <ActionButton
                             id="pos-scan-barcode-btn"
+                            size="lg"
+                            variant="outline"
                             className="pos-toolbar-action-btn"
-                            onClick={() => setShowBarcodeModal(true)}
-                            style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 6,
-                                height: 40,
-                                padding: '0 14px',
-                                background: '#eef2ff',
-                                border: '1px solid #c7d2fe',
-                                color: '#4338ca',
-                                borderRadius: 10,
-                                fontSize: 13,
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                                whiteSpace: 'nowrap',
-                                boxSizing: 'border-box',
-                            }}
+                            icon={<BsUpcScan size={14} />}
+                            label="Scan Barcode"
                             title="Open Barcode Scanner & Product Barcodes"
-                        >
-                            <BsUpcScan size={14} />
-                            <span>Scan Barcode</span>
-                        </button>
+                            onClick={() => setShowBarcodeModal(true)}
+                        />
                     </div>
 
                     {/* Scan Barcode Section feedback */}
@@ -5212,16 +5198,12 @@ const Billing = () => {
                             <BsExclamationTriangle size={36} color="#ef4444" style={{ margin: '0 auto 12px' }} />
                             <p style={{ fontWeight: 600, color: '#1f2937', fontSize: 14 }}>Unable to load live backend products</p>
                             <span style={{ fontSize: 12, color: '#6b7280', display: 'block', maxWidth: 450, margin: '6px auto 16px' }}>{toReadableErrorText(productsError, 'Unable to load products')}</span>
-                            <button
-                                type="button"
+                            <RetryButton
+                                size="sm"
+                                variant="primary"
+                                label="Retry Connection"
                                 onClick={() => loadProducts()}
-                                style={{
-                                    background: '#4f46e5', color: '#fff', border: 'none', borderRadius: 6,
-                                    padding: '7px 18px', fontSize: 12, fontWeight: 600, cursor: 'pointer'
-                                }}
-                            >
-                                Retry Connection
-                            </button>
+                            />
                         </div>
                     ) : filteredProducts.length === 0 ? (
                         <div className="pos-empty-state" style={{ gridColumn: '1 / -1', padding: '50px 20px', textAlign: 'center' }}>
@@ -5716,22 +5698,12 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                         </div>
                                     </div>
                                     {customerLoyaltyPoints > 0 ? (
-                                        <button
-                                            type="button"
+                                        <RedeemPointsButton
+                                            size="xs"
+                                            variant={loyaltyRedeemApplied ? 'success' : 'warning'}
+                                            label={loyaltyRedeemApplied ? `✓ Applied (-₹${totals.loyaltyDiscount.toFixed(2)})` : 'Redeem Points'}
                                             onClick={handleToggleLoyaltyRedeem}
-                                            style={{
-                                                padding: '4px 10px',
-                                                borderRadius: 6,
-                                                border: 'none',
-                                                background: loyaltyRedeemApplied ? '#059669' : '#d97706',
-                                                color: '#fff',
-                                                fontWeight: 700,
-                                                fontSize: 11,
-                                                cursor: 'pointer'
-                                            }}
-                                        >
-                                            {loyaltyRedeemApplied ? `✓ Applied (-₹${totals.loyaltyDiscount.toFixed(2)})` : 'Redeem Points'}
-                                        </button>
+                                        />
                                     ) : (
                                         <span style={{ fontSize: 10, color: '#92400e', fontWeight: 600 }}>0 Balance</span>
                                     )}
@@ -5787,52 +5759,25 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                             </span>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                 {cart.length > 0 && (
-                                    <>
-                                        <button
-                                            type="button"
+                                    <ActionGroup gap="xs" wrap={false}>
+                                        <VerifyButton
                                             id="pos-validate-stock-btn"
-                                            onClick={() => runValidateCartStock(selectedStoreId)}
-                                            disabled={stockValidation.status === 'loading'}
-                                            style={{
-                                                background: stockValidation.status === 'valid' ? '#ecfdf5' : '#eef2ff',
-                                                border: `1px solid ${stockValidation.status === 'valid' ? '#a7f3d0' : '#c7d2fe'}`,
-                                                fontSize: 11,
-                                                color: stockValidation.status === 'valid' ? '#047857' : '#4338ca',
-                                                fontWeight: 700,
-                                                cursor: stockValidation.status === 'loading' ? 'wait' : 'pointer',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: 4,
-                                                padding: '3px 8px',
-                                                borderRadius: 5,
-                                                opacity: stockValidation.status === 'loading' ? 0.7 : 1,
-                                            }}
+                                            size="xs"
+                                            variant={stockValidation.status === 'valid' ? 'approve' : 'outline'}
+                                            loading={stockValidation.status === 'loading'}
+                                            loadingLabel="Checking…"
+                                            label="Validate Stock"
                                             title="Validate cart stock via GET /api/v1/billing/cart/validate-stock"
-                                        >
-                                            <BsCheckCircleFill size={10} color={stockValidation.status === 'valid' ? '#059669' : '#4f46e5'} />
-                                            {stockValidation.status === 'loading' ? 'Checking…' : 'Validate Stock'}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={handleHoldBill}
-                                            style={{
-                                                background: '#fef3c7',
-                                                border: '1px solid #fde68a',
-                                                fontSize: 11,
-                                                color: '#92400e',
-                                                fontWeight: 700,
-                                                cursor: 'pointer',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: 4,
-                                                padding: '3px 8px',
-                                                borderRadius: 5
-                                            }}
+                                            onClick={() => runValidateCartStock(selectedStoreId)}
+                                        />
+                                        <HoldCartButton
+                                            size="xs"
+                                            variant="warning"
+                                            label="Hold Bill"
                                             title="Park / Hold this bill to attend next customer"
-                                        >
-                                            <BsPauseCircleFill size={11} color="#b45309" /> Hold Bill
-                                        </button>
-                                    </>
+                                            onClick={handleHoldBill}
+                                        />
+                                    </ActionGroup>
                                 )}
                             </div>
                         </div>
@@ -6268,18 +6213,14 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                                         fontSize: 11, padding: '6px 8px', outline: 'none', background: '#fff'
                                                     }}
                                                 />
-                                                <button
-                                                    type="button"
-                                                    onClick={handleApplyDiscount}
+                                                <ActionButton
+                                                    size="xs"
+                                                    variant="primary"
+                                                    loading={discountLoading}
                                                     disabled={discountLoading || !couponCode.trim()}
-                                                    style={{
-                                                        background: '#6366f1', color: '#fff', border: 'none',
-                                                        borderRadius: 6, padding: '4px 12px', fontSize: 11,
-                                                        fontWeight: 600, cursor: 'pointer'
-                                                    }}
-                                                >
-                                                    {discountLoading ? '…' : 'Apply'}
-                                                </button>
+                                                    label="Apply"
+                                                    onClick={handleApplyDiscount}
+                                                />
                                             </div>
                                         )}
 
@@ -6298,18 +6239,14 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                                             fontSize: 11, padding: '6px 8px', outline: 'none', background: '#fff'
                                                         }}
                                                     />
-                                                    <button
-                                                        type="button"
-                                                        onClick={handleValidateCreditNote}
+                                                    <ActionButton
+                                                        size="xs"
+                                                        variant="primary"
+                                                        loading={creditNoteLoading}
                                                         disabled={creditNoteLoading || !creditNoteInput.trim()}
-                                                        style={{
-                                                            background: '#4f46e5', color: '#fff', border: 'none',
-                                                            borderRadius: 6, padding: '4px 12px', fontSize: 11,
-                                                            fontWeight: 600, cursor: 'pointer'
-                                                        }}
-                                                    >
-                                                        {creditNoteLoading ? '…' : 'Apply'}
-                                                    </button>
+                                                        label="Apply"
+                                                        onClick={handleValidateCreditNote}
+                                                    />
                                                 </div>
                                                 {creditNoteError && (
                                                     <p style={{ margin: '4px 0 0', fontSize: 10, color: '#dc2626' }}>{creditNoteError}</p>
@@ -6459,13 +6396,12 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                 {storeMethodsStatus === 'error' && (
                                     <div style={{ fontSize: 10.5, color: '#92400e', padding: '5px 8px', background: '#fffbeb', borderRadius: 6, border: '1px solid #fde68a', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
                                         <span>Could not verify store digital gateways; counter Cash remains active.</span>
-                                        <button
-                                            type="button"
+                                        <RetryButton
+                                            size="xs"
+                                            variant="warning"
+                                            label="Retry"
                                             onClick={() => loadStorePaymentConfig(selectedStoreId)}
-                                            style={{ background: '#d97706', color: '#fff', border: 'none', borderRadius: 5, padding: '2px 7px', fontSize: 10, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
-                                        >
-                                            Retry
-                                        </button>
+                                        />
                                     </div>
                                 )}
                                 {enabledPaymentModes.length === 0 ? (
@@ -6526,17 +6462,16 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                                             </button>
                                                         )}
                                                         {splitLegs.length < Math.min(4, enabledPaymentModes.length + 1) && (
-                                                            <button
-                                                                type="button"
+                                                            <AddButton
+                                                                size="xs"
+                                                                variant="secondary"
+                                                                label="Split Row"
                                                                 onClick={() => {
                                                                     const used = new Set(splitLegs.map(l => l.mode));
                                                                     const nextMode = (enabledPaymentModes.find(m => !used.has(m.id)) || enabledPaymentModes[0]).id;
                                                                     setSplitLegs(prev => [...prev, { id: `leg-${Date.now()}`, mode: nextMode, amount: '', ref: '' }]);
                                                                 }}
-                                                                style={{ border: '1px solid #cbd5e1', background: '#fff', color: '#334155', borderRadius: 5, padding: '2px 7px', fontSize: 10, fontWeight: 700, cursor: 'pointer' }}
-                                                            >
-                                                                + Split Row
-                                                            </button>
+                                                            />
                                                         )}
                                                     </div>
                                                 </div>
@@ -6616,9 +6551,12 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                                                     }}
                                                                 />
                                                                 {leg.mode === 'UPI' && (Number(leg.amount) || 0) > 0 && (
-                                                                    <button
-                                                                        type="button"
-                                                                        disabled={splitUpiQrLoading}
+                                                                    <GenerateQrButton
+                                                                        size="xs"
+                                                                        variant="outline"
+                                                                        loading={splitUpiQrLoading}
+                                                                        loadingLabel="QR…"
+                                                                        label="Show QR"
                                                                         onClick={async () => {
                                                                             setSplitUpiQrLoading(true);
                                                                             setSplitUpiQrError('');
@@ -6637,20 +6575,7 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                                                                 setSplitUpiQrLoading(false);
                                                                             }
                                                                         }}
-                                                                        style={{
-                                                                            background: '#eef2ff',
-                                                                            color: '#4338ca',
-                                                                            border: '1px solid #c7d2fe',
-                                                                            borderRadius: 6,
-                                                                            padding: '4px 8px',
-                                                                            fontSize: 10.5,
-                                                                            fontWeight: 700,
-                                                                            cursor: splitUpiQrLoading ? 'wait' : 'pointer',
-                                                                            whiteSpace: 'nowrap',
-                                                                        }}
-                                                                    >
-                                                                        {splitUpiQrLoading ? 'QR…' : 'Show QR'}
-                                                                    </button>
+                                                                    />
                                                                 )}
                                                             </div>
                                                         )}
@@ -6828,38 +6753,26 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                                 UPI Dynamic QR
                                             </span>
                                         </div>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                        <ActionGroup gap="xs" wrap={false}>
                                             {pendingOrder?.order_id && !isUpiGatewayVerified && (
-                                                <button
-                                                    type="button"
-                                                    onClick={handleCancelUpiPendingOrder}
+                                                <CancelButton
+                                                    size="xs"
+                                                    variant="delete"
                                                     disabled={qrLoading || saleLoading}
-                                                    style={{
-                                                        background: '#fef2f2', border: '1px solid #fecaca',
-                                                        borderRadius: 6, padding: '2px 7px', fontSize: 10.5,
-                                                        fontWeight: 600, color: '#dc2626', cursor: qrLoading ? 'not-allowed' : 'pointer',
-                                                    }}
                                                     title="Cancel pending UPI request"
-                                                >
-                                                    Cancel
-                                                </button>
+                                                    onClick={handleCancelUpiPendingOrder}
+                                                />
                                             )}
-                                            <button
-                                                type="button"
-                                                onClick={() => fetchUpiQr({ force: true })}
-                                                disabled={qrLoading}
-                                                style={{
-                                                    background: '#f1f5f9', border: '1px solid #cbd5e1',
-                                                    borderRadius: 6, padding: '2px 8px', fontSize: 10.5,
-                                                    fontWeight: 600, color: '#475569', cursor: qrLoading ? 'wait' : 'pointer',
-                                                    display: 'flex', alignItems: 'center', gap: 4
-                                                }}
+                                            <RefreshButton
+                                                size="xs"
+                                                variant="secondary"
+                                                loading={qrLoading}
+                                                loadingLabel="Updating…"
+                                                label="Regenerate"
                                                 title="Regenerate QR"
-                                            >
-                                                <BsArrowCounterclockwise size={11} className={qrLoading ? 'animate-spin' : ''} />
-                                                {qrLoading ? 'Updating…' : 'Regenerate'}
-                                            </button>
-                                        </div>
+                                                onClick={() => fetchUpiQr({ force: true })}
+                                            />
+                                        </ActionGroup>
                                     </div>
 
                                     {/* QR Code Canvas / Base64 Display (click to enlarge) */}
@@ -6905,20 +6818,15 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                             <div style={{ textAlign: 'center', color: '#dc2626', padding: '0 6px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
                                                 <BsExclamationTriangle size={24} color="#dc2626" />
                                                 <p style={{ margin: 0, fontSize: 10, lineHeight: 1.3 }}>{toReadableErrorText(qrError, 'QR generation failed')}</p>
-                                                <button
-                                                    type="button"
+                                                <RetryPaymentButton
+                                                    size="xs"
+                                                    variant="danger"
+                                                    label="Retry QR"
                                                     onClick={(e) => {
                                                         e.stopPropagation();
                                                         fetchUpiQr({ force: true });
                                                     }}
-                                                    style={{
-                                                        background: '#dc2626', color: '#fff', border: 'none',
-                                                        borderRadius: 6, padding: '4px 10px', fontSize: 10.5,
-                                                        fontWeight: 700, cursor: 'pointer'
-                                                    }}
-                                                >
-                                                    Retry QR
-                                                </button>
+                                                />
                                             </div>
                                         ) : qrData?.qr_image_url ? (
                                             <img
@@ -6973,23 +6881,15 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                                     >
                                                         {isUpiGatewayVerified ? 'Gateway Verified' : 'Awaiting Payment'}
                                                     </span>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => checkUpiPendingStatus({ forceCheck: true })}
+                                                    <VerifyPaymentButton
+                                                        size="xs"
+                                                        variant={isUpiGatewayVerified ? 'approve' : 'outline'}
+                                                        loading={upiStatusChecking}
+                                                        loadingLabel="Checking…"
                                                         disabled={upiStatusChecking || isUpiGatewayVerified}
-                                                        style={{
-                                                            background: isUpiGatewayVerified ? '#ecfdf5' : '#eef2ff',
-                                                            border: `1px solid ${isUpiGatewayVerified ? '#a7f3d0' : '#c7d2fe'}`,
-                                                            borderRadius: 6,
-                                                            padding: '2px 8px',
-                                                            fontSize: 10,
-                                                            fontWeight: 700,
-                                                            color: isUpiGatewayVerified ? '#047857' : '#4338ca',
-                                                            cursor: upiStatusChecking ? 'wait' : (isUpiGatewayVerified ? 'default' : 'pointer'),
-                                                        }}
-                                                    >
-                                                        {upiStatusChecking ? 'Checking…' : isUpiGatewayVerified ? 'Verified ✓' : 'Verify Gateway'}
-                                                    </button>
+                                                        label={isUpiGatewayVerified ? 'Verified ✓' : 'Verify Gateway'}
+                                                        onClick={() => checkUpiPendingStatus({ forceCheck: true })}
+                                                    />
                                                 </div>
                                             )}
                                         </div>
@@ -7071,49 +6971,30 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                                                         outline: 'none',
                                                                     }}
                                                                 />
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={handleSendUpiCollect}
+                                                                <ActionButton
+                                                                    size="xs"
+                                                                    variant="primary"
+                                                                    loading={upiCollectLoading}
+                                                                    loadingLabel="Sending…"
                                                                     disabled={upiCollectLoading || !upiCustomerVpa.trim()}
-                                                                    style={{
-                                                                        background: '#4f46e5',
-                                                                        color: '#fff',
-                                                                        border: 'none',
-                                                                        borderRadius: 6,
-                                                                        padding: '4px 8px',
-                                                                        fontSize: 10.5,
-                                                                        fontWeight: 700,
-                                                                        cursor: upiCollectLoading || !upiCustomerVpa.trim() ? 'not-allowed' : 'pointer',
-                                                                        opacity: upiCollectLoading || !upiCustomerVpa.trim() ? 0.65 : 1,
-                                                                        whiteSpace: 'nowrap',
-                                                                    }}
+                                                                    label="Collect"
                                                                     title="Send UPI Collect Request to Customer VPA"
-                                                                >
-                                                                    {upiCollectLoading ? 'Sending…' : 'Collect'}
-                                                                </button>
+                                                                    onClick={handleSendUpiCollect}
+                                                                />
                                                             </>
                                                         )}
                                                         {hasUpiAppLinkSupport && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={handleTriggerUpiIntent}
+                                                            <ActionButton
+                                                                size="xs"
+                                                                variant="outline"
+                                                                loading={upiIntentLoading}
+                                                                loadingLabel="Linking…"
                                                                 disabled={upiIntentLoading}
-                                                                style={{
-                                                                    background: '#eef2ff',
-                                                                    color: '#4338ca',
-                                                                    border: '1px solid #c7d2fe',
-                                                                    borderRadius: 6,
-                                                                    padding: '4px 8px',
-                                                                    fontSize: 10.5,
-                                                                    fontWeight: 700,
-                                                                    cursor: upiIntentLoading ? 'wait' : 'pointer',
-                                                                    whiteSpace: 'nowrap',
-                                                                    marginLeft: hasUpiCollectSupport ? 0 : 'auto',
-                                                                }}
+                                                                label="App Link"
                                                                 title="Generate UPI App Intent / Deep Link"
-                                                            >
-                                                                {upiIntentLoading ? 'Linking…' : 'App Link'}
-                                                            </button>
+                                                                onClick={handleTriggerUpiIntent}
+                                                                style={{ marginLeft: hasUpiCollectSupport ? 0 : 'auto' }}
+                                                            />
                                                         )}
                                                     </div>
                                                 )}
@@ -7312,26 +7193,26 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                         )}
 
                         <div className="pos-action-row">
-                            <button
-                                type="button"
+                            <ClearCartButton
+                                size="lg"
+                                variant="secondary"
                                 className="pos-btn-reset"
+                                label="Clear"
                                 onClick={handleReset}
                                 disabled={cart.length === 0 || saleLoading}
                                 title="Clear all items in cart"
-                            >
-                                <BsTrash size={15} />
-                                <span>Clear</span>
-                            </button>
-                            <button
-                                type="button"
+                            />
+                            <CompleteSaleButton
+                                size="lg"
+                                variant="primary"
                                 className="pos-btn-checkout"
                                 disabled={cart.length === 0 || saleLoading || previewLoading || !isPaymentComplete}
+                                loading={previewLoading || saleLoading}
+                                loadingLabel={previewLoading ? 'Loading Preview…' : 'Generating Invoice…'}
+                                label="Complete Sale"
                                 onClick={handleCompleteSalePreview}
                                 title={!isPaymentComplete ? (paymentGateHint || 'Complete payment first') : 'Proceed to complete the sale'}
-                            >
-                                <BsCheckCircleFill size={16} />
-                                {previewLoading ? 'Loading Preview…' : (saleLoading ? 'Generating Invoice…' : 'Complete Sale')}
-                            </button>
+                            />
                         </div>
                     </div>
                 </div>
@@ -7472,47 +7353,24 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                             </div>
                         )}
 
-                        <div className="pos-invoice-preview-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                            <button
-                                type="button"
+                        <ActionGroup align="end" gap="sm" className="pos-invoice-preview-actions">
+                            <BackButton
+                                size="md"
+                                variant="secondary"
+                                label="Back to Edit"
                                 onClick={() => setShowInvoicePreviewModal(false)}
                                 disabled={saleLoading}
-                                style={{
-                                    padding: '9px 16px',
-                                    borderRadius: 10,
-                                    border: '1px solid #cbd5e1',
-                                    background: '#fff',
-                                    color: '#334155',
-                                    fontSize: 13,
-                                    fontWeight: 600,
-                                    cursor: saleLoading ? 'not-allowed' : 'pointer',
-                                }}
-                            >
-                                Back to Edit
-                            </button>
-                            <button
-                                type="button"
+                            />
+                            <GenerateInvoiceButton
                                 id="pos-generate-invoice-btn"
+                                size="md"
+                                variant="primary"
                                 onClick={handleFinishSale}
+                                loading={saleLoading}
+                                loadingLabel="Generating Invoice…"
                                 disabled={saleLoading || !isPaymentComplete}
-                                style={{
-                                    padding: '9px 18px',
-                                    borderRadius: 10,
-                                    border: 'none',
-                                    background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
-                                    color: '#fff',
-                                    fontSize: 13,
-                                    fontWeight: 700,
-                                    cursor: saleLoading ? 'wait' : 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 6,
-                                }}
-                            >
-                                <BsCheckCircleFill size={14} />
-                                {saleLoading ? 'Generating Invoice…' : 'Generate Invoice'}
-                            </button>
-                        </div>
+                            />
+                        </ActionGroup>
                     </div>
                 </div>
             )}
@@ -7642,48 +7500,26 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                     </select>
                                 )}
 
-                                <button
-                                    type="button"
-                                    onClick={handlePrintThermalPdf}
+                                <PrintReceiptButton
+                                    size="sm"
+                                    variant="primary"
+                                    label={printDocTab === 'thermal' ? 'Print Bill' : 'Print Invoice'}
+                                    loading={printingNow}
+                                    loadingLabel="Preparing…"
                                     disabled={printingNow || (printDocTab === 'thermal' ? (!thermalPdfUrl || thermalLoading) : (!taxInvoicePdfUrl || taxInvoiceLoading))}
-                                    style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                        fontSize: 12,
-                                        fontWeight: 600,
-                                        padding: '6px 14px',
-                                        borderRadius: 8,
-                                        border: 'none',
-                                        background: '#2563eb',
-                                        color: '#fff',
-                                        cursor: 'pointer',
-                                    }}
                                     title="Open Print Dialog"
-                                >
-                                    <BsPrinter size={13} /> {printingNow ? 'Preparing…' : (printDocTab === 'thermal' ? 'Print Bill' : 'Print Invoice')}
-                                </button>
+                                    onClick={handlePrintThermalPdf}
+                                />
 
-                                <button
-                                    type="button"
-                                    onClick={handleDownloadReceiptPdf}
+                                <DownloadButton
+                                    size="sm"
+                                    variant="subtle-success"
+                                    label="Download PDF"
+                                    loading={pdfLoading}
+                                    loadingLabel="Downloading…"
                                     disabled={pdfLoading || (printDocTab === 'thermal' ? (!thermalPdfUrl || thermalLoading) : (!(completedSale?.id || completedInvoice?.id || completedInvoice?.server_id)))}
-                                    style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                        fontSize: 12,
-                                        fontWeight: 600,
-                                        padding: '6px 14px',
-                                        borderRadius: 8,
-                                        border: '1px solid #10b981',
-                                        background: '#ecfdf5',
-                                        color: '#059669',
-                                        cursor: 'pointer',
-                                    }}
-                                >
-                                    <BsDownload size={13} /> {pdfLoading ? 'Downloading…' : 'Download PDF'}
-                                </button>
+                                    onClick={handleDownloadReceiptPdf}
+                                />
 
                                 <button
                                     type="button"
@@ -7727,16 +7563,12 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                     <p style={{ margin: 0, fontSize: 12, color: '#cbd5e1' }}>
                                         {toReadableErrorText(thermalError, 'Unable to load backend document preview.')}
                                     </p>
-                                    <button
-                                        type="button"
+                                    <RetryButton
+                                        size="sm"
+                                        variant="primary"
+                                        label="Retry PDF Load"
                                         onClick={() => openBackendPrintModal(null, printDocTab, thermalPaperWidth)}
-                                        style={{
-                                            background: '#2563eb', color: '#fff', border: 'none', borderRadius: 8,
-                                            padding: '7px 14px', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                                        }}
-                                    >
-                                        Retry PDF Load
-                                    </button>
+                                    />
                                 </div>
                             )}
                         </div>
@@ -7755,25 +7587,13 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                             <span>
                                 {printDocTab === 'thermal' ? `${thermalPaperWidth} Thermal Print Receipt PDF` : 'Official GST Compliant Invoice PDF'}
                             </span>
-                            <button
-                                type="button"
+                            <CloseButton
+                                size="sm"
+                                variant="secondary"
+                                icon={<BsArrowCounterclockwise size={13} />}
+                                label="New Sale / Close"
                                 onClick={closeThermalPreview}
-                                style={{
-                                    fontSize: 12,
-                                    fontWeight: 600,
-                                    padding: '5px 14px',
-                                    borderRadius: 8,
-                                    border: '1px solid #cbd5e1',
-                                    background: '#fff',
-                                    color: '#334155',
-                                    cursor: 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 6,
-                                }}
-                            >
-                                <BsArrowCounterclockwise size={13} /> New Sale / Close
-                            </button>
+                            />
                         </div>
                     </div>
                 </div>
@@ -7871,18 +7691,13 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                             }}
                                         />
                                     </div>
-                                    <button
-                                        type="button"
+                                    <ActionButton
+                                        size="md"
+                                        variant="primary"
+                                        icon={<BsCheckCircleFill size={13} />}
+                                        label="Scan"
                                         onClick={() => handleScanSubmit(manualBarcodeInput)}
-                                        style={{
-                                            background: '#4f46e5', color: '#fff', border: 'none',
-                                            borderRadius: 8, padding: '10px 18px', fontWeight: 600,
-                                            fontSize: 13, cursor: 'pointer', display: 'flex',
-                                            alignItems: 'center', justifyContent: 'center', gap: 6,
-                                        }}
-                                    >
-                                        <BsCheckCircleFill size={13} /> Scan
-                                    </button>
+                                    />
                                 </div>
                             </div>
 
@@ -7964,30 +7779,13 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                                 </div>
                                             </div>
 
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    handleScanSubmit(p.barcode);
-                                                }}
-                                                style={{
-                                                    width: '100%',
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    justifyContent: 'center',
-                                                    gap: 6,
-                                                    background: '#eef2ff',
-                                                    color: '#4f46e5',
-                                                    border: '1px solid #c7d2fe',
-                                                    borderRadius: 8,
-                                                    padding: '6px 0',
-                                                    fontSize: 12,
-                                                    fontWeight: 700,
-                                                    cursor: 'pointer',
-                                                    transition: 'background .15s',
-                                                }}
-                                            >
-                                                <BsPlus size={15} /> Scan to Cart
-                                            </button>
+                                            <AddToCartButton
+                                                size="sm"
+                                                variant="outline"
+                                                label="Scan to Cart"
+                                                onClick={() => handleScanSubmit(p.barcode)}
+                                                style={{ width: '100%' }}
+                                            />
                                         </div>
                                     ))}
                                 </div>
@@ -8217,17 +8015,12 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                 <div style={{ textAlign: 'center', color: '#dc2626', padding: '0 10px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                                     <BsExclamationTriangle size={32} color="#dc2626" />
                                     <p style={{ margin: 0, fontSize: 11.5, lineHeight: 1.35 }}>{toReadableErrorText(qrError, 'QR generation failed')}</p>
-                                    <button
-                                        type="button"
+                                    <RetryButton
+                                        size="sm"
+                                        variant="danger"
+                                        label="Retry QR"
                                         onClick={() => fetchUpiQr({ force: true })}
-                                        style={{
-                                            background: '#dc2626', color: '#fff', border: 'none',
-                                            borderRadius: 8, padding: '6px 14px', fontSize: 12,
-                                            fontWeight: 700, cursor: 'pointer'
-                                        }}
-                                    >
-                                        Retry QR
-                                    </button>
+                                    />
                                 </div>
                             ) : qrData?.qr_image_url ? (
                                 <img
@@ -8263,17 +8056,13 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                             </span>
                         </div>
 
-                        <button
-                            type="button"
+                        <CloseButton
+                            size="lg"
+                            variant="primary"
+                            label="Done / Return to Billing"
                             onClick={() => setShowQrModal(false)}
-                            style={{
-                                width: '100%', background: '#4f46e5', color: '#fff',
-                                border: 'none', borderRadius: 10, padding: '10px 16px',
-                                fontSize: 13, fontWeight: 700, cursor: 'pointer'
-                            }}
-                        >
-                            Done / Return to Billing
-                        </button>
+                            style={{ width: '100%' }}
+                        />
                     </div>
                 </div>
             )}
@@ -8366,52 +8155,32 @@ const availableStock = product.stock != null ? Number(product.stock) : 0;
                                                     )}
                                                 </div>
 
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleViewHeldBill(holdId)}
-                                                        disabled={isDetailLoading}
-                                                        style={{
-                                                            background: '#fff',
-                                                            color: '#4338ca',
-                                                            border: '1px solid #c7d2fe',
-                                                            borderRadius: 8,
-                                                            padding: '7px 10px',
-                                                            fontSize: 12,
-                                                            fontWeight: 700,
-                                                            cursor: isDetailLoading ? 'wait' : 'pointer',
-                                                        }}
+                                                <ActionGroup gap="xs" wrap>
+                                                    <ViewButton
+                                                        size="sm"
+                                                        variant="outline"
+                                                        loading={isDetailLoading}
+                                                        loadingLabel="Loading…"
+                                                        label={isExpanded ? 'Hide' : 'Details'}
                                                         title="Fetch held cart details (GET /api/v1/billing/cart/held/{hold_id})"
-                                                    >
-                                                        {isDetailLoading ? 'Loading…' : (isExpanded ? 'Hide' : 'Details')}
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleRecallBill(holdId)}
-                                                        style={{
-                                                            background: '#4f46e5', color: '#fff', border: 'none',
-                                                            borderRadius: 8, padding: '7px 12px', fontSize: 12, fontWeight: 700,
-                                                            cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4
-                                                        }}
+                                                        onClick={() => handleViewHeldBill(holdId)}
+                                                    />
+                                                    <ResumeCartButton
+                                                        size="sm"
+                                                        variant="primary"
+                                                        label="Recall"
                                                         title="Recall held cart to active billing"
-                                                    >
-                                                        <BsPlayCircleFill size={13} />
-                                                        Recall
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleCancelHeldBill(holdId)}
-                                                        style={{
-                                                            background: '#fff', color: '#ef4444', border: '1px solid #fecaca',
-                                                            borderRadius: 8, padding: '7px 10px', fontSize: 12, fontWeight: 700,
-                                                            cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4
-                                                        }}
+                                                        onClick={() => handleRecallBill(holdId)}
+                                                    />
+                                                    <CancelOrderButton
+                                                        size="sm"
+                                                        variant="subtle-danger"
+                                                        icon={<BsTrash size={13} />}
+                                                        label="Cancel"
                                                         title="Cancel / Discard this held cart (DELETE /api/v1/billing/cart/held/{hold_id})"
-                                                    >
-                                                        <BsTrash size={13} />
-                                                        Cancel
-                                                    </button>
-                                                </div>
+                                                        onClick={() => handleCancelHeldBill(holdId)}
+                                                    />
+                                                </ActionGroup>
                                             </div>
 
                                             {isExpanded && (

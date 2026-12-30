@@ -69,9 +69,21 @@ import {
     BillingPagination,
 } from '../../components/BillingGst/BillingGstCommon';
 import {
-    ActionButton,
-    ActionButtonGroup,
-} from '../../components/Common';
+    ActionGroup,
+    AddButton,
+    ApproveButton,
+    CancelButton,
+    ClearButton,
+    CloseButton,
+    CompleteButton,
+    ExportPdfButton,
+    PrintButton,
+    PrintReceiptButton,
+    RefundButton,
+    RejectButton,
+    SubmitButton,
+    ViewButton,
+} from '@/components/ui/actions';
 import {
     formatCompactCurrency,
     formatExactCurrency,
@@ -1034,15 +1046,14 @@ export const ReturnsRefundsPage = () => {
                 title="Returns & Refunds"
                 subtitle="Customer return requests, inventory restock reversals, and manager refund authorization"
                 actions={
-                    <>
-                        <button
-                            type="button"
+                    <ActionGroup gap="sm" wrap>
+                        <AddButton
+                            size="lg"
+                            variant="primary"
+                            label="New Return Request"
                             onClick={() => setShowCreateModal(true)}
-                            className="bgst-btn-primary"
-                        >
-                            <BsPlusCircle size={15} /> New Return Request
-                        </button>
-                    </>
+                        />
+                    </ActionGroup>
                 }
             />
 
@@ -1259,19 +1270,17 @@ export const ReturnsRefundsPage = () => {
                                     </select>
 
                                     {(search.trim() || statusFilter !== 'all') && (
-                                        <button
-                                            type="button"
+                                        <ClearButton
+                                            size="lg"
+                                            variant="secondary"
+                                            label="Clear Filters"
                                             onClick={() => {
                                                 setSearch('');
                                                 setStatusFilter('all');
                                                 setPageReturns(1);
                                                 setPageRefunds(1);
                                             }}
-                                            className="bgst-btn-secondary"
-                                            style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
-                                        >
-                                            <BsX size={14} /> Clear Filters
-                                        </button>
+                                        />
                                     )}
                                 </div>
                             </div>
@@ -1321,14 +1330,12 @@ export const ReturnsRefundsPage = () => {
                                                             : 'Create a customer return request to track RMA items.'}
                                                     </p>
                                                 </div>
-                                                <button
-                                                    type="button"
+                                                <AddButton
+                                                    size="md"
+                                                    variant="primary"
+                                                    label="New Return Request"
                                                     onClick={() => setShowCreateModal(true)}
-                                                    className="bgst-btn-primary"
-                                                    style={{ height: 34, fontSize: 12, padding: '0 14px' }}
-                                                >
-                                                    <BsPlusCircle size={13} /> New Return Request
-                                                </button>
+                                                />
                                             </div>
                                         </td>
                                     </tr>
@@ -1387,32 +1394,33 @@ export const ReturnsRefundsPage = () => {
                                                     {formatDateOnly(row.created_at)}
                                                 </td>
                                                 <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                    <ActionButtonGroup align="center">
+                                                    <ActionGroup align="center" gap="xs" wrap={false}>
                                                         {/* Manager Actions */}
                                                         {(status === 'requested' || status === 'pending') && (
                                                             <>
-                                                                <ActionButton
-                                                                    intent="approve"
+                                                                <ApproveButton
+                                                                    size="sm"
+                                                                    variant="approve"
                                                                     iconOnly
                                                                     onClick={() => handleApproveReturn(row.id)}
                                                                     disabled={isActionLoading}
                                                                     title="Approve Return"
-                                                                    icon={<BsCheckLg size={13} />}
                                                                 />
-                                                                <ActionButton
-                                                                    intent="delete"
+                                                                <RejectButton
+                                                                    size="sm"
+                                                                    variant="delete"
                                                                     iconOnly
                                                                     onClick={() => openRejectModal(row.id, 'return')}
                                                                     disabled={isActionLoading}
                                                                     title="Reject Return"
-                                                                    icon={<BsX size={15} />}
                                                                 />
                                                             </>
                                                         )}
 
                                                         {status === 'approved' && (
-                                                            <ActionButton
-                                                                intent="info"
+                                                            <CompleteButton
+                                                                size="sm"
+                                                                variant="info"
                                                                 iconOnly
                                                                 onClick={() => handleCompleteReturn(row.id)}
                                                                 disabled={isActionLoading}
@@ -1422,22 +1430,20 @@ export const ReturnsRefundsPage = () => {
                                                         )}
 
                                                         {/* Details and Slip Buttons */}
-                                                        <ActionButton
-                                                            intent="view"
+                                                        <ViewButton
+                                                            size="sm"
                                                             iconOnly
                                                             onClick={() => handleViewDetails(row.id)}
                                                             title="View Return Details"
-                                                            icon={<BsEyeFill size={13} />}
                                                         />
 
-                                                        <ActionButton
-                                                            intent="info"
+                                                        <PrintButton
+                                                            size="sm"
                                                             iconOnly
                                                             onClick={() => handleDownloadSlip(row.id)}
                                                             title="Print/Preview RMA Slip"
-                                                            icon={<BsPrinter size={13} />}
                                                         />
-                                                    </ActionButtonGroup>
+                                                    </ActionGroup>
                                                 </td>
                                             </tr>
                                         );
@@ -1504,17 +1510,15 @@ export const ReturnsRefundsPage = () => {
                                                             : 'Process counter refunds or issue a refund from a return request.'}
                                                     </p>
                                                 </div>
-                                                <button
-                                                    type="button"
+                                                <RefundButton
+                                                    size="md"
+                                                    variant="primary"
+                                                    label="Issue Refund"
                                                     onClick={() => {
                                                         setCreateMode('refund');
                                                         setShowCreateModal(true);
                                                     }}
-                                                    className="bgst-btn-primary"
-                                                    style={{ height: 34, fontSize: 12, padding: '0 14px' }}
-                                                >
-                                                    <BsPlusCircle size={13} /> Issue Refund
-                                                </button>
+                                                />
                                             </div>
                                         </td>
                                     </tr>
@@ -1574,52 +1578,50 @@ export const ReturnsRefundsPage = () => {
                                                     {formatDateOnly(row.created_at)}
                                                 </td>
                                                 <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                    <ActionButtonGroup align="center">
-                                                        <ActionButton
-                                                            intent="view"
+                                                    <ActionGroup align="center" gap="xs" wrap={false}>
+                                                        <ViewButton
+                                                            size="sm"
                                                             iconOnly
                                                             onClick={() => handleViewRefundDetails(row.id)}
                                                             disabled={isActionLoading}
                                                             title="View Refund Details"
-                                                            icon={<BsEyeFill size={13} />}
                                                         />
                                                         {(status === 'pending' || status === 'requested') && (
                                                             <>
-                                                                <ActionButton
-                                                                    intent="approve"
+                                                                <ApproveButton
+                                                                    size="sm"
+                                                                    variant="approve"
                                                                     iconOnly
                                                                     onClick={() => handleApproveRefund(row.id)}
                                                                     disabled={isActionLoading}
                                                                     title="Approve Refund"
-                                                                    icon={<BsCheckCircleFill size={13} />}
                                                                 />
-                                                                <ActionButton
-                                                                    intent="delete"
+                                                                <RejectButton
+                                                                    size="sm"
+                                                                    variant="delete"
                                                                     iconOnly
                                                                     onClick={() => openRejectModal(row.id, 'refund')}
                                                                     disabled={isActionLoading}
                                                                     title="Reject Refund"
-                                                                    icon={<BsXCircleFill size={13} />}
                                                                 />
                                                             </>
                                                         )}
-                                                        <ActionButton
-                                                            intent="info"
+                                                        <ExportPdfButton
+                                                            size="sm"
                                                             iconOnly
                                                             onClick={() => handleDownloadRefundPdf(row.id)}
                                                             disabled={isActionLoading}
                                                             title="Download Credit Note / Refund PDF"
-                                                            icon={<BsFileEarmarkPdf size={13} />}
                                                         />
-                                                        <ActionButton
-                                                            intent="neutral"
+                                                        <PrintReceiptButton
+                                                            size="sm"
+                                                            variant="neutral"
                                                             iconOnly
                                                             onClick={() => handleDownloadRefundThermal(row.id)}
                                                             disabled={isActionLoading}
                                                             title="Preview 80mm ESC/POS Thermal Slip"
-                                                            icon={<BsPrinter size={13} />}
                                                         />
-                                                    </ActionButtonGroup>
+                                                    </ActionGroup>
                                                 </td>
                                             </tr>
                                         );
@@ -1692,51 +1694,27 @@ export const ReturnsRefundsPage = () => {
                                         <div style={{ fontSize: 12, color: '#64748b', marginBottom: 12 }}>
                                             {item.reason || 'No remarks provided'}
                                         </div>
-                                        <div style={{ display: 'flex', gap: 8 }}>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleViewRefundDetails(item.id)}
+                                        <ActionGroup gap="sm" wrap={false}>
+                                            <ViewButton
+                                                size="md"
+                                                variant="outline"
+                                                label="Details"
                                                 title="View Refund Details"
-                                                className="bgst-btn-secondary"
-                                                style={{ height: 34, padding: '0 12px', fontSize: 12, color: '#4f46e5', borderColor: '#c7d2fe' }}
-                                            >
-                                                <BsEyeFill size={13} /> Details
-                                            </button>
-                                            <button
-                                                type="button"
+                                                onClick={() => handleViewRefundDetails(item.id)}
+                                            />
+                                            <ApproveButton
+                                                size="md"
+                                                variant="success"
                                                 onClick={() => handleApproveRefund(item.id)}
-                                                style={{
-                                                    flex: 1,
-                                                    height: 34,
-                                                    background: '#059669',
-                                                    color: '#fff',
-                                                    border: 'none',
-                                                    borderRadius: 8,
-                                                    fontWeight: 600,
-                                                    fontSize: 12.5,
-                                                    cursor: 'pointer',
-                                                }}
-                                            >
-                                                Approve
-                                            </button>
-                                            <button
-                                                type="button"
+                                                style={{ flex: 1 }}
+                                            />
+                                            <RejectButton
+                                                size="md"
+                                                variant="danger"
                                                 onClick={() => openRejectModal(item.id, 'refund')}
-                                                style={{
-                                                    flex: 1,
-                                                    height: 34,
-                                                    background: '#dc2626',
-                                                    color: '#fff',
-                                                    border: 'none',
-                                                    borderRadius: 8,
-                                                    fontWeight: 600,
-                                                    fontSize: 12.5,
-                                                    cursor: 'pointer',
-                                                }}
-                                            >
-                                                Reject
-                                            </button>
-                                        </div>
+                                                style={{ flex: 1 }}
+                                            />
+                                        </ActionGroup>
                                     </div>
                                 ))}
                             </div>
@@ -2200,44 +2178,18 @@ export const ReturnsRefundsPage = () => {
                                 </>
                             )}
 
-                            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 10 }}>
-                                <button
-                                    type="button"
+                            <ActionGroup align="end" gap="sm" style={{ marginTop: 10 }}>
+                                <CancelButton
+                                    size="md"
                                     onClick={() => setShowCreateModal(false)}
-                                    style={{
-                                        padding: '10px 18px',
-                                        background: '#f3f4f6',
-                                        border: '1px solid #d1d5db',
-                                        borderRadius: 8,
-                                        fontSize: 13.5,
-                                        fontWeight: 600,
-                                        color: '#374151',
-                                        cursor: 'pointer',
-                                    }}
-                                >
-                                    Cancel
-                                </button>
-                                <button
+                                />
+                                <SubmitButton
+                                    size="md"
                                     type="submit"
-                                    disabled={formSubmitting}
-                                    style={{
-                                        padding: '10px 22px',
-                                        background: '#6366f1',
-                                        border: 'none',
-                                        borderRadius: 8,
-                                        fontSize: 13.5,
-                                        fontWeight: 600,
-                                        color: '#fff',
-                                        cursor: 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                    }}
-                                >
-                                    {formSubmitting && <BsArrowClockwise size={14} className="spin" />}
-                                    {createMode === 'return' ? 'Submit Return Request' : 'Issue Refund'}
-                                </button>
-                            </div>
+                                    loading={formSubmitting}
+                                    label={createMode === 'return' ? 'Submit Return Request' : 'Issue Refund'}
+                                />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -2302,37 +2254,18 @@ export const ReturnsRefundsPage = () => {
                                 <FieldError error={rejectError} />
                             </div>
                         )}
-                        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-                            <button
+                        <ActionGroup align="end" gap="sm">
+                            <CancelButton
+                                size="md"
                                 onClick={() => setShowRejectModal(false)}
-                                style={{
-                                    padding: '8px 16px',
-                                    background: '#f3f4f6',
-                                    border: '1px solid #d1d5db',
-                                    borderRadius: 6,
-                                    fontSize: 13,
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                }}
-                            >
-                                Cancel
-                            </button>
-                            <button
+                            />
+                            <RejectButton
+                                size="md"
+                                variant="danger"
+                                label="Confirm Rejection"
                                 onClick={confirmReject}
-                                style={{
-                                    padding: '8px 18px',
-                                    background: '#ef4444',
-                                    border: 'none',
-                                    borderRadius: 6,
-                                    fontSize: 13,
-                                    fontWeight: 600,
-                                    color: '#fff',
-                                    cursor: 'pointer',
-                                }}
-                            >
-                                Confirm Rejection
-                            </button>
-                        </div>
+                            />
+                        </ActionGroup>
                     </div>
                 </div>
             )}
@@ -2439,61 +2372,24 @@ export const ReturnsRefundsPage = () => {
                                     </div>
                                 </div>
 
-                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
-                                    <button
-                                        type="button"
+                                <ActionGroup align="end" gap="sm" wrap style={{ marginTop: 16 }}>
+                                    <ExportPdfButton
+                                        size="md"
+                                        variant="outline"
+                                        label="Credit Note PDF"
                                         onClick={() => handleDownloadRefundPdf(detailsItem.id)}
-                                        style={{
-                                            padding: '8px 14px',
-                                            background: '#eff6ff',
-                                            color: '#2563eb',
-                                            border: '1px solid #bfdbfe',
-                                            borderRadius: 6,
-                                            fontWeight: 600,
-                                            fontSize: 13,
-                                            cursor: 'pointer',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 6,
-                                        }}
-                                    >
-                                        <BsFileEarmarkPdf size={14} /> Credit Note PDF
-                                    </button>
-                                    <button
-                                        type="button"
+                                    />
+                                    <PrintReceiptButton
+                                        size="md"
+                                        variant="outline"
+                                        label="Thermal Slip"
                                         onClick={() => handleDownloadRefundThermal(detailsItem.id)}
-                                        style={{
-                                            padding: '8px 14px',
-                                            background: '#eef2ff',
-                                            color: '#4f46e5',
-                                            border: '1px solid #c7d2fe',
-                                            borderRadius: 6,
-                                            fontWeight: 600,
-                                            fontSize: 13,
-                                            cursor: 'pointer',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 6,
-                                        }}
-                                    >
-                                        <BsPrinter size={14} /> Thermal Slip
-                                    </button>
-                                    <button
-                                        type="button"
+                                    />
+                                    <CloseButton
+                                        size="md"
                                         onClick={() => setShowDetailsModal(false)}
-                                        style={{
-                                            padding: '8px 16px',
-                                            background: '#f3f4f6',
-                                            border: '1px solid #d1d5db',
-                                            borderRadius: 6,
-                                            fontWeight: 600,
-                                            fontSize: 13,
-                                            cursor: 'pointer',
-                                        }}
-                                    >
-                                        Close
-                                    </button>
-                                </div>
+                                    />
+                                </ActionGroup>
                             </div>
                         ) : (
                             <div>
@@ -2564,40 +2460,18 @@ export const ReturnsRefundsPage = () => {
                                     </div>
                                 )}
 
-                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
-                                    <button
+                                <ActionGroup align="end" gap="sm" style={{ marginTop: 16 }}>
+                                    <PrintButton
+                                        size="md"
+                                        variant="outline"
+                                        label="Open Return Slip"
                                         onClick={() => handleDownloadSlip(detailsItem.id)}
-                                        style={{
-                                            padding: '8px 16px',
-                                            background: '#eef2ff',
-                                            color: '#4f46e5',
-                                            border: '1px solid #c7d2fe',
-                                            borderRadius: 6,
-                                            fontWeight: 600,
-                                            fontSize: 13,
-                                            cursor: 'pointer',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 6,
-                                        }}
-                                    >
-                                        <BsPrinter size={14} /> Open Return Slip
-                                    </button>
-                                    <button
+                                    />
+                                    <CloseButton
+                                        size="md"
                                         onClick={() => setShowDetailsModal(false)}
-                                        style={{
-                                            padding: '8px 16px',
-                                            background: '#f3f4f6',
-                                            border: '1px solid #d1d5db',
-                                            borderRadius: 6,
-                                            fontWeight: 600,
-                                            fontSize: 13,
-                                            cursor: 'pointer',
-                                        }}
-                                    >
-                                        Close
-                                    </button>
-                                </div>
+                                    />
+                                </ActionGroup>
                             </div>
                         )}
                     </div>

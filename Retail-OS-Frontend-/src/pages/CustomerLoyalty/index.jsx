@@ -36,8 +36,18 @@ import CustomerDetailPanel from '../../components/customers/CustomerDetailPanel'
 import { EditCustomerModal } from '../Customers';
 import {
     ActionButton,
-    ActionButtonGroup,
-} from '../../components/Common';
+    ActionGroup,
+    AddButton,
+    CancelButton,
+    ClearButton,
+    CloseButton,
+    EditCustomerButton,
+    ExportCsvButton,
+    RedeemPointsButton,
+    SubmitButton,
+    ViewCustomerButton,
+    ViewPurchaseHistoryButton,
+} from '@/components/ui/actions';
 import {
     BillingPageShell,
     BillingPageHeader,
@@ -900,31 +910,28 @@ export const CustomerLoyaltyPage = () => {
                 title="Customer Loyalty & Rewards"
                 subtitle="Manage reward points, membership tiers, and customer redemptions to build lasting loyalty"
                 actions={
-                    <>
-                        <button
-                            type="button"
-                            className="bgst-btn-secondary"
+                    <ActionGroup gap="sm" wrap>
+                        <ExportCsvButton
+                            size="lg"
+                            variant="secondary"
+                            label="Export Directory"
                             onClick={handleExportCSV}
-                        >
-                            <BsDownload size={14} /> Export Directory
-                        </button>
+                        />
 
-                        <button
-                            type="button"
-                            className="bgst-btn-secondary"
+                        <AddButton
+                            size="lg"
+                            variant="secondary"
+                            label="Earn Points"
                             onClick={() => handleOpenModal('earn')}
-                        >
-                            <BsPlusCircle size={14} /> Earn Points
-                        </button>
+                        />
 
-                        <button
-                            type="button"
-                            className="bgst-btn-primary"
+                        <RedeemPointsButton
+                            size="lg"
+                            variant="primary"
+                            icon={<BsGift size={15} />}
                             onClick={() => handleOpenModal('redeem')}
-                        >
-                            <BsGift size={15} /> Redeem Points
-                        </button>
-                    </>
+                        />
+                    </ActionGroup>
                 }
             />
 
@@ -1051,28 +1058,15 @@ export const CustomerLoyaltyPage = () => {
                         <span style={{ fontSize: 11, fontWeight: 700, color: '#92400e', background: '#fef3c7', padding: '4px 10px', borderRadius: 16, border: '1px solid #fde68a' }}>
                             {birthdayCustomers.length} Birthdays
                         </span>
-                        <button
-                            type="button"
+                        <ActionButton
+                            variant="warning"
+                            size="sm"
                             onClick={handleGiftAllBirthdays}
-                            disabled={birthdayGifting}
-                            style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 6,
-                                background: '#d97706',
-                                color: '#fff',
-                                border: 'none',
-                                borderRadius: 8,
-                                padding: '6px 14px',
-                                fontSize: 12,
-                                fontWeight: 700,
-                                cursor: birthdayGifting ? 'not-allowed' : 'pointer',
-                                transition: 'all 0.2s',
-                                boxShadow: '0 2px 4px rgba(217, 119, 6, 0.2)'
-                            }}
-                        >
-                            {birthdayGifting ? 'Gifting Points…' : '🎁 Gift 100 Birthday Points to All'}
-                        </button>
+                            loading={birthdayGifting}
+                            loadingLabel="Gifting Points…"
+                            icon={<BsGift size={13} />}
+                            label="Gift 100 Birthday Points to All"
+                        />
                     </div>
                 </div>
             )}
@@ -1471,15 +1465,13 @@ export const CustomerLoyaltyPage = () => {
                             </select>
 
                             {hasActiveFilters && (
-                                <button
-                                    type="button"
+                                <ClearButton
+                                    size="lg"
+                                    variant="secondary"
+                                    label="Clear Filters"
                                     onClick={handleClearFilters}
-                                    className="bgst-btn-secondary"
-                                    style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
                                     title="Reset all search, sorting and category filters"
-                                >
-                                    Clear Filters
-                                </button>
+                                />
                             )}
                         </div>
                     </div>
@@ -1795,7 +1787,7 @@ export const CustomerLoyaltyPage = () => {
 
                                             {/* Actions Column */}
                                             <td style={{ padding: '9px 14px', textAlign: 'center', borderBottom: '1px solid #f3f4f6', whiteSpace: 'nowrap' }}>
-                                                <ActionButtonGroup align="center">
+                                                <ActionGroup align="center" gap="xs" wrap={false}>
                                                     {/* Status Toggle */}
                                                     <span title={cust.status === 'Active' ? 'Deactivate customer account' : 'Activate customer account'}>
                                                         <CustomerStatusToggle
@@ -1806,51 +1798,50 @@ export const CustomerLoyaltyPage = () => {
                                                     </span>
 
                                                     {/* View Profile Details */}
-                                                    <ActionButton
-                                                        intent="view"
+                                                    <ViewCustomerButton
+                                                        size="sm"
                                                         iconOnly
                                                         title="View customer profile and loyalty details"
                                                         onClick={() => handleViewCustomerProfile(custId)}
-                                                        icon={<BsEye size={14} />}
                                                     />
 
                                                     {/* Edit Customer */}
-                                                    <ActionButton
-                                                        intent="edit"
+                                                    <EditCustomerButton
+                                                        size="sm"
                                                         iconOnly
                                                         title="Edit customer information"
                                                         onClick={() => setEditingCustomer(cust)}
-                                                        icon={<BsPencilSquare size={13} />}
                                                     />
 
                                                     {/* Earn Loyalty Points */}
                                                     <ActionButton
-                                                        intent="whatsapp"
+                                                        variant="whatsapp"
+                                                        size="sm"
                                                         iconOnly
                                                         title="Credit / Add loyalty points to customer"
                                                         onClick={() => handleOpenModal('earn', cust)}
-                                                        icon={<BsPlusCircle size={14} />}
+                                                        icon={<BsPlusCircle size={13} />}
                                                     />
 
                                                     {/* Redeem Loyalty Points */}
-                                                    <ActionButton
-                                                        intent="view"
+                                                    <RedeemPointsButton
+                                                        size="sm"
+                                                        variant="view"
                                                         iconOnly
                                                         title={points > 0 ? `Redeem ${points.toLocaleString('en-IN')} loyalty points` : 'No loyalty points available to redeem'}
                                                         onClick={() => handleOpenModal('redeem', cust)}
                                                         disabled={points <= 0}
-                                                        icon={<BsGift size={13} />}
                                                     />
 
                                                     {/* Points Transaction Ledger */}
-                                                    <ActionButton
-                                                        intent="neutral"
+                                                    <ViewPurchaseHistoryButton
+                                                        size="sm"
+                                                        variant="neutral"
                                                         iconOnly
                                                         title="View loyalty points transaction history"
                                                         onClick={() => handleOpenHistory(cust)}
-                                                        icon={<BsClockHistory size={13} />}
                                                     />
-                                                </ActionButtonGroup>
+                                                </ActionGroup>
                                             </td>
                                         </tr>
                                     );
@@ -2050,14 +2041,16 @@ export const CustomerLoyaltyPage = () => {
                                 </div>
                             )}
 
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
-                                <button type="button" className="adm-btn-secondary" onClick={handleCloseModal} disabled={actionLoading}>
-                                    Cancel
-                                </button>
-                                <button type="submit" className="adm-btn-primary" disabled={actionLoading}>
-                                    {actionLoading ? 'Processing...' : modalMode === 'earn' ? 'Credit Points' : modalMode === 'redeem' ? 'Confirm Redemption' : 'Save Adjustment'}
-                                </button>
-                            </div>
+                            <ActionGroup align="end" gap="sm" style={{ marginTop: 20 }}>
+                                <CancelButton size="md" onClick={handleCloseModal} disabled={actionLoading} />
+                                <SubmitButton
+                                    size="md"
+                                    type="submit"
+                                    loading={actionLoading}
+                                    loadingLabel="Processing..."
+                                    label={modalMode === 'earn' ? 'Credit Points' : modalMode === 'redeem' ? 'Confirm Redemption' : 'Save Adjustment'}
+                                />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -2158,11 +2151,9 @@ export const CustomerLoyaltyPage = () => {
                             )}
                         </div>
 
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}>
-                            <button type="button" className="adm-btn-secondary" onClick={() => setHistoryOpen(false)}>
-                                Close
-                            </button>
-                        </div>
+                        <ActionGroup align="end" gap="sm" style={{ marginTop: 18 }}>
+                            <CloseButton size="md" onClick={() => setHistoryOpen(false)} />
+                        </ActionGroup>
                     </div>
                 </div>
             )}

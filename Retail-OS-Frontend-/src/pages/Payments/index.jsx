@@ -70,8 +70,25 @@ import {
 
 import {
     ActionButton,
-    ActionButtonGroup,
-} from '../../components/Common';
+    ActionGroup,
+    AddButton,
+    ApproveButton,
+    CancelButton,
+    ClearButton,
+    CloseButton,
+    CopyButton,
+    DeleteButton,
+    EditButton,
+    ExportCsvButton,
+    GenerateQrButton,
+    RecordPaymentButton,
+    RefreshButton,
+    RefundButton,
+    SendButton,
+    SubmitButton,
+    VerifyButton,
+    ViewButton,
+} from '@/components/ui/actions';
 import {
     BillingPageShell,
     BillingPageHeader,
@@ -967,8 +984,11 @@ const Payments = () => {
                 subtitle="Customer payment processing, split tenders, UPI QR and gateway records"
                 actions={
                     <>
-                        <button
-                            type="button"
+                    <ActionGroup gap="sm" wrap>
+                        <ExportCsvButton
+                            size="lg"
+                            variant="secondary"
+                            title="Export payments ledger as CSV"
                             onClick={() => {
                                 const rows = paymentsData.items.map(p => [
                                     p.id,
@@ -990,39 +1010,30 @@ const Payments = () => {
                                 link.click();
                                 document.body.removeChild(link);
                             }}
-                            className="bgst-btn-secondary"
-                            title="Export payments ledger as CSV"
-                        >
-                            <BsDownload size={13} />
-                            Export CSV
-                        </button>
+                        />
 
                         {activeTab === 'ledger' && (
-                            <button
-                                type="button"
+                            <RecordPaymentButton
+                                size="lg"
+                                variant="primary"
                                 onClick={() => setShowCreatePaymentModal(true)}
-                                className="bgst-btn-primary"
-                            >
-                                <BsPlus size={18} />
-                                Record Payment
-                            </button>
+                            />
                         )}
 
                         {activeTab === 'splits' && (
-                            <button
-                                type="button"
+                            <AddButton
+                                size="lg"
+                                variant="primary"
+                                label="Create Payment Split"
                                 onClick={() => setShowSplitModal(true)}
-                                className="bgst-btn-primary"
-                                style={{ background: '#4f46e5' }}
-                            >
-                                <BsPlus size={18} />
-                                Create Payment Split
-                            </button>
+                            />
                         )}
 
                         {activeTab === 'gateways' && (
-                            <button
-                                type="button"
+                            <AddButton
+                                size="lg"
+                                variant="success"
+                                label="Add Payment Gateway"
                                 onClick={() => {
                                     setEditingGateway(null);
                                     setGatewayForm({
@@ -1036,37 +1047,27 @@ const Payments = () => {
                                     });
                                     setShowGatewayModal(true);
                                 }}
-                                className="bgst-btn-primary"
-                                style={{ background: '#059669' }}
-                            >
-                                <BsPlus size={18} />
-                                Add Payment Gateway
-                            </button>
+                            />
                         )}
 
                         {activeTab === 'settlements' && (
-                            <button
-                                type="button"
+                            <AddButton
+                                size="lg"
+                                variant="warning"
+                                label="Create Settlement"
                                 onClick={() => setShowSettlementModal(true)}
-                                className="bgst-btn-primary"
-                                style={{ background: '#d97706' }}
-                            >
-                                <BsPlus size={18} />
-                                Create Settlement
-                            </button>
+                            />
                         )}
 
                         {activeTab === 'webhooks' && (
-                            <button
-                                type="button"
+                            <AddButton
+                                size="lg"
+                                variant="primary"
+                                label="Log Webhook"
                                 onClick={() => setShowWebhookModal(true)}
-                                className="bgst-btn-primary"
-                                style={{ background: '#7c3aed' }}
-                            >
-                                <BsPlus size={18} />
-                                Log Webhook
-                            </button>
+                            />
                         )}
+                    </ActionGroup>
                     </>
                 }
             />
@@ -1324,9 +1325,13 @@ const Payments = () => {
                                         />
                                         {Boolean(ledgerSearch) && (
                                             <div style={{ position: 'absolute', right: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                <button
-                                                    type="button"
+                                                <ViewButton
+                                                    size="xs"
+                                                    variant="primary"
                                                     id="payment-quick-lookup-btn"
+                                                    icon={<BsBoxArrowUpRight size={10} />}
+                                                    label="Quick View"
+                                                    title="Direct Payment Lookup (Enter)"
                                                     onClick={async () => {
                                                         const raw = ledgerSearch.trim();
                                                         const query = raw.toLowerCase();
@@ -1349,13 +1354,7 @@ const Payments = () => {
                                                             }
                                                         }
                                                     }}
-                                                    className="bgst-btn-primary"
-                                                    style={{ height: 28, padding: '0 8px', fontSize: 11 }}
-                                                    title="Direct Payment Lookup (Enter)"
-                                                >
-                                                    <BsBoxArrowUpRight size={10} />
-                                                    Quick View
-                                                </button>
+                                                />
                                                 <button
                                                     type="button"
                                                     onClick={() => { setLedgerSearch(''); setLedgerPage(1); }}
@@ -1444,9 +1443,11 @@ const Payments = () => {
                                     />
 
                                     {(ledgerSearch || ledgerMethodFilter !== 'all' || ledgerStatusFilter !== 'all' || ledgerMode !== 'live' || ledgerDateFrom || ledgerDateTo) && (
-                                        <button
-                                            type="button"
+                                        <ClearButton
+                                            size="lg"
+                                            variant="secondary"
                                             id="reset-payment-filters-btn"
+                                            label="Clear Filters"
                                             onClick={() => {
                                                 setLedgerSearch('');
                                                 setLedgerMethodFilter('all');
@@ -1456,11 +1457,7 @@ const Payments = () => {
                                                 setLedgerDateTo('');
                                                 setLedgerPage(1);
                                             }}
-                                            className="bgst-btn-secondary"
-                                            style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
-                                        >
-                                            <BsX size={14} /> Clear Filters
-                                        </button>
+                                        />
                                     )}
                                 </div>
                             </div>
@@ -1565,20 +1562,20 @@ const Payments = () => {
                                                         {p.created_at ? new Date(p.created_at).toLocaleDateString() : '—'}
                                                     </td>
                                                     <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                        <ActionButtonGroup align="center">
+                                                        <ActionGroup align="center" gap="xs" wrap={false}>
                                                             {/* 1. View Payment Details (GET /api/v1/payments/{payment_id}) */}
-                                                            <ActionButton
-                                                                intent="view"
+                                                            <ViewButton
+                                                                size="sm"
                                                                 iconOnly
                                                                 onClick={() => handleViewPaymentDetails(p)}
                                                                 title="View Payment Details"
-                                                                icon={<BsEyeFill size={13} />}
                                                             />
 
                                                             {/* 2. Verify Pending Payment (POST /api/v1/payments/{payment_id}/verify) */}
                                                             {isPend && (
-                                                                <ActionButton
-                                                                    intent="approve"
+                                                                <ApproveButton
+                                                                    size="sm"
+                                                                    variant="approve"
                                                                     iconOnly
                                                                     onClick={() => {
                                                                         setVerifyingPayment(p);
@@ -1596,8 +1593,9 @@ const Payments = () => {
 
                                                             {/* 3. Process UPI Refund (POST /api/v1/payments/upi/refund) */}
                                                             {isDone && ['upi', 'qr'].includes(String(p.payment_method || '').toLowerCase()) && !isRef && !isFail && (
-                                                                <ActionButton
-                                                                    intent="warning"
+                                                                <RefundButton
+                                                                    size="sm"
+                                                                    variant="warning"
                                                                     iconOnly
                                                                     onClick={() => {
                                                                         setRefundingPayment(p);
@@ -1614,7 +1612,8 @@ const Payments = () => {
 
                                                             {/* 4. Send Payment Confirmation via WhatsApp */}
                                                             <ActionButton
-                                                                intent="whatsapp"
+                                                                variant="whatsapp"
+                                                                size="sm"
                                                                 iconOnly
                                                                 onClick={() => {
                                                                     setWhatsAppPayment(p);
@@ -1624,7 +1623,7 @@ const Payments = () => {
                                                                 title="Send Receipt via WhatsApp"
                                                                 icon={<BsWhatsapp size={13} />}
                                                             />
-                                                        </ActionButtonGroup>
+                                                        </ActionGroup>
                                                     </td>
                                                 </tr>
                                             );
@@ -1669,13 +1668,12 @@ const Payments = () => {
                                 onChange={(e) => setSplitTxnFilter(e.target.value.replace(/\D/g, ''))}
                                 style={{ width: 180, padding: '7px 10px', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 12.5, outline: 'none' }}
                             />
-                            <button
-                                type="button"
+                            <RefreshButton
+                                size="sm"
+                                iconOnly
+                                title="Refresh payment splits"
                                 onClick={fetchSplits}
-                                style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid #e2e8f0', background: '#ffffff', color: '#475569', cursor: 'pointer', fontSize: 12.5, fontWeight: 600 }}
-                            >
-                                <BsArrowClockwise />
-                            </button>
+                            />
                         </div>
                     </div>
 
@@ -1724,12 +1722,11 @@ const Payments = () => {
                                                 {s.created_at ? new Date(s.created_at).toLocaleString() : '—'}
                                             </td>
                                             <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                <ActionButton
-                                                    intent="view"
+                                                <ViewButton
+                                                    size="sm"
                                                     iconOnly
                                                     onClick={() => handleViewSplitDetails(s)}
                                                     title="View Payment Split"
-                                                    icon={<BsEye size={13} />}
                                                 />
                                             </td>
                                         </tr>
@@ -1845,13 +1842,15 @@ const Payments = () => {
                                 </select>
                             </div>
 
-                            <button
+                            <GenerateQrButton
+                                size="md"
+                                variant="primary"
                                 type="submit"
-                                disabled={qrLoading}
-                                style={{ width: '100%', padding: '10px', borderRadius: 8, border: 'none', background: '#2563eb', color: '#ffffff', fontSize: 13, fontWeight: 700, cursor: qrLoading ? 'not-allowed' : 'pointer' }}
-                            >
-                                {qrLoading ? 'Generating QR...' : 'Generate UPI QR'}
-                            </button>
+                                loading={qrLoading}
+                                loadingLabel="Generating QR..."
+                                label="Generate UPI QR"
+                                style={{ width: '100%' }}
+                            />
                         </form>
                     </div>
 
@@ -1900,17 +1899,15 @@ const Payments = () => {
                                         <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 11, fontFamily: 'monospace', wordBreak: 'break-all', textAlign: 'left', marginBottom: 8 }}>
                                             {qrResult.qr_payload}
                                         </div>
-                                        <button
-                                            type="button"
+                                        <CopyButton
+                                            size="sm"
+                                            variant="secondary"
+                                            label="Copy UPI Intent Link"
                                             onClick={() => {
                                                 navigator.clipboard.writeText(qrResult.qr_payload);
                                                 setSuccessMsg('Copied UPI QR payload to clipboard!');
                                             }}
-                                            className="bgst-btn-secondary"
-                                            style={{ height: 32, padding: '0 12px', fontSize: 11.5 }}
-                                        >
-                                            <BsCopy size={12} /> Copy UPI Intent Link
-                                        </button>
+                                        />
                                     </div>
                                 )}
                             </div>
@@ -2013,22 +2010,21 @@ const Payments = () => {
                                                 {g.created_at ? new Date(g.created_at).toLocaleDateString() : '—'}
                                             </td>
                                             <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                <ActionButtonGroup align="center">
-                                                    <ActionButton
-                                                        intent="info"
+                                                <ActionGroup align="center" gap="xs" wrap={false}>
+                                                    <EditButton
+                                                        size="sm"
                                                         iconOnly
                                                         onClick={() => handleEditGateway(g)}
                                                         title="Update Gateway"
-                                                        icon={<BsPencilFill size={11} />}
                                                     />
-                                                    <ActionButton
-                                                        intent="delete"
+                                                    <DeleteButton
+                                                        size="sm"
+                                                        variant="delete"
                                                         iconOnly
                                                         onClick={() => setDeletingGateway(g)}
                                                         title="Delete Gateway"
-                                                        icon={<BsTrash size={11} />}
                                                     />
-                                                </ActionButtonGroup>
+                                                </ActionGroup>
                                             </td>
                                         </tr>
                                     ))
@@ -2061,9 +2057,12 @@ const Payments = () => {
                                 <option value="processing">Processing</option>
                                 <option value="failed">Failed</option>
                             </select>
-                            <button type="button" onClick={fetchSettlements} style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid #e2e8f0', background: '#ffffff', color: '#475569', cursor: 'pointer', fontSize: 12.5 }}>
-                                <BsArrowClockwise />
-                            </button>
+                            <RefreshButton
+                                size="sm"
+                                iconOnly
+                                title="Refresh settlements"
+                                onClick={fetchSettlements}
+                            />
                         </div>
                     </div>
 
@@ -2110,12 +2109,11 @@ const Payments = () => {
                                                 {s.settled_at ? new Date(s.settled_at).toLocaleString() : '—'}
                                             </td>
                                             <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                <ActionButton
-                                                    intent="view"
+                                                <ViewButton
+                                                    size="sm"
                                                     iconOnly
                                                     onClick={() => handleViewSettlementDetails(s)}
                                                     title="View Settlement Batch"
-                                                    icon={<BsEye size={13} />}
                                                 />
                                             </td>
                                         </tr>
@@ -2148,9 +2146,12 @@ const Payments = () => {
                                 <option value="processed">Processed</option>
                                 <option value="failed">Failed</option>
                             </select>
-                            <button type="button" onClick={fetchWebhooks} style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid #e2e8f0', background: '#ffffff', color: '#475569', cursor: 'pointer', fontSize: 12.5 }}>
-                                <BsArrowClockwise />
-                            </button>
+                            <RefreshButton
+                                size="sm"
+                                iconOnly
+                                title="Refresh webhook logs"
+                                onClick={fetchWebhooks}
+                            />
                         </div>
                     </div>
 
@@ -2194,12 +2195,11 @@ const Payments = () => {
                                                 {w.created_at ? new Date(w.created_at).toLocaleString() : '—'}
                                             </td>
                                             <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                <ActionButton
-                                                    intent="view"
+                                                <ViewButton
+                                                    size="sm"
                                                     iconOnly
                                                     onClick={() => handleViewWebhookDetails(w)}
                                                     title="View Webhook Log Payload"
-                                                    icon={<BsEye size={13} />}
                                                 />
                                             </td>
                                         </tr>
@@ -2281,12 +2281,10 @@ const Payments = () => {
                                 />
                             </div>
 
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                                <button type="button" onClick={() => setShowCreatePaymentModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-                                <button type="submit" disabled={actionLoading} style={{ padding: '8px 20px', borderRadius: 8, border: 'none', background: '#2563eb', color: '#ffffff', fontSize: 12.5, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }}>
-                                    {actionLoading ? 'Recording...' : 'Submit Payment'}
-                                </button>
-                            </div>
+                            <ActionGroup align="end" gap="sm">
+                                <CancelButton size="md" onClick={() => setShowCreatePaymentModal(false)} />
+                                <SubmitButton size="md" type="submit" loading={actionLoading} loadingLabel="Recording..." label="Submit Payment" />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -2338,8 +2336,10 @@ const Payments = () => {
                                 <div>Tenant: <strong>{selectedPayment.tenant_id ?? '—'}</strong></div>
                             </div>
                         </div>
-                        <div style={{ padding: '12px 22px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end' }}>
-                            <button type="button" onClick={() => setShowPaymentDetailModal(false)} style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Close</button>
+                        <div style={{ padding: '12px 22px', borderTop: '1px solid #f1f5f9' }}>
+                            <ActionGroup align="end" gap="sm">
+                                <CloseButton size="md" onClick={() => setShowPaymentDetailModal(false)} />
+                            </ActionGroup>
                         </div>
                     </div>
                 </div>
@@ -2401,12 +2401,10 @@ const Payments = () => {
                                 <FieldError error={verifyFieldErrors.gateway_response} />
                             </div>
 
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                                <button type="button" onClick={() => setShowVerifyModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-                                <button type="submit" disabled={actionLoading} style={{ padding: '8px 20px', borderRadius: 8, border: 'none', background: '#059669', color: '#ffffff', fontSize: 12.5, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }}>
-                                    {actionLoading ? 'Verifying...' : 'Verify Transaction'}
-                                </button>
-                            </div>
+                            <ActionGroup align="end" gap="sm">
+                                <CancelButton size="md" onClick={() => setShowVerifyModal(false)} />
+                                <VerifyButton size="md" variant="success" type="submit" loading={actionLoading} loadingLabel="Verifying..." label="Verify Transaction" />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -2516,12 +2514,10 @@ const Payments = () => {
                                 />
                             </div>
 
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                                <button type="button" onClick={() => setShowGatewayModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-                                <button type="submit" disabled={actionLoading} style={{ padding: '8px 20px', borderRadius: 8, border: 'none', background: '#059669', color: '#ffffff', fontSize: 12.5, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }}>
-                                    {actionLoading ? 'Saving...' : (editingGateway ? 'Update Gateway' : 'Create Gateway')}
-                                </button>
-                            </div>
+                            <ActionGroup align="end" gap="sm">
+                                <CancelButton size="md" onClick={() => setShowGatewayModal(false)} />
+                                <SubmitButton size="md" variant="success" type="submit" loading={actionLoading} loadingLabel="Saving..." label={editingGateway ? 'Update Gateway' : 'Create Gateway'} />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -2537,12 +2533,10 @@ const Payments = () => {
                         <p style={{ fontSize: 13, color: '#475569', margin: '0 0 16px 0' }}>
                             Are you sure you want to delete <strong>{deletingGateway.gateway_name}</strong>? This terminal will no longer process customer tenders.
                         </p>
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                            <button type="button" onClick={() => setDeletingGateway(null)} style={{ padding: '7px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5 }}>Cancel</button>
-                            <button type="button" onClick={handleConfirmDeleteGateway} disabled={actionLoading} style={{ padding: '7px 16px', borderRadius: 8, border: 'none', background: '#dc2626', color: '#ffffff', fontSize: 12.5, fontWeight: 700 }}>
-                                {actionLoading ? 'Deleting...' : 'Delete'}
-                            </button>
-                        </div>
+                        <ActionGroup align="end" gap="sm">
+                            <CancelButton size="md" onClick={() => setDeletingGateway(null)} />
+                            <DeleteButton size="md" variant="danger" onClick={handleConfirmDeleteGateway} loading={actionLoading} loadingLabel="Deleting..." />
+                        </ActionGroup>
                     </div>
                 </div>
             )}
@@ -2620,12 +2614,10 @@ const Payments = () => {
                                 <FieldError error={settlementFieldErrors.reference_no} />
                             </div>
 
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                                <button type="button" onClick={() => setShowSettlementModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600 }}>Cancel</button>
-                                <button type="submit" disabled={actionLoading} style={{ padding: '8px 20px', borderRadius: 8, border: 'none', background: '#d97706', color: '#ffffff', fontSize: 12.5, fontWeight: 700 }}>
-                                    {actionLoading ? 'Creating...' : 'Create Settlement'}
-                                </button>
-                            </div>
+                            <ActionGroup align="end" gap="sm">
+                                <CancelButton size="md" onClick={() => setShowSettlementModal(false)} />
+                                <SubmitButton size="md" variant="warning" type="submit" loading={actionLoading} loadingLabel="Creating..." label="Create Settlement" />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -2690,12 +2682,10 @@ const Payments = () => {
                                 <FieldError error={splitFieldErrors.amount} />
                             </div>
 
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                                <button type="button" onClick={() => setShowSplitModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600 }}>Cancel</button>
-                                <button type="submit" disabled={actionLoading} style={{ padding: '8px 20px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#ffffff', fontSize: 12.5, fontWeight: 700 }}>
-                                    {actionLoading ? 'Saving...' : 'Add Split'}
-                                </button>
-                            </div>
+                            <ActionGroup align="end" gap="sm">
+                                <CancelButton size="md" onClick={() => setShowSplitModal(false)} />
+                                <SubmitButton size="md" type="submit" loading={actionLoading} loadingLabel="Saving..." label="Add Split" />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -2757,15 +2747,11 @@ const Payments = () => {
                                 <FieldError error={webhookFieldErrors.payload} />
                             </div>
 
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                                <button type="button" onClick={() => setShowWebhookModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600 }}>Cancel</button>
-                                <button type="button" onClick={handleProcessWebhook} disabled={actionLoading} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #7c3aed', background: '#f5f3ff', color: '#7c3aed', fontSize: 12.5, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }}>
-                                    {actionLoading ? 'Processing...' : 'Process Webhook'}
-                                </button>
-                                <button type="submit" disabled={actionLoading} style={{ padding: '8px 20px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#ffffff', fontSize: 12.5, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }}>
-                                    {actionLoading ? 'Submitting...' : 'Log Webhook'}
-                                </button>
-                            </div>
+                            <ActionGroup align="end" gap="sm">
+                                <CancelButton size="md" onClick={() => setShowWebhookModal(false)} />
+                                <ActionButton size="md" variant="outline" onClick={handleProcessWebhook} loading={actionLoading} loadingLabel="Processing..." label="Process Webhook" />
+                                <SubmitButton size="md" type="submit" loading={actionLoading} loadingLabel="Submitting..." label="Log Webhook" />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -2806,8 +2792,10 @@ const Payments = () => {
                                 Created: <strong>{selectedSplit.created_at ? new Date(selectedSplit.created_at).toLocaleString() : '—'}</strong>
                             </div>
                         </div>
-                        <div style={{ padding: '12px 22px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end' }}>
-                            <button type="button" onClick={() => setShowSplitDetailModal(false)} style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Close</button>
+                        <div style={{ padding: '12px 22px', borderTop: '1px solid #f1f5f9' }}>
+                            <ActionGroup align="end" gap="sm">
+                                <CloseButton size="md" onClick={() => setShowSplitDetailModal(false)} />
+                            </ActionGroup>
                         </div>
                     </div>
                 </div>
@@ -2852,8 +2840,10 @@ const Payments = () => {
                                 Settled At: <strong>{selectedSettlement.settled_at ? new Date(selectedSettlement.settled_at).toLocaleString() : '—'}</strong>
                             </div>
                         </div>
-                        <div style={{ padding: '12px 22px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end' }}>
-                            <button type="button" onClick={() => setShowSettlementDetailModal(false)} style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Close</button>
+                        <div style={{ padding: '12px 22px', borderTop: '1px solid #f1f5f9' }}>
+                            <ActionGroup align="end" gap="sm">
+                                <CloseButton size="md" onClick={() => setShowSettlementDetailModal(false)} />
+                            </ActionGroup>
                         </div>
                     </div>
                 </div>
@@ -2896,8 +2886,10 @@ const Payments = () => {
                                 Timestamp: <strong>{selectedWebhook.created_at ? new Date(selectedWebhook.created_at).toLocaleString() : '—'}</strong>
                             </div>
                         </div>
-                        <div style={{ padding: '12px 22px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end' }}>
-                            <button type="button" onClick={() => setShowWebhookDetailModal(false)} style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Close</button>
+                        <div style={{ padding: '12px 22px', borderTop: '1px solid #f1f5f9' }}>
+                            <ActionGroup align="end" gap="sm">
+                                <CloseButton size="md" onClick={() => setShowWebhookDetailModal(false)} />
+                            </ActionGroup>
                         </div>
                     </div>
                 </div>
@@ -2935,12 +2927,10 @@ const Payments = () => {
                                     style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
                                 />
                             </div>
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                                <button type="button" onClick={() => setShowUpiRefundModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-                                <button type="submit" disabled={actionLoading} style={{ padding: '8px 20px', borderRadius: 8, border: 'none', background: '#d97706', color: '#ffffff', fontSize: 12.5, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }}>
-                                    {actionLoading ? 'Refunding...' : 'Submit UPI Refund'}
-                                </button>
-                            </div>
+                            <ActionGroup align="end" gap="sm">
+                                <CancelButton size="md" onClick={() => setShowUpiRefundModal(false)} />
+                                <RefundButton size="md" variant="warning" type="submit" loading={actionLoading} loadingLabel="Refunding..." label="Submit UPI Refund" />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -2980,21 +2970,23 @@ const Payments = () => {
                                 </div>
                             </div>
                         </div>
-                        <div style={{ padding: '14px 22px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end', gap: 10, background: '#f8fafc' }}>
-                            <button type="button" onClick={() => setShowWhatsAppModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    const msg = encodeURIComponent(`Dear Customer, your payment of ${fmt(whatsAppPayment.amount)} for Order ${whatsAppPayment.order_id} via ${whatsAppPayment.payment_method?.toUpperCase()} was recorded successfully. Payment ID: ${whatsAppPayment.id}. Thank you for shopping with us!`);
-                                    const phone = whatsAppPhone.length === 10 ? `91${whatsAppPhone}` : '';
-                                    const url = phone ? `https://wa.me/${phone}?text=${msg}` : `https://wa.me/?text=${msg}`;
-                                    window.open(url, '_blank');
-                                    setShowWhatsAppModal(false);
-                                }}
-                                style={{ height: 36, padding: '0 18px', borderRadius: 8, border: 'none', background: '#16a34a', color: '#ffffff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
-                            >
-                                <BsWhatsapp size={14} /> Send WhatsApp
-                            </button>
+                        <div style={{ padding: '14px 22px', borderTop: '1px solid #f1f5f9', background: '#f8fafc' }}>
+                            <ActionGroup align="end" gap="sm">
+                                <CancelButton size="md" onClick={() => setShowWhatsAppModal(false)} />
+                                <SendButton
+                                    size="md"
+                                    variant="success"
+                                    icon={<BsWhatsapp size={14} />}
+                                    label="Send WhatsApp"
+                                    onClick={() => {
+                                        const msg = encodeURIComponent(`Dear Customer, your payment of ${fmt(whatsAppPayment.amount)} for Order ${whatsAppPayment.order_id} via ${whatsAppPayment.payment_method?.toUpperCase()} was recorded successfully. Payment ID: ${whatsAppPayment.id}. Thank you for shopping with us!`);
+                                        const phone = whatsAppPhone.length === 10 ? `91${whatsAppPhone}` : '';
+                                        const url = phone ? `https://wa.me/${phone}?text=${msg}` : `https://wa.me/?text=${msg}`;
+                                        window.open(url, '_blank');
+                                        setShowWhatsAppModal(false);
+                                    }}
+                                />
+                            </ActionGroup>
                         </div>
                     </div>
                 </div>

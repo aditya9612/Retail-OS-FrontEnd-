@@ -44,8 +44,19 @@ import {
 
 import {
     ActionButton,
-    ActionButtonGroup,
-} from '../../components/Common';
+    ActionGroup,
+    AddButton,
+    CancelButton,
+    ClearButton,
+    CloseButton,
+    DeleteButton,
+    EditButton,
+    ImportButton,
+    RemoveButton,
+    SearchButton,
+    SubmitButton,
+    ViewButton,
+} from '@/components/ui/actions';
 import {
     BillingPageShell,
     BillingPageHeader,
@@ -516,54 +527,47 @@ const GSTManagement = () => {
                 title="GST Rates"
                 subtitle="GST tax slab definitions and HSN/SAC rate configurations"
                 actions={
-                    <>
-                        <button
-                            type="button"
+                    <ActionGroup gap="sm" wrap>
+                        <SearchButton
+                            size="lg"
+                            variant="secondary"
+                            label="HSN Lookup"
+                            title="Lookup GST rate by HSN/SAC code"
                             onClick={() => {
                                 setLookupHsn('');
                                 setLookupResult(null);
                                 setShowLookupModal(true);
                             }}
-                            className="bgst-btn-secondary"
-                            title="Lookup GST rate by HSN/SAC code"
-                        >
-                            <BsSearch size={13} style={{ color: '#4f46e5' }} />
-                            HSN Lookup
-                        </button>
+                        />
 
-                        <button
-                            type="button"
+                        <ActionButton
+                            size="lg"
+                            variant="secondary"
+                            icon={<BsLightningChargeFill size={13} />}
+                            label="Seed Defaults"
                             onClick={handleSeedDefaults}
                             disabled={actionLoading}
-                            className="bgst-btn-secondary"
                             title="Seed statutory standard retail slabs (0%, 5%, 12%, 18%, 28%)"
-                        >
-                            <BsLightningChargeFill size={13} style={{ color: '#f59e0b' }} />
-                            Seed Defaults
-                        </button>
+                        />
 
-                        <button
-                            type="button"
+                        <ImportButton
+                            size="lg"
+                            variant="secondary"
+                            label="Bulk Import"
+                            title="Bulk Import HSN/SAC rates"
                             onClick={() => {
                                 setBulkResult(null);
                                 setShowBulkModal(true);
                             }}
-                            className="bgst-btn-secondary"
-                            title="Bulk Import HSN/SAC rates"
-                        >
-                            <BsUpload size={13} style={{ color: '#059669' }} />
-                            Bulk Import
-                        </button>
+                        />
 
-                        <button
-                            type="button"
+                        <AddButton
+                            size="lg"
+                            variant="primary"
+                            label="Add GST Rate"
                             onClick={handleOpenAdd}
-                            className="bgst-btn-primary"
-                        >
-                            <BsPlus size={18} />
-                            Add GST Rate
-                        </button>
-                    </>
+                        />
+                    </ActionGroup>
                 }
             />
 
@@ -710,20 +714,18 @@ const GSTManagement = () => {
                                     />
                                     {Boolean(searchQuery) && (
                                         <div style={{ position: 'absolute', right: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                                            <button
-                                                type="button"
+                                            <ViewButton
+                                                size="xs"
+                                                variant="primary"
                                                 id="hsn-quick-lookup-btn"
+                                                icon={<BsBoxArrowUpRight size={10} />}
+                                                label="Quick View"
+                                                title="Direct HSN/SAC Lookup (Enter)"
                                                 onClick={() => {
                                                     setLookupHsn(searchQuery.trim());
                                                     setShowLookupModal(true);
                                                 }}
-                                                className="bgst-btn-primary"
-                                                style={{ height: 28, padding: '0 8px', fontSize: 11 }}
-                                                title="Direct HSN/SAC Lookup (Enter)"
-                                            >
-                                                <BsBoxArrowUpRight size={10} />
-                                                Quick View
-                                            </button>
+                                            />
                                             <button
                                                 type="button"
                                                 onClick={() => { setSearchQuery(''); setPage(1); }}
@@ -783,9 +785,11 @@ const GSTManagement = () => {
                                 </select>
 
                                 {(searchQuery || codeTypeFilter !== 'ALL' || statusFilter !== 'ALL' || supplyTypeFilter || selectedSlab !== 'ALL') && (
-                                    <button
-                                        type="button"
+                                    <ClearButton
+                                        size="lg"
+                                        variant="secondary"
                                         id="reset-gst-filters-btn"
+                                        label="Clear Filters"
                                         onClick={() => {
                                             setSearchQuery('');
                                             setCodeTypeFilter('ALL');
@@ -794,11 +798,7 @@ const GSTManagement = () => {
                                             setSelectedSlab('ALL');
                                             setPage(1);
                                         }}
-                                        className="bgst-btn-secondary"
-                                        style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
-                                    >
-                                        <BsX size={14} /> Clear Filters
-                                    </button>
+                                    />
                                 )}
                             </div>
                         </div>
@@ -887,23 +887,13 @@ const GSTManagement = () => {
                                             <div style={{ fontSize: 12.5, color: '#64748b' }}>
                                                 Try adjusting search keywords or click "Seed Defaults" to populate standard retail slabs.
                                             </div>
-                                            <button
-                                                type="button"
+                                            <ActionButton
+                                                variant="primary"
+                                                size="md"
                                                 onClick={handleSeedDefaults}
-                                                style={{
-                                                    marginTop: 8,
-                                                    padding: '7px 14px',
-                                                    background: '#4f46e5',
-                                                    color: '#ffffff',
-                                                    border: 'none',
-                                                    borderRadius: 8,
-                                                    fontSize: 12,
-                                                    fontWeight: 600,
-                                                    cursor: 'pointer',
-                                                }}
-                                            >
-                                                Seed Standard Slabs
-                                            </button>
+                                                label="Seed Standard Slabs"
+                                                style={{ marginTop: 8 }}
+                                            />
                                         </div>
                                     </td>
                                 </tr>
@@ -1019,29 +1009,27 @@ const GSTManagement = () => {
 
                                             {/* Actions */}
                                             <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                <ActionButtonGroup align="center">
-                                                    <ActionButton
-                                                        intent="view"
+                                                <ActionGroup align="center" gap="xs" wrap={false}>
+                                                    <ViewButton
+                                                        size="sm"
                                                         iconOnly
                                                         onClick={() => handleViewDetail(rate)}
                                                         title="View full details"
-                                                        icon={<BsEye size={13} />}
                                                     />
-                                                    <ActionButton
-                                                        intent="info"
+                                                    <EditButton
+                                                        size="sm"
                                                         iconOnly
                                                         onClick={() => handleOpenEdit(rate)}
                                                         title="Edit GST rate"
-                                                        icon={<BsPencilFill size={11} />}
                                                     />
-                                                    <ActionButton
-                                                        intent="delete"
+                                                    <DeleteButton
+                                                        size="sm"
+                                                        variant="delete"
                                                         iconOnly
                                                         onClick={() => setDeletingRate(rate)}
                                                         title="Delete GST rate"
-                                                        icon={<BsTrash size={12} />}
                                                     />
-                                                </ActionButtonGroup>
+                                                </ActionGroup>
                                             </td>
                                         </tr>
                                     );
@@ -1291,40 +1279,19 @@ const GSTManagement = () => {
                             )}
 
                             {/* Form Actions */}
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                                <button
-                                    type="button"
+                            <ActionGroup align="end" gap="sm">
+                                <CancelButton
+                                    size="md"
                                     onClick={() => setShowRateModal(false)}
-                                    style={{
-                                        padding: '9px 16px',
-                                        borderRadius: 8,
-                                        border: '1px solid #cbd5e1',
-                                        background: '#ffffff',
-                                        color: '#475569',
-                                        fontSize: 13,
-                                        fontWeight: 600,
-                                        cursor: 'pointer',
-                                    }}
-                                >
-                                    Cancel
-                                </button>
-                                <button
+                                />
+                                <SubmitButton
+                                    size="md"
                                     type="submit"
-                                    disabled={actionLoading}
-                                    style={{
-                                        padding: '9px 20px',
-                                        borderRadius: 8,
-                                        border: 'none',
-                                        background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
-                                        color: '#ffffff',
-                                        fontSize: 13,
-                                        fontWeight: 700,
-                                        cursor: actionLoading ? 'not-allowed' : 'pointer',
-                                    }}
-                                >
-                                    {actionLoading ? 'Saving...' : (editingRate ? 'Update Rate' : 'Create Rate')}
-                                </button>
-                            </div>
+                                    loading={actionLoading}
+                                    loadingLabel="Saving..."
+                                    label={editingRate ? 'Update Rate' : 'Create Rate'}
+                                />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -1405,40 +1372,20 @@ const GSTManagement = () => {
                                 <span style={{ fontSize: 12.5, fontWeight: 700, color: '#334155' }}>
                                     Rate Items ({bulkRows.length}/500)
                                 </span>
-                                <div style={{ display: 'flex', gap: 8 }}>
-                                    <button
-                                        type="button"
+                                <ActionGroup gap="xs">
+                                    <ActionButton
+                                        size="xs"
+                                        variant="secondary"
                                         onClick={handleLoadSampleBulkData}
-                                        style={{
-                                            padding: '5px 10px',
-                                            borderRadius: 6,
-                                            border: '1px solid #cbd5e1',
-                                            background: '#f8fafc',
-                                            color: '#475569',
-                                            fontSize: 11.5,
-                                            fontWeight: 600,
-                                            cursor: 'pointer',
-                                        }}
-                                    >
-                                        Load Sample Slabs
-                                    </button>
-                                    <button
-                                        type="button"
+                                        label="Load Sample Slabs"
+                                    />
+                                    <AddButton
+                                        size="xs"
+                                        variant="primary"
+                                        label="Add Row"
                                         onClick={handleAddBulkRow}
-                                        style={{
-                                            padding: '5px 12px',
-                                            borderRadius: 6,
-                                            border: 'none',
-                                            background: '#4f46e5',
-                                            color: '#ffffff',
-                                            fontSize: 11.5,
-                                            fontWeight: 700,
-                                            cursor: 'pointer',
-                                        }}
-                                    >
-                                        + Add Row
-                                    </button>
-                                </div>
+                                    />
+                                </ActionGroup>
                             </div>
 
                             {/* Table of bulk rows */}
@@ -1500,14 +1447,14 @@ const GSTManagement = () => {
                                                 />
                                             </td>
                                             <td style={{ padding: '6px', textAlign: 'center' }}>
-                                                <button
-                                                    type="button"
+                                                <RemoveButton
+                                                    size="xs"
+                                                    variant="delete"
+                                                    iconOnly
                                                     onClick={() => handleRemoveBulkRow(idx)}
                                                     disabled={bulkRows.length <= 1}
-                                                    style={{ background: 'none', border: 'none', color: bulkRows.length <= 1 ? '#cbd5e1' : '#dc2626', cursor: bulkRows.length <= 1 ? 'not-allowed' : 'pointer' }}
-                                                >
-                                                    <BsTrash size={12} />
-                                                </button>
+                                                    title="Remove row"
+                                                />
                                             </td>
                                         </tr>
                                     ))}
@@ -1525,22 +1472,21 @@ const GSTManagement = () => {
                         </div>
 
                         {/* Footer */}
-                        <div style={{ padding: '14px 24px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                            <button
-                                type="button"
-                                onClick={() => setShowBulkModal(false)}
-                                style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
-                            >
-                                Close
-                            </button>
-                            <button
-                                type="button"
-                                onClick={handleSubmitBulkImport}
-                                disabled={actionLoading}
-                                style={{ padding: '8px 20px', borderRadius: 8, border: 'none', background: '#059669', color: '#ffffff', fontSize: 12.5, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }}
-                            >
-                                {actionLoading ? 'Importing...' : `Import ${bulkRows.length} Items`}
-                            </button>
+                        <div style={{ padding: '14px 24px', borderTop: '1px solid #f1f5f9' }}>
+                            <ActionGroup align="end" gap="sm">
+                                <CloseButton
+                                    size="md"
+                                    onClick={() => setShowBulkModal(false)}
+                                />
+                                <ImportButton
+                                    size="md"
+                                    variant="success"
+                                    onClick={handleSubmitBulkImport}
+                                    loading={actionLoading}
+                                    loadingLabel="Importing..."
+                                    label={`Import ${bulkRows.length} Items`}
+                                />
+                            </ActionGroup>
                         </div>
                     </div>
                 </div>
@@ -1628,24 +1574,15 @@ const GSTManagement = () => {
                                 </div>
                             </div>
 
-                            <button
+                            <SearchButton
                                 type="submit"
-                                disabled={lookupLoading}
-                                style={{
-                                    width: '100%',
-                                    padding: '10px',
-                                    borderRadius: 8,
-                                    border: 'none',
-                                    background: '#4f46e5',
-                                    color: '#ffffff',
-                                    fontSize: 13,
-                                    fontWeight: 700,
-                                    cursor: lookupLoading ? 'not-allowed' : 'pointer',
-                                    marginBottom: 16,
-                                }}
-                            >
-                                {lookupLoading ? 'Searching...' : 'Lookup Rate'}
-                            </button>
+                                size="md"
+                                variant="primary"
+                                loading={lookupLoading}
+                                loadingLabel="Searching..."
+                                label="Lookup Rate"
+                                style={{ width: '100%', marginBottom: 16 }}
+                            />
 
                             {/* Lookup Result Box */}
                             {lookupResult && (
@@ -1784,23 +1721,13 @@ const GSTManagement = () => {
                         </div>
 
                         {/* Footer */}
-                        <div style={{ padding: '14px 24px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                            <button
-                                type="button"
-                                onClick={() => setShowDetailModal(false)}
-                                style={{
-                                    padding: '8px 16px',
-                                    borderRadius: 8,
-                                    border: '1px solid #cbd5e1',
-                                    background: '#ffffff',
-                                    color: '#475569',
-                                    fontSize: 12.5,
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                }}
-                            >
-                                Close
-                            </button>
+                        <div style={{ padding: '14px 24px', borderTop: '1px solid #f1f5f9' }}>
+                            <ActionGroup align="end" gap="sm">
+                                <CloseButton
+                                    size="md"
+                                    onClick={() => setShowDetailModal(false)}
+                                />
+                            </ActionGroup>
                         </div>
                     </div>
                 </div>
@@ -1851,41 +1778,20 @@ const GSTManagement = () => {
                             This action removes this statutory rate from the database.
                         </p>
 
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                            <button
-                                type="button"
+                        <ActionGroup align="end" gap="sm">
+                            <CancelButton
+                                size="md"
                                 onClick={() => setDeletingRate(null)}
-                                style={{
-                                    padding: '8px 16px',
-                                    borderRadius: 8,
-                                    border: '1px solid #cbd5e1',
-                                    background: '#ffffff',
-                                    color: '#475569',
-                                    fontSize: 12.5,
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                }}
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                type="button"
+                            />
+                            <DeleteButton
+                                size="md"
+                                variant="danger"
                                 onClick={handleConfirmDelete}
-                                disabled={actionLoading}
-                                style={{
-                                    padding: '8px 18px',
-                                    borderRadius: 8,
-                                    border: 'none',
-                                    background: '#dc2626',
-                                    color: '#ffffff',
-                                    fontSize: 12.5,
-                                    fontWeight: 700,
-                                    cursor: actionLoading ? 'not-allowed' : 'pointer',
-                                }}
-                            >
-                                {actionLoading ? 'Deleting...' : 'Delete Rate'}
-                            </button>
-                        </div>
+                                loading={actionLoading}
+                                loadingLabel="Deleting..."
+                                label="Delete Rate"
+                            />
+                        </ActionGroup>
                     </div>
                 </div>
             )}

@@ -1,0 +1,197 @@
+/* ==========================================================================
+   Retail OS Centralized Action Button Library Styles
+   Extends src/components/ui/ui.css tokens without altering existing globals.
+   ========================================================================== */
+
+.ros-action-btn {
+    position: relative;
+    user-select: none;
+}
+
+.ros-action-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--ros-shadow-focus, 0 0 0 3px rgba(99, 102, 241, 0.14));
+}
+
+.ros-action-btn--lg {
+    height: 40px;
+    padding: 0 16px;
+    font-size: 13.5px;
+    border-radius: 10px;
+    gap: 7px;
+}
+
+.ros-action-btn--lg.ros-action-btn--icon-only {
+    width: 40px;
+    padding: 0;
+}
+
+/* Standardized Design-System Variants */
+.ros-action-btn--primary {
+    background: var(--ros-primary, #6366f1);
+    border-color: var(--ros-primary, #6366f1);
+    color: #ffffff;
+    box-shadow: 0 1px 2px rgba(79, 70, 229, 0.22);
+}
+
+.ros-action-btn--primary:hover:not(:disabled) {
+    background: var(--ros-primary-hover, #4f46e5);
+    border-color: var(--ros-primary-hover, #4f46e5);
+    color: #ffffff;
+}
+
+.ros-action-btn--secondary {
+    background: var(--ros-surface, #ffffff);
+    border-color: var(--ros-border-input, #cbd5e1);
+    color: var(--ros-text-secondary, #334155);
+}
+
+.ros-action-btn--secondary:hover:not(:disabled) {
+    background: var(--ros-surface-subtle, #f8fafc);
+    border-color: #94a3b8;
+    color: var(--ros-text, #0f172a);
+}
+
+.ros-action-btn--outline {
+    background: transparent;
+    border-color: var(--ros-primary-border, #c7d2fe);
+    color: var(--ros-primary-hover, #4f46e5);
+}
+
+.ros-action-btn--outline:hover:not(:disabled) {
+    background: var(--ros-primary-soft, #eef2ff);
+    border-color: var(--ros-primary, #6366f1);
+    color: #4338ca;
+}
+
+.ros-action-btn--ghost {
+    background: transparent;
+    border-color: transparent;
+    color: #475569;
+}
+
+.ros-action-btn--ghost:hover:not(:disabled) {
+    background: var(--ros-surface-hover, #f1f5f9);
+    color: var(--ros-text, #0f172a);
+}
+
+.ros-action-btn--success {
+    background: var(--ros-success, #059669);
+    border-color: var(--ros-success, #059669);
+    color: #ffffff;
+    box-shadow: 0 1px 2px rgba(5, 150, 105, 0.2);
+}
+
+.ros-action-btn--success:hover:not(:disabled) {
+    background: #047857;
+    border-color: #047857;
+    color: #ffffff;
+}
+
+.ros-action-btn--danger {
+    background: var(--ros-danger, #dc2626);
+    border-color: var(--ros-danger, #dc2626);
+    color: #ffffff;
+    box-shadow: 0 1px 2px rgba(220, 38, 38, 0.2);
+}
+
+.ros-action-btn--danger:hover:not(:disabled) {
+    background: #b91c1c;
+    border-color: #b91c1c;
+    color: #ffffff;
+}
+
+.ros-action-btn--warning {
+    background: var(--ros-warning-soft, #fffbeb);
+    border-color: var(--ros-warning-border, #fde68a);
+    color: var(--ros-warning, #d97706);
+}
+
+.ros-action-btn--warning:hover:not(:disabled) {
+    background: #fef3c7;
+    border-color: #fcd34d;
+    color: #b45309;
+}
+
+/* Grouping & Layout Utilities */
+.ros-action-group--between {
+    display: flex;
+    width: 100%;
+    justify-content: space-between;
+}
+
+.ros-action-group--gap-xs {
+    gap: 4px;
+}
+
+.ros-action-group--gap-sm {
+    gap: 6px;
+}
+
+.ros-action-group--gap-md {
+    gap: 10px;
+}
+
+/* Responsive Action Toolbar */
+.ros-action-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.ros-action-toolbar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1 1 240px;
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.ros-action-toolbar-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+@media (max-width: 1023px) {
+    .ros-action-toolbar {
+        gap: 10px;
+    }
+}
+
+@media (max-width: 767px) {
+    .ros-action-btn--lg {
+        height: 40px;
+        padding: 0 14px;
+    }
+
+    .ros-action-group--stack-mobile {
+        flex-direction: column;
+        align-items: stretch;
+        width: 100%;
+    }
+
+    .ros-action-group--full-mobile > .ros-action-btn {
+        flex: 1 1 auto;
+    }
+
+    .ros-action-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .ros-action-toolbar-left,
+    .ros-action-toolbar-right {
+        width: 100%;
+        justify-content: flex-start;
+    }
+}

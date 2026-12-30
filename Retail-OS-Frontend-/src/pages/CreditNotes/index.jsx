@@ -28,16 +28,28 @@ import {
     BsFileEarmarkMinus,
 } from 'react-icons/bs';
 import {
-    ActionButton,
-    ActionButtonGroup,
-} from '../../components/Common';
+    ActionDropdown,
+    ActionGroup,
+    CancelButton,
+    ClearButton,
+    CloseButton,
+    CompleteButton,
+    CreateButton,
+    CreditNoteButton,
+    DownloadButton,
+    ExportPdfButton,
+    PrintButton,
+    RetryButton,
+    SubmitButton,
+    VerifyButton,
+    ViewButton,
+} from '@/components/ui/actions';
 import {
     BillingPageShell,
     BillingPageHeader,
     BillingKpiGrid,
     BillingKpiCard,
     BillingPagination,
-    BillingActionMenu,
 } from '../../components/BillingGst/BillingGstCommon';
 import {
     formatCompactCurrency,
@@ -91,13 +103,7 @@ export const CreditNotesPage = () => {
     const [sortBy, setSortBy] = useState('amount_high'); // amount_high, amount_low
     const [lookupLoading, setLookupLoading] = useState(false);
 
-    // ── State: Row Action & Invoice Filter Dropdown Menus ────────────────────
-    const [openActionMenuId, setOpenActionMenuId] = useState(null);
-    const [actionMenuAnchor, setActionMenuAnchor] = useState(null);
-    const closeActionMenu = useCallback(() => {
-        setOpenActionMenuId(null);
-        setActionMenuAnchor(null);
-    }, []);
+    // ── State: Invoice Filter Dropdown Menu ──────────────────────────────────
     const [invoiceDropdownOpen, setInvoiceDropdownOpen] = useState(false);
 
     // ── State: Pagination (Customer Table Reference) ──────────────────────────
@@ -1371,28 +1377,21 @@ export const CreditNotesPage = () => {
                 title="Credit Notes"
                 subtitle="Credit Note management, refund allocations, and Credit Note PDF exports"
                 actions={
-                    <>
-                        <button
-                            type="button"
-                            onClick={() => handleOpenValidateModal()}
-                            className="bgst-btn-secondary"
-                            style={{
-                                color: '#4f46e5',
-                                borderColor: '#c7d2fe',
-                                background: '#eef2ff',
-                            }}
+                    <ActionGroup gap="sm" wrap>
+                        <VerifyButton
+                            size="lg"
+                            variant="outline"
+                            label="Validate at POS"
                             title="Validate Credit Note at POS Checkout"
-                        >
-                            <BsShieldCheck size={14} /> Validate at POS
-                        </button>
-                        <button
-                            type="button"
+                            onClick={() => handleOpenValidateModal()}
+                        />
+                        <CreditNoteButton
+                            size="lg"
+                            variant="primary"
+                            label="Create Credit Note"
                             onClick={handleOpenCreateModal}
-                            className="bgst-btn-primary"
-                        >
-                            <BsPlus size={16} /> Create Credit Note
-                        </button>
-                    </>
+                        />
+                    </ActionGroup>
                 }
             />
 
@@ -1475,18 +1474,16 @@ export const CreditNotesPage = () => {
                                     />
                                     {Boolean(searchTerm) && (
                                         <div style={{ position: 'absolute', right: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                                            <button
-                                                type="button"
+                                            <ViewButton
+                                                size="xs"
+                                                variant="primary"
                                                 id="quick-lookup-btn"
+                                                icon={<BsBoxArrowUpRight size={10} />}
+                                                label={lookupLoading ? 'Finding…' : 'Quick View'}
                                                 onClick={() => handleLookupByNumber(searchTerm.trim())}
                                                 disabled={lookupLoading}
-                                                className="bgst-btn-primary"
-                                                style={{ height: 28, padding: '0 8px', fontSize: 11 }}
                                                 title="Direct Lookup & Open Details (Enter)"
-                                            >
-                                                <BsBoxArrowUpRight size={10} />
-                                                {lookupLoading ? 'Finding…' : 'Quick View'}
-                                            </button>
+                                            />
                                             <button
                                                 type="button"
                                                 onClick={() => { setSearchTerm(''); setPage(1); }}
@@ -1670,13 +1667,12 @@ export const CreditNotesPage = () => {
                             <BsExclamationCircleFill size={14} />
                             <span>{fetchError}</span>
                         </div>
-                        <button
+                        <RetryButton
+                            size="xs"
+                            variant="outline"
+                            label="Retry Fetch"
                             onClick={() => fetchCreditNotesData(appliedInvoiceFilter)}
-                            className="adm-btn-secondary"
-                            style={{ padding: '4px 10px', fontSize: 11, borderColor: '#fca5a5', color: '#b91c1c' }}
-                        >
-                            Retry Fetch
-                        </button>
+                        />
                     </div>
                 )}
 
@@ -1738,38 +1734,19 @@ export const CreditNotesPage = () => {
                                             </p>
                                             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 8 }}>
                                                 {appliedInvoiceFilter ? (
-                                                    <button
+                                                    <ClearButton
+                                                        size="md"
+                                                        variant="primary"
+                                                        label="Clear Filter"
                                                         onClick={handleClearInvoiceFilter}
-                                                        style={{
-                                                            padding: '6px 14px',
-                                                            background: '#6366f1',
-                                                            color: '#fff',
-                                                            border: 'none',
-                                                            borderRadius: 6,
-                                                            fontSize: 12,
-                                                            fontWeight: 600,
-                                                            cursor: 'pointer',
-                                                        }}
-                                                    >
-                                                        Clear Filter
-                                                    </button>
+                                                    />
                                                 ) : (
-                                                    <button
-                                                        type="button"
+                                                    <CreateButton
+                                                        size="md"
+                                                        variant="primary"
+                                                        label="Create First Credit Note"
                                                         onClick={handleOpenCreateModal}
-                                                        style={{
-                                                            padding: '7px 16px',
-                                                            background: '#6366f1',
-                                                            color: '#fff',
-                                                            border: 'none',
-                                                            borderRadius: 6,
-                                                            fontSize: 12.5,
-                                                            fontWeight: 600,
-                                                            cursor: 'pointer',
-                                                        }}
-                                                    >
-                                                        <BsPlus size={16} /> Create First Credit Note
-                                                    </button>
+                                                    />
                                                 )}
                                             </div>
                                         </div>
@@ -1980,198 +1957,76 @@ export const CreditNotesPage = () => {
 
                                             {/* Available Actions (Matching Invoice Page) */}
                                             <td style={{ padding: '9px 14px', textAlign: 'center', position: 'relative' }}>
-                                                <ActionButtonGroup align="center">
+                                                <ActionGroup align="center" gap="xs" wrap={false}>
                                                     {/* 1. View Details */}
-                                                    <ActionButton
+                                                    <ViewButton
                                                         id={`btn-view-${cn.id}`}
-                                                        intent="view"
+                                                        size="sm"
                                                         iconOnly
                                                         onClick={() => handleViewDetails(cn.id)}
                                                         title="View Credit Note Details"
-                                                        icon={<BsEye size={13} />}
                                                     />
 
                                                     {/* 2. Print / Preview Thermal Slip & PDF */}
-                                                    <ActionButton
+                                                    <PrintButton
                                                         id={`btn-thermal-${cn.id}`}
-                                                        intent="info"
+                                                        size="sm"
                                                         iconOnly
                                                         onClick={() => handleThermalSlip(cn.id, cn.credit_note_no || cn.credit_note_number)}
                                                         title="Preview & Print Credit Note"
-                                                        icon={<BsPrinter size={13} />}
                                                     />
 
                                                     {/* 3. More Actions Dropdown Menu */}
-                                                    <div className="action-dropdown-wrap" style={{ position: 'relative', display: 'inline-block' }}>
-                                                        <ActionButton
-                                                            id={`btn-more-${cn.id}`}
-                                                            intent="more"
-                                                            iconOnly
-                                                            active={openActionMenuId === cn.id}
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                if (openActionMenuId === cn.id) {
-                                                                    closeActionMenu();
-                                                                } else {
-                                                                    setOpenActionMenuId(cn.id);
-                                                                    setActionMenuAnchor(e.currentTarget);
-                                                                }
-                                                            }}
-                                                            title="More Actions"
-                                                            icon={<BsThreeDotsVertical size={13} />}
-                                                        />
-
-                                                        <BillingActionMenu
-                                                            isOpen={openActionMenuId === cn.id}
-                                                            anchorEl={actionMenuAnchor}
-                                                            onClose={closeActionMenu}
-                                                            minWidth={230}
-                                                        >
-                                                                <div style={{ padding: '6px 14px', fontSize: 10, fontWeight: 700, color: '#94a3b8', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
-                                                                    Credit Note Actions
-                                                                </div>
-
-                                                                {/* Validate at POS */}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => {
-                                                                        closeActionMenu();
-                                                                        handleOpenValidateModal(cn.credit_note_no);
-                                                                    }}
-                                                                    style={{
-                                                                        width: '100%',
-                                                                        display: 'flex',
-                                                                        alignItems: 'center',
-                                                                        gap: 10,
-                                                                        padding: '8px 14px',
-                                                                        background: 'none',
-                                                                        border: 'none',
-                                                                        fontSize: 12,
-                                                                        color: '#334155',
-                                                                        cursor: 'pointer',
-                                                                        textAlign: 'left',
-                                                                    }}
-                                                                    onMouseEnter={(e) => e.currentTarget.style.background = '#f8fafc'}
-                                                                    onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
-                                                                >
-                                                                    <BsShieldCheck size={14} color="#6366f1" />
-                                                                    <span>Validate at POS Checkout</span>
-                                                                </button>
-
-                                                                {/* Redeem Note */}
-                                                                <button
-                                                                    type="button"
-                                                                    disabled={isAdjusted}
-                                                                    onClick={() => {
-                                                                        closeActionMenu();
-                                                                        if (!isAdjusted) handleOpenRedeemModal(cn);
-                                                                    }}
-                                                                    style={{
-                                                                        width: '100%',
-                                                                        display: 'flex',
-                                                                        alignItems: 'center',
-                                                                        gap: 10,
-                                                                        padding: '8px 14px',
-                                                                        background: 'none',
-                                                                        border: 'none',
-                                                                        fontSize: 12,
-                                                                        color: isAdjusted ? '#94a3b8' : '#334155',
-                                                                        cursor: isAdjusted ? 'not-allowed' : 'pointer',
-                                                                        textAlign: 'left',
-                                                                    }}
-                                                                    onMouseEnter={(e) => { if (!isAdjusted) e.currentTarget.style.background = '#f8fafc'; }}
-                                                                    onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
-                                                                >
-                                                                    <BsCheck2Circle size={14} color={isAdjusted ? '#94a3b8' : '#059669'} />
-                                                                    <span>{isAdjusted ? 'Already Adjusted' : 'Redeem towards Bill'}</span>
-                                                                </button>
-
-                                                                {/* Process Refund / Cash Payout (POST /api/v1/payments) */}
-                                                                <button
-                                                                    type="button"
-                                                                    disabled={isAdjusted}
-                                                                    onClick={() => {
-                                                                        closeActionMenu();
-                                                                        if (!isAdjusted) handleOpenPayoutModal(cn);
-                                                                    }}
-                                                                    style={{
-                                                                        width: '100%',
-                                                                        display: 'flex',
-                                                                        alignItems: 'center',
-                                                                        gap: 10,
-                                                                        padding: '8px 14px',
-                                                                        background: 'none',
-                                                                        border: 'none',
-                                                                        fontSize: 12,
-                                                                        color: isAdjusted ? '#94a3b8' : '#059669',
-                                                                        cursor: isAdjusted ? 'not-allowed' : 'pointer',
-                                                                        textAlign: 'left',
-                                                                    }}
-                                                                    onMouseEnter={(e) => { if (!isAdjusted) e.currentTarget.style.background = '#f0fdf4'; }}
-                                                                    onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
-                                                                >
-                                                                    <BsCashStack size={14} color={isAdjusted ? '#94a3b8' : '#059669'} />
-                                                                    <span>{isAdjusted ? 'Disbursed / Adjusted' : 'Process Refund Payout'}</span>
-                                                                </button>
-
-                                                                <div style={{ height: 1, background: '#f1f5f9', margin: '4px 0' }} />
-
-                                                                {/* Download PDF */}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => {
-                                                                        closeActionMenu();
-                                                                        handleDownloadPdf(cn.id);
-                                                                    }}
-                                                                    style={{
-                                                                        width: '100%',
-                                                                        display: 'flex',
-                                                                        alignItems: 'center',
-                                                                        gap: 10,
-                                                                        padding: '8px 14px',
-                                                                        background: 'none',
-                                                                        border: 'none',
-                                                                        fontSize: 12,
-                                                                        color: '#334155',
-                                                                        cursor: 'pointer',
-                                                                        textAlign: 'left',
-                                                                    }}
-                                                                    onMouseEnter={(e) => e.currentTarget.style.background = '#f8fafc'}
-                                                                    onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
-                                                                >
-                                                                    <BsDownload size={14} color="#2563eb" />
-                                                                    <span>Download PDF</span>
-                                                                </button>
-
-                                                                {/* Preview PDF */}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => {
-                                                                        closeActionMenu();
-                                                                        handlePreviewPdf(cn.id, cn.credit_note_no);
-                                                                    }}
-                                                                    style={{
-                                                                        width: '100%',
-                                                                        display: 'flex',
-                                                                        alignItems: 'center',
-                                                                        gap: 10,
-                                                                        padding: '8px 14px',
-                                                                        background: 'none',
-                                                                        border: 'none',
-                                                                        fontSize: 12,
-                                                                        color: '#334155',
-                                                                        cursor: 'pointer',
-                                                                        textAlign: 'left',
-                                                                    }}
-                                                                    onMouseEnter={(e) => e.currentTarget.style.background = '#f8fafc'}
-                                                                    onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
-                                                                >
-                                                                    <BsFileEarmarkPdf size={14} color="#059669" />
-                                                                    <span>Preview Branded PDF</span>
-                                                                </button>
-                                                        </BillingActionMenu>
-                                                    </div>
-                                                </ActionButtonGroup>
+                                                    <ActionDropdown
+                                                        id={`btn-more-${cn.id}`}
+                                                        size="sm"
+                                                        iconOnly
+                                                        tooltip="More Actions"
+                                                        align="end"
+                                                        minWidth={230}
+                                                        items={[
+                                                            { type: 'section', label: 'Credit Note Actions' },
+                                                            {
+                                                                id: 'validate-pos',
+                                                                label: 'Validate at POS Checkout',
+                                                                icon: <BsShieldCheck size={14} color="#6366f1" />,
+                                                                onClick: () => handleOpenValidateModal(cn.credit_note_no),
+                                                            },
+                                                            {
+                                                                id: 'redeem-note',
+                                                                label: isAdjusted ? 'Already Adjusted' : 'Redeem towards Bill',
+                                                                icon: <BsCheck2Circle size={14} color={isAdjusted ? '#94a3b8' : '#059669'} />,
+                                                                disabled: isAdjusted,
+                                                                onClick: () => {
+                                                                    if (!isAdjusted) handleOpenRedeemModal(cn);
+                                                                },
+                                                            },
+                                                            {
+                                                                id: 'payout-refund',
+                                                                label: isAdjusted ? 'Disbursed / Adjusted' : 'Process Refund Payout',
+                                                                icon: <BsCashStack size={14} color={isAdjusted ? '#94a3b8' : '#059669'} />,
+                                                                tone: isAdjusted ? 'default' : 'success',
+                                                                disabled: isAdjusted,
+                                                                onClick: () => {
+                                                                    if (!isAdjusted) handleOpenPayoutModal(cn);
+                                                                },
+                                                            },
+                                                            { type: 'divider' },
+                                                            {
+                                                                id: 'download-pdf',
+                                                                label: 'Download PDF',
+                                                                icon: <BsDownload size={14} color="#2563eb" />,
+                                                                onClick: () => handleDownloadPdf(cn.id),
+                                                            },
+                                                            {
+                                                                id: 'preview-pdf',
+                                                                label: 'Preview Branded PDF',
+                                                                icon: <BsFileEarmarkPdf size={14} color="#059669" />,
+                                                                onClick: () => handlePreviewPdf(cn.id, cn.credit_note_no),
+                                                            },
+                                                        ]}
+                                                    />
+                                                </ActionGroup>
                                             </td>
                                         </tr>
                                     );
@@ -2630,24 +2485,12 @@ export const CreditNotesPage = () => {
                             </div>
 
                             {/* Modal Actions */}
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                                <button
-                                    type="button"
+                            <ActionGroup align="end" gap="sm">
+                                <CancelButton
+                                    size="md"
                                     onClick={() => setShowCreateModal(false)}
                                     disabled={submittingCreate}
-                                    style={{
-                                        padding: '9px 16px',
-                                        background: '#fff',
-                                        border: '1px solid #d1d5db',
-                                        borderRadius: 8,
-                                        fontSize: 13,
-                                        fontWeight: 600,
-                                        color: '#374151',
-                                        cursor: 'pointer',
-                                    }}
-                                >
-                                    Cancel
-                                </button>
+                                />
                                 {(() => {
                                     const enteredAmt = parseFloat(createForm.refund_amount);
                                     const isOverLimit = Boolean(
@@ -2658,35 +2501,18 @@ export const CreditNotesPage = () => {
                                     );
                                     const isDisabled = submittingCreate || isOverLimit;
                                     return (
-                                        <button
+                                        <CreditNoteButton
+                                            size="md"
+                                            variant="primary"
                                             type="submit"
                                             disabled={isDisabled}
-                                            style={{
-                                                padding: '9px 20px',
-                                                background: '#6366f1',
-                                                border: 'none',
-                                                borderRadius: 8,
-                                                fontSize: 13,
-                                                fontWeight: 600,
-                                                color: '#fff',
-                                                cursor: isDisabled ? 'not-allowed' : 'pointer',
-                                                opacity: isDisabled ? 0.55 : 1,
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: 6,
-                                            }}
-                                        >
-                                            {submittingCreate ? (
-                                                <>
-                                                    <BsArrowClockwise size={14} className="spin" /> Creating...
-                                                </>
-                                            ) : (
-                                                'Create Credit Note'
-                                            )}
-                                        </button>
+                                            loading={submittingCreate}
+                                            loadingLabel="Creating..."
+                                            label="Create Credit Note"
+                                        />
                                     );
                                 })()}
-                            </div>
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -2962,8 +2788,10 @@ export const CreditNotesPage = () => {
 
                                         {isValidNote && (
                                             <div style={{ marginTop: 14, textAlign: 'right' }}>
-                                                <button
-                                                    type="button"
+                                                <CompleteButton
+                                                    size="sm"
+                                                    variant="success"
+                                                    label="Proceed to Redeem"
                                                     onClick={() => {
                                                         const noteToRedeem = {
                                                             credit_note_no: validateForm.credit_note_no.trim(),
@@ -2972,22 +2800,7 @@ export const CreditNotesPage = () => {
                                                         setShowValidateModal(false);
                                                         handleOpenRedeemModal(noteToRedeem);
                                                     }}
-                                                    style={{
-                                                        padding: '7px 14px',
-                                                        background: '#16a34a',
-                                                        color: '#fff',
-                                                        border: 'none',
-                                                        borderRadius: 6,
-                                                        fontSize: 12,
-                                                        fontWeight: 600,
-                                                        cursor: 'pointer',
-                                                        display: 'inline-flex',
-                                                        alignItems: 'center',
-                                                        gap: 6,
-                                                    }}
-                                                >
-                                                    <BsCheck2Circle size={14} /> Proceed to Redeem
-                                                </button>
+                                                />
                                             </div>
                                         )}
                                     </div>
@@ -2995,50 +2808,20 @@ export const CreditNotesPage = () => {
                             })()}
 
                             {/* Actions */}
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                                <button
-                                    type="button"
+                            <ActionGroup align="end" gap="sm">
+                                <CloseButton
+                                    size="md"
                                     onClick={() => setShowValidateModal(false)}
-                                    style={{
-                                        padding: '9px 16px',
-                                        background: '#fff',
-                                        border: '1px solid #d1d5db',
-                                        borderRadius: 8,
-                                        fontSize: 13,
-                                        fontWeight: 600,
-                                        color: '#374151',
-                                        cursor: 'pointer',
-                                    }}
-                                >
-                                    Close
-                                </button>
-                                <button
+                                />
+                                <VerifyButton
+                                    size="md"
+                                    variant="primary"
                                     type="submit"
-                                    disabled={validating}
-                                    style={{
-                                        padding: '9px 20px',
-                                        background: '#4f46e5',
-                                        border: 'none',
-                                        borderRadius: 8,
-                                        fontSize: 13,
-                                        fontWeight: 600,
-                                        color: '#fff',
-                                        cursor: validating ? 'not-allowed' : 'pointer',
-                                        opacity: validating ? 0.7 : 1,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                    }}
-                                >
-                                    {validating ? (
-                                        <>
-                                            <BsArrowClockwise size={14} className="spin" /> Validating...
-                                        </>
-                                    ) : (
-                                        'Validate Note'
-                                    )}
-                                </button>
-                            </div>
+                                    loading={validating}
+                                    loadingLabel="Validating..."
+                                    label="Validate Note"
+                                />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -3293,51 +3076,21 @@ export const CreditNotesPage = () => {
                             </div>
 
                             {/* Actions */}
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                                <button
-                                    type="button"
+                            <ActionGroup align="end" gap="sm">
+                                <CancelButton
+                                    size="md"
                                     onClick={() => setShowRedeemModal(false)}
                                     disabled={submittingRedeem}
-                                    style={{
-                                        padding: '9px 16px',
-                                        background: '#fff',
-                                        border: '1px solid #d1d5db',
-                                        borderRadius: 8,
-                                        fontSize: 13,
-                                        fontWeight: 600,
-                                        color: '#374151',
-                                        cursor: 'pointer',
-                                    }}
-                                >
-                                    Cancel
-                                </button>
-                                <button
+                                />
+                                <SubmitButton
+                                    size="md"
+                                    variant="success"
                                     type="submit"
-                                    disabled={submittingRedeem}
-                                    style={{
-                                        padding: '9px 20px',
-                                        background: '#16a34a',
-                                        border: 'none',
-                                        borderRadius: 8,
-                                        fontSize: 13,
-                                        fontWeight: 600,
-                                        color: '#fff',
-                                        cursor: submittingRedeem ? 'not-allowed' : 'pointer',
-                                        opacity: submittingRedeem ? 0.7 : 1,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                    }}
-                                >
-                                    {submittingRedeem ? (
-                                        <>
-                                            <BsArrowClockwise size={14} className="spin" /> Redeeming...
-                                        </>
-                                    ) : (
-                                        'Confirm Redemption'
-                                    )}
-                                </button>
-                            </div>
+                                    loading={submittingRedeem}
+                                    loadingLabel="Redeeming..."
+                                    label="Confirm Redemption"
+                                />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -3580,82 +3333,31 @@ export const CreditNotesPage = () => {
                                     flexShrink: 0,
                                 }}
                             >
-                                <button
-                                    type="button"
+                                <CloseButton
+                                    size="md"
                                     onClick={() => setShowDetailModal(false)}
-                                    style={{
-                                        padding: '7px 14px',
-                                        background: '#ffffff',
-                                        border: '1px solid #d1d5db',
-                                        borderRadius: 6,
-                                        fontSize: 12,
-                                        fontWeight: 600,
-                                        color: '#475569',
-                                        cursor: 'pointer',
-                                    }}
-                                >
-                                    Close
-                                </button>
+                                />
 
-                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                                    <button
-                                        type="button"
+                                <ActionGroup gap="xs" wrap>
+                                    <PrintButton
+                                        size="md"
+                                        variant="outline"
+                                        label="Thermal Slip"
                                         onClick={() => handleThermalSlip(selectedCreditNote.id, selectedCreditNote.credit_note_no || selectedCreditNote.credit_note_number)}
-                                        style={{
-                                            padding: '7px 11px',
-                                            background: '#ffffff',
-                                            border: '1px solid #d1d5db',
-                                            borderRadius: 6,
-                                            fontSize: 12,
-                                            fontWeight: 600,
-                                            color: '#475569',
-                                            cursor: 'pointer',
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: 5,
-                                        }}
-                                    >
-                                        <BsPrinter size={13} /> Thermal Slip
-                                    </button>
-                                    <button
-                                        type="button"
+                                    />
+                                    <ExportPdfButton
+                                        size="md"
+                                        variant="outline"
+                                        label="Preview PDF"
                                         onClick={() => handlePreviewPdf(selectedCreditNote.id, selectedCreditNote.credit_note_no)}
-                                        style={{
-                                            padding: '7px 11px',
-                                            background: '#eff6ff',
-                                            border: '1px solid #bfdbfe',
-                                            borderRadius: 6,
-                                            fontSize: 12,
-                                            fontWeight: 600,
-                                            color: '#2563eb',
-                                            cursor: 'pointer',
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: 5,
-                                        }}
-                                    >
-                                        <BsFileEarmarkPdf size={13} /> Preview PDF
-                                    </button>
-                                    <button
-                                        type="button"
+                                    />
+                                    <DownloadButton
+                                        size="md"
+                                        variant="primary"
+                                        label="Download PDF"
                                         onClick={() => handleDownloadPdf(selectedCreditNote.id)}
-                                        style={{
-                                            padding: '7px 13px',
-                                            background: '#4f46e5',
-                                            border: 'none',
-                                            borderRadius: 6,
-                                            fontSize: 12,
-                                            fontWeight: 600,
-                                            color: '#fff',
-                                            cursor: 'pointer',
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: 5,
-                                        }}
-                                    >
-                                        <BsDownload size={13} /> Download PDF
-                                    </button>
-                                </div>
+                                    />
+                                </ActionGroup>
                             </div>
                         )}
                     </div>
@@ -3769,47 +3471,18 @@ export const CreditNotesPage = () => {
                                 </div>
 
                                 {(pdfPreview.url || pdfPreview.textContent) && (
-                                    <>
-                                        <button
-                                            type="button"
+                                    <ActionGroup gap="xs">
+                                        <PrintButton
+                                            size="sm"
+                                            variant="primary"
                                             onClick={handlePrintCurrentDocument}
-                                            style={{
-                                                padding: '7px 14px',
-                                                background: '#2563eb',
-                                                color: '#fff',
-                                                border: 'none',
-                                                borderRadius: 7,
-                                                fontSize: 12,
-                                                fontWeight: 600,
-                                                cursor: 'pointer',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: 5,
-                                            }}
-                                        >
-                                            <BsPrinter size={13} /> Print
-                                        </button>
-
-                                        <button
-                                            type="button"
+                                        />
+                                        <DownloadButton
+                                            size="sm"
+                                            variant="primary"
                                             onClick={handleDownloadCurrentPreview}
-                                            style={{
-                                                padding: '7px 14px',
-                                                background: '#4f46e5',
-                                                color: '#fff',
-                                                border: 'none',
-                                                borderRadius: 7,
-                                                fontSize: 12,
-                                                fontWeight: 600,
-                                                cursor: 'pointer',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: 5,
-                                            }}
-                                        >
-                                            <BsDownload size={13} /> Download
-                                        </button>
-                                    </>
+                                        />
+                                    </ActionGroup>
                                 )}
 
                                 <button
@@ -3871,22 +3544,12 @@ export const CreditNotesPage = () => {
                                     <p style={{ color: '#ef4444', fontSize: 13, maxWidth: 440, margin: '0 0 16px 0' }}>
                                         {pdfPreview.error}
                                     </p>
-                                    <button
-                                        type="button"
+                                    <RetryButton
+                                        size="md"
+                                        variant="primary"
+                                        label="Try Again"
                                         onClick={() => loadPrintPreview(pdfPreview.creditNoteId, pdfPreview.title, pdfPreview.docType)}
-                                        style={{
-                                            padding: '8px 18px',
-                                            background: '#4f46e5',
-                                            color: '#fff',
-                                            border: 'none',
-                                            borderRadius: 8,
-                                            fontSize: 13,
-                                            fontWeight: 600,
-                                            cursor: 'pointer',
-                                        }}
-                                    >
-                                        Try Again
-                                    </button>
+                                    />
                                 </div>
                             ) : pdfPreview.url && pdfPreview.contentType?.startsWith('image/') ? (
                                 <div style={{ minHeight: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, boxSizing: 'border-box' }}>
@@ -4059,24 +3722,21 @@ export const CreditNotesPage = () => {
                                 />
                             </div>
 
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
-                                <button
-                                    type="button"
+                            <ActionGroup align="end" gap="sm" style={{ paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
+                                <CancelButton
+                                    size="md"
                                     onClick={() => setShowPayoutModal(false)}
-                                    style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
-                                >
-                                    Cancel
-                                </button>
-                                <button
+                                />
+                                <SubmitButton
+                                    size="md"
+                                    variant="success"
                                     type="submit"
-                                    disabled={submittingPayout}
-                                    className="adm-btn-primary"
-                                    style={{ height: 36, padding: '0 18px', fontSize: 12.5, background: '#059669', border: 'none', color: '#ffffff', borderRadius: 8, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
-                                >
-                                    {submittingPayout ? <BsArrowClockwise size={13} className="spin" /> : <BsCashStack size={13} />}
-                                    {submittingPayout ? 'Disbursing…' : 'Record Payout'}
-                                </button>
-                            </div>
+                                    loading={submittingPayout}
+                                    loadingLabel="Disbursing…"
+                                    icon={<BsCashStack size={13} />}
+                                    label="Record Payout"
+                                />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -4182,25 +3842,23 @@ export const CreditNotesPage = () => {
                             )}
                         </div>
 
-                        <div style={{ padding: '12px 20px', borderTop: '1px solid #e5e7eb', background: '#fafafa', display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                            <button
-                                type="button"
-                                onClick={() => setShowRefundModal(false)}
-                                style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
-                            >
-                                Close
-                            </button>
-                            {refundDetail?.id && !refundDetail?._fallback && (
-                                <button
-                                    type="button"
-                                    onClick={() => handleDownloadRefundPdf(refundDetail.id)}
-                                    disabled={refundPdfLoading}
-                                    className="bgst-btn-primary"
-                                    style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
-                                >
-                                    <BsDownload size={12} /> {refundPdfLoading ? 'Downloading…' : 'Refund Receipt PDF'}
-                                </button>
-                            )}
+                        <div style={{ padding: '12px 20px', borderTop: '1px solid #e5e7eb', background: '#fafafa' }}>
+                            <ActionGroup align="end" gap="sm">
+                                <CloseButton
+                                    size="md"
+                                    onClick={() => setShowRefundModal(false)}
+                                />
+                                {refundDetail?.id && !refundDetail?._fallback && (
+                                    <DownloadButton
+                                        size="md"
+                                        variant="primary"
+                                        label="Refund Receipt PDF"
+                                        loading={refundPdfLoading}
+                                        loadingLabel="Downloading…"
+                                        onClick={() => handleDownloadRefundPdf(refundDetail.id)}
+                                    />
+                                )}
+                            </ActionGroup>
                         </div>
                     </div>
                 </div>
@@ -4329,25 +3987,23 @@ export const CreditNotesPage = () => {
                             })() : null}
                         </div>
 
-                        <div style={{ padding: '12px 20px', borderTop: '1px solid #e5e7eb', background: '#fafafa', display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
-                            <button
-                                type="button"
-                                onClick={() => setShowInvoiceModal(false)}
-                                style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
-                            >
-                                Close
-                            </button>
-                            {invoiceDetail?.id && (
-                                <button
-                                    type="button"
-                                    onClick={() => handleDownloadLinkedInvoicePdf(invoiceDetail)}
-                                    disabled={invoicePdfLoading}
-                                    className="bgst-btn-primary"
-                                    style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
-                                >
-                                    <BsDownload size={12} /> {invoicePdfLoading ? 'Downloading…' : 'Tax Invoice PDF'}
-                                </button>
-                            )}
+                        <div style={{ padding: '12px 20px', borderTop: '1px solid #e5e7eb', background: '#fafafa' }}>
+                            <ActionGroup align="end" gap="sm" wrap>
+                                <CloseButton
+                                    size="md"
+                                    onClick={() => setShowInvoiceModal(false)}
+                                />
+                                {invoiceDetail?.id && (
+                                    <DownloadButton
+                                        size="md"
+                                        variant="primary"
+                                        label="Tax Invoice PDF"
+                                        loading={invoicePdfLoading}
+                                        loadingLabel="Downloading…"
+                                        onClick={() => handleDownloadLinkedInvoicePdf(invoiceDetail)}
+                                    />
+                                )}
+                            </ActionGroup>
                         </div>
                     </div>
                 </div>

@@ -42,15 +42,35 @@ import {
 import { exportReport, getSalesReport } from '../../services/reportService';
 import {
     ActionButton,
-    ActionButtonGroup,
-} from '../../components/Common';
+    ActionDropdown,
+    ActionGroup,
+    AddButton,
+    CancelButton,
+    ClearButton,
+    CloseButton,
+    CopyButton,
+    CreateButton,
+    DownloadButton,
+    DownloadInvoiceButton,
+    ExportCsvButton,
+    GenerateInvoiceButton,
+    ImportButton,
+    PrintButton,
+    PrintReceiptButton,
+    RecordPaymentButton,
+    RemoveButton,
+    RetryButton,
+    SearchButton,
+    SendButton,
+    ViewButton,
+    VoidSaleButton,
+} from '@/components/ui/actions';
 import {
     BillingPageShell,
     BillingPageHeader,
     BillingKpiGrid,
     BillingKpiCard,
     BillingPagination,
-    BillingActionMenu,
 } from '../../components/BillingGst/BillingGstCommon';
 import {
     formatCompactCurrency,
@@ -247,13 +267,7 @@ const BillingManagement = () => {
     const [loadingInvoices, setLoadingInvoices] = useState(true);
     const [fetchError, setFetchError] = useState(null);
 
-    // ── Table Row Action Dropdown State ───────────
-    const [openActionMenuId, setOpenActionMenuId] = useState(null);
-    const [actionMenuAnchor, setActionMenuAnchor] = useState(null);
-    const closeActionMenu = useCallback(() => {
-        setOpenActionMenuId(null);
-        setActionMenuAnchor(null);
-    }, []);
+    // ── Modal Custom Dropdown Refs ───────────────
     const [activeModalDropdown, setActiveModalDropdown] = useState(null);
     const [productSearchTerm, setProductSearchTerm] = useState('');
     const productBtnRefs = useRef({});
@@ -2093,30 +2107,24 @@ const BillingManagement = () => {
                 title="Invoices"
                 subtitle="Tax invoices, invoice status, and billing history"
                 actions={
-                    <>
-                        <button
+                    <ActionGroup gap="sm" wrap>
+                        <ExportCsvButton
                             id="export-invoices-btn"
+                            size="lg"
+                            variant="secondary"
                             onClick={handleExportCsv}
-                            className="bgst-btn-secondary"
                             title="Export current invoice records to CSV"
-                        >
-                            <BsDownload size={14} /> Export CSV
-                        </button>
-                        <button
+                        />
+                        <DownloadInvoiceButton
                             id="download-invoice-btn"
+                            size="lg"
+                            variant={selectedTableInvoiceId ? 'subtle-success' : 'secondary'}
                             onClick={handleTopDownloadClick}
-                            className="bgst-btn-secondary"
-                            style={{
-                                background: selectedTableInvoiceId ? '#ecfdf5' : '#ffffff',
-                                color: selectedTableInvoiceId ? '#059669' : '#334155',
-                                borderColor: selectedTableInvoiceId ? '#10b981' : '#cbd5e1',
-                            }}
                             title={selectedTableInvoiceId
                                 ? `Download Tax Invoice PDF for Selected ${selectedTableInvoice?.invoice_number || selectedTableInvoiceId}`
                                 : "Download Invoice PDF or Lookup by Number"}
                         >
-                            <BsDownload size={14} color={selectedTableInvoiceId ? '#059669' : '#4f46e5'} />
-                            Download Invoice
+                            <span>Download Invoice</span>
                             {selectedTableInvoiceId && (
                                 <span style={{
                                     background: '#10b981',
@@ -2129,15 +2137,15 @@ const BillingManagement = () => {
                                     Selected {selectedTableInvoice?.invoice_number ? selectedTableInvoice.invoice_number.slice(-6) : selectedTableInvoiceId}
                                 </span>
                             )}
-                        </button>
-                        <button
+                        </DownloadInvoiceButton>
+                        <CreateButton
                             id="create-invoice-btn"
+                            size="lg"
+                            variant="primary"
+                            label="Create Invoice"
                             onClick={handleOpenCreateModal}
-                            className="bgst-btn-primary"
-                        >
-                            <BsPlusCircle size={15} /> Create Invoice
-                        </button>
-                    </>
+                        />
+                    </ActionGroup>
                 }
             />
 
@@ -2210,17 +2218,16 @@ const BillingManagement = () => {
                                 </p>
                             </div>
                         </div>
-                        <button
+                        <ActionButton
                             id="convert-cart-to-invoice-btn"
+                            size="md"
+                            variant="primary"
+                            label="Convert Cart to Tax Invoice ›"
                             onClick={() => {
                                 handlePopulateFromCart();
                                 setShowCreateModal(true);
                             }}
-                            className="adm-btn-primary"
-                            style={{ background: '#4f46e5', fontSize: 12, padding: '7px 14px' }}
-                        >
-                            Convert Cart to Tax Invoice ›
-                        </button>
+                        />
                     </div>
                 </div>
             )}
@@ -2267,22 +2274,16 @@ const BillingManagement = () => {
                                     />
                                     {Boolean(searchTerm) && (
                                         <div style={{ position: 'absolute', right: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                                            <button
-                                                type="button"
+                                            <ViewButton
+                                                size="xs"
+                                                variant="primary"
                                                 id="quick-lookup-btn"
+                                                icon={<BsBoxArrowUpRight size={10} />}
+                                                label={lookupLoading ? 'Finding…' : 'Quick View'}
                                                 onClick={() => handleLookup(searchTerm.trim())}
                                                 disabled={lookupLoading}
-                                                className="bgst-btn-primary"
-                                                style={{
-                                                    height: 28,
-                                                    padding: '0 8px',
-                                                    fontSize: 11,
-                                                }}
                                                 title="Direct Lookup & Open Details (Enter)"
-                                            >
-                                                <BsBoxArrowUpRight size={10} />
-                                                {lookupLoading ? 'Finding…' : 'Quick View'}
-                                            </button>
+                                            />
                                             <button
                                                 type="button"
                                                 onClick={() => { setSearchTerm(''); if (lookupError) setLookupError(''); setPage(1); }}
@@ -2329,8 +2330,11 @@ const BillingManagement = () => {
                                      searchFilters.store_id && searchFilters.store_id !== globalStoreId ||
                                     searchFilters.date_from ||
                                     searchFilters.date_to) && (
-                                        <button
+                                        <ClearButton
                                             id="reset-filters-btn"
+                                            size="lg"
+                                            variant="secondary"
+                                            label="Clear Filters"
                                             onClick={() => {
                                                 setSearchTerm('');
                                                 setSearchFilters({
@@ -2345,11 +2349,7 @@ const BillingManagement = () => {
                                                 });
                                                 setPage(1);
                                             }}
-                                            className="bgst-btn-secondary"
-                                            style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
-                                        >
-                                            <BsX size={14} /> Clear Filters
-                                        </button>
+                                        />
                                     )}
                             </div>
                         </div>
@@ -2390,13 +2390,12 @@ const BillingManagement = () => {
                             <BsExclamationTriangleFill size={14} />
                             <span>{fetchError}</span>
                         </div>
-                        <button
+                        <RetryButton
+                            size="xs"
+                            variant="outline"
+                            label="Retry Fetch"
                             onClick={fetchInvoicesList}
-                            className="adm-btn-secondary"
-                            style={{ padding: '4px 10px', fontSize: 11, borderColor: '#fca5a5', color: '#b91c1c' }}
-                        >
-                            Retry Fetch
-                        </button>
+                        />
                     </div>
                 )}
 
@@ -2440,13 +2439,12 @@ const BillingManagement = () => {
                                                     No records matched your search parameters. Click <b>+ Create Invoice</b> to generate a new invoice.
                                                 </p>
                                             </div>
-                                            <button
+                                            <CreateButton
+                                                size="md"
+                                                variant="primary"
+                                                label="Create Tax Invoice"
                                                 onClick={() => setShowCreateModal(true)}
-                                                className="adm-btn-primary"
-                                                style={{ fontSize: 12, padding: '7px 16px' }}
-                                            >
-                                                <BsPlusCircle size={13} /> Create Tax Invoice
-                                            </button>
+                                            />
                                         </div>
                                     </td>
                                 </tr>
@@ -2551,31 +2549,30 @@ const BillingManagement = () => {
 
                                             {/* Available Actions */}
                                             <td style={{ padding: '9px 14px', textAlign: 'center', position: 'relative' }}>
-                                                <ActionButtonGroup align="center">
+                                                <ActionGroup align="center" gap="xs" wrap={false}>
                                                     {/* 1. Quick Action: View Invoice Details (GET /invoices/{id}) */}
-                                                    <ActionButton
+                                                    <ViewButton
                                                         id={`btn-view-${invId}`}
-                                                        intent="view"
+                                                        size="sm"
                                                         iconOnly
                                                         onClick={() => handleOpenDetail(inv)}
                                                         title="View Invoice Details"
-                                                        icon={<BsEyeFill size={13} />}
                                                     />
 
                                                     {/* 2. Quick Action: Preview & Print Invoice (GET /invoices/{id}/pdf) */}
-                                                    <ActionButton
+                                                    <PrintButton
                                                         id={`btn-preview-print-${invId}`}
-                                                        intent="info"
+                                                        size="sm"
                                                         iconOnly
                                                         onClick={() => openPdfPreviewModal(inv, 'invoice')}
                                                         title="Preview & Print Invoice"
-                                                        icon={<BsPrinter size={13} />}
                                                     />
 
                                                     {/* 3. Quick Action: Send via WhatsApp (POST /invoices/{id}/whatsapp) */}
                                                     <ActionButton
                                                         id={`btn-whatsapp-${invId}`}
-                                                        intent="whatsapp"
+                                                        variant="whatsapp"
+                                                        size="sm"
                                                         iconOnly
                                                         onClick={() => handleOpenWhatsAppModal(inv)}
                                                         title="Send Invoice via WhatsApp"
@@ -2583,176 +2580,56 @@ const BillingManagement = () => {
                                                     />
 
                                                     {/* 4. More Actions Dropdown Menu (Three Dots) */}
-                                                    <div className="action-dropdown-wrap" style={{ position: 'relative', display: 'inline-block' }}>
-                                                        <ActionButton
-                                                            id={`btn-more-${invId}`}
-                                                            intent="more"
-                                                            iconOnly
-                                                            active={openActionMenuId === invId}
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                if (openActionMenuId === invId) {
-                                                                    closeActionMenu();
-                                                                } else {
-                                                                    setOpenActionMenuId(invId);
-                                                                    setActionMenuAnchor(e.currentTarget);
-                                                                }
-                                                            }}
-                                                            title="More Actions"
-                                                            icon={<BsThreeDotsVertical size={13} />}
-                                                        />
-
-                                                        <BillingActionMenu
-                                                            isOpen={openActionMenuId === invId}
-                                                            anchorEl={actionMenuAnchor}
-                                                            onClose={closeActionMenu}
-                                                            minWidth={230}
-                                                        >
-                                                            <div style={{ padding: '6px 14px', fontSize: 10, fontWeight: 700, color: '#94a3b8', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
-                                                                Adjustments
-                                                            </div>
-
-                                                            <button
-                                                                id={`btn-return-${invId}`}
-                                                                onClick={() => {
-                                                                    closeActionMenu();
-                                                                    navigate(`/billing/returns?invoice_id=${inv.id}&order_id=${inv.order_id || ''}&customer_id=${inv.customer_id || ''}&invoice_number=${encodeURIComponent(invNumber)}&customer=${encodeURIComponent(inv.customer_name || inv.customer || '')}&amount=${inv.total_amount || 0}&action=return`);
-                                                                }}
-                                                                style={{
-                                                                    width: '100%',
-                                                                    display: 'flex',
-                                                                    alignItems: 'center',
-                                                                    gap: 10,
-                                                                    padding: '8px 14px',
-                                                                    background: 'none',
-                                                                    border: 'none',
-                                                                    fontSize: 12,
-                                                                    color: '#b45309',
-                                                                    cursor: 'pointer',
-                                                                    textAlign: 'left',
-                                                                }}
-                                                                onMouseEnter={(e) => e.currentTarget.style.background = '#fffbeb'}
-                                                                onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
-                                                            >
-                                                                <BsArrowReturnLeft size={14} color="#b45309" />
-                                                                <span>Create Return / RMA</span>
-                                                            </button>
-
-                                                            <button
-                                                                id={`btn-creditnote-${invId}`}
-                                                                onClick={() => {
-                                                                    closeActionMenu();
-                                                                    navigate(`/billing/credit-notes?invoice_id=${inv.id}&invoice_number=${encodeURIComponent(invNumber)}&customer=${encodeURIComponent(inv.customer_name || inv.customer || '')}&amount=${inv.total_amount || 0}&action=credit_note`);
-                                                                }}
-                                                                style={{
-                                                                    width: '100%',
-                                                                    display: 'flex',
-                                                                    alignItems: 'center',
-                                                                    gap: 10,
-                                                                    padding: '8px 14px',
-                                                                    background: 'none',
-                                                                    border: 'none',
-                                                                    fontSize: 12,
-                                                                    color: '#7e22ce',
-                                                                    cursor: 'pointer',
-                                                                    textAlign: 'left',
-                                                                }}
-                                                                onMouseEnter={(e) => e.currentTarget.style.background = '#faf5ff'}
-                                                                onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
-                                                            >
-                                                                <BsReceiptCutoff size={14} color="#7e22ce" />
-                                                                <span>Issue Credit Note</span>
-                                                            </button>
-
-                                                            <div style={{ height: 1, background: '#f1f5f9', margin: '4px 0' }} />
-
-                                                            <div style={{ padding: '6px 14px', fontSize: 10, fontWeight: 700, color: '#94a3b8', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
-                                                                Payments &amp; Collections
-                                                            </div>
-
-                                                            <button
-                                                                id={`btn-record-pay-${invId}`}
-                                                                onClick={() => {
-                                                                    closeActionMenu();
-                                                                    handleOpenPaymentModal(inv);
-                                                                }}
-                                                                style={{
-                                                                    width: '100%',
-                                                                    display: 'flex',
-                                                                    alignItems: 'center',
-                                                                    gap: 10,
-                                                                    padding: '8px 14px',
-                                                                    background: 'none',
-                                                                    border: 'none',
-                                                                    fontSize: 12,
-                                                                    color: '#059669',
-                                                                    cursor: 'pointer',
-                                                                    textAlign: 'left',
-                                                                }}
-                                                                onMouseEnter={(e) => e.currentTarget.style.background = '#f0fdf4'}
-                                                                onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
-                                                            >
-                                                                <BsCreditCard size={14} color="#059669" />
-                                                                <span>Record Payment Tender</span>
-                                                            </button>
-
-                                                            <button
-                                                                id={`btn-qr-${invId}`}
-                                                                onClick={() => {
-                                                                    closeActionMenu();
-                                                                    handleOpenQrModal(inv);
-                                                                }}
-                                                                style={{
-                                                                    width: '100%',
-                                                                    display: 'flex',
-                                                                    alignItems: 'center',
-                                                                    gap: 10,
-                                                                    padding: '8px 14px',
-                                                                    background: 'none',
-                                                                    border: 'none',
-                                                                    fontSize: 12,
-                                                                    color: '#4f46e5',
-                                                                    cursor: 'pointer',
-                                                                    textAlign: 'left',
-                                                                }}
-                                                                onMouseEnter={(e) => e.currentTarget.style.background = '#eef2ff'}
-                                                                onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
-                                                            >
-                                                                <BsQrCode size={14} color="#4f46e5" />
-                                                                <span>Generate Payment QR</span>
-                                                            </button>
-
-                                                            {inv.status !== 'cancelled' && inv.status !== 'void' && (
-                                                                <>
-                                                                    <div style={{ height: 1, background: '#f1f5f9', margin: '4px 0' }} />
-                                                                    <button
-                                                                        id={`btn-void-${invId}`}
-                                                                        onClick={() => { closeActionMenu(); openVoidModal(inv); }}
-                                                                        style={{
-                                                                            width: '100%',
-                                                                            display: 'flex',
-                                                                            alignItems: 'center',
-                                                                            gap: 10,
-                                                                            padding: '8px 14px',
-                                                                            background: 'none',
-                                                                            border: 'none',
-                                                                            fontSize: 12,
-                                                                            color: '#dc2626',
-                                                                            cursor: 'pointer',
-                                                                            textAlign: 'left',
-                                                                            fontWeight: 600,
-                                                                        }}
-                                                                        onMouseEnter={(e) => e.currentTarget.style.background = '#fef2f2'}
-                                                                        onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
-                                                                    >
-                                                                        <BsTrash size={14} color="#dc2626" />
-                                                                        <span>Void / Cancel Invoice</span>
-                                                                    </button>
-                                                                </>
-                                                            )}
-                                                        </BillingActionMenu>
-                                                    </div>
-                                                </ActionButtonGroup>
+                                                    <ActionDropdown
+                                                        id={`btn-more-${invId}`}
+                                                        size="sm"
+                                                        iconOnly
+                                                        tooltip="More Actions"
+                                                        align="end"
+                                                        minWidth={230}
+                                                        items={[
+                                                            { type: 'section', label: 'Adjustments' },
+                                                            {
+                                                                id: `btn-return-${invId}`,
+                                                                label: 'Create Return / RMA',
+                                                                icon: <BsArrowReturnLeft size={14} color="#b45309" />,
+                                                                onClick: () => navigate(`/billing/returns?invoice_id=${inv.id}&order_id=${inv.order_id || ''}&customer_id=${inv.customer_id || ''}&invoice_number=${encodeURIComponent(invNumber)}&customer=${encodeURIComponent(inv.customer_name || inv.customer || '')}&amount=${inv.total_amount || 0}&action=return`),
+                                                            },
+                                                            {
+                                                                id: `btn-creditnote-${invId}`,
+                                                                label: 'Issue Credit Note',
+                                                                icon: <BsReceiptCutoff size={14} color="#7e22ce" />,
+                                                                onClick: () => navigate(`/billing/credit-notes?invoice_id=${inv.id}&invoice_number=${encodeURIComponent(invNumber)}&customer=${encodeURIComponent(inv.customer_name || inv.customer || '')}&amount=${inv.total_amount || 0}&action=credit_note`),
+                                                            },
+                                                            { type: 'divider' },
+                                                            { type: 'section', label: 'Payments & Collections' },
+                                                            {
+                                                                id: `btn-record-pay-${invId}`,
+                                                                label: 'Record Payment Tender',
+                                                                icon: <BsCreditCard size={14} color="#059669" />,
+                                                                onClick: () => handleOpenPaymentModal(inv),
+                                                            },
+                                                            {
+                                                                id: `btn-qr-${invId}`,
+                                                                label: 'Generate Payment QR',
+                                                                icon: <BsQrCode size={14} color="#4f46e5" />,
+                                                                onClick: () => handleOpenQrModal(inv),
+                                                            },
+                                                            ...(inv.status !== 'cancelled' && inv.status !== 'void'
+                                                                ? [
+                                                                    { type: 'divider' },
+                                                                    {
+                                                                        id: `btn-void-${invId}`,
+                                                                        label: 'Void / Cancel Invoice',
+                                                                        icon: <BsTrash size={14} color="#dc2626" />,
+                                                                        tone: 'danger',
+                                                                        onClick: () => openVoidModal(inv),
+                                                                    },
+                                                                ]
+                                                                : []),
+                                                        ]}
+                                                    />
+                                                </ActionGroup>
                                             </td>
                                         </tr>
                                     );
@@ -3108,25 +2985,15 @@ const BillingManagement = () => {
                                                     }}
                                                     style={{ flex: 1, padding: '6px 8px', fontSize: 12, borderRadius: 6, border: quickCustMissing.address && quickCustForm.address.trim().length < 3 ? '1px solid #ef4444' : '1px solid #cbd5e1', boxShadow: quickCustMissing.address && quickCustForm.address.trim().length < 3 ? '0 0 0 1px #ef4444' : 'none', outline: 'none' }}
                                                 />
-                                                <button
-                                                    type="button"
+                                                <ActionButton
+                                                    size="sm"
+                                                    variant="primary"
                                                     disabled={quickCustLoading}
+                                                    loading={quickCustLoading}
+                                                    loadingLabel="Saving..."
+                                                    label="Save & Select"
                                                     onClick={handleQuickCreateCustomer}
-                                                    style={{
-                                                        padding: '6px 12px',
-                                                        borderRadius: 6,
-                                                        border: 'none',
-                                                        background: '#4f46e5',
-                                                        color: '#fff',
-                                                        fontSize: 12,
-                                                        fontWeight: 600,
-                                                        cursor: quickCustLoading ? 'not-allowed' : 'pointer',
-                                                        opacity: quickCustLoading ? 0.7 : 1,
-                                                        whiteSpace: 'nowrap',
-                                                    }}
-                                                >
-                                                    {quickCustLoading ? 'Saving...' : 'Save & Select'}
-                                                </button>
+                                                />
                                             </div>
                                         </div>
                                     )}
@@ -3145,28 +3012,20 @@ const BillingManagement = () => {
                                             Select products and adjust quantities
                                         </span>
                                     </div>
-                                    <div style={{ display: 'flex', gap: 8 }}>
+                                    <ActionGroup gap="xs">
                                         {liveCart && liveCart.items && liveCart.items.length > 0 && (
-                                            <button
-                                                type="button"
+                                            <ImportButton
+                                                size="xs"
+                                                variant="outline"
+                                                label="Import POS Cart"
                                                 onClick={handlePopulateFromCart}
-                                                style={{
-                                                    background: '#eef2ff',
-                                                    border: '1px solid #c7d2fe',
-                                                    borderRadius: 6,
-                                                    padding: '4px 10px',
-                                                    fontSize: 11,
-                                                    fontWeight: 600,
-                                                    color: '#4f46e5',
-                                                    cursor: 'pointer',
-                                                }}
-                                            >
-                                                Import POS Cart
-                                            </button>
+                                            />
                                         )}
-                                        <button
-                                            type="button"
+                                        <AddButton
                                             id="add-item-row-btn"
+                                            size="xs"
+                                            variant="outline"
+                                            label="Add Item"
                                             onClick={() => {
                                                 const defaultProd = availableProducts[0];
                                                 const newItem = {
@@ -3179,20 +3038,8 @@ const BillingManagement = () => {
                                                 updateItemsAndAutoSyncPayments([...newInvoiceData.items, newItem]);
                                                 if (defaultProd?.id) fetchVariantsForProduct(defaultProd.id, { force: true });
                                             }}
-                                            style={{
-                                                background: '#fff',
-                                                border: '1px solid #cbd5e1',
-                                                borderRadius: 6,
-                                                padding: '4px 10px',
-                                                fontSize: 12,
-                                                fontWeight: 600,
-                                                color: '#4f46e5',
-                                                cursor: 'pointer',
-                                            }}
-                                        >
-                                            + Add Item
-                                        </button>
-                                    </div>
+                                        />
+                                    </ActionGroup>
                                 </div>
 
                                 <div className="bgst-lineitems-scroll">
@@ -3599,16 +3446,16 @@ const BillingManagement = () => {
                                                         {/* Delete Item */}
                                                         <div>
                                                             {newInvoiceData.items.length > 1 && (
-                                                                <button
-                                                                    type="button"
+                                                                <RemoveButton
+                                                                    size="xs"
+                                                                    variant="delete"
+                                                                    iconOnly
+                                                                    title="Remove line item"
                                                                     onClick={() => {
                                                                         const updated = newInvoiceData.items.filter((_, i) => i !== itIdx);
                                                                         updateItemsAndAutoSyncPayments(updated);
                                                                     }}
-                                                                    style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: 0 }}
-                                                                >
-                                                                    <BsTrash size={14} />
-                                                                </button>
+                                                                />
                                                             )}
                                                         </div>
                                                     </div>
@@ -3634,9 +3481,11 @@ const BillingManagement = () => {
                                     </div>
                                     <div style={{ display: 'flex', gap: 8 }}>
                                         {newInvoiceData.payments.length < 5 && (
-                                            <button
-                                                type="button"
+                                            <AddButton
                                                 id="add-payment-split-btn"
+                                                size="xs"
+                                                variant="outline"
+                                                label="Add Payment Split"
                                                 onClick={() => {
                                                     const paidSoFar = newInvoiceData.payments.reduce((s, p) => s + Number(p.amount || 0), 0);
                                                     const remainingAmt = Math.max(0, Math.round((createTotals.grandTotal - paidSoFar) * 100) / 100);
@@ -3648,19 +3497,7 @@ const BillingManagement = () => {
                                                         ],
                                                     });
                                                 }}
-                                                style={{
-                                                    background: '#fff',
-                                                    border: '1px solid #cbd5e1',
-                                                    borderRadius: 6,
-                                                    padding: '4px 10px',
-                                                    fontSize: 12,
-                                                    fontWeight: 600,
-                                                    color: '#4f46e5',
-                                                    cursor: 'pointer',
-                                                }}
-                                            >
-                                                + Add Payment Split
-                                            </button>
+                                            />
                                         )}
                                     </div>
                                 </div>
@@ -3817,16 +3654,16 @@ const BillingManagement = () => {
 
                                                     <div style={{ display: 'flex', justifyContent: 'center' }}>
                                                         {newInvoiceData.payments.length > 1 && (
-                                                            <button
-                                                                type="button"
+                                                            <RemoveButton
+                                                                size="xs"
+                                                                variant="delete"
+                                                                iconOnly
+                                                                title="Remove payment split"
                                                                 onClick={() => {
                                                                     const updated = newInvoiceData.payments.filter((_, i) => i !== pIdx);
                                                                     setNewInvoiceData({ ...newInvoiceData, payments: updated });
                                                                 }}
-                                                                style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: 4 }}
-                                                            >
-                                                                <BsTrash size={14} />
-                                                            </button>
+                                                            />
                                                         )}
                                                     </div>
                                                 </div>
@@ -3878,28 +3715,21 @@ const BillingManagement = () => {
                             </div>
 
                             {/* Modal Footer */}
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 4 }}>
-                                <button
-                                    type="button"
+                            <ActionGroup align="end" gap="sm" style={{ marginTop: 4 }}>
+                                <CancelButton
+                                    size="md"
                                     onClick={() => setShowCreateModal(false)}
-                                    className="adm-btn-secondary"
-                                >
-                                    Cancel
-                                </button>
-                                <button
+                                />
+                                <GenerateInvoiceButton
                                     id="submit-create-invoice-btn"
+                                    size="lg"
+                                    variant="primary"
                                     type="submit"
-                                    disabled={createLoading}
-                                    className="adm-btn-primary"
-                                    style={{
-                                        background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
-                                        padding: '10px 24px',
-                                        fontSize: 13,
-                                    }}
-                                >
-                                    {createLoading ? 'Generating Invoice…' : 'Generate & Issue Invoice'}
-                                </button>
-                            </div>
+                                    loading={createLoading}
+                                    loadingLabel="Generating Invoice…"
+                                    label="Generate & Issue Invoice"
+                                />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -4144,25 +3974,19 @@ const BillingManagement = () => {
                                     })()}
 
                                     {/* Document Actions inside Details (workflow actions live in table menu) */}
-                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', paddingTop: 12, borderTop: '1px solid #e2e8f0', justifyContent: 'space-between', alignItems: 'center' }}>
-                                        <button
-                                            type="button"
+                                    <ActionGroup align="between" gap="sm" style={{ paddingTop: 12, borderTop: '1px solid #e2e8f0', width: '100%' }}>
+                                        <CloseButton
+                                            size="md"
                                             onClick={() => setShowDetailModal(false)}
-                                            className="adm-btn-secondary"
-                                            style={{ fontSize: 12 }}
-                                        >
-                                            Close
-                                        </button>
-                                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                                            <button
-                                                onClick={() => openThermalModal(selectedInvoice)}
-                                                className="adm-btn-secondary"
-                                                style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#d97706', borderColor: '#fcd34d' }}
-                                            >
-                                                <BsSliders size={13} /> Thermal Receipt
-                                            </button>
-                                        </div>
-                                    </div>
+                                        />
+                                        <PrintReceiptButton
+                                            size="md"
+                                            variant="outline"
+                                            icon={<BsSliders size={13} />}
+                                            label="Thermal Receipt"
+                                            onClick={() => openThermalModal(selectedInvoice)}
+                                        />
+                                    </ActionGroup>
                                 </div>
                             ) : (
                                 /* Live PDF Preview Tab */
@@ -4184,13 +4008,12 @@ const BillingManagement = () => {
                                                 Thermal Bill (80mm)
                                             </button>
                                         </div>
-                                        <button
+                                        <DownloadButton
+                                            size="xs"
+                                            variant="secondary"
+                                            label="Save to Disk"
                                             onClick={() => handleDownload(selectedInvoice.id, pdfDocType, selectedInvoice.invoice_number)}
-                                            className="adm-btn-secondary"
-                                            style={{ fontSize: 12, padding: '4px 10px' }}
-                                        >
-                                            <BsDownload size={12} /> Save to Disk
-                                        </button>
+                                        />
                                     </div>
 
                                     {pdfPreviewLoading ? (
@@ -4280,45 +4103,21 @@ const BillingManagement = () => {
                             />
                         </div>
 
-                        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-                            <button
-                                type="button"
+                        <ActionGroup align="end" gap="sm">
+                            <CancelButton
+                                size="md"
+                                label="Dismiss"
                                 onClick={() => setShowVoidModal(false)}
-                                style={{
-                                    padding: '9px 18px',
-                                    borderRadius: 8,
-                                    border: '1px solid #cbd5e1',
-                                    background: '#f8fafc',
-                                    fontSize: 13,
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                    color: '#475569',
-                                }}
-                            >
-                                Dismiss
-                            </button>
-                            <button
-                                type="button"
-                                onClick={handleVoidSubmit}
+                            />
+                            <VoidSaleButton
+                                size="md"
+                                variant="danger"
+                                loading={voidLoading}
                                 disabled={voidLoading || !voidReason.trim()}
-                                style={{
-                                    padding: '9px 20px',
-                                    borderRadius: 8,
-                                    border: 'none',
-                                    background: '#dc2626',
-                                    color: '#fff',
-                                    fontSize: 13,
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 6,
-                                }}
-                            >
-                                {voidLoading && <BsArrowRepeat size={13} className="spin" />}
-                                Confirm Void & Cancel
-                            </button>
-                        </div>
+                                label="Confirm Void & Cancel"
+                                onClick={handleVoidSubmit}
+                            />
+                        </ActionGroup>
                     </div>
                 </div>
             )}
@@ -4388,38 +4187,21 @@ const BillingManagement = () => {
                             </span>
                         </div>
 
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                            <button
-                                type="button"
-                                className="adm-btn-secondary"
+                        <ActionGroup align="end" gap="sm">
+                            <CancelButton
+                                size="md"
                                 onClick={() => setShowWhatsAppModal(false)}
                                 disabled={whatsAppLoading}
-                                style={{ padding: '8px 16px', fontSize: 13 }}
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                type="button"
+                            />
+                            <SendButton
+                                size="md"
+                                variant="success"
+                                icon={<BsWhatsapp size={13} />}
+                                label="Send via WhatsApp"
+                                loading={whatsAppLoading}
                                 onClick={handleSendWhatsAppSubmit}
-                                disabled={whatsAppLoading}
-                                style={{
-                                    padding: '9px 20px',
-                                    borderRadius: 8,
-                                    border: 'none',
-                                    background: '#16a34a',
-                                    color: '#fff',
-                                    fontSize: 13,
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 6,
-                                }}
-                            >
-                                {whatsAppLoading && <BsArrowRepeat size={13} className="spin" />}
-                                Send via WhatsApp
-                            </button>
-                        </div>
+                            />
+                        </ActionGroup>
                     </div>
                 </div>
             )}
@@ -4487,15 +4269,14 @@ const BillingManagement = () => {
                             The PDF generation task has been dispatched to Celery background worker queue. You can download or preview the document once processing completes.
                         </p>
 
-                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                            <button
+                        <ActionGroup align="end">
+                            <CloseButton
+                                size="md"
+                                variant="primary"
+                                label="Dismiss"
                                 onClick={() => setAsyncTaskInfo(null)}
-                                className="adm-btn-primary"
-                                style={{ background: '#2563eb' }}
-                            >
-                                Dismiss
-                            </button>
-                        </div>
+                            />
+                        </ActionGroup>
                     </div>
                 </div>
             )}
@@ -4634,43 +4415,25 @@ const BillingManagement = () => {
                                 )}
 
                                 {/* Print Invoice / Thermal Bill Button */}
-                                <button
+                                <PrintButton
                                     id="preview-modal-print-btn"
+                                    size="sm"
+                                    variant="primary"
+                                    label={pdfDocType === 'thermal' ? 'Print Bill' : 'Print Invoice'}
                                     onClick={handlePrintPdf}
                                     disabled={pdfPreviewLoading || !pdfPreviewUrl}
-                                    className="adm-btn-primary"
-                                    style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                        fontSize: 12,
-                                        padding: '6px 14px',
-                                        background: '#2563eb',
-                                    }}
                                     title="Open Print Dialog"
-                                >
-                                    <BsPrinter size={13} /> {pdfDocType === 'thermal' ? 'Print Bill' : 'Print Invoice'}
-                                </button>
+                                />
 
                                 {/* Download PDF Button */}
-                                <button
+                                <DownloadButton
                                     id="preview-modal-download-btn"
+                                    size="sm"
+                                    variant="subtle-success"
+                                    label="Download PDF"
                                     onClick={() => handleDownload(pdfPreviewInvoice.id, pdfDocType, pdfPreviewInvoice.invoice_number)}
                                     disabled={pdfPreviewLoading || !pdfPreviewUrl}
-                                    className="adm-btn-secondary"
-                                    style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                        fontSize: 12,
-                                        padding: '6px 14px',
-                                        background: '#ecfdf5',
-                                        color: '#059669',
-                                        borderColor: '#10b981',
-                                    }}
-                                >
-                                    <BsDownload size={13} /> Download PDF
-                                </button>
+                                />
 
                             </div>
                         </div>
@@ -4701,22 +4464,21 @@ const BillingManagement = () => {
                                     <p style={{ margin: 0, fontSize: 12, color: '#cbd5e1' }}>
                                         The document may still be compiling in background.
                                     </p>
-                                    <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
-                                        <button
+                                    <ActionGroup gap="sm" style={{ marginTop: 10 }}>
+                                        <RetryButton
+                                            size="sm"
+                                            variant="primary"
+                                            label="Retry PDF Load"
                                             onClick={() => loadPdfWithStatusCheck(pdfPreviewInvoice.id, pdfDocType, pdfPreviewInvoice.invoice_number)}
-                                            className="adm-btn-primary"
-                                            style={{ fontSize: 12 }}
-                                        >
-                                            <BsArrowRepeat size={13} /> Retry PDF Load
-                                        </button>
-                                        <button
+                                        />
+                                        <ActionButton
+                                            size="sm"
+                                            variant="secondary"
+                                            icon={<BsLightningChargeFill size={12} />}
+                                            label="Trigger Async Generation"
                                             onClick={() => handleGenerateAsync(pdfPreviewInvoice.id)}
-                                            className="adm-btn-secondary"
-                                            style={{ fontSize: 12, background: '#fff' }}
-                                        >
-                                            <BsLightningChargeFill size={12} /> Trigger Async Generation
-                                        </button>
-                                    </div>
+                                        />
+                                    </ActionGroup>
                                 </div>
                             )}
                         </div>
@@ -4741,13 +4503,11 @@ const BillingManagement = () => {
                                         : 'Official GST Compliant Invoice PDF'}
                                 </span>
                             </div>
-                            <button
+                            <CloseButton
+                                size="sm"
+                                label="Close Preview"
                                 onClick={closePdfPreviewModal}
-                                className="adm-btn-secondary"
-                                style={{ fontSize: 12, padding: '5px 14px' }}
-                            >
-                                Close Preview
-                            </button>
+                            />
                         </div>
                     </div>
                 </div>
@@ -4837,16 +4597,14 @@ const BillingManagement = () => {
                                             fontSize: 13,
                                         }}
                                     />
-                                    <button
-                                        type="button"
-                                        onClick={handleDownloadModalLookup}
+                                    <SearchButton
+                                        size="md"
+                                        variant="primary"
+                                        label="Lookup"
+                                        loading={downloadLookupLoading}
                                         disabled={downloadLookupLoading || !downloadSearchNumber.trim()}
-                                        className="adm-btn-primary"
-                                        style={{ fontSize: 13, padding: '9px 16px', display: 'flex', alignItems: 'center', gap: 6 }}
-                                    >
-                                        {downloadLookupLoading ? <BsArrowRepeat size={14} className="spin" /> : <BsSearch size={13} />}
-                                        Lookup
-                                    </button>
+                                        onClick={handleDownloadModalLookup}
+                                    />
                                 </div>
                                 {downloadLookupError && (
                                     <p style={{ margin: '6px 0 0', fontSize: 12, color: '#ef4444' }}>
@@ -4907,30 +4665,27 @@ const BillingManagement = () => {
                                     </div>
 
                                     {/* Action Buttons for Lookup Result */}
-                                    <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
-                                        <button
-                                            type="button"
+                                    <ActionGroup gap="sm" style={{ marginTop: 12 }}>
+                                        <DownloadButton
+                                            size="md"
+                                            variant="primary"
+                                            label={`Download ${downloadDocType === 'bill' ? 'Bill' : 'Invoice'} PDF`}
                                             onClick={() => {
                                                 handleDownload(downloadLookupResult.id, downloadDocType, downloadLookupResult.invoice_number);
                                                 setShowDownloadModal(false);
                                             }}
-                                            className="adm-btn-primary"
-                                            style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 13, padding: '9px 14px' }}
-                                        >
-                                            <BsDownload size={14} /> Download {downloadDocType === 'bill' ? 'Bill' : 'Invoice'} PDF
-                                        </button>
-                                        <button
-                                            type="button"
+                                            style={{ flex: 1 }}
+                                        />
+                                        <PrintButton
+                                            size="md"
+                                            variant="secondary"
+                                            label="Preview & Print"
                                             onClick={() => {
                                                 setShowDownloadModal(false);
                                                 openPdfPreviewModal(downloadLookupResult, downloadDocType);
                                             }}
-                                            className="adm-btn-secondary"
-                                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, padding: '9px 14px' }}
-                                        >
-                                            <BsPrinter size={14} /> Preview &amp; Print
-                                        </button>
-                                    </div>
+                                        />
+                                    </ActionGroup>
                                 </div>
                             ) : (
                                 /* Or Select from Loaded Invoices */
@@ -4965,30 +4720,27 @@ const BillingManagement = () => {
                                     </select>
 
                                     {selectedTableInvoice && (
-                                        <div style={{ display: 'flex', gap: 10 }}>
-                                            <button
-                                                type="button"
+                                        <ActionGroup gap="sm">
+                                            <DownloadButton
+                                                size="md"
+                                                variant="primary"
+                                                label="Download Selected PDF"
                                                 onClick={() => {
                                                     handleDownload(selectedTableInvoice.id, 'invoice', selectedTableInvoice.invoice_number);
                                                     setShowDownloadModal(false);
                                                 }}
-                                                className="adm-btn-primary"
-                                                style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 13, padding: '9px 14px' }}
-                                            >
-                                                <BsDownload size={14} /> Download Selected PDF
-                                            </button>
-                                            <button
-                                                type="button"
+                                                style={{ flex: 1 }}
+                                            />
+                                            <PrintButton
+                                                size="md"
+                                                variant="secondary"
+                                                label="Preview & Print"
                                                 onClick={() => {
                                                     setShowDownloadModal(false);
                                                     openPdfPreviewModal(selectedTableInvoice, 'invoice');
                                                 }}
-                                                className="adm-btn-secondary"
-                                                style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, padding: '9px 14px' }}
-                                            >
-                                                <BsPrinter size={14} /> Preview &amp; Print
-                                            </button>
-                                        </div>
+                                            />
+                                        </ActionGroup>
                                     )}
                                 </div>
                             )}
@@ -4999,18 +4751,15 @@ const BillingManagement = () => {
                             style={{
                                 padding: '12px 22px',
                                 borderTop: '1px solid #e2e8f0',
-                                display: 'flex',
-                                justifyContent: 'flex-end',
                                 background: '#f8fafc',
                             }}
                         >
-                            <button
-                                onClick={() => setShowDownloadModal(false)}
-                                className="adm-btn-secondary"
-                                style={{ fontSize: 13, padding: '6px 16px' }}
-                            >
-                                Close
-                            </button>
+                            <ActionGroup align="end">
+                                <CloseButton
+                                    size="md"
+                                    onClick={() => setShowDownloadModal(false)}
+                                />
+                            </ActionGroup>
                         </div>
                     </div>
                 </div>
@@ -5125,25 +4874,14 @@ const BillingManagement = () => {
                                 </select>
                             </div>
 
-                            <div style={{ display: 'flex', gap: 8 }}>
-                                <button
-                                    onClick={handleReprintReceipt}
-                                    disabled={reprintSubmitting}
-                                    className="adm-btn-primary"
-                                    style={{
-                                        fontSize: 12,
-                                        padding: '5px 12px',
-                                        background: '#d97706',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 5,
-                                    }}
-                                    title="Reprint with *** DUPLICATE / REPRINT *** header"
-                                >
-                                    {reprintSubmitting ? <BsArrowRepeat size={12} className="spin" /> : <BsPrinter size={12} />}
-                                    Reprint Thermal Slip
-                                </button>
-                            </div>
+                            <PrintReceiptButton
+                                size="sm"
+                                variant="warning"
+                                loading={reprintSubmitting}
+                                label="Reprint Thermal Slip"
+                                title="Reprint with *** DUPLICATE / REPRINT *** header"
+                                onClick={handleReprintReceipt}
+                            />
                         </div>
 
                         {/* Receipt Preview Canvas */}
@@ -5191,42 +4929,37 @@ const BillingManagement = () => {
                                 gap: 8,
                             }}
                         >
-                            <div style={{ display: 'flex', gap: 8 }}>
-                                <button
-                                    onClick={handleDownloadThermalEscPos}
-                                    className="adm-btn-secondary"
-                                    style={{ fontSize: 12, padding: '5px 10px', display: 'flex', alignItems: 'center', gap: 5 }}
+                            <ActionGroup gap="xs">
+                                <DownloadButton
+                                    size="sm"
+                                    variant="secondary"
+                                    label="Download ESC/POS"
                                     title={`Download ${thermalPaperWidth} raw ESC/POS stream`}
-                                >
-                                    <BsDownload size={12} /> Download ESC/POS
-                                </button>
-                                <button
-                                    onClick={handleDownloadThermalPdf}
-                                    className="adm-btn-secondary"
-                                    style={{ fontSize: 12, padding: '5px 10px', display: 'flex', alignItems: 'center', gap: 5 }}
+                                    onClick={handleDownloadThermalEscPos}
+                                />
+                                <DownloadButton
+                                    size="sm"
+                                    variant="secondary"
+                                    icon={<BsFileEarmarkPdf size={12} />}
+                                    label="Download Thermal PDF"
                                     title={`Download ${thermalPaperWidth} receipt PDF`}
-                                >
-                                    <BsFileEarmarkPdf size={12} /> Download Thermal PDF
-                                </button>
-                            </div>
-                            <div style={{ display: 'flex', gap: 8 }}>
-                                <button
+                                    onClick={handleDownloadThermalPdf}
+                                />
+                            </ActionGroup>
+                            <ActionGroup gap="xs">
+                                <CloseButton
+                                    size="sm"
                                     onClick={() => setShowThermalModal(false)}
-                                    className="adm-btn-secondary"
-                                    style={{ fontSize: 12, padding: '5px 12px' }}
-                                >
-                                    Close
-                                </button>
-                                <button
-                                    onClick={handlePrintThermalBill}
+                                />
+                                <PrintReceiptButton
+                                    size="sm"
+                                    variant="primary"
+                                    label="Print Thermal Bill"
                                     disabled={thermalLoading}
-                                    className="adm-btn-primary"
-                                    style={{ fontSize: 12, padding: '5px 14px', display: 'flex', alignItems: 'center', gap: 5, opacity: thermalLoading ? 0.6 : 1 }}
                                     title={`Print Thermal Bill (${thermalPaperWidth})`}
-                                >
-                                    <BsPrinter size={12} /> Print Thermal Bill
-                                </button>
-                            </div>
+                                    onClick={handlePrintThermalBill}
+                                />
+                            </ActionGroup>
                         </div>
                     </div>
                 </div>
@@ -5343,24 +5076,16 @@ const BillingManagement = () => {
                                 <FieldError error={typeof payMissing.transaction_id === 'string' ? payMissing.transaction_id : ''} />
                             </div>
 
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
-                                <button
-                                    type="button"
-                                    onClick={() => setShowPayModal(false)}
-                                    style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
-                                >
-                                    Cancel
-                                </button>
-                                <button
+                            <ActionGroup align="end" gap="sm" style={{ paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
+                                <CancelButton size="md" onClick={() => setShowPayModal(false)} />
+                                <RecordPaymentButton
+                                    size="md"
+                                    variant="success"
                                     type="submit"
-                                    disabled={payLoading}
-                                    className="adm-btn-primary"
-                                    style={{ height: 36, padding: '0 18px', fontSize: 12.5, background: '#059669', border: 'none', color: '#ffffff', borderRadius: 8, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
-                                >
-                                    {payLoading ? <BsArrowRepeat size={13} className="spin" /> : <BsCreditCard size={13} />}
-                                    {payLoading ? 'Recording…' : 'Record Payment'}
-                                </button>
-                            </div>
+                                    loading={payLoading}
+                                    loadingLabel="Recording…"
+                                />
+                            </ActionGroup>
                         </form>
                     </div>
                 </div>
@@ -5464,24 +5189,21 @@ const BillingManagement = () => {
 
                         <div style={{ padding: '12px 20px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc' }}>
                             {(qrData?.qr_payload || qrData?.upi_string) && (
-                                <button
-                                    type="button"
+                                <CopyButton
+                                    size="sm"
+                                    variant="ghost"
+                                    label="Copy UPI Intent"
                                     onClick={() => {
                                         navigator.clipboard.writeText(qrData.qr_payload || qrData.upi_string);
                                         showAlert('Copied UPI payment link to clipboard', 'success');
                                     }}
-                                    style={{ fontSize: 11.5, color: '#4f46e5', background: 'none', border: 'none', fontWeight: 600, cursor: 'pointer' }}
-                                >
-                                    Copy UPI Intent
-                                </button>
+                                />
                             )}
-                            <button
-                                type="button"
+                            <CloseButton
+                                size="md"
                                 onClick={() => setShowQrModal(false)}
-                                style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', marginLeft: 'auto' }}
-                            >
-                                Close
-                            </button>
+                                style={{ marginLeft: 'auto' }}
+                            />
                         </div>
                     </div>
                 </div>

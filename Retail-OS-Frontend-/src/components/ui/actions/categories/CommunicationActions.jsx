@@ -1,0 +1,20 @@
+import { createActionButton } from './createActionButton';
+
+export const CreateCampaignButton = createActionButton('createCampaign');
+export const EditCampaignButton = createActionButton('editCampaign');
+export const DeleteCampaignButton = createActionButton('deleteCampaign');
+export const SendButton = createActionButton('send');
+export const SendMessageButton = SendButton;
+export const ScheduleCampaignButton = createActionButton('scheduleCampaign');
+export const PauseButton = createActionButton('pause');
+export const PauseCampaignButton = PauseButton;
+export const ResumeButton = createActionButton('resume');
+export const ResumeCampaignButton = ResumeButton;
+export const StopButton = createActionButton('stop');
+export const StopCampaignButton = StopButton;
+export const PreviewButton = createActionButton('preview');
+export const PreviewMessageButton = PreviewButton;
+export const TestMessageButton = createActionButton('testMessage');
+export const ResendButton = createActionButton('resend');
+export const RetryMessageButton = createActionButton('retryMessage');
+export const ManageTemplatesButton = createActionButton('manageTemplates');

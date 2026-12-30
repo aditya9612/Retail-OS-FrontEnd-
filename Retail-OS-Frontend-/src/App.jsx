@@ -36,6 +36,7 @@ import PrinterSettings from './pages/Settings/PrinterSettings';
 import Profile from './pages/Profile';
 import LowStockAlerts from './pages/LowStockAlerts';
 import PurchaseOrderReturns from './pages/PurchaseOrderReturns';
+import ActionButtonsShowcase from './pages/ActionButtonsShowcase';
 
 // E-Commerce Pages
 import ECommerceDashboard from './pages/ECommerce/ECommerceDashboard';
@@ -577,6 +578,7 @@ function App() {
                         <Route path="/settings/business" element={<Settings />} />
                         <Route path="/settings/integrations" element={<IntegrationsPage />} />
                         <Route path="/settings/devices" element={<PrinterSettings />} />
+                        <Route path="/ui/actions" element={<ActionButtonsShowcase />} />
 
                     </Route>
                 </Route>

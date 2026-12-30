@@ -37,8 +37,18 @@ import CustomerDetailPanel from '../../components/customers/CustomerDetailPanel'
 import ExportDirectoryModal from '../../components/customers/ExportDirectoryModal';
 import {
     ActionButton,
-    ActionButtonGroup,
-} from '../../components/Common';
+    ActionGroup,
+    AddCustomerButton,
+    CancelButton,
+    ClearButton,
+    CreateCampaignButton,
+    DeleteCustomerButton,
+    EditCustomerButton,
+    ExportCsvButton,
+    SaveButton,
+    SendButton,
+    ViewCustomerButton,
+} from '@/components/ui/actions';
 import {
     BillingPageShell,
     BillingPageHeader,
@@ -359,12 +369,10 @@ const AddCustomerModal = ({ onClose, onCreated, storeId }) => {
                         </div>
                     </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 24 }}>
-                        <button type="button" className="adm-btn-secondary" onClick={onClose} disabled={submitting}>Cancel</button>
-                        <button type="submit" className="adm-btn-primary" disabled={submitting}>
-                            {submitting ? 'Creating...' : 'Add Customer'}
-                        </button>
-                    </div>
+                    <ActionGroup align="end" gap="sm" style={{ marginTop: 24 }}>
+                        <CancelButton size="md" onClick={onClose} disabled={submitting} />
+                        <AddCustomerButton size="md" type="submit" loading={submitting} loadingLabel="Creating..." />
+                    </ActionGroup>
                 </form>
             </div>
         </div>
@@ -518,12 +526,10 @@ export const EditCustomerModal = ({ customer, onClose, onSaved }) => {
                         </div>
                     </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
-                        <button type="button" className="adm-btn-secondary" onClick={onClose} disabled={submitting}>Cancel</button>
-                        <button type="submit" className="adm-btn-primary" disabled={submitting}>
-                            {submitting ? 'Saving...' : 'Save Changes'}
-                        </button>
-                    </div>
+                    <ActionGroup align="end" gap="sm" style={{ marginTop: 20 }}>
+                        <CancelButton size="md" onClick={onClose} disabled={submitting} />
+                        <SaveButton size="md" type="submit" label="Save Changes" loading={submitting} loadingLabel="Saving..." />
+                    </ActionGroup>
                 </form>
             </div>
         </div>
@@ -715,14 +721,12 @@ const SendCampaignModal = ({ customers = [], preSelectedIds = [], onClose, onCam
                                     onChange={e => setCustomerSearch(e.target.value.replace(/^\s+/, ''))}
                                     style={{ fontSize: 12, padding: '6px 10px', flex: 1 }}
                                 />
-                                <button
-                                    type="button"
-                                    className="adm-btn-secondary"
+                                <ActionButton
+                                    size="xs"
+                                    variant="secondary"
                                     onClick={handleToggleSelectAll}
-                                    style={{ fontSize: 11, padding: '4px 10px', whiteSpace: 'nowrap' }}
-                                >
-                                    {allFilteredSelected ? 'Deselect All' : 'Select All'}
-                                </button>
+                                    label={allFilteredSelected ? 'Deselect All' : 'Select All'}
+                                />
                             </div>
 
                             <div style={{
@@ -827,12 +831,10 @@ const SendCampaignModal = ({ customers = [], preSelectedIds = [], onClose, onCam
                         </div>
                     </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
-                        <button type="button" className="adm-btn-secondary" onClick={onClose} disabled={submitting}>Cancel</button>
-                        <button type="submit" className="adm-btn-primary" disabled={submitting}>
-                            {submitting ? 'Sending Campaign...' : '🚀 Send Campaign'}
-                        </button>
-                    </div>
+                    <ActionGroup align="end" gap="sm" style={{ marginTop: 18 }}>
+                        <CancelButton size="md" onClick={onClose} disabled={submitting} />
+                        <SendButton size="md" type="submit" label="Send Campaign" loading={submitting} loadingLabel="Sending Campaign..." />
+                    </ActionGroup>
                 </form>
             </div>
         </div>
@@ -1238,31 +1240,28 @@ const Customers = () => {
                 title="Customers"
                 subtitle="Manage customer relationships, directory profiles, and engagement"
                 actions={
-                    <>
-                        <button
-                            type="button"
-                            className="bgst-btn-secondary"
+                    <ActionGroup gap="sm" wrap>
+                        <SendButton
+                            size="lg"
+                            variant="secondary"
+                            icon={<BsChatText size={14} />}
+                            label="Send Campaign"
                             onClick={() => setShowCampaignModal(true)}
-                        >
-                            <BsChatText size={14} /> Send Campaign
-                        </button>
+                        />
 
-                        <button
-                            type="button"
-                            className="bgst-btn-secondary"
+                        <ExportCsvButton
+                            size="lg"
+                            variant="secondary"
+                            label="Export Directory"
                             onClick={() => setShowExportModal(true)}
-                        >
-                            <BsDownload size={14} /> Export Directory
-                        </button>
+                        />
 
-                        <button
-                            type="button"
-                            className="bgst-btn-primary"
+                        <AddCustomerButton
+                            size="lg"
+                            variant="primary"
                             onClick={() => setShowAddModal(true)}
-                        >
-                            <BsPlus size={18} /> Add Customer
-                        </button>
-                    </>
+                        />
+                    </ActionGroup>
                 }
             />
 
@@ -1320,28 +1319,15 @@ const Customers = () => {
                         <span style={{ fontSize: 11, fontWeight: 700, color: '#92400e', background: '#fef3c7', padding: '3px 8px', borderRadius: 12, border: '1px solid #fde68a' }}>
                             {birthdayCustomers.length} Birthdays
                         </span>
-                        <button
-                            type="button"
+                        <ActionButton
+                            variant="warning"
+                            size="sm"
                             onClick={handleGiftAllBirthdays}
-                            disabled={birthdayGifting}
-                            style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 6,
-                                background: '#d97706',
-                                color: '#fff',
-                                border: 'none',
-                                borderRadius: 6,
-                                padding: '5px 12px',
-                                fontSize: 11,
-                                fontWeight: 700,
-                                cursor: birthdayGifting ? 'not-allowed' : 'pointer',
-                                transition: 'all 0.2s',
-                                boxShadow: '0 1px 3px rgba(217, 119, 6, 0.2)'
-                            }}
-                        >
-                            {birthdayGifting ? 'Sending Wishes…' : '🎉 Send Birthday Wishes to All'}
-                        </button>
+                            loading={birthdayGifting}
+                            loadingLabel="Sending Wishes…"
+                            icon={<BsGift size={12} />}
+                            label="Send Birthday Wishes to All"
+                        />
                     </div>
                 </div>
             )}
@@ -1675,14 +1661,12 @@ const Customers = () => {
                             )}
 
                             {hasActiveFilters && (
-                                <button
-                                    type="button"
+                                <ClearButton
+                                    size="lg"
+                                    variant="secondary"
+                                    label="Clear Filters"
                                     onClick={handleClearFilters}
-                                    className="bgst-btn-secondary"
-                                    style={{ color: '#ef4444', borderColor: '#fca5a5', height: 40 }}
-                                >
-                                    Clear Filters
-                                </button>
+                                />
                             )}
                         </div>
                     </div>
@@ -1856,38 +1840,36 @@ const Customers = () => {
                                             </td>
 
                                             <td style={{ padding: '9px 14px', textAlign: 'center' }}>
-                                                <ActionButtonGroup align="center">
+                                                <ActionGroup align="center" gap="xs" wrap={false}>
                                                     <CustomerStatusToggle
                                                         isActive={cust.status === 'Active'}
                                                         loading={updatingStatusId === custId}
                                                         onToggle={() => handleStatusToggle(custId, cust.status)}
                                                     />
 
-                                                    <ActionButton
-                                                        intent="view"
+                                                    <ViewCustomerButton
+                                                        size="sm"
                                                         iconOnly
                                                         title="View Profile Details"
                                                         onClick={() => handleViewCustomerProfile(custId)}
-                                                        icon={<BsEye size={14} />}
                                                     />
 
-                                                    <ActionButton
-                                                        intent="edit"
+                                                    <EditCustomerButton
+                                                        size="sm"
                                                         iconOnly
                                                         title="Edit Customer"
                                                         onClick={() => setEditingCustomer(cust)}
-                                                        icon={<BsPencilSquare size={13} />}
                                                     />
 
-                                                    <ActionButton
-                                                        intent="neutral"
+                                                    <DeleteCustomerButton
+                                                        size="sm"
+                                                        variant="delete"
                                                         iconOnly
                                                         title="Delete Customer"
                                                         disabled={deletingCustomerId === custId}
                                                         onClick={() => handleDeleteCustomer(custId)}
-                                                        icon={<BsTrash size={13} />}
                                                     />
-                                                </ActionButtonGroup>
+                                                </ActionGroup>
                                             </td>
                                         </tr>
                                     );
@@ -1932,27 +1914,26 @@ const Customers = () => {
                 }}>
                     <span style={{ color: '#e2e8f0' }}>{selectedIds.length} {selectedIds.length === 1 ? 'customer' : 'customers'} selected</span>
                     <div style={{ height: 16, width: 1, background: '#475569' }} />
-                    <button
-                        type="button"
-                        onClick={() => setShowCampaignModal(true)}
-                        style={{ background: '#6366f1', color: '#fff', border: 'none', padding: '6px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                    >
-                        🚀 Bulk Campaign
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setShowExportModal(true)}
-                        style={{ background: '#334155', color: '#f8fafc', border: '1px solid #475569', padding: '6px 14px', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                    >
-                        📥 Export Selected
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setSelectedIds([])}
-                        style={{ background: 'transparent', color: '#94a3b8', border: 'none', padding: '4px 8px', fontSize: 12, cursor: 'pointer', fontWeight: 700 }}
-                    >
-                        Clear ✕
-                    </button>
+                    <ActionGroup gap="sm" align="center" wrap={false}>
+                        <CreateCampaignButton
+                            size="sm"
+                            variant="primary"
+                            label="Bulk Campaign"
+                            onClick={() => setShowCampaignModal(true)}
+                        />
+                        <ExportCsvButton
+                            size="sm"
+                            variant="secondary"
+                            label="Export Selected"
+                            onClick={() => setShowExportModal(true)}
+                        />
+                        <ClearButton
+                            size="sm"
+                            variant="ghost"
+                            style={{ color: '#cbd5e1' }}
+                            onClick={() => setSelectedIds([])}
+                        />
+                    </ActionGroup>
                 </div>
             )}
 
@@ -2020,26 +2001,20 @@ const Customers = () => {
                             </div>
                             <button type="button" className="ec-modal-close" onClick={cancelDeleteCustomer}>✕</button>
                         </div>
-                        <div style={{ marginTop: 20, textAlign: 'center' }}>
-                            <button
-                                type="button"
+                        <ActionGroup align="center" gap="sm" style={{ marginTop: 20 }}>
+                            <CancelButton
+                                size="md"
                                 onClick={cancelDeleteCustomer}
-                                className="adm-btn-secondary"
                                 disabled={deletingCustomerId === deleteConfirm?.id}
-                                style={{ marginRight: 10, padding: '6px 16px' }}
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                type="button"
+                            />
+                            <DeleteCustomerButton
+                                size="md"
+                                variant="danger"
+                                loading={deletingCustomerId === deleteConfirm?.id}
+                                loadingLabel="Deleting..."
                                 onClick={confirmDeleteCustomer}
-                                className="adm-btn-primary"
-                                disabled={deletingCustomerId === deleteConfirm?.id}
-                                style={{ background: '#dc2626', border: 'none', padding: '6px 16px' }}
-                            >
-                                {deletingCustomerId === deleteConfirm?.id ? 'Deleting...' : 'Delete Customer'}
-                            </button>
-                        </div>
+                            />
+                        </ActionGroup>
                     </div>
                 </div>
             )}
