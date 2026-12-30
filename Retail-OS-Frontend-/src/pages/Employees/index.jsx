@@ -688,7 +688,7 @@ const Employees = () => {
         <PageContainer className="employees-page">
             {/* 1. Standardized Dashboard Header */}
             <PageHeader
-                title="Staff"
+                title="Staff Management & Performance"
                 subtitle="Manage cashiers, managers, role assignments, and system credentials."
                 icon={<BsPersonBadge />}
                 actions={

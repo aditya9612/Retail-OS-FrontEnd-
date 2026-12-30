@@ -57,7 +57,6 @@ export const getOrderReturns = async (params = {}) => {
         if (!params.force && inFlightReturnGets.has(key)) {
             return await inFlightReturnGets.get(key);
         }
-
         const promise = apiClient
             .get('/order-returns', { params: cleanParams })
             .then((response) => (Array.isArray(response.data) ? response.data : (response.data?.data || response.data?.items || [])))
