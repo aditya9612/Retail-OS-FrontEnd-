@@ -856,10 +856,15 @@
 }
 
 /* Show tooltip on hover or keyboard focus */
+.sup-btn-action[data-tooltip]:hover {
+  z-index: 9999;
+}
+
 .sup-btn-action[data-tooltip]:hover::after,
 .sup-btn-action[data-tooltip]:hover::before,
 .sup-btn-action[data-tooltip]:focus-visible::after,
 .sup-btn-action[data-tooltip]:focus-visible::before {
+  z-index: 9999;
   opacity: 1;
   visibility: visible;
 }
@@ -867,25 +872,6 @@
 .sup-btn-action[data-tooltip]:hover::after,
 .sup-btn-action[data-tooltip]:focus-visible::after {
   transform: translateX(-50%) translateY(0);
-}
-
-/* First 2 rows: open downward to avoid clipping by sticky header or table boundary */
-.sup-table tbody tr:nth-child(-n+2) .sup-btn-action[data-tooltip]::after {
-  bottom: auto;
-  top: calc(100% + 7px);
-  transform: translateX(-50%) translateY(-3px);
-}
-
-.sup-table tbody tr:nth-child(-n+2) .sup-btn-action[data-tooltip]:hover::after,
-.sup-table tbody tr:nth-child(-n+2) .sup-btn-action[data-tooltip]:focus-visible::after {
-  transform: translateX(-50%) translateY(0);
-}
-
-.sup-table tbody tr:nth-child(-n+2) .sup-btn-action[data-tooltip]::before {
-  bottom: auto;
-  top: calc(100% + 2px);
-  border-width: 0 5px 5px 5px;
-  border-color: transparent transparent #0f172a transparent;
 }
 
 /* Rightmost button (Delete): align tooltip to the right edge */
@@ -901,15 +887,6 @@
 .sup-actions .sup-btn-action:last-child[data-tooltip]::before {
   left: auto;
   right: 11px;
-}
-.sup-table tbody tr:nth-child(-n+2) .sup-actions .sup-btn-action:last-child[data-tooltip]::after {
-  left: auto;
-  right: 0;
-  transform: translateY(-3px);
-}
-.sup-table tbody tr:nth-child(-n+2) .sup-actions .sup-btn-action:last-child[data-tooltip]:hover::after,
-.sup-table tbody tr:nth-child(-n+2) .sup-actions .sup-btn-action:last-child[data-tooltip]:focus-visible::after {
-  transform: translateY(0);
 }
 
 /* Empty / Loading / Error states */

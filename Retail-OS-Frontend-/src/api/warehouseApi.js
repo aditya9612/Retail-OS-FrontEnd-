@@ -1,4 +1,4 @@
-import axiosInstance from "./axios";
+﻿import axiosInstance from "./axios";
 import productService from "../services/product";
 import { getItemStock, getItemMinStock, calculateStockStatus } from "../utils/stockStatus";
 
@@ -204,121 +204,13 @@ export const getWarehouseBlockingProducts = async (warehouse) => {
     return [];
   };
 
-  // 1. Fetch all inventory pages so no blocking products are missed
-  const allInventory = [];
-  const pageSize = 100;
-  for (let page = 1; page <= 20; page += 1) {
-    const invRes = await axiosInstance.get("/inventory", {
-      params: { page, page_size: pageSize },
-    });
-    const payload = invRes?.data;
-    const pageItems = extractList(payload);
-    allInventory.push(...pageItems);
-    const total = Number(payload?.total ?? payload?.data?.total ?? 0);
-    if (pageItems.length < pageSize || (total > 0 && allInventory.length >= total)) {
-      break;
-    }
-  }
-
-  // 2. Fetch product catalog (including inactive) to enrich name, SKU, and status
-  const allProducts = [];
-  for (let page = 1; page <= 20; page += 1) {
-    const prodPayload = await productService.getAll(page, pageSize, true).catch(() => null);
-    if (!prodPayload) break;
-    const prodItems = extractList(prodPayload);
-    allProducts.push(...prodItems);
-    const total = Number(prodPayload?.total ?? prodPayload?.data?.total ?? 0);
-    if (prodItems.length < pageSize || (total > 0 && allProducts.length >= total)) {
-      break;
-    }
-  }
-
-  const productMap = new Map();
-  allProducts.forEach((p) => {
-    const pid = Number(p?.id ?? p?.product_id);
-    if (Number.isFinite(pid) && pid > 0) {
-      productMap.set(pid, p);
-    }
-  });
-
-  // 3. Filter inventory items belonging to this warehouse with available stock > 0
-  const aggregatedByProduct = new Map();
-  allInventory.forEach((item) => {
-    const hasValidItemWhId =
-      item?.warehouse_id != null &&
-      String(item.warehouse_id).trim() !== "" &&
-      Number(item.warehouse_id) > 0;
-
-    const matchesWarehouse =
-      (hasValidItemWhId && Number(item.warehouse_id) === whId) ||
-      (!hasValidItemWhId &&
-        whStoreId != null &&
-        Number(item?.store_id ?? item?.storeId) === Number(whStoreId)) ||
-      (whName &&
-        String(item?.warehouse_name ?? "").trim().toLowerCase() === whName);
-
-    if (!matchesWarehouse) return;
-
-    const stockQty = getItemStock(item);
-    if (stockQty <= 0) return;
-
-    const pid = Number(item?.product_id ?? item?.productId ?? item?.product?.id ?? item?.id);
-    if (!Number.isFinite(pid) || pid <= 0) return;
-
-    const minStock = getItemMinStock(item);
-    const existing = aggregatedByProduct.get(pid);
-    if (existing) {
-      existing.availableStock += stockQty;
-      if (minStock > existing.minStock) existing.minStock = minStock;
-    } else {
-      aggregatedByProduct.set(pid, {
-        productId: pid,
-        item,
-        availableStock: stockQty,
-        minStock,
-      });
-    }
-  });
-
-  const blockingProducts = Array.from(aggregatedByProduct.values()).map(
-    ({ productId, item, availableStock, minStock }) => {
-      const catalogProd = productMap.get(productId) || item?.product || {};
-      const resolvedMinStock =
-        minStock > 0 ? minStock : getItemMinStock(catalogProd);
-      const isInactive =
-        catalogProd?.is_active === false ||
-        String(catalogProd?.status || "").toLowerCase() === "inactive" ||
-        item?.is_active === false;
-
-      const stockStatusInfo = calculateStockStatus(availableStock, resolvedMinStock);
-
-      return {
-        productId,
-        productName:
-          catalogProd?.name ||
-          catalogProd?.product_name ||
-          item?.product_name ||
-          item?.productName ||
-          item?.name ||
-          `Product #${productId}`,
-        sku:
-          catalogProd?.sku ||
-          item?.product_sku ||
-          item?.sku ||
-          "—",
-        productStatus: isInactive ? "Inactive" : "Active",
-        availableStock,
-        stockStatus: stockStatusInfo?.label || "In Stock",
-      };
-    }
-  );
-
-  blockingProducts.sort((a, b) => b.availableStock - a.availableStock);
-
+  // Fetch actual stock for this specific warehouse via GET /api/v1/warehouses/{warehouse_id}/stock
+  const stockPayload = await getWarehouseStock(whId);
+  const stockItems = extractList(stockPayload);
+  const blocking = stockItems.filter((item) => Number(item?.quantity ?? item?.available_quantity ?? item?.stock ?? 0) > 0);
   return {
-    warehouseId: whId,
-    totalCount: blockingProducts.length,
-    products: blockingProducts,
+    warehouse_id: whId,
+    products: blocking,
   };
 };
 
