@@ -117,6 +117,7 @@ export const menuGroups = [
         label: 'MULTI-STORE',
         items: [
             { name: 'Staff Management', icon: <BsPeopleFill />, path: '/stores', aliasPaths: ['/staff'] },
+            { name: 'User Management', icon: <BsPersonBadge />, path: '/stores/users', aliasPaths: ['/user-management'] },
             { name: 'Store Targets', icon: <BsBullseye />, path: '/stores/targets' },
         ],
     },
@@ -155,6 +156,8 @@ export const NO_COLLAPSE_ROUTES = [
     '/categories',
     '/stores',
     '/staff',
+    '/stores/users',
+    '/user-management',
     '/inventory/store-transfers',
     // Billing & GST Module (/billing supports responsive/user collapse)
     '/invoices',

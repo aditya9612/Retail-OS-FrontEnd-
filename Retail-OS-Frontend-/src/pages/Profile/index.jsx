@@ -24,6 +24,8 @@ import { getInitials, resolveUserInfo } from '../../utils/userHelpers';
 import { auth } from '../../services/auth';
 import { updateUser } from '../../services/user';
 import { Button, PageContainer, PageHeader } from '../../components/Common';
+import { toast } from 'react-toastify';
+import { extractApiValidation, FieldError, getFieldInputStyle, validateEmail, validateIndianPhone, validateRequiredText } from '../../utils/formValidation';
 
 const Profile = () => {
     const navigate = useNavigate();
@@ -148,21 +150,39 @@ const Profile = () => {
     const [passwordLoading, setPasswordLoading] = useState(false);
     const [passwordError, setPasswordError] = useState('');
     const [passwordSuccess, setPasswordSuccess] = useState('');
+    const [profileFieldErrors, setProfileFieldErrors] = useState({});
+    const [passwordFieldErrors, setPasswordFieldErrors] = useState({});
+    const [pinFieldErrors, setPinFieldErrors] = useState({});
 
     const userInitials = useMemo(() => getInitials(userForm.name), [userForm.name]);
 
     const handleInputChange = (e) => {
         const { name, value } = e.target;
         setUserForm(prev => ({ ...prev, [name]: value }));
+        setProfileFieldErrors(prev => (prev[name] ? { ...prev, [name]: '' } : prev));
     };
 
     const handleSaveProfile = (e) => {
         e.preventDefault();
+        const errs = {};
+        const nameErr = validateRequiredText(userForm.name, 'Full name', { min: 2, max: 100 });
+        if (nameErr) errs.name = nameErr;
+        const emailErr = validateEmail(userForm.email, { required: true, label: 'Email address' });
+        if (emailErr) errs.email = emailErr;
+        if (userForm.phone && String(userForm.phone).trim()) {
+            const phoneErr = validateIndianPhone(userForm.phone, { required: false, label: 'Phone number' });
+            if (phoneErr) errs.phone = phoneErr;
+        }
+        if (Object.keys(errs).length > 0) {
+            setProfileFieldErrors(errs);
+            return;
+        }
+        setProfileFieldErrors({});
         const updated = {
             ...storedUser,
-            full_name: userForm.name,
-            name: userForm.name,
-            email: userForm.email,
+            full_name: userForm.name.trim(),
+            name: userForm.name.trim(),
+            email: userForm.email.trim(),
             phone: userForm.phone,
             address: userForm.address,
             is_custom_name: true,
@@ -200,14 +220,22 @@ const Profile = () => {
         e.preventDefault();
         setPinError('');
         setPinSuccess('');
+        const errs = {};
 
         const formattedNewPin = newPin.trim().replace(/\D/g, '');
         const formattedCurrentPin = currentPin.trim().replace(/\D/g, '');
 
+        if (formattedCurrentPin && formattedCurrentPin.length !== 4) {
+            errs.currentPin = 'Current PIN must be 4 digits.';
+        }
         if (formattedNewPin.length !== 4) {
-            setPinError('Security PIN must be exactly 4 digits.');
+            errs.newPin = 'Security PIN must be exactly 4 digits.';
+        }
+        if (Object.keys(errs).length > 0) {
+            setPinFieldErrors(errs);
             return;
         }
+        setPinFieldErrors({});
 
         setPinLoading(true);
         try {
@@ -221,7 +249,7 @@ const Profile = () => {
                 } catch (setupErr) {
                     const msg = setupErr.response?.data?.message || setupErr.response?.data?.detail;
                     if (typeof msg === 'string' && msg.toLowerCase().includes('already')) {
-                        setPinError('Security PIN is already set. Please provide your Current PIN to change it.');
+                        setPinFieldErrors({ currentPin: 'Security PIN is already set. Enter your Current PIN to change it.' });
                         setPinLoading(false);
                         return;
                     }
@@ -236,11 +264,12 @@ const Profile = () => {
                 setPinSuccess('');
             }, 1800);
         } catch (err) {
-            const errorMsg =
-                err.response?.data?.message ||
-                err.response?.data?.detail ||
-                'Failed to update security PIN. Please verify your current PIN.';
-            setPinError(typeof errorMsg === 'string' ? errorMsg : 'Failed to update PIN.');
+            const parsed = extractApiValidation(err, 'Failed to update security PIN.');
+            if (parsed.hasFieldErrors) {
+                setPinFieldErrors(parsed.fieldErrors);
+            } else {
+                toast.error(parsed.message);
+            }
         } finally {
             setPinLoading(false);
         }
@@ -250,25 +279,27 @@ const Profile = () => {
         e.preventDefault();
         setPasswordError('');
         setPasswordSuccess('');
+        const errs = {};
 
         const { currentPassword, newPassword, confirmPassword } = passwordForm;
 
-        if (!currentPassword.trim()) {
-            setPasswordError('Current password is required.');
-            return;
-        }
+        if (!currentPassword.trim()) errs.currentPassword = 'Current password is required.';
         if (!newPassword.trim()) {
-            setPasswordError('New password is required.');
+            errs.newPassword = 'New password is required.';
+        } else if (newPassword.length < 6) {
+            errs.newPassword = 'New password must be at least 6 characters.';
+        }
+        if (!confirmPassword.trim()) {
+            errs.confirmPassword = 'Confirm password is required.';
+        } else if (newPassword && newPassword !== confirmPassword) {
+            errs.confirmPassword = 'Passwords do not match.';
+        }
+
+        if (Object.keys(errs).length > 0) {
+            setPasswordFieldErrors(errs);
             return;
         }
-        if (newPassword.length < 6) {
-            setPasswordError('New password must be at least 6 characters.');
-            return;
-        }
-        if (newPassword !== confirmPassword) {
-            setPasswordError('New password and confirm password do not match.');
-            return;
-        }
+        setPasswordFieldErrors({});
 
         setPasswordLoading(true);
 
@@ -281,17 +312,12 @@ const Profile = () => {
                 setPasswordSuccess('');
             }, 1800);
         } catch (error) {
-            const errorMsg =
-                error.response?.data?.detail?.message ||
-                error.response?.data?.message ||
-                error.response?.data?.detail ||
-                'Failed to change password. Please verify current password.';
-
-            setPasswordError(
-                typeof errorMsg === 'string'
-                    ? errorMsg
-                    : 'Failed to change password.'
-            );
+            const parsed = extractApiValidation(error, 'Failed to change password. Verify current password.');
+            if (parsed.hasFieldErrors) {
+                setPasswordFieldErrors(parsed.fieldErrors);
+            } else {
+                toast.error(parsed.message);
+            }
         } finally {
             setPasswordLoading(false);
         }
@@ -406,12 +432,12 @@ const Profile = () => {
                         )}
                     </div>
 
-                    <form onSubmit={handleSaveProfile}>
+                    <form onSubmit={handleSaveProfile} noValidate>
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18, marginBottom: 20 }}>
                             {/* Full Name */}
                             <div>
                                 <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6, display: 'block' }}>
-                                    Full Name *
+                                    Full Name <span style={{ color: '#ef4444' }}>*</span>
                                 </label>
                                 <input
                                     type="text"
@@ -419,15 +445,15 @@ const Profile = () => {
                                     className="ec-input"
                                     value={userForm.name}
                                     onChange={handleInputChange}
-                                    required
-                                    style={{ width: '100%', height: 38 }}
+                                    style={getFieldInputStyle(Boolean(profileFieldErrors.name), { width: '100%', height: 38 })}
                                 />
+                                <FieldError error={profileFieldErrors.name} />
                             </div>
 
                             {/* Email Address */}
                             <div>
                                 <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6, display: 'block' }}>
-                                    Email Address *
+                                    Email Address <span style={{ color: '#ef4444' }}>*</span>
                                 </label>
                                 <input
                                     type="email"
@@ -435,9 +461,9 @@ const Profile = () => {
                                     className="ec-input"
                                     value={userForm.email}
                                     onChange={handleInputChange}
-                                    required
-                                    style={{ width: '100%', height: 38 }}
+                                    style={getFieldInputStyle(Boolean(profileFieldErrors.email), { width: '100%', height: 38 })}
                                 />
+                                <FieldError error={profileFieldErrors.email} />
                             </div>
 
                             {/* Phone Number */}
@@ -451,8 +477,9 @@ const Profile = () => {
                                     className="ec-input"
                                     value={userForm.phone}
                                     onChange={handleInputChange}
-                                    style={{ width: '100%', height: 38 }}
+                                    style={getFieldInputStyle(Boolean(profileFieldErrors.phone), { width: '100%', height: 38 })}
                                 />
+                                <FieldError error={profileFieldErrors.phone} />
                             </div>
 
                             {/* Address / Location */}
@@ -721,20 +748,22 @@ const Profile = () => {
                             </div>
                         )}
 
-                        <form onSubmit={handleChangePasswordSubmit} style={{ marginTop: 16 }}>
+                        <form onSubmit={handleChangePasswordSubmit} noValidate style={{ marginTop: 16 }}>
                             <div style={{ marginBottom: 12 }}>
                                 <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>
-                                    Current Password *
+                                    Current Password <span style={{ color: '#ef4444' }}>*</span>
                                 </label>
                                 <div style={{ position: 'relative' }}>
                                     <input
                                         type={showPasswords ? "text" : "password"}
                                         placeholder="Enter current password"
                                         value={passwordForm.currentPassword}
-                                        onChange={e => setPasswordForm(p => ({ ...p, currentPassword: e.target.value }))}
+                                        onChange={e => {
+                                            setPasswordForm(p => ({ ...p, currentPassword: e.target.value }));
+                                            setPasswordFieldErrors(prev => ({ ...prev, currentPassword: '' }));
+                                        }}
                                         className="ec-input"
-                                        style={{ width: '100%', height: 38, paddingRight: 36 }}
-                                        required
+                                        style={getFieldInputStyle(Boolean(passwordFieldErrors.currentPassword), { width: '100%', height: 38, paddingRight: 36 })}
                                         disabled={passwordLoading}
                                     />
                                     <button
@@ -745,40 +774,45 @@ const Profile = () => {
                                         {showPasswords ? <BsEyeSlash size={14} /> : <BsEye size={14} />}
                                     </button>
                                 </div>
+                                <FieldError error={passwordFieldErrors.currentPassword} />
                             </div>
 
                             <div style={{ marginBottom: 12 }}>
                                 <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>
-                                    New Password *
+                                    New Password <span style={{ color: '#ef4444' }}>*</span>
                                 </label>
                                 <input
                                     type={showPasswords ? "text" : "password"}
                                     placeholder="Enter new password (min 6 chars)"
                                     value={passwordForm.newPassword}
-                                    onChange={e => setPasswordForm(p => ({ ...p, newPassword: e.target.value }))}
+                                    onChange={e => {
+                                        setPasswordForm(p => ({ ...p, newPassword: e.target.value }));
+                                        setPasswordFieldErrors(prev => ({ ...prev, newPassword: '', confirmPassword: '' }));
+                                    }}
                                     className="ec-input"
-                                    style={{ width: '100%', height: 38 }}
-                                    required
-                                    minLength={6}
+                                    style={getFieldInputStyle(Boolean(passwordFieldErrors.newPassword), { width: '100%', height: 38 })}
                                     disabled={passwordLoading}
                                 />
+                                <FieldError error={passwordFieldErrors.newPassword} />
                             </div>
 
                             <div style={{ marginBottom: 16 }}>
                                 <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>
-                                    Confirm New Password *
+                                    Confirm New Password <span style={{ color: '#ef4444' }}>*</span>
                                 </label>
                                 <input
                                     type={showPasswords ? "text" : "password"}
                                     placeholder="Confirm new password"
                                     value={passwordForm.confirmPassword}
-                                    onChange={e => setPasswordForm(p => ({ ...p, confirmPassword: e.target.value }))}
+                                    onChange={e => {
+                                        setPasswordForm(p => ({ ...p, confirmPassword: e.target.value }));
+                                        setPasswordFieldErrors(prev => ({ ...prev, confirmPassword: '' }));
+                                    }}
                                     className="ec-input"
-                                    style={{ width: '100%', height: 38 }}
-                                    required
-                                    minLength={6}
+                                    style={getFieldInputStyle(Boolean(passwordFieldErrors.confirmPassword), { width: '100%', height: 38 })}
                                     disabled={passwordLoading}
                                 />
+                                <FieldError error={passwordFieldErrors.confirmPassword} />
                             </div>
 
                             <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
@@ -815,7 +849,7 @@ const Profile = () => {
                             </div>
                         )}
 
-                        <form onSubmit={handleChangePin} style={{ marginTop: 16 }}>
+                        <form onSubmit={handleChangePin} noValidate style={{ marginTop: 16 }}>
                             <div style={{ marginBottom: 12 }}>
                                 <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>
                                     Current PIN (leave blank if first time setup)
@@ -825,28 +859,35 @@ const Profile = () => {
                                     maxLength={4}
                                     placeholder="Enter current 4-digit PIN"
                                     value={currentPin}
-                                    onChange={e => setCurrentPin(e.target.value.replace(/\D/g, ''))}
+                                    onChange={e => {
+                                        setCurrentPin(e.target.value.replace(/\D/g, ''));
+                                        setPinFieldErrors(prev => ({ ...prev, currentPin: '' }));
+                                    }}
                                     className="ec-input"
-                                    style={{ width: '100%', padding: '10px 14px', fontSize: 16, textAlign: 'center', letterSpacing: '4px', height: 40 }}
+                                    style={getFieldInputStyle(Boolean(pinFieldErrors.currentPin), { width: '100%', padding: '10px 14px', fontSize: 16, textAlign: 'center', letterSpacing: '4px', height: 40 })}
                                     disabled={pinLoading}
                                 />
+                                <FieldError error={pinFieldErrors.currentPin} />
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4, display: 'block' }}>
-                                    New Security PIN (4 digits) *
+                                    New Security PIN (4 digits) <span style={{ color: '#ef4444' }}>*</span>
                                 </label>
                                 <input
                                     type="password"
                                     maxLength={4}
                                     placeholder="Enter new 4-digit PIN"
                                     value={newPin}
-                                    onChange={e => setNewPin(e.target.value.replace(/\D/g, ''))}
+                                    onChange={e => {
+                                        setNewPin(e.target.value.replace(/\D/g, ''));
+                                        setPinFieldErrors(prev => ({ ...prev, newPin: '' }));
+                                    }}
                                     className="ec-input"
-                                    style={{ width: '100%', padding: '10px 14px', fontSize: 16, textAlign: 'center', letterSpacing: '4px', height: 40 }}
-                                    required
+                                    style={getFieldInputStyle(Boolean(pinFieldErrors.newPin), { width: '100%', padding: '10px 14px', fontSize: 16, textAlign: 'center', letterSpacing: '4px', height: 40 })}
                                     disabled={pinLoading}
                                 />
+                                <FieldError error={pinFieldErrors.newPin} />
                             </div>
 
                             <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>

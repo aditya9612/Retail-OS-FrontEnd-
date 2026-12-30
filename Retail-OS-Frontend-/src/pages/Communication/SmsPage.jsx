@@ -4,6 +4,7 @@ import { BsArrowRepeat, BsChatSquareText, BsClockHistory, BsMegaphone, BsSend } 
 import apiClient from '../../api/axios';
 import { useStore } from '../../context/StoreContext';
 import { getCustomers, sendCampaign } from '../../services/customer';
+import { extractApiValidation, FieldError } from '../../utils/formValidation';
 import {
     Button,
     FormField,
@@ -54,7 +55,7 @@ const SmsPage = () => {
     const [message, setMessage] = useState('');
     const [sending, setSending] = useState(false);
     const [sendResult, setSendResult] = useState(null);
-    const [sendError, setSendError] = useState('');
+    const [sendFieldErrors, setSendFieldErrors] = useState({});
 
     // SMS History state (GET /api/v1/customers/communications)
     const [history, setHistory] = useState([]);
@@ -109,9 +110,13 @@ const SmsPage = () => {
     );
 
     const toggleCustomer = (id) => {
-        setSelectedIds((prev) =>
-            prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-        );
+        setSelectedIds((prev) => {
+            const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+            if (next.length > 0) {
+                setSendFieldErrors((e) => (e.recipients ? { ...e, recipients: '' } : e));
+            }
+            return next;
+        });
     };
 
     const toggleSelectAll = () => {
@@ -119,6 +124,7 @@ const SmsPage = () => {
             setSelectedIds([]);
         } else {
             setSelectedIds(selectableCustomers.map((c) => Number(c.id)));
+            setSendFieldErrors((e) => (e.recipients ? { ...e, recipients: '' } : e));
         }
     };
 
@@ -126,16 +132,21 @@ const SmsPage = () => {
         e.preventDefault();
         if (sending) return;
         const cleanMsg = message.trim();
+        const errs = {};
         if (selectedIds.length === 0) {
-            setSendError('Select at least one customer.');
-            return;
+            errs.recipients = 'Select at least one recipient customer.';
         }
-        if (cleanMsg.length < 5) {
-            setSendError('SMS message must be at least 5 characters.');
+        if (!cleanMsg) {
+            errs.message = 'SMS message is required.';
+        } else if (cleanMsg.length < 5) {
+            errs.message = 'SMS message must be at least 5 characters.';
+        }
+        if (Object.keys(errs).length > 0) {
+            setSendFieldErrors(errs);
             return;
         }
         setSending(true);
-        setSendError('');
+        setSendFieldErrors({});
         setSendResult(null);
         try {
             const res = await sendCampaign({
@@ -149,9 +160,12 @@ const SmsPage = () => {
             setMessage('');
             setSelectedIds([]);
         } catch (err) {
-            const msg = extractErr(err, 'Failed to send SMS campaign.');
-            setSendError(msg);
-            toast.error(msg);
+            const parsed = extractApiValidation(err, 'Failed to send SMS campaign.');
+            if (parsed.hasFieldErrors) {
+                setSendFieldErrors(parsed.fieldErrors);
+            } else {
+                toast.error(parsed.message);
+            }
         } finally {
             setSending(false);
         }
@@ -220,7 +234,7 @@ const SmsPage = () => {
                                 No customers available for the current store filter.
                             </div>
                         ) : (
-                            <div style={{ maxHeight: 340, overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: 10 }}>
+                            <div style={{ maxHeight: 340, overflowY: 'auto', border: `1px solid ${sendFieldErrors.recipients ? '#ef4444' : '#e2e8f0'}`, borderRadius: 10 }}>
                                 {selectableCustomers.map((c) => {
                                     const checked = selectedIds.includes(Number(c.id));
                                     return (
@@ -257,18 +271,22 @@ const SmsPage = () => {
                     </SectionCard>
 
                     <SectionCard title="Compose SMS Broadcast">
-                        <form onSubmit={handleSendSmsCampaign} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                            <FormField label="SMS Message" required hint="Minimum 5 characters (max 5000).">
+                        <form onSubmit={handleSendSmsCampaign} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                            <FieldError error={sendFieldErrors.recipients} />
+                            <FormField label="SMS Message" required error={sendFieldErrors.message} hint="Minimum 5 characters (max 5000).">
                                 <TextareaInput
                                     rows={5}
+                                    hasError={Boolean(sendFieldErrors.message)}
                                     value={message}
-                                    onChange={(e) => setMessage(e.target.value)}
+                                    onChange={(e) => {
+                                        setMessage(e.target.value);
+                                        setSendFieldErrors((prev) => ({ ...prev, message: '' }));
+                                    }}
                                     placeholder="Write SMS campaign message…"
                                     maxLength={5000}
                                 />
                             </FormField>
 
-                            {sendError && <InlineAlert variant="error" message={sendError} />}
                             {sendResult && (
                                 <InlineAlert
                                     variant="success"
@@ -281,7 +299,7 @@ const SmsPage = () => {
                                     type="submit"
                                     variant="primary"
                                     loading={sending}
-                                    disabled={sending || selectedIds.length === 0}
+                                    disabled={sending}
                                     icon={<BsSend size={13} />}
                                 >
                                     {sending ? 'Sending SMS…' : `Send SMS (${selectedIds.length})`}

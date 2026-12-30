@@ -1697,9 +1697,15 @@ export const computeDashboardExtendedMetrics = ({
         });
     }
 
-    const collectedAmount = hasPaymentBreakdown
-        ? round2(methodTotals.cash + methodTotals.upi + methodTotals.card + methodTotals.other)
-        : (parseMetric(paymentSummary?.total_collected ?? paymentSummary?.collected_amount) ?? null);
+    const backendCollectedAmount = parseMetric(
+        overviewData?.payment_summary?.collected_amount ??
+        yearlyOverviewData?.payment_summary?.collected_amount ??
+        paymentSummary?.total_collected ??
+        paymentSummary?.collected_amount
+    );
+    const collectedAmount = backendCollectedAmount !== null
+        ? backendCollectedAmount
+        : (hasPaymentBreakdown ? round2(methodTotals.cash + methodTotals.upi + methodTotals.card + methodTotals.other) : null);
 
     // 11. Unpaid Orders & Pending Amount (strictly store & date scoped, deduplicated across invoices & orders)
     let unpaidCount = 0;

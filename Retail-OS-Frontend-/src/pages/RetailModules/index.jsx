@@ -30,6 +30,7 @@ import './Warehouse.css';
 import './StoreTransfers.css';
 import { getStoreTransfers, getStoreTransfersSummary, getStoreTransferById, approveStoreTransfer, rejectStoreTransfer, dispatchStoreTransfer, receiveStoreTransfer, receiveStoreTransferWithDiscrepancy, checkStoreActiveStatus } from '../../services/storeTransferService';
 import notificationService from '../../utils/notificationService';
+import { extractApiValidation } from '../../utils/formValidation';
 import { getSelectedStoreId, useStore } from '../../context/StoreContext';
 import '../../components/Common/PageComponents.css';
 import '../../components/Categories/CategoryCards.css';
@@ -203,21 +204,26 @@ export const BarcodePage = () => {
         const loadInitialProducts = async () => {
             setIsLoadingProducts(true);
             try {
-                const res = await productService.getAll(1, 100, true);
-                const list = Array.isArray(res?.data)
-                    ? res.data
-                    : Array.isArray(res?.data?.items)
-                        ? res.data.items
-                        : Array.isArray(res?.items)
-                            ? res.items
-                            : [];
+                const allProducts = [];
+                for (let page = 1; page <= 50; page += 1) {
+                    const res = await productService.getAll(page, 100, true);
+                    const batch = Array.isArray(res?.data)
+                        ? res.data
+                        : Array.isArray(res?.data?.items)
+                            ? res.data.items
+                            : Array.isArray(res?.items)
+                                ? res.items
+                                : [];
+                    allProducts.push(...batch);
+                    if (batch.length < 100) break;
+                }
                 if (mounted) {
-                    setProducts(list);
-                    if (list.length > 0) {
-                        setSelectedProduct(list[0]);
-                        setSearchQuery(list[0].name ? `${list[0].name}${list[0].sku ? ` (${list[0].sku})` : ''}` : '');
+                    setProducts(allProducts);
+                    if (allProducts.length > 0) {
+                        setSelectedProduct(allProducts[0]);
+                        setSearchQuery(allProducts[0].name ? `${allProducts[0].name}${allProducts[0].sku ? ` (${allProducts[0].sku})` : ''}` : '');
                         // Fetch latest product details from backend
-                        fetchLatestProductData(list[0].id);
+                        fetchLatestProductData(allProducts[0].id);
                     }
                 }
             } catch (err) {
@@ -233,13 +239,16 @@ export const BarcodePage = () => {
     // Filter products based on search input
     const searchResults = useMemo(() => {
         const q = (searchQuery || '').trim().toLowerCase();
-        if (!q) return products.slice(0, 8);
+        const selectedLabel = selectedProduct?.name
+            ? `${selectedProduct.name}${selectedProduct.sku ? ` (${selectedProduct.sku})` : ''}`.trim().toLowerCase()
+            : '';
+        if (!q || (selectedLabel && q === selectedLabel)) return products;
         return products.filter(p =>
             (p.name || '').toLowerCase().includes(q) ||
             (p.sku || '').toLowerCase().includes(q) ||
             (p.barcode || '').toLowerCase().includes(q)
-        ).slice(0, 10);
-    }, [products, searchQuery]);
+        );
+    }, [products, searchQuery, selectedProduct]);
 
     // Handle product selection
     const handleSelectProduct = async (prod) => {
@@ -260,20 +269,6 @@ export const BarcodePage = () => {
     };
 
     const validateBarcodePrices = () => {
-        const nextErrors = {};
-        if (barcodeSellingPrice === '' || barcodeSellingPrice === null || barcodeSellingPrice === undefined || isNaN(Number(barcodeSellingPrice)) || Number(barcodeSellingPrice) <= 0) {
-            nextErrors.sellingPrice = 'Selling Price is required and must be greater than 0.';
-        }
-        if (barcodeCostPrice === '' || barcodeCostPrice === null || barcodeCostPrice === undefined || isNaN(Number(barcodeCostPrice)) || Number(barcodeCostPrice) <= 0) {
-            nextErrors.costPrice = 'Cost Price is required and must be greater than 0.';
-        }
-        setPriceErrors(nextErrors);
-        if (Object.keys(nextErrors).length > 0) {
-            const msg = 'Selling Price and Cost Price are required.';
-            setStatusMessage({ type: 'error', text: msg });
-            notificationService.error(msg);
-            return false;
-        }
         return true;
     };
 
@@ -900,30 +895,6 @@ export const BarcodePage = () => {
                 </div>
             }
         >
-            {/* Status message */}
-            {statusMessage && (
-                <div style={{
-                    marginBottom: 16,
-                    padding: '10px 14px',
-                    borderRadius: 8,
-                    background: statusMessage.type === 'error' ? '#fef2f2' : '#f0fdf4',
-                    border: `1px solid ${statusMessage.type === 'error' ? '#fca5a5' : '#86efac'}`,
-                    color: statusMessage.type === 'error' ? '#b91c1c' : '#15803d',
-                    fontSize: 13,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between'
-                }}>
-                    <span>{statusMessage.text}</span>
-                    <button
-                        type="button"
-                        onClick={() => setStatusMessage(null)}
-                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 700 }}
-                    >
-                        &times;
-                    </button>
-                </div>
-            )}
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 24 }}>
                 <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', padding: 24 }}>
@@ -980,7 +951,7 @@ export const BarcodePage = () => {
                                             <div>
                                                 <div style={{ fontWeight: 600, color: '#111827' }}>{p.name}</div>
                                                 <div style={{ fontSize: 11, color: '#6b7280' }}>
-                                                    SKU: {p.sku || 'N/A'} {p.barcode ? `ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¢ Barcode: ${p.barcode}` : 'ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¢ No barcode'}
+                                                    SKU: {p.sku || 'N/A'} {p.barcode ? `| Barcode: ${p.barcode}` : '| No barcode'}
                                                 </div>
                                             </div>
                                             <div style={{ fontWeight: 700, color: '#4f46e5', fontSize: 12 }}>
@@ -1057,7 +1028,7 @@ export const BarcodePage = () => {
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                             <div>
                                 <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 5 }}>
-                                    Selling Price (â‚¹) <span style={{ color: '#ef4444' }}>*</span>
+                                    Selling Price (₹) <span style={{ color: '#ef4444' }}>*</span>
                                 </label>
                                 <input
                                     type="number"
@@ -1087,7 +1058,7 @@ export const BarcodePage = () => {
                             </div>
                             <div>
                                 <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 5 }}>
-                                    Cost Price (â‚¹) <span style={{ color: '#ef4444' }}>*</span>
+                                    Cost Price (₹) <span style={{ color: '#ef4444' }}>*</span>
                                 </label>
                                 <input
                                     type="number"
@@ -1116,7 +1087,6 @@ export const BarcodePage = () => {
                                 )}
                             </div>
                         </div>
-
                         {/* Separate Generate and Preview Buttons (Issue 14) */}
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 }}>
                             <button
@@ -15168,7 +15138,7 @@ export const RolesPermissionsPage = () => {
     const [newRoleName, setNewRoleName] = useState('');
     const [newRoleDesc, setNewRoleDesc] = useState('');
     const [createRoleBusy, setCreateRoleBusy] = useState(false);
-    const [createRoleErr, setCreateRoleErr] = useState('');
+    const [createRoleFieldErrors, setCreateRoleFieldErrors] = useState({});
 
     // Reassign Users state
     const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
@@ -15445,12 +15415,16 @@ export const RolesPermissionsPage = () => {
         e.preventDefault();
         if (createRoleBusy) return;
         const cleanName = newRoleName.trim().toLowerCase().replace(/\s+/g, '_');
+        if (!cleanName) {
+            setCreateRoleFieldErrors({ name: 'Role name is required.' });
+            return;
+        }
         if (cleanName.length < 2) {
-            setCreateRoleErr('Role name must be at least 2 characters.');
+            setCreateRoleFieldErrors({ name: 'Role name must be at least 2 characters.' });
             return;
         }
         setCreateRoleBusy(true);
-        setCreateRoleErr('');
+        setCreateRoleFieldErrors({});
         try {
             const res = await userService.createRole({
                 name: cleanName,
@@ -15470,13 +15444,12 @@ export const RolesPermissionsPage = () => {
                 message: `Role "${cleanName}" created. Select permissions below and click Save Role Permissions.`,
             });
         } catch (err) {
-            const msg =
-                err?.response?.data?.detail?.message ||
-                err?.response?.data?.detail ||
-                err?.response?.data?.message ||
-                err?.message ||
-                'Failed to create role.';
-            setCreateRoleErr(typeof msg === 'string' ? msg : JSON.stringify(msg));
+            const { message, fieldErrors } = extractApiValidation(err, 'Failed to create role.');
+            if (fieldErrors && Object.keys(fieldErrors).length > 0) {
+                setCreateRoleFieldErrors(fieldErrors);
+            } else {
+                notificationService.error(message);
+            }
         } finally {
             setCreateRoleBusy(false);
         }
@@ -15662,7 +15635,7 @@ export const RolesPermissionsPage = () => {
                         onClick={() => {
                             setNewRoleName('');
                             setNewRoleDesc('');
-                            setCreateRoleErr('');
+                            setCreateRoleFieldErrors({});
                             setIsCreateRoleOpen(true);
                         }}
                         style={{
@@ -16575,32 +16548,61 @@ export const RolesPermissionsPage = () => {
                             <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#111827' }}>Create New Role</h3>
                             <button type="button" onClick={() => !createRoleBusy && setIsCreateRoleOpen(false)} style={{ background: 'transparent', border: 'none', fontSize: 18, color: '#9ca3af', cursor: 'pointer' }}>âœ•</button>
                         </div>
-                        <form onSubmit={handleCreateRoleSubmit} style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-                            {createRoleErr && (
-                                <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', color: '#991b1b', fontSize: 12.5 }}>
-                                    {createRoleErr}
-                                </div>
-                            )}
+                        <form onSubmit={handleCreateRoleSubmit} noValidate style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
                             <div>
-                                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 5 }}>Role Name *</label>
+                                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 5 }}>
+                                    Role Name <span style={{ color: '#ef4444' }}>*</span>
+                                </label>
                                 <input
                                     type="text"
                                     required
                                     value={newRoleName}
-                                    onChange={(e) => setNewRoleName(e.target.value)}
+                                    onChange={(e) => {
+                                        setNewRoleName(e.target.value);
+                                        if (createRoleFieldErrors.name) {
+                                            setCreateRoleFieldErrors((prev) => ({ ...prev, name: '' }));
+                                        }
+                                    }}
                                     placeholder="e.g. assistant_manager"
-                                    style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
+                                    style={{
+                                        width: '100%',
+                                        padding: '9px 12px',
+                                        border: `1px solid ${createRoleFieldErrors.name ? '#ef4444' : '#d1d5db'}`,
+                                        borderRadius: 8,
+                                        fontSize: 13
+                                    }}
                                 />
+                                {createRoleFieldErrors.name && (
+                                    <div style={{ color: '#dc2626', fontSize: 12, marginTop: 4 }}>
+                                        {createRoleFieldErrors.name}
+                                    </div>
+                                )}
                             </div>
                             <div>
                                 <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 5 }}>Description</label>
                                 <input
                                     type="text"
                                     value={newRoleDesc}
-                                    onChange={(e) => setNewRoleDesc(e.target.value)}
-                                    placeholder="Role responsibilitiesâ€¦"
-                                    style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13 }}
+                                    onChange={(e) => {
+                                        setNewRoleDesc(e.target.value);
+                                        if (createRoleFieldErrors.description) {
+                                            setCreateRoleFieldErrors((prev) => ({ ...prev, description: '' }));
+                                        }
+                                    }}
+                                    placeholder="Role responsibilities…"
+                                    style={{
+                                        width: '100%',
+                                        padding: '9px 12px',
+                                        border: `1px solid ${createRoleFieldErrors.description ? '#ef4444' : '#d1d5db'}`,
+                                        borderRadius: 8,
+                                        fontSize: 13
+                                    }}
                                 />
+                                {createRoleFieldErrors.description && (
+                                    <div style={{ color: '#dc2626', fontSize: 12, marginTop: 4 }}>
+                                        {createRoleFieldErrors.description}
+                                    </div>
+                                )}
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 6 }}>
                                 <button type="button" onClick={() => setIsCreateRoleOpen(false)} disabled={createRoleBusy} style={{ padding: '8px 16px', background: '#fff', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>

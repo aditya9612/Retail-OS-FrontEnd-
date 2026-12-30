@@ -25,6 +25,7 @@ import {
 import userService from '../../services/userService';
 import storeService from '../../services/storeService';
 import notificationService from '../../utils/notificationService';
+import { extractApiValidation } from '../../utils/formValidation';
 import { PageContainer, PageHeader, KpiGrid, KpiCard } from '../../components/Common/PageComponents';
 
 import '../../components/Categories/CategoryCards.css';
@@ -107,8 +108,9 @@ const Employees = () => {
     const [showEditPassword, setShowEditPassword] = useState(false);
     const [showEditConfirmPassword, setShowEditConfirmPassword] = useState(false);
 
-    const [modalError, setModalError] = useState(null);
     const [fieldErrors, setFieldErrors] = useState({});
+    const [addSessionKey, setAddSessionKey] = useState(0);
+    const [addAutofillUnlocked, setAddAutofillUnlocked] = useState(false);
 
     // ── Form Initial States ──
     const initialAddForm = {
@@ -480,9 +482,10 @@ const Employees = () => {
     // ── Employee CRUD Operations ──
     const handleOpenAddModal = () => {
         setFieldErrors({});
-        setModalError(null);
         setShowPassword(false);
         setShowConfirmPassword(false);
+        setAddSessionKey(prev => prev + 1);
+        setAddAutofillUnlocked(false);
         setAddForm(initialAddForm);
         setIsAddModalOpen(true);
     };
@@ -490,7 +493,6 @@ const Employees = () => {
     const handleResetAddForm = () => {
         setAddForm(initialAddForm);
         setFieldErrors({});
-        setModalError(null);
         setShowPassword(false);
         setShowConfirmPassword(false);
     };
@@ -499,14 +501,12 @@ const Employees = () => {
         setIsAddModalOpen(false);
         setAddForm(initialAddForm);
         setFieldErrors({});
-        setModalError(null);
         setShowPassword(false);
         setShowConfirmPassword(false);
     };
 
     const handleCreateEmployee = async (e) => {
         e.preventDefault();
-        setModalError(null);
         if (!validateAddForm()) return;
 
         setActionLoading(true);
@@ -545,8 +545,9 @@ const Employees = () => {
             await loadData();
         } catch (err) {
             console.error("Failed to create employee:", err);
+            const { message, fieldErrors: parsed } = extractApiValidation(err, "Failed to create employee.");
             const detail = err.response?.data?.detail;
-            const newErrors = {};
+            const newErrors = { ...parsed };
 
             if (typeof detail === 'string') {
                 const lower = detail.toLowerCase();
@@ -558,23 +559,13 @@ const Employees = () => {
                     newErrors.role_id = detail;
                 } else if (lower.includes('store')) {
                     newErrors.store_id = detail;
-                } else {
-                    setModalError(detail);
                 }
-            } else if (Array.isArray(detail)) {
-                detail.forEach(d => {
-                    const field = d.loc?.[d.loc.length - 1];
-                    if (field) {
-                        newErrors[field] = d.msg;
-                    }
-                });
             }
 
             if (Object.keys(newErrors).length > 0) {
                 setFieldErrors(prev => ({ ...prev, ...newErrors }));
-                setModalError("Please fix the validation errors below.");
-            } else if (!modalError) {
-                setModalError(typeof detail === 'string' ? detail : "Failed to create employee.");
+            } else {
+                notificationService.error(message);
             }
         } finally {
             setActionLoading(false);
@@ -583,7 +574,6 @@ const Employees = () => {
 
     const handleOpenEditModal = (user) => {
         setFieldErrors({});
-        setModalError(null);
         setShowEditPassword(false);
         setShowEditConfirmPassword(false);
         setEditingUser(user);
@@ -605,7 +595,6 @@ const Employees = () => {
 
     const handleUpdateEmployee = async (e) => {
         e.preventDefault();
-        setModalError(null);
         if (!validateEditForm()) return;
 
         setActionLoading(true);
@@ -631,30 +620,21 @@ const Employees = () => {
             await loadData();
         } catch (err) {
             console.error("Failed to update employee:", err);
+            const { message, fieldErrors: parsed } = extractApiValidation(err, "Failed to update employee details.");
             const detail = err.response?.data?.detail;
-            const newErrors = {};
+            const newErrors = { ...parsed };
 
             if (typeof detail === 'string') {
                 const lower = detail.toLowerCase();
                 if (lower.includes('phone') && (lower.includes('already') || lower.includes('in use'))) {
                     newErrors.phone = "Mobile number is already registered to another user.";
-                } else {
-                    setModalError(detail);
                 }
-            } else if (Array.isArray(detail)) {
-                detail.forEach(d => {
-                    const field = d.loc?.[d.loc.length - 1];
-                    if (field) {
-                        newErrors[field] = d.msg;
-                    }
-                });
             }
 
             if (Object.keys(newErrors).length > 0) {
                 setFieldErrors(prev => ({ ...prev, ...newErrors }));
-                setModalError("Please fix the validation errors below.");
-            } else if (!modalError) {
-                setModalError(typeof detail === 'string' ? detail : "Failed to update employee details.");
+            } else {
+                notificationService.error(message);
             }
         } finally {
             setActionLoading(false);
@@ -708,7 +688,7 @@ const Employees = () => {
         <PageContainer className="employees-page">
             {/* 1. Standardized Dashboard Header */}
             <PageHeader
-                title="Staff"
+                title="Staff Management & Performance"
                 subtitle="Manage cashiers, managers, role assignments, and system credentials."
                 icon={<BsPersonBadge />}
                 actions={
@@ -1204,26 +1184,8 @@ const Employees = () => {
                             </button>
                         </div>
 
-                        <form onSubmit={handleCreateEmployee}>
+                        <form key={`add-emp-form-${addSessionKey}`} onSubmit={handleCreateEmployee} autoComplete="off" noValidate>
                             <div className="employees-modal-body">
-                                {modalError && (
-                                    <div style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 8,
-                                        padding: '10px 14px',
-                                        borderRadius: 8,
-                                        background: '#fef2f2',
-                                        border: '1px solid #fecaca',
-                                        color: '#991b1b',
-                                        fontSize: 12.5,
-                                        fontWeight: 600
-                                    }}>
-                                        <BsExclamationTriangle size={15} color="#ef4444" style={{ flexShrink: 0 }} />
-                                        <span>{modalError}</span>
-                                    </div>
-                                )}
-
                                 {/* Full Name & Email Address */}
                                 <div className="employees-form-grid-2">
                                     <div className="employees-form-group">
@@ -1232,8 +1194,11 @@ const Employees = () => {
                                         </label>
                                         <input
                                             type="text"
+                                            name={`emp_new_name_${addSessionKey}`}
+                                            autoComplete="off"
+                                            data-lpignore="true"
                                             className={`employees-form-input ${fieldErrors.full_name ? 'has-error' : ''}`}
-                                            placeholder="e.g. Rahul Sharma"
+                                            placeholder="e.g. Full Name"
                                             value={addForm.full_name}
                                             onChange={e => handleAddChange('full_name', e.target.value)}
                                             maxLength={100}
@@ -1252,8 +1217,14 @@ const Employees = () => {
                                         </label>
                                         <input
                                             type="email"
+                                            name={`emp_new_email_${addSessionKey}`}
+                                            autoComplete="off"
+                                            data-lpignore="true"
+                                            readOnly={!addAutofillUnlocked}
+                                            onFocus={() => setAddAutofillUnlocked(true)}
+                                            onMouseDown={() => setAddAutofillUnlocked(true)}
                                             className={`employees-form-input ${fieldErrors.email ? 'has-error' : ''}`}
-                                            placeholder="e.g. rahul@retailos.in"
+                                            placeholder="e.g. user@retailos.in"
                                             value={addForm.email}
                                             onChange={e => handleAddChange('email', e.target.value)}
                                             required
@@ -1314,6 +1285,12 @@ const Employees = () => {
                                         <div className="employees-password-wrap">
                                             <input
                                                 type={showPassword ? "text" : "password"}
+                                                name={`emp_new_pwd_${addSessionKey}`}
+                                                autoComplete="new-password"
+                                                data-lpignore="true"
+                                                readOnly={!addAutofillUnlocked}
+                                                onFocus={() => setAddAutofillUnlocked(true)}
+                                                onMouseDown={() => setAddAutofillUnlocked(true)}
                                                 className={`employees-form-input employees-password-input ${fieldErrors.password ? 'has-error' : ''}`}
                                                 placeholder="Min 8 chars (1 upper, 1 lower, 1 digit, 1 special)"
                                                 value={addForm.password}
@@ -1324,6 +1301,7 @@ const Employees = () => {
                                                 type="button"
                                                 className="employees-password-toggle"
                                                 onClick={() => setShowPassword(p => !p)}
+                                                tabIndex={-1}
                                                 title={showPassword ? "Hide password" : "Show password"}
                                             >
                                                 {showPassword ? <BsEyeSlash size={16} /> : <BsEye size={16} />}
@@ -1345,6 +1323,12 @@ const Employees = () => {
                                         <div className="employees-password-wrap">
                                             <input
                                                 type={showConfirmPassword ? "text" : "password"}
+                                                name={`emp_new_cpwd_${addSessionKey}`}
+                                                autoComplete="new-password"
+                                                data-lpignore="true"
+                                                readOnly={!addAutofillUnlocked}
+                                                onFocus={() => setAddAutofillUnlocked(true)}
+                                                onMouseDown={() => setAddAutofillUnlocked(true)}
                                                 className={`employees-form-input employees-password-input ${fieldErrors.confirm_password ? 'has-error' : ''}`}
                                                 placeholder="Re-enter password to confirm"
                                                 value={addForm.confirm_password}
@@ -1553,26 +1537,8 @@ const Employees = () => {
                             </button>
                         </div>
 
-                        <form onSubmit={handleUpdateEmployee}>
+                        <form onSubmit={handleUpdateEmployee} autoComplete="off" noValidate>
                             <div className="employees-modal-body">
-                                {modalError && (
-                                    <div style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 8,
-                                        padding: '10px 14px',
-                                        borderRadius: 8,
-                                        background: '#fef2f2',
-                                        border: '1px solid #fecaca',
-                                        color: '#991b1b',
-                                        fontSize: 12.5,
-                                        fontWeight: 600
-                                    }}>
-                                        <BsExclamationTriangle size={15} color="#ef4444" style={{ flexShrink: 0 }} />
-                                        <span>{modalError}</span>
-                                    </div>
-                                )}
-
                                 {/* Full Name & Email */}
                                 <div className="employees-form-grid-2">
                                     <div className="employees-form-group">

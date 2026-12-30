@@ -504,6 +504,11 @@ const Billing = () => {
     const qrRequestSeqRef = useRef(0);
     const saleInFlightRef = useRef(false);
     const autoCompletedUpiOrderRef = useRef(null);
+    const upiStatusCheckInFlightRef = useRef(null);
+    const upiSseConnectedRef = useRef(false);
+    const upiMerchantOrderIdRef = useRef('');
+    const selectedUpiProviderRef = useRef('');
+    const isUpiStatusTerminalRef = useRef(false);
     // ── Card Payment & Gateway state (/api/v1/payments/payment-gateways) ───
     const [cardLast4, setCardLast4] = useState('');
     const [cardRrn, setCardRrn] = useState('');
@@ -1018,6 +1023,8 @@ const Billing = () => {
         setIsOrderPanelOpen(false);
         autoCompletedUpiOrderRef.current = null;
         saleInFlightRef.current = false;
+        upiStatusCheckInFlightRef.current = null;
+        upiSseConnectedRef.current = false;
         setInvoiceNo(`INV-${Date.now().toString().slice(-6)}`);
     }, []);
 
@@ -1812,8 +1819,10 @@ const Billing = () => {
                 }
                 setServerCart(data);
                 setOfflineMode(false);
-                if (data?.items && data.items.length > 0) {
+                if (Array.isArray(data?.items) && data.items.length > 0) {
                     syncCartWithServer(data.items);
+                } else {
+                    setCart([]);
                 }
                 // Restore existing pending UPI order from backend cart response (strictly matching active store)
                 const resolvedCartStoreId = Number(selectedStoreId) || getActiveStoreId();
@@ -2608,6 +2617,27 @@ const Billing = () => {
             ['paid', 'success', 'completed'].includes(String(upiGatewayStatus.payment_status || '').toLowerCase())
         )
     );
+
+    const isUpiGatewayFailedOrCancelled = Boolean(
+        upiGatewayStatus && !isUpiGatewayVerified && (
+            ['expired', 'failed', 'cancelled', 'canceled'].includes(String(upiGatewayStatus.status || '').toLowerCase()) ||
+            ['expired', 'failed', 'cancelled', 'canceled'].includes(String(upiGatewayStatus.payment_status || '').toLowerCase())
+        )
+    );
+
+    const isUpiStatusTerminal = isUpiGatewayVerified || isUpiGatewayFailedOrCancelled;
+
+    useEffect(() => {
+        upiMerchantOrderIdRef.current = upiMerchantOrderId;
+    }, [upiMerchantOrderId]);
+
+    useEffect(() => {
+        selectedUpiProviderRef.current = selectedUpiProvider;
+    }, [selectedUpiProvider]);
+
+    useEffect(() => {
+        isUpiStatusTerminalRef.current = isUpiStatusTerminal;
+    }, [isUpiStatusTerminal]);
 
     const hasAuthenticUpiRef = upiUtr.trim().length >= 6 && !isPlaceholderClientRef(upiUtr);
     const hasAuthenticCardRef = cardRrn.trim().length >= 4 && !isPlaceholderClientRef(cardRrn);
@@ -3450,20 +3480,35 @@ const Billing = () => {
             setUpiActionInfo('UPI payment confirmed by gateway.');
             return true;
         }
-        if (['expired', 'failed', 'cancelled'].includes(stLower) || ['failed', 'cancelled'].includes(payLower)) {
-            const badState = ['expired', 'failed', 'cancelled'].includes(stLower) ? stLower : payLower;
+        const terminalFailure = ['expired', 'failed', 'cancelled', 'canceled'].includes(stLower)
+            ? stLower
+            : (['expired', 'failed', 'cancelled', 'canceled'].includes(payLower) ? payLower : '');
+        if (terminalFailure) {
             setUpiActionError(false);
             setUpiActionInfo('');
-            setQrError(`UPI payment request ${badState}. Click Retry QR to generate a fresh QR code.`);
+            setQrError(`UPI payment request ${terminalFailure}. Click Retry QR to generate a fresh QR code.`);
         }
         return false;
     }, []);
+
+    const isGatewayPayloadTerminal = (statusObj) => {
+        if (!statusObj || typeof statusObj !== 'object') return false;
+        const stLower = String(statusObj.status || '').toLowerCase();
+        const payLower = String(statusObj.payment_status || '').toLowerCase();
+        return Boolean(
+            statusObj.verified_by_webhook === true
+            || ['paid', 'success', 'completed', 'expired', 'failed', 'cancelled', 'canceled'].includes(stLower)
+            || ['paid', 'success', 'completed', 'expired', 'failed', 'cancelled', 'canceled'].includes(payLower)
+        );
+    };
 
     // Cancel pending UPI order explicitly (POST /api/v1/billing/pending-orders/{order_id}/fail)
     const handleCancelUpiPendingOrder = useCallback(async () => {
         const currentPending = pendingOrderRef.current;
         if (!currentPending?.order_id) return;
         qrRequestSeqRef.current += 1;
+        upiStatusCheckInFlightRef.current = null;
+        upiSseConnectedRef.current = false;
         setUpiActionInfo('');
         setUpiActionError(false);
         try {
@@ -3487,51 +3532,105 @@ const Billing = () => {
         setQrError('UPI payment cancelled. Click Retry QR to start a new QR request.');
     }, []);
 
-    // Check live gateway status for the active pending UPI order
+    // Check live gateway status for the active pending UPI order (single-flight per order session)
     const checkUpiPendingStatus = useCallback(async ({ forceCheck = false } = {}) => {
         const currentPending = pendingOrderRef.current;
         const orderId = currentPending?.order_id;
         if (!orderId) return null;
-        if (forceCheck) setUpiStatusChecking(true);
-        try {
-            const res = await getPendingOrderStatus(orderId, { force_check: forceCheck });
-            const confirmedPrimary = applyGatewayStatusUpdate(res, orderId);
-            if (confirmedPrimary) return res;
+        if (!forceCheck && isUpiStatusTerminalRef.current) return null;
 
-            const activeMerchantId = String(
-                upiMerchantOrderId
-                || currentPending?.merchant_order_id
-                || res?.merchant_order_id
-                || ''
-            ).trim();
-
-            if (activeMerchantId) {
-                const rtRes = await getRealtimePaymentStatus(activeMerchantId).catch(() => null);
-                if (applyGatewayStatusUpdate(rtRes, orderId)) return rtRes;
-
-                if (forceCheck) {
-                    const upiRes = await getUpiStatus(
-                        activeMerchantId,
-                        selectedUpiProvider ? { provider: selectedUpiProvider } : {}
-                    ).catch(() => null);
-                    if (applyGatewayStatusUpdate(upiRes, orderId)) return upiRes;
-                }
+        const existingInFlight = upiStatusCheckInFlightRef.current;
+        if (existingInFlight && Number(existingInFlight.orderId) === Number(orderId)) {
+            if (!forceCheck || existingInFlight.forceCheck) {
+                return existingInFlight.promise;
             }
-
-            if (forceCheck && currentPending?.payment_id) {
-                const localRes = await getLocalUpiStatus(currentPending.payment_id).catch(() => null);
-                if (applyGatewayStatusUpdate(localRes, orderId)) return localRes;
+            try {
+                await existingInFlight.promise;
+            } catch (_) {
+                // Proceed with forced manual check below if prior background poll ended without terminal status
             }
-            return res;
-        } catch (err) {
-            if (forceCheck) {
-                setQrError(toReadableErrorText(err?.message, 'Unable to verify payment status with gateway.'));
+            if (isUpiStatusTerminalRef.current || Number(pendingOrderRef.current?.order_id) !== Number(orderId)) {
+                return null;
             }
-            return null;
-        } finally {
-            if (forceCheck) setUpiStatusChecking(false);
         }
-    }, [applyGatewayStatusUpdate, upiMerchantOrderId, selectedUpiProvider]);
+
+        if (forceCheck) setUpiStatusChecking(true);
+
+        const runCheck = (async () => {
+            try {
+                let res = null;
+                try {
+                    res = await getPendingOrderStatus(orderId, { force_check: forceCheck });
+                } catch (primaryErr) {
+                    if (forceCheck) throw primaryErr;
+                    res = null;
+                }
+
+                if (Number(pendingOrderRef.current?.order_id) !== Number(orderId)) {
+                    return res;
+                }
+
+                if (res) {
+                    const confirmedPrimary = applyGatewayStatusUpdate(res, orderId);
+                    if (confirmedPrimary || isGatewayPayloadTerminal(res)) {
+                        return res;
+                    }
+                }
+
+                const activeMerchantId = String(
+                    upiMerchantOrderIdRef.current
+                    || currentPending?.merchant_order_id
+                    || res?.merchant_order_id
+                    || ''
+                ).trim();
+
+                // Background polls rely on the pending-order status endpoint unless primary failed and SSE is down;
+                // manual verification (forceCheck) queries realtime/provider/local status endpoints sequentially.
+                const shouldCheckRealtimeFallback = Boolean(
+                    activeMerchantId && (forceCheck || (!res && !upiSseConnectedRef.current))
+                );
+
+                if (shouldCheckRealtimeFallback) {
+                    const rtRes = await getRealtimePaymentStatus(activeMerchantId).catch(() => null);
+                    if (applyGatewayStatusUpdate(rtRes, orderId) || isGatewayPayloadTerminal(rtRes)) {
+                        return rtRes;
+                    }
+
+                    if (forceCheck) {
+                        const providerVal = selectedUpiProviderRef.current;
+                        const upiRes = await getUpiStatus(
+                            activeMerchantId,
+                            providerVal ? { provider: providerVal } : {}
+                        ).catch(() => null);
+                        if (applyGatewayStatusUpdate(upiRes, orderId) || isGatewayPayloadTerminal(upiRes)) {
+                            return upiRes;
+                        }
+                    }
+                }
+
+                if (forceCheck && currentPending?.payment_id) {
+                    const localRes = await getLocalUpiStatus(currentPending.payment_id).catch(() => null);
+                    if (applyGatewayStatusUpdate(localRes, orderId) || isGatewayPayloadTerminal(localRes)) {
+                        return localRes;
+                    }
+                }
+                return res;
+            } catch (err) {
+                if (forceCheck) {
+                    setQrError(toReadableErrorText(err?.message, 'Unable to verify payment status with gateway.'));
+                }
+                return null;
+            } finally {
+                if (upiStatusCheckInFlightRef.current?.promise === runCheck) {
+                    upiStatusCheckInFlightRef.current = null;
+                }
+                if (forceCheck) setUpiStatusChecking(false);
+            }
+        })();
+
+        upiStatusCheckInFlightRef.current = { orderId, forceCheck, promise: runCheck };
+        return runCheck;
+    }, [applyGatewayStatusUpdate]);
 
     // Trigger UPI Collect request to customer VPA (POST /api/v1/payments/upi/collect)
     const handleSendUpiCollect = useCallback(async () => {
@@ -3704,28 +3803,116 @@ const Billing = () => {
     // Real-time SSE payment confirmation listener (GET /api/v1/payments/realtime/sse/payment-status)
     useEffect(() => {
         const activeMerchantId = String(upiMerchantOrderId || pendingOrder?.merchant_order_id || '').trim();
-        if (paymentMode !== 'UPI' || splitTenderEnabled || !activeMerchantId || !isUpiQrSynced || isUpiGatewayVerified) return;
+        if (
+            paymentMode !== 'UPI'
+            || splitTenderEnabled
+            || !activeMerchantId
+            || !isUpiQrSynced
+            || isUpiStatusTerminal
+            || activePayableAmount <= 0
+            || Boolean(completedInvoice)
+            || saleLoading
+            || showInvoicePreviewModal
+        ) {
+            upiSseConnectedRef.current = false;
+            return undefined;
+        }
+        upiSseConnectedRef.current = true;
         const unsubscribe = subscribePaymentStatusSse(activeMerchantId, {
             onMessage: (evtData) => {
                 applyGatewayStatusUpdate(evtData, pendingOrderRef.current?.order_id);
             },
+            onError: () => {
+                upiSseConnectedRef.current = false;
+            },
         });
-        return () => unsubscribe();
-    }, [paymentMode, splitTenderEnabled, upiMerchantOrderId, pendingOrder?.merchant_order_id, isUpiQrSynced, isUpiGatewayVerified, applyGatewayStatusUpdate]);
-
-    // Automatically poll pending UPI order status while waiting for customer payment
-    useEffect(() => {
-        if (paymentMode !== 'UPI' || splitTenderEnabled || !pendingOrder?.order_id || !isUpiQrSynced || isUpiGatewayVerified) return;
-        let active = true;
-        const pollOnce = () => {
-            if (active) checkUpiPendingStatus({ forceCheck: false });
-        };
-        const interval = setInterval(pollOnce, 4000);
         return () => {
-            active = false;
-            clearInterval(interval);
+            upiSseConnectedRef.current = false;
+            unsubscribe();
         };
-    }, [paymentMode, splitTenderEnabled, pendingOrder?.order_id, isUpiQrSynced, isUpiGatewayVerified, checkUpiPendingStatus]);
+    }, [
+        paymentMode,
+        splitTenderEnabled,
+        upiMerchantOrderId,
+        pendingOrder?.merchant_order_id,
+        isUpiQrSynced,
+        isUpiStatusTerminal,
+        activePayableAmount,
+        completedInvoice,
+        saleLoading,
+        showInvoicePreviewModal,
+        applyGatewayStatusUpdate,
+    ]);
+
+    // Automatically poll pending UPI order status at a controlled sequential interval
+    // while awaiting payment; stops on success, failure, expiry, cancellation, or completion.
+    useEffect(() => {
+        if (
+            paymentMode !== 'UPI'
+            || splitTenderEnabled
+            || !pendingOrder?.order_id
+            || !isUpiQrSynced
+            || isUpiStatusTerminal
+            || activePayableAmount <= 0
+            || Boolean(completedInvoice)
+            || saleLoading
+            || showInvoicePreviewModal
+        ) {
+            return undefined;
+        }
+        let cancelled = false;
+        let timeoutId = null;
+        const POLL_INTERVAL_MS = 5000;
+
+        const scheduleNext = () => {
+            if (cancelled || isUpiStatusTerminalRef.current) return;
+            timeoutId = setTimeout(async () => {
+                if (cancelled || isUpiStatusTerminalRef.current) return;
+                if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+                    await checkUpiPendingStatus({ forceCheck: false });
+                }
+                if (!cancelled && !isUpiStatusTerminalRef.current) {
+                    scheduleNext();
+                }
+            }, POLL_INTERVAL_MS);
+        };
+
+        const handleVisibilityChange = () => {
+            if (cancelled || isUpiStatusTerminalRef.current) return;
+            if (document.visibilityState === 'visible' && !upiStatusCheckInFlightRef.current) {
+                if (timeoutId) clearTimeout(timeoutId);
+                checkUpiPendingStatus({ forceCheck: false }).finally(() => {
+                    if (!cancelled && !isUpiStatusTerminalRef.current) {
+                        scheduleNext();
+                    }
+                });
+            }
+        };
+
+        scheduleNext();
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', handleVisibilityChange);
+        }
+
+        return () => {
+            cancelled = true;
+            if (timeoutId) clearTimeout(timeoutId);
+            if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', handleVisibilityChange);
+            }
+        };
+    }, [
+        paymentMode,
+        splitTenderEnabled,
+        pendingOrder?.order_id,
+        isUpiQrSynced,
+        isUpiStatusTerminal,
+        activePayableAmount,
+        completedInvoice,
+        saleLoading,
+        showInvoicePreviewModal,
+        checkUpiPendingStatus,
+    ]);
 
     // Auto-complete pending UPI order once backend webhook / gateway confirms payment
     useEffect(() => {
@@ -4367,6 +4554,16 @@ const Billing = () => {
 
         setSaleLoading(false);
         saleInFlightRef.current = false;
+        // Backend has confirmed invoice/sale creation: now wipe server cart & linked customer
+        // so returning to POS Billing always starts with a fresh empty cart.
+        try {
+            await clearCart(activeBillingStoreId, { force: true });
+        } catch (cartClrErr) {
+            await forceClearServerCartForStore(activeBillingStoreId, cartClrErr);
+        }
+        try {
+            await removeCartCustomer(activeBillingStoreId, { force: true });
+        } catch (_) { /* ignore */ }
         // Clear cart and order state for a new transaction, then open backend thermal print directly
         const createdInvId = numericInvoiceId || invoiceBody?.id || serverRes?.id || null;
         resetCurrentOrderFormState();

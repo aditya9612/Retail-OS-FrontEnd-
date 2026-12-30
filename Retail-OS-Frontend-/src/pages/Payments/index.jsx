@@ -88,6 +88,7 @@ import { useStore } from '../../context/StoreContext';
 import { getOrders } from '../../services/orderService';
 import { searchInvoices } from '../../services/invoiceService';
 import { fetchStoreOrdersAndInvoices } from '../../components/customers/customerHelpers';
+import { extractApiValidation, FieldError, getFieldInputStyle, validatePositiveInt, validatePositiveNumber } from '../../utils/formValidation';
 
 /* ── Standard Indian Currency Formatter ── */
 const fmt = (n) => formatExactCurrency(n);
@@ -477,21 +478,31 @@ const Payments = () => {
         return filteredPayments.slice(start, start + ledgerPageSize);
     }, [filteredPayments, ledgerPage, ledgerPageSize]);
 
+    const [payFieldErrors, setPayFieldErrors] = useState({});
+    const [verifyFieldErrors, setVerifyFieldErrors] = useState({});
+    const [gatewayFieldErrors, setGatewayFieldErrors] = useState({});
+    const [settlementFieldErrors, setSettlementFieldErrors] = useState({});
+    const [splitFieldErrors, setSplitFieldErrors] = useState({});
+    const [webhookFieldErrors, setWebhookFieldErrors] = useState({});
+    const [qrFieldError, setQrFieldError] = useState('');
+
     // ── Create Payment Submit (POST /api/v1/payments) ──
     const handleCreatePaymentSubmit = async (e) => {
         e.preventDefault();
         setErrorMsg('');
-        const orderId = Number(paymentForm.order_id);
-        const amount = parseFloat(paymentForm.amount);
-        if (!orderId || orderId <= 0) {
-            setErrorMsg('Order ID must be a positive integer.');
-            return;
-        }
-        if (!amount || amount < 1) {
-            setErrorMsg('Amount must be at least ₹1.00.');
+        const errs = {};
+        const orderErr = validatePositiveInt(paymentForm.order_id, 'Order ID');
+        if (orderErr) errs.order_id = orderErr;
+        const amtErr = validatePositiveNumber(paymentForm.amount, 'Amount', { min: 1 });
+        if (amtErr) errs.amount = amtErr;
+        if (Object.keys(errs).length > 0) {
+            setPayFieldErrors(errs);
             return;
         }
 
+        const orderId = Number(paymentForm.order_id);
+        const amount = parseFloat(paymentForm.amount);
+        setPayFieldErrors({});
         setActionLoading(true);
         try {
             const res = await createPayment({
@@ -505,7 +516,12 @@ const Payments = () => {
             setPaymentForm({ order_id: '', payment_method: 'cash', amount: '', transaction_id: '' });
             fetchPayments();
         } catch (err) {
-            setErrorMsg(err.message || 'Failed to record payment.');
+            const parsed = extractApiValidation(err, 'Failed to record payment.');
+            if (parsed.hasFieldErrors) {
+                setPayFieldErrors(parsed.fieldErrors);
+            } else {
+                setErrorMsg(parsed.message);
+            }
         } finally {
             setActionLoading(false);
         }
@@ -515,11 +531,15 @@ const Payments = () => {
     const handleVerifySubmit = async (e) => {
         e.preventDefault();
         if (!verifyingPayment) return;
+        const errs = {};
         const txnId = (verifyForm.transaction_id || verifyingPayment.transaction_id || '').trim();
-        if (!txnId) {
-            setErrorMsg('Transaction ID is required to verify payment.');
+        if (!txnId) errs.transaction_id = 'Transaction ID is required to verify payment.';
+        if (!String(verifyForm.gateway_response || '').trim()) errs.gateway_response = 'Gateway response message is required.';
+        if (Object.keys(errs).length > 0) {
+            setVerifyFieldErrors(errs);
             return;
         }
+        setVerifyFieldErrors({});
         setActionLoading(true);
         setErrorMsg('');
         try {
@@ -533,7 +553,12 @@ const Payments = () => {
             setVerifyingPayment(null);
             fetchPayments();
         } catch (err) {
-            setErrorMsg(err.message || 'Verification failed.');
+            const parsed = extractApiValidation(err, 'Verification failed.');
+            if (parsed.hasFieldErrors) {
+                setVerifyFieldErrors(parsed.fieldErrors);
+            } else {
+                setErrorMsg(parsed.message);
+            }
         } finally {
             setActionLoading(false);
         }
@@ -567,10 +592,11 @@ const Payments = () => {
     const handleGenerateQr = async (e) => {
         e?.preventDefault();
         const oId = Number(qrOrderId);
-        if (qrScope === 'order' && (!oId || oId <= 0)) {
-            setErrorMsg('Please enter a valid Order ID.');
+        if (qrScope === 'order' && (!Number.isInteger(oId) || oId <= 0)) {
+            setQrFieldError('Enter a valid positive Order ID.');
             return;
         }
+        setQrFieldError('');
         if (qrPreviewBlobUrl) {
             URL.revokeObjectURL(qrPreviewBlobUrl);
             setQrPreviewBlobUrl('');
@@ -625,20 +651,18 @@ const Payments = () => {
     // ── Save Payment Gateway (POST / PUT /api/v1/payments/payment-gateways) ──
     const handleSaveGateway = async (e) => {
         e.preventDefault();
+        const errs = {};
         const gwName = gatewayForm.gateway_name.trim();
         const merchId = gatewayForm.merchant_id.trim();
-        if (gwName.length < 2) {
-            setErrorMsg('Gateway name must be at least 2 characters.');
+        if (gwName.length < 2) errs.gateway_name = 'Gateway name must be at least 2 characters.';
+        if (merchId.length < 3) errs.merchant_id = 'Merchant ID must be at least 3 characters.';
+        if (!editingGateway && !gatewayForm.api_key.trim()) errs.api_key = 'API Key is required when creating a gateway.';
+        if (!editingGateway && !gatewayForm.secret_key.trim()) errs.secret_key = 'Secret Key is required when creating a gateway.';
+        if (Object.keys(errs).length > 0) {
+            setGatewayFieldErrors(errs);
             return;
         }
-        if (merchId.length < 3) {
-            setErrorMsg('Merchant ID must be at least 3 characters.');
-            return;
-        }
-        if (!editingGateway && (!gatewayForm.api_key.trim() || !gatewayForm.secret_key.trim())) {
-            setErrorMsg('API Key and Secret Key are required when creating a gateway.');
-            return;
-        }
+        setGatewayFieldErrors({});
         setActionLoading(true);
         setErrorMsg('');
         const storeId = Number(globalStoreId);
@@ -705,22 +729,22 @@ const Payments = () => {
     // ── Create Settlement Submit (POST /api/v1/payments/settlements) ──
     const handleCreateSettlementSubmit = async (e) => {
         e.preventDefault();
+        const errs = {};
+        const gwErr = validatePositiveInt(settlementForm.gateway_id, 'Gateway ID');
+        if (gwErr) errs.gateway_id = gwErr;
+        if (!settlementForm.settlement_date) errs.settlement_date = 'Settlement date is required.';
+        const amtErr = validatePositiveNumber(settlementForm.total_amount, 'Settlement amount', { min: 1 });
+        if (amtErr) errs.total_amount = amtErr;
+        const referenceNo = settlementForm.reference_no.trim();
+        if (referenceNo.length < 2) errs.reference_no = 'Reference No / Batch Slip must be at least 2 characters.';
+        if (Object.keys(errs).length > 0) {
+            setSettlementFieldErrors(errs);
+            return;
+        }
+        setSettlementFieldErrors({});
         const gatewayId = Number(settlementForm.gateway_id);
         const amt = parseFloat(settlementForm.total_amount);
-        const referenceNo = settlementForm.reference_no.trim();
         const storeId = Number(globalStoreId);
-        if (!gatewayId || gatewayId <= 0) {
-            setErrorMsg('Gateway ID must be a positive integer.');
-            return;
-        }
-        if (!amt || amt < 1) {
-            setErrorMsg('Total settlement amount must be at least ₹1.00.');
-            return;
-        }
-        if (referenceNo.length < 2) {
-            setErrorMsg('Reference No / Batch Slip must be at least 2 characters.');
-            return;
-        }
         setActionLoading(true);
         setErrorMsg('');
         try {
@@ -752,16 +776,18 @@ const Payments = () => {
     // ── Create Payment Split Submit (POST /api/v1/payments/payment-splits) ──
     const handleCreateSplitSubmit = async (e) => {
         e.preventDefault();
+        const errs = {};
+        const txnErr = validatePositiveInt(splitForm.transaction_id, 'Transaction ID');
+        if (txnErr) errs.transaction_id = txnErr;
+        const amtErr = validatePositiveNumber(splitForm.amount, 'Split amount', { min: 1 });
+        if (amtErr) errs.amount = amtErr;
+        if (Object.keys(errs).length > 0) {
+            setSplitFieldErrors(errs);
+            return;
+        }
+        setSplitFieldErrors({});
         const txnId = Number(splitForm.transaction_id);
         const amt = parseFloat(splitForm.amount);
-        if (!txnId || txnId <= 0) {
-            setErrorMsg('Transaction ID must be a valid positive integer.');
-            return;
-        }
-        if (!amt || amt < 1) {
-            setErrorMsg('Split amount must be at least ₹1.00.');
-            return;
-        }
         setActionLoading(true);
         setErrorMsg('');
         try {
@@ -784,11 +810,16 @@ const Payments = () => {
     // ── Create / Simulate Webhook Submit (POST /api/v1/payments/webhooks) ──
     const handleCreateWebhookSubmit = async (e) => {
         e.preventDefault();
+        const errs = {};
+        if (!webhookForm.event_type.trim()) errs.event_type = 'Event type is required.';
         const txnId = webhookForm.transaction_id.trim();
-        if (!txnId) {
-            setErrorMsg('Transaction ID is required.');
+        if (!txnId) errs.transaction_id = 'Transaction ID is required.';
+        if (!String(webhookForm.payload || '').trim()) errs.payload = 'JSON payload is required.';
+        if (Object.keys(errs).length > 0) {
+            setWebhookFieldErrors(errs);
             return;
         }
+        setWebhookFieldErrors({});
         setActionLoading(true);
         setErrorMsg('');
         try {
@@ -1726,7 +1757,7 @@ const Payments = () => {
                             </div>
                         </div>
 
-                        <form onSubmit={handleGenerateQr}>
+                        <form onSubmit={handleGenerateQr} noValidate>
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
                                     QR Target
@@ -1750,10 +1781,13 @@ const Payments = () => {
                                         type="number"
                                         min={1}
                                         value={qrOrderId}
-                                        onChange={(e) => setQrOrderId(e.target.value)}
-                                        required
-                                        style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' }}
+                                        onChange={(e) => {
+                                            setQrOrderId(e.target.value);
+                                            setQrFieldError('');
+                                        }}
+                                        style={getFieldInputStyle(Boolean(qrFieldError), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' })}
                                     />
+                                    <FieldError error={qrFieldError} />
                                 </div>
                             ) : (
                                 <div style={{ marginBottom: 14 }}>
@@ -2187,7 +2221,7 @@ const Payments = () => {
                             <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Record Payment</h3>
                             <button type="button" onClick={() => setShowCreatePaymentModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
-                        <form onSubmit={handleCreatePaymentSubmit} style={{ padding: '20px 22px' }}>
+                        <form onSubmit={handleCreatePaymentSubmit} noValidate style={{ padding: '20px 22px' }}>
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Order ID <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
@@ -2195,10 +2229,13 @@ const Payments = () => {
                                     min={1}
                                     placeholder="e.g. 101"
                                     value={paymentForm.order_id}
-                                    onChange={e => setPaymentForm(prev => ({ ...prev, order_id: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setPaymentForm(prev => ({ ...prev, order_id: e.target.value }));
+                                        setPayFieldErrors(prev => ({ ...prev, order_id: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(payFieldErrors.order_id), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={payFieldErrors.order_id} />
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
@@ -2224,10 +2261,13 @@ const Payments = () => {
                                     min={1}
                                     placeholder="e.g. 1499.00"
                                     value={paymentForm.amount}
-                                    onChange={e => setPaymentForm(prev => ({ ...prev, amount: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setPaymentForm(prev => ({ ...prev, amount: e.target.value }));
+                                        setPayFieldErrors(prev => ({ ...prev, amount: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(payFieldErrors.amount), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={payFieldErrors.amount} />
                             </div>
 
                             <div style={{ marginBottom: 18 }}>
@@ -2317,16 +2357,19 @@ const Payments = () => {
                             </div>
                             <button type="button" onClick={() => setShowVerifyModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
-                        <form onSubmit={handleVerifySubmit} style={{ padding: '20px 22px' }}>
+                        <form onSubmit={handleVerifySubmit} noValidate style={{ padding: '20px 22px' }}>
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Transaction ID <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="text"
                                     value={verifyForm.transaction_id}
-                                    onChange={e => setVerifyForm(prev => ({ ...prev, transaction_id: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setVerifyForm(prev => ({ ...prev, transaction_id: e.target.value }));
+                                        setVerifyFieldErrors(prev => ({ ...prev, transaction_id: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(verifyFieldErrors.transaction_id), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={verifyFieldErrors.transaction_id} />
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
@@ -2349,10 +2392,13 @@ const Payments = () => {
                                 <textarea
                                     rows={2}
                                     value={verifyForm.gateway_response}
-                                    onChange={e => setVerifyForm(prev => ({ ...prev, gateway_response: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 12.5, outline: 'none', resize: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setVerifyForm(prev => ({ ...prev, gateway_response: e.target.value }));
+                                        setVerifyFieldErrors(prev => ({ ...prev, gateway_response: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(verifyFieldErrors.gateway_response), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 12.5, outline: 'none', resize: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={verifyFieldErrors.gateway_response} />
                             </div>
 
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
@@ -2378,7 +2424,7 @@ const Payments = () => {
                             </h3>
                             <button type="button" onClick={() => setShowGatewayModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
-                        <form onSubmit={handleSaveGateway} style={{ padding: '20px 22px' }}>
+                        <form onSubmit={handleSaveGateway} noValidate style={{ padding: '20px 22px' }}>
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Gateway Name {!editingGateway && <span style={{ color: '#ef4444' }}>*</span>}</label>
                                 <input
@@ -2387,10 +2433,13 @@ const Payments = () => {
                                     maxLength={100}
                                     placeholder="e.g. Pine Labs Android EDC #01"
                                     value={gatewayForm.gateway_name}
-                                    onChange={e => setGatewayForm(prev => ({ ...prev, gateway_name: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setGatewayForm(prev => ({ ...prev, gateway_name: e.target.value }));
+                                        setGatewayFieldErrors(prev => ({ ...prev, gateway_name: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(gatewayFieldErrors.gateway_name), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={gatewayFieldErrors.gateway_name} />
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
@@ -2401,10 +2450,13 @@ const Payments = () => {
                                     maxLength={255}
                                     placeholder="e.g. MERCH_PINELABS_8921"
                                     value={gatewayForm.merchant_id}
-                                    onChange={e => setGatewayForm(prev => ({ ...prev, merchant_id: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setGatewayForm(prev => ({ ...prev, merchant_id: e.target.value }));
+                                        setGatewayFieldErrors(prev => ({ ...prev, merchant_id: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(gatewayFieldErrors.merchant_id), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={gatewayFieldErrors.merchant_id} />
                             </div>
 
                             <div className="bgst-grid-2" style={{ marginBottom: 14 }}>
@@ -2438,12 +2490,16 @@ const Payments = () => {
                                 </label>
                                 <input
                                     type="password"
+                                    autoComplete="new-password"
                                     placeholder={editingGateway ? 'Leave blank to keep existing API Key' : 'Terminal API Key'}
                                     value={gatewayForm.api_key}
-                                    onChange={e => setGatewayForm(prev => ({ ...prev, api_key: e.target.value }))}
-                                    required={!editingGateway}
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setGatewayForm(prev => ({ ...prev, api_key: e.target.value }));
+                                        setGatewayFieldErrors(prev => ({ ...prev, api_key: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(gatewayFieldErrors.api_key), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={gatewayFieldErrors.api_key} />
                             </div>
 
                             <div style={{ marginBottom: 18 }}>
@@ -2501,7 +2557,7 @@ const Payments = () => {
                             <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Close Drawer & Create Settlement</h3>
                             <button type="button" onClick={() => setShowSettlementModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
-                        <form onSubmit={handleCreateSettlementSubmit} style={{ padding: '20px 22px' }}>
+                        <form onSubmit={handleCreateSettlementSubmit} noValidate style={{ padding: '20px 22px' }}>
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Gateway / Float ID <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
@@ -2509,10 +2565,13 @@ const Payments = () => {
                                     min={1}
                                     placeholder="Enter Gateway ID"
                                     value={settlementForm.gateway_id}
-                                    onChange={e => setSettlementForm(prev => ({ ...prev, gateway_id: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setSettlementForm(prev => ({ ...prev, gateway_id: e.target.value }));
+                                        setSettlementFieldErrors(prev => ({ ...prev, gateway_id: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(settlementFieldErrors.gateway_id), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={settlementFieldErrors.gateway_id} />
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
@@ -2520,10 +2579,13 @@ const Payments = () => {
                                 <input
                                     type="date"
                                     value={settlementForm.settlement_date}
-                                    onChange={e => setSettlementForm(prev => ({ ...prev, settlement_date: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setSettlementForm(prev => ({ ...prev, settlement_date: e.target.value }));
+                                        setSettlementFieldErrors(prev => ({ ...prev, settlement_date: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(settlementFieldErrors.settlement_date), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={settlementFieldErrors.settlement_date} />
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
@@ -2534,10 +2596,13 @@ const Payments = () => {
                                     min={1}
                                     placeholder="e.g. 24890.00"
                                     value={settlementForm.total_amount}
-                                    onChange={e => setSettlementForm(prev => ({ ...prev, total_amount: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setSettlementForm(prev => ({ ...prev, total_amount: e.target.value }));
+                                        setSettlementFieldErrors(prev => ({ ...prev, total_amount: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(settlementFieldErrors.total_amount), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={settlementFieldErrors.total_amount} />
                             </div>
 
                             <div style={{ marginBottom: 18 }}>
@@ -2546,10 +2611,13 @@ const Payments = () => {
                                     type="text"
                                     placeholder="e.g. BATCH-2026-11-30"
                                     value={settlementForm.reference_no}
-                                    onChange={e => setSettlementForm(prev => ({ ...prev, reference_no: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setSettlementForm(prev => ({ ...prev, reference_no: e.target.value }));
+                                        setSettlementFieldErrors(prev => ({ ...prev, reference_no: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(settlementFieldErrors.reference_no), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={settlementFieldErrors.reference_no} />
                             </div>
 
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
@@ -2573,7 +2641,7 @@ const Payments = () => {
                             <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Add Payment Split Tender</h3>
                             <button type="button" onClick={() => setShowSplitModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
-                        <form onSubmit={handleCreateSplitSubmit} style={{ padding: '20px 22px' }}>
+                        <form onSubmit={handleCreateSplitSubmit} noValidate style={{ padding: '20px 22px' }}>
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Transaction ID <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
@@ -2581,10 +2649,13 @@ const Payments = () => {
                                     min={1}
                                     placeholder="e.g. 901"
                                     value={splitForm.transaction_id}
-                                    onChange={e => setSplitForm(prev => ({ ...prev, transaction_id: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setSplitForm(prev => ({ ...prev, transaction_id: e.target.value }));
+                                        setSplitFieldErrors(prev => ({ ...prev, transaction_id: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(splitFieldErrors.transaction_id), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={splitFieldErrors.transaction_id} />
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
@@ -2610,10 +2681,13 @@ const Payments = () => {
                                     min={1}
                                     placeholder="e.g. 500.00"
                                     value={splitForm.amount}
-                                    onChange={e => setSplitForm(prev => ({ ...prev, amount: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setSplitForm(prev => ({ ...prev, amount: e.target.value }));
+                                        setSplitFieldErrors(prev => ({ ...prev, amount: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(splitFieldErrors.amount), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13.5, fontWeight: 700, outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={splitFieldErrors.amount} />
                             </div>
 
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
@@ -2637,17 +2711,20 @@ const Payments = () => {
                             <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>Simulate / Log Gateway Webhook</h3>
                             <button type="button" onClick={() => setShowWebhookModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><BsX size={22} /></button>
                         </div>
-                        <form onSubmit={handleCreateWebhookSubmit} style={{ padding: '20px 22px' }}>
+                        <form onSubmit={handleCreateWebhookSubmit} noValidate style={{ padding: '20px 22px' }}>
                             <div style={{ marginBottom: 14 }}>
                                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>Event Type <span style={{ color: '#ef4444' }}>*</span></label>
                                 <input
                                     type="text"
                                     placeholder="e.g. payment.success"
                                     value={webhookForm.event_type}
-                                    onChange={e => setWebhookForm(prev => ({ ...prev, event_type: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setWebhookForm(prev => ({ ...prev, event_type: e.target.value }));
+                                        setWebhookFieldErrors(prev => ({ ...prev, event_type: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(webhookFieldErrors.event_type), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={webhookFieldErrors.event_type} />
                             </div>
 
                             <div style={{ marginBottom: 14 }}>
@@ -2656,10 +2733,13 @@ const Payments = () => {
                                     type="text"
                                     placeholder="Enter Transaction ID"
                                     value={webhookForm.transaction_id}
-                                    onChange={e => setWebhookForm(prev => ({ ...prev, transaction_id: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setWebhookForm(prev => ({ ...prev, transaction_id: e.target.value }));
+                                        setWebhookFieldErrors(prev => ({ ...prev, transaction_id: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(webhookFieldErrors.transaction_id), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 13, outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={webhookFieldErrors.transaction_id} />
                             </div>
 
                             <div style={{ marginBottom: 18 }}>
@@ -2668,10 +2748,13 @@ const Payments = () => {
                                     rows={4}
                                     placeholder='{"payment_id": "...", "amount": 0, "status": "captured"}'
                                     value={webhookForm.payload}
-                                    onChange={e => setWebhookForm(prev => ({ ...prev, payload: e.target.value }))}
-                                    required
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 12, fontFamily: 'monospace', outline: 'none', boxSizing: 'border-box' }}
+                                    onChange={e => {
+                                        setWebhookForm(prev => ({ ...prev, payload: e.target.value }));
+                                        setWebhookFieldErrors(prev => ({ ...prev, payload: '' }));
+                                    }}
+                                    style={getFieldInputStyle(Boolean(webhookFieldErrors.payload), { width: '100%', padding: '9px 12px', borderRadius: 8, border: '1.5px solid #cbd5e1', fontSize: 12, fontFamily: 'monospace', outline: 'none', boxSizing: 'border-box' })}
                                 />
+                                <FieldError error={webhookFieldErrors.payload} />
                             </div>
 
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>

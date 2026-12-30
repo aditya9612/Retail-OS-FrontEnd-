@@ -211,6 +211,16 @@ export const exportStoreOperationsEodReport = async ({ store_id, eod_date } = {}
 };
 
 /**
+ * 14b. Daily Cash Closing / Reconciliation
+ * GET /api/v1/store-operations/cash-closing
+ */
+export const getStoreOperationsCashClosing = async ({ store_id, eod_date } = {}) => {
+    const params = cleanParams({ store_id, eod_date });
+    const res = await apiClient.get('/store-operations/cash-closing', { params });
+    return res.data;
+};
+
+/**
  * 15. Manager Daily Sales Report
  * GET /api/v1/manager/reports/daily-sales
  */
@@ -283,6 +293,7 @@ export default {
     reopenStoreOperationsEod,
     getStoreOperationsEodReport,
     exportStoreOperationsEodReport,
+    getStoreOperationsCashClosing,
     getManagerDailySalesReport,
     exportManagerDailySalesCsv,
     getManagerCashVarianceReport,

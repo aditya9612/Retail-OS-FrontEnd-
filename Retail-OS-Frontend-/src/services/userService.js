@@ -167,7 +167,7 @@ const userService = {
    */
   assignStore(userId, storeId) {
     return axiosInstance.post(resolveUrl(`/api/v1/users/${userId}/assign-store`), {
-      store_id: storeId,
+      store_id: Number(storeId),
     });
   },
 
@@ -178,7 +178,7 @@ const userService = {
   removeStore(userId, storeId = null) {
     return axiosInstance.post(
       resolveUrl(`/api/v1/users/${userId}/remove-store`),
-      storeId ? { store_id: storeId } : {}
+      storeId ? { store_id: Number(storeId) } : {}
     );
   },
 

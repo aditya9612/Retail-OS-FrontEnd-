@@ -203,8 +203,20 @@ export const searchInvoices = async (params = {}) => {
         const firstItems = Array.isArray(firstData?.items)
             ? firstData.items
             : (Array.isArray(firstData?.data) ? firstData.data : []);
+        const totalFromServer = Number(firstData?.total ?? firstData?.total_items ?? firstData?.count);
         const totalPages = Math.max(1, Number(firstData?.total_pages) || 1);
         const allItems = [...firstItems];
+        const seenIds = new Set(firstItems.map((it) => it?.id).filter((id) => id != null));
+
+        const appendUniqueItems = (items) => {
+            items.forEach((it) => {
+                if (it?.id != null) {
+                    if (seenIds.has(it.id)) return;
+                    seenIds.add(it.id);
+                }
+                allItems.push(it);
+            });
+        };
 
         if (totalPages > 1) {
             for (let p = 2; p <= totalPages; p++) {
@@ -213,15 +225,29 @@ export const searchInvoices = async (params = {}) => {
                 const nextItems = Array.isArray(nextData)
                     ? nextData
                     : (Array.isArray(nextData?.items) ? nextData.items : (Array.isArray(nextData?.data) ? nextData.data : []));
-                allItems.push(...nextItems);
-                if (nextItems.length < requestedPageSize) break;
+                if (nextItems.length === 0) break;
+                appendUniqueItems(nextItems);
+            }
+        } else if (Number.isFinite(totalFromServer) && totalFromServer > allItems.length && firstItems.length > 0) {
+            let p = 2;
+            while (allItems.length < totalFromServer && p <= 50) {
+                const nextRes = await apiClient.get('/invoices', { params: { ...cleanParams, page: p } });
+                const nextData = nextRes.data;
+                const nextItems = Array.isArray(nextData)
+                    ? nextData
+                    : (Array.isArray(nextData?.items) ? nextData.items : (Array.isArray(nextData?.data) ? nextData.data : []));
+                if (nextItems.length === 0) break;
+                const prevLen = allItems.length;
+                appendUniqueItems(nextItems);
+                if (allItems.length === prevLen) break;
+                p += 1;
             }
         }
 
         return {
             ...(firstData || {}),
             items: allItems,
-            total: firstData?.total ?? allItems.length,
+            total: Number.isFinite(totalFromServer) ? totalFromServer : allItems.length,
             counts: firstData?.counts || null,
         };
     } catch (e) {
